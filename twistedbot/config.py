@@ -1,22 +1,28 @@
+
 import math
+import random
+import string
 
 DEBUG = False
 USE_ENCRYPTION = False
 
-COMMANDER = "lukleh"
+COMMANDER = "FrederickGeek8"
 
-USERNAME = "twistedbot"
+def id_generator(size=6, chars=string.ascii_uppercase + string.digits):
+    return ''.join(random.choice(chars) for x in range(size))
+
+USERNAME = id_generator()
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 25565
 
-PROTOCOL_VERSION = 51  # minecraft version 1.4.6
+PROTOCOL_VERSION = 51  # minecraft version 1.4.1
 CONNECTION_MAX_DELAY = 5
 CONNECTION_INITIAL_DELAY = 0.1
 
 WORLD_HEIGHT = 256
 CHUNK_SIDE_LEN = 16
 
-PLAYER_HEIGHT = 1.8
+PLAYER_HEIGHT = 10
 PLAYER_EYELEVEL = 1.62
 PLAYER_BODY_EXTEND = 0.3
 PLAYER_BODY_DIAMETER = 0.6
