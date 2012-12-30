@@ -1,4 +1,4 @@
-﻿
+
 # original version from https://github.com/MostAwesomeDude/bravo
 
 from StringIO import StringIO
@@ -279,9 +279,9 @@ packets = {
                SBInt8("cursor_y"),
                SBInt8("cursor_z"),
                ),
-    16: Struct("held item change",
-               UBInt16("item"),
-               ),
+    # 16: Struct("held item change",
+    #            UBInt16("item"),
+    #            ),
     17: Struct("use bed",
                UBInt32("eid"),
                UBInt8("unknown"),
