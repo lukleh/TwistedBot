@@ -1,6 +1,5 @@
-
-from twistedbot.plugins.base import PluginChatBase
 from twistedbot.behavior_tree import FollowPlayer
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Follow(PluginChatBase):
@@ -12,7 +11,7 @@ class Follow(PluginChatBase):
     def help(self):
         return "bot starts following you"
 
-    def command(self, sender, command, args):
+    def command(self, verb, args):
         self.world.bot.behavior_tree.new_command(FollowPlayer)
 
 

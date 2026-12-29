@@ -1,0 +1,31 @@
+[project]
+name = "twistedbot"
+version = "2.0.0"
+description = "Bot and proxy for Minecraft Java Edition"
+readme = "README.md"
+requires-python = ">=3.14"
+license-files = ["LICENCE"]
+dependencies = ["twisted>=26.10"]
+
+[project.scripts]
+twistedbot = "twistedbot.cli:main"
+twistedbot-proxy = "twistedbot.proxy:main"
+
+[dependency-groups]
+dev = ["pytest>=9", "pytest-xdist>=3.8", "ruff>=0.14"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["twistedbot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]  # tests/e2e need a running server, see README
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

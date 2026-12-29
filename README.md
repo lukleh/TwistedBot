@@ -1,63 +1,96 @@
 # Bot/Proxy for Minecraft
 Twitter [@lukleh](https://twitter.com/lukleh "@lukleh")
 #### Technical info
-- Support for Minecraft 1.5, protocol version 60
-- Code is for Python 2.7
-- Running under [PyPy](http://pypy.org/ "PyPy")
-- Clean [flake8](http://pypi.python.org/pypi/flake8/ "flake8") with long lines
-- Optional (mandatory for proxy mode) [PyCrypto](https://www.dlitz.net/software/pycrypto/ "PyCrypto") dependency if you want the datastream to be encrypted. Configurable in config.
-- Rest of the dependencies is included in "libs" directory.
+- Support for Minecraft Java Edition 26.4.1, protocol version 779
+- Python 3.14 or newer
+- The only dependency is [Twisted](https://twisted.org/ "Twisted")
+- Works with servers in offline mode (`online-mode=false`). There is no Microsoft login and no encryption.
+
+#### Installation
+With [uv](https://docs.astral.sh/uv/ "uv") nothing has to be installed beforehand, `uv run` takes care of it. Otherwise run `pip install .` in a virtual environment and use the commands `twistedbot` and `twistedbot-proxy`.
+
+#### Server
+In `server.properties` set `online-mode=false`. New servers also have `white-list=true`, so either turn it off or add the bot with `whitelist add twistedbot`.
+
+**A server in offline mode does not check who the players are.** Anyone who can connect to it can join under your name and command the bot. Do not open such a server to the internet.
 
 
 ## Bot
 #### Features
-- Client side artificial player for Minecraft that runs on vanilla server in online(needs encryption) and offline mode. No modification on server/client side needed.
+- Client side artificial player for Minecraft that runs on a vanilla server. No modification on server/client side needed.
 - Basic pathfinding
 - Solid block awareness
-- Avoiding lava, web and cactus
-- Reasonable handeling of vines, ladders and water
+- Avoiding lava, fire, web, cactus and other harmful blocks
+- Reasonable handling of vines, ladders and water
 - No active interaction with the world. That is no digging, placing blocks, open/close doors, etc.
 - Use signs to set up points to rotate  -> details below
 - Configure using command line arguments or modifying twistedbot/config.py
 - In the idle state bot just stares at you, turning his head and body.
+- After a death or a lost connection the bot comes back and continues, with following as soon as it sees you again. It ends when connecting again would not help: after a ban or a kick without a reason, when it is not on the whitelist, or when the server has another version or is in online mode. After a kick with a reason it comes back, because that is also how servers announce a restart.
+- Known limits: the bot does not run away from lava or fire that comes to it, does not count its breath in long flooded tunnels, does not climb scaffolding, and waits when the commander flies.
 
 #### Usage
 By default connects to localhost
 
-	pypy bot.py 
+	uv run bot.py --commandername YOUR_NAME
 
 Possible flags
 
-	pypy bot.py -h
+	uv run bot.py -h
 
 #### In game commands
 type "help" in chat to see available commands, then use "help command" for details.
 
-If your username (commander) is set, then you can use chat to send commands to bot.
+If your username (commander) is set, then you can use chat to send commands to bot. You can also whisper them with `/msg twistedbot help`, or type them in the terminal where the bot runs. The bot answers only when you are near; with `--whisper` only you see the answers.
 
 #### Sign waypoints
-Use signs as a waypoints. When you want the sign to be part of waypoints that bot can travel between do the following, all without quotes:
+Use signs as a waypoints. When you want the sign to be part of waypoints that bot can travel between do the following, all without quotes, on the front side of the sign:
 
 - place sign
 - line 1: 'waypoint' 
-- line 2: If number, for example '1', '2' or '3.5', it will be used as an order of how to sort the waypoints in group (if line 3 contains text). Otherwise parsed as a name that waypoint can be addressed directly.
+- line 2: If number, for example '1', '2' or '3.5', it will be used as an order of how to sort the waypoints in group (if line 3 contains text). Otherwise parsed as a name that waypoint can be addressed directly. When more signs have the same name, the newest one is used, as far as the bot has seen them being placed; after it connects it cannot know which one is older.
 - line 3: Groupname, if given number on line 2, this name groups waypoints.
 - line 4: Name, if number on line 2 and groupname on line 3, then has same function as name in line 2.
 
+#### Plugins
+Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core.
+
 ## Proxy
-- Intercepts network traffic between client and server, usefull for debugging and figuring out how Minecraft works.
-- If you are runnig server, proxy and client on the same machine, have quad core.
-- Keep in mind that thanks to the encryption, proxy has to first decrypt and then encrypt again. This may cause a noticeable delay.
+- Shows network traffic between client and server, useful for debugging and figuring out how Minecraft works.
+- The server has to be in offline mode. An encrypted connection is passed on, but its packets are not shown.
 
 #### Usage
 To run with defaults, server is localhost:25565 and proxy is listening on localhost:25566. Then connect your client to localhost:25566.
 
-	pypy proxy.py
+	uv run proxy.py
 	
 When you close proxy, it prints packet statistics before exit.
 
 Possible flags
 
-	pypy proxy.py -h
+	uv run proxy.py -h
+
+Packets are chosen by name, for example
+
+	uv run proxy.py --ignore_packets level_chunk_with_light play/serverbound/client_tick_end
 
 To make your own filter, look in twistedbot.proxy_processors.default for an example.
+
+## Development
+Unit tests and lint
+
+	uv run pytest
+	uv run ruff check .
+
+The tests in tests/e2e run the bot and the proxy against a real server. They need the official server, version 26.4.1, on localhost with `tests/e2e/server.properties` and an accepted EULA. **Use a new world, the tests overwrite blocks around its middle.** The password for RCON is public, so the server listens only on this computer (`server-ip`). In a container remove that line and publish the ports only to this computer, such as `-p 127.0.0.1:25565:25565`.
+
+	uv run pytest tests/e2e -n 6
+
+TWISTEDBOT_TEST_PORT, TWISTEDBOT_TEST_RCON_PORT and TWISTEDBOT_TEST_RCON_PASSWORD change where they connect.
+
+#### Another version of Minecraft
+Packet numbers, blocks, items and other registries are in twistedbot/data/minecraft.json.gz, generated from the official server. Docker is needed.
+
+	uv run tools/minecraft_data/update.py 26.4.1
+
+The layout of packets, components of items and the physics are written by hand in packets.py, components.py, factory.py and physics.py, so check those against the new version too.

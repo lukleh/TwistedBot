@@ -1,119 +1,71 @@
+"""Events and the plugins that handle them.
 
-import plugins.core
-import plugins.custom
-import logbot
-import utils
+There is an event for every packet of the play phase that packets.CLIENTBOUND can decode, on_ and the name of the
+packet, and a few more in OTHER_EVENTS. Handlers get the arguments by name.
+"""
 
-from plugins.base import PluginChatBase
-
+from . import logbot, packets
+from .plugins import core, custom
+from .plugins.base import PluginChatBase
 
 log = logbot.getlogger("EVENTREGISTER")
 
+OTHER_EVENTS = [
+    "on_connection_made",
+    "on_connection_lost",
+    "on_chat",  # sender, message: a player has written to the public chat or whispered to the bot
+    "on_death",
+]
 
-class EventHook(object):
 
-    def __init__(self):
+class EventHook:
+    def __init__(self, name):
+        self.name = name
         self.handlers = []
 
-    def fire(self, *args, **kwargs):
+    def fire(self, **kwargs):
+        """An error in one plugin must not stop the others."""
         for handler in self.handlers:
-            handler(*args, **kwargs)
+            try:
+                handler(**kwargs)
+            except Exception as e:
+                log.err(e, f"error in {getattr(handler, '__qualname__', handler)}")
 
     def subscribe(self, f):
         self.handlers.append(f)
 
-    def unsubscribe(self, f):
-        self.handlers.remove(f)
 
-    @property
-    def no_handlers(self):
-        return len(self.handlers) == 0
-
-
-class EventRegister(object):
-    event_names = ["on_dummy",
-                   "on_connection_lost",
-                   "on_connection_made",
-                   "on_login",
-                   "on_ping",
-                   "on_chat",
-                   "on_time_update",
-                   "on_spawn_position",
-                   "on_health_update",
-                   "on_respawn",
-                   "on_location",
-                   "on_held_item_change",
-                   "on_spawn_player",
-                   "on_collect",
-                   "on_spawn_objectvehicle",
-                   "on_spawn_mob",
-                   "on_spawn_painting",
-                   "on_spawn_experience_orb",
-                   "on_entity_velocity",
-                   "on_entity_destroy",
-                   "on_entity_move",
-                   "on_entity_look",
-                   "on_entity_move_look",
-                   "on_entity_teleport",
-                   "on_entity_head_look",
-                   "on_entity_status",
-                   "on_entity_attach",
-                   "on_entity_metadata",
-                   "on_update_experience",
-                   "on_load_chunk",
-                   "on_multi_block_change",
-                   "on_block_change",
-                   "on_load_bulk_chunk",
-                   "on_explosion",
-                   "on_open_window",
-                   "on_close_window",
-                   "on_set_window_slot",
-                   "on_set_inventory",
-                   "on_confirm_transaction",
-                   "on_update_sign",
-                   "on_update_stats",
-                   "on_player_list_item",
-                   "on_encryption_key_response",
-                   "on_encryption_key_request",
-                   "on_server_kick",
-                   "on_death"]
+class EventRegister:
     def __init__(self, world):
         self.world = world
         self.chat_commands = {}
+        self.events = {name: EventHook(name) for name in [f"on_{p}" for p in packets.CLIENTBOUND] + OTHER_EVENTS}
 
     def setup(self):
-        for name in self.event_names:
-            setattr(self, name, EventHook())
-        for plugin_cls in plugins.core.plugs:
+        for plugin_cls in core.plugs + custom.plugs:
             self.register_plugin(plugin_cls)
-        for plugin_cls in plugins.custom.plugs:
-            self.register_plugin(plugin_cls)
-        for name in self.event_names:
-            eh = getattr(self, name)
-            if eh.no_handlers:
-                log.msg("no handlers for event %s" % name)
 
-    def register_chat_plugin(self, plugin):
-        self.register_chat_command(plugin.command_verb, plugin)
-        for alias in plugin.aliases:
-            self.register_chat_command(alias, plugin)
+    def fire(self, name, **kwargs):
+        self.events[name].fire(**kwargs)
 
     def register_chat_command(self, command, plugin):
         if command not in self.chat_commands:
             self.chat_commands[command] = plugin
         else:
-            log.msg("command verb %s already registered" % command)
+            log.msg(f"command verb {command} already registered")
 
     def register_plugin(self, plugin_cls):
-        plugin = plugin_cls(self.world)
-        if isinstance(plugin, PluginChatBase):
-            self.register_chat_plugin(plugin)
-        for name in getattr(plugin, "handlers", []):
-            event = getattr(self, name, False)
-            if not event:
-                log.msg("no event %s handled by %s" % (name, plugin))
-                continue
-            event.subscribe(getattr(plugin, name))
-
-
-
+        try:
+            plugin = plugin_cls(self.world)
+            verbs = [plugin.command_verb, *plugin.aliases] if isinstance(plugin, PluginChatBase) else []
+            handlers = {name: getattr(plugin, name) for name in plugin.handlers}
+        except Exception as e:  # skipped, like a module that cannot be loaded
+            log.err(e, f"could not create plugin {plugin_cls.__name__}")
+            return
+        for verb in verbs:
+            self.register_chat_command(verb, plugin)
+        for name, handler in handlers.items():
+            if name in self.events:
+                self.events[name].subscribe(handler)
+            else:
+                log.msg(f"no event {name} handled by {plugin}")

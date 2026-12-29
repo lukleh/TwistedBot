@@ -1,6 +1,6 @@
-
-from twistedbot.plugins.base import PluginChatBase
+from twistedbot import gamedata
 from twistedbot.behavior_tree import InventorySelectActive
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Debug(PluginChatBase):
@@ -10,25 +10,21 @@ class Debug(PluginChatBase):
 
     @property
     def help(self):
-        return "help for debug"
+        return "'debug inventoryselect item' takes the item in hand, for example 'debug inventoryselect iron pickaxe'"
 
-    def command(self, sender, command, args):
-        if subject:
-            what = subject[0]
-            if what == "inventoryselect":
-                item_name = " ".join(subject[1:])
-                if not item_name:
-                    self.send_chat_message("specify item")
-                    return
-                itemstack = InventorySelectActive.parse_parameters(item_name)
-                if itemstack is not None:
-                    self.world.bot.behavior_tree.new_command(InventorySelectActive, itemstack=itemstack)
-                else:
-                    self.send_chat_message("unknown item %s" % item_name)
-            else:
-                self.send_chat_message("unknown subject")
-        else:
+    def command(self, verb, args):
+        if not args:
             self.send_chat_message("debug what?")
+        elif args[0] != "inventoryselect":
+            self.send_chat_message("unknown subject")
+        elif not args[1:]:
+            self.send_chat_message("specify item")
+        else:
+            item_name = "_".join(args[1:]).removeprefix("minecraft:")
+            if item_name in gamedata.ITEM_IDS:
+                self.world.bot.behavior_tree.new_command(InventorySelectActive, item_name=item_name)
+            else:
+                self.send_chat_message(f"unknown item {item_name}")
 
 
 plugin = Debug

@@ -1,6 +1,5 @@
-
-from twistedbot.plugins.base import PluginChatBase
 from twistedbot.behavior_tree import ShowPlayerCursor
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Show(PluginChatBase):
@@ -15,7 +14,7 @@ class Show(PluginChatBase):
                 "inventory - prints bot inventory",
                 "cursor - prints block you are pointing at with your cursor"]
 
-    def command(self, sender, command, args):
+    def command(self, verb, args):
         if args:
             what = args[0]
             if what == "sign":
@@ -23,25 +22,20 @@ class Show(PluginChatBase):
                 if not sign_name:
                     self.send_chat_message("show which sign?")
                     return
-                sign = self.world.sign_waypoints.get_namepoint(sign_name)
-                if sign is not None:
-                    self.send_chat_message(str(sign))
-                    return
-                sign = self.world.sign_waypoints.get_name_from_group(sign_name)
+                sign = self.world.sign_waypoints.find(sign_name)
                 if sign is not None:
                     self.send_chat_message(str(sign))
                     return
                 if not self.world.sign_waypoints.has_group(sign_name):
-                    self.send_chat_message("no group named %s" % sign_name)
+                    self.send_chat_message(f"no group named {sign_name}")
                     return
-                for sign in self.world.sign_waypoints.ordered_sign_groups[sign_name].iter():
+                for sign in self.world.sign_waypoints.group(sign_name):
                     self.send_chat_message(str(sign))
             elif what == "inventory":
-                content = [i for i in self.world.inventories.player_inventory.slot_items()]
-                if content:
-                    for slot_id, item in content:
-                        self.send_chat_message("slot %d %s" % (slot_id, item))
-                else:
+                content = self.world.inventory.occupied_slots()
+                for slot_id, item in content:
+                    self.send_chat_message(f"slot {slot_id} {item}")
+                if not content:
                     self.send_chat_message("inventory is empty")
             elif what == "cursor":
                 self.world.bot.behavior_tree.new_command(ShowPlayerCursor)

@@ -31,45 +31,25 @@ VINE
 similar to ladder with these differences:
 no collision bb
 can exist without being attached to block side (by growing)
-if exists without side block, player can only descend
+if exists without side block, player climbs only by holding jump
 
 
-RIGHT CLICK
-sword blocking:
-#start
-CLIENT id 15
-{'x': -1, 'y': 255, 'z': -1, 'face': -1, 'slotdata': Container({'id': 276, 'count': 1, 'info': 0, 'size': -1}), 'unknown1': 0, 'unknown2': 0, 'unknown3': 0}
-SERVER id 40
-{'eid': 4412, 'metadata': {0: Metadata(type='byte', value=16)}}
+PROTOCOL 26.4.1 (779), servers in offline mode
+What is different from older versions or easy to get wrong. Found in the official server and tested with it.
 
-#end
-CLIENT id 14
-{'state': 5, 'x': 0, 'y': 0, 'z': 0, 'face': -1}
-
-bow charge:
-start
-CLIIENT id 15
-{'x': -1, 'y': 255, 'z': -1, 'face': -1, 'slotdata': Container({'id': 261, 'count': 1, 'info': 0, 'size': -1}), 'unknown1': 0, 'unknown2': 0, 'unknown3': 0}
-SERVER id 40
-{'eid': 5445, 'metadata': {0: Metadata(type='byte', value=16)}}
-
-#end - release
-CLIENT id 14
-{'state': 5, 'x': 0, 'y': 0, 'z': 0, 'face': -1}
-
-
-fishing rod throw:
-#throw
-CLIENT id 15
-{'x': -1, 'y': 255, 'z': -1, 'face': -1, 'slotdata': Container({'id': 346, 'count': 1, 'info': 0, 'size': -1}), 'unknown1': 0, 'unknown2': 0, 'unknown3': 0}
-CLIENT id 18
-{'eid': 5445, 'animation': 1}
-SERVER id 23
-{'eid': 6655, 'type': 90, 'x': 6504, 'y': 2224, 'z': 8927, 'thrower': 5445, 'fireball': Container({'x': 5491, 'y': 144, 'z': 54898})}
-
-pull
-CLIENT-enc id 15
-Container({'x': -1, 'y': 255, 'z': -1, 'face': -1, 'slotdata': Container({'id': 346, 'count': 1, 'info': 0, 'size': -1}), 'unknown1': 0, 'unknown2': 0, 'unknown3': 0})
-CLIENT-enc id 18
-Container({'eid': 5445, 'animation': 1})
-
+- setup_compression only announces the threshold. The compression starts right after the client sends login_acknowledged,
+  if login_finished has bit 2 in its options.
+- accept_teleportation has the id and also the resulting position and rotation. The same id sent twice means a kick.
+- coordinates written with ~ in /tp come as relative ones (flags in player_position)
+- client_tick_end has to be sent every tick. Two packets with a position without it in between mean a kick.
+- the server ignores moves until player_loaded, or for 60 ticks after the login or respawn
+- sneaking is a bit in player_input, not player_command
+- keep_alive has to be answered exactly once
+- after each chunk_batch_finished the server waits for chunk_batch_received
+- an empty answer to select_known_packs makes the server send full registries, with the heights of dimensions
+- each section of a chunk starts with two counters, and has biomes for all of its 4096 blocks
+- moves of players come in several steps in one packet
+- a whisper is player_chat when sent the way the official client does it (chat_command_signed), but when it is sent with
+  chat_command it comes as disguised_chat, without the identity of the sender
+- server adds 20 for a chat message, takes 1 away each tick and kicks at 200
+- answers of RCON get mixed up when more clients use it at the same time

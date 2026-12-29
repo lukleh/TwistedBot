@@ -1,0 +1,153 @@
+import itertools
+
+import pytest
+from builder import fill, make_grid
+
+from twistedbot.pathfinding import AStar
+from twistedbot.utils import Vector
+
+
+def find(grid, start=(0, 1, 0), goal=(6, 1, 0)):
+    astar = AStar(grid, Vector(*start), Vector(*goal))
+    for _ in astar:
+        pass
+    return None if astar.path is None else [c.tuple for c in astar.path]
+
+
+def corridor(*changes):
+    """The only way from x 0 to x 6 leads through z 0."""
+    return make_grid([((-2, 1, -1), (8, 5, -1), "stone"), ((-2, 1, 1), (8, 5, 1), "stone"),
+                      ((-2, 1, 0), (-2, 5, 0), "stone"), ((8, 1, 0), (8, 5, 0), "stone"), *changes])
+
+
+def test_straight():
+    assert find(corridor()) == [(x, 1, 0) for x in range(7)]
+
+
+def test_shortest_way_around():
+    grid = make_grid([((3, 1, -3), (3, 3, 1), "stone")])
+    path = find(grid)
+    assert (3, 1, 2) in path
+    assert len(path) == 7
+
+
+BLOCKED = {
+    "wall": ("stone", 3), "fence": ("oak_fence", 1), "stone wall": ("cobblestone_wall", 1), "lava": ("lava", 1),
+    "fire": ("fire", 1), "cactus": ("cactus", 1), "cobweb": ("cobweb", 2), "berries": ("sweet_berry_bush", 1),
+    "powder snow": ("powder_snow", 1), "glass pane": ("glass_pane", 2), "closed gate": ("oak_fence_gate", 1),
+    "closed door": ("oak_door", 2), "campfire": ("campfire", 1), "portal": ("nether_portal", 2),
+}
+
+
+@pytest.mark.parametrize("name", BLOCKED)
+def test_blocked(name):
+    block, height = BLOCKED[name]
+    properties = {"open": "false", "facing": "east"} if "closed" in name else {}
+    grid = corridor(((3, 1, 0), (3, height, 0), block, properties))
+    assert find(grid) is None
+
+
+@pytest.mark.parametrize("ground", ["lava", "magma_block", "cactus"])
+def test_dangerous_ground(ground):
+    # Wide enough not to be jumped over, and nothing below to fall to.
+    assert find(corridor(((2, 0, 0), (4, 0, 0), ground))) is None
+
+
+PASSABLE = {
+    "one block": ("stone", {}), "slab": ("stone_slab", {"type": "bottom"}), "stairs": ("oak_stairs", {}),
+    "carpet": ("red_carpet", {}), "tall grass": ("short_grass", {}), "sign": ("oak_sign", {}),
+    "torch": ("torch", {}), "water": ("water", {"level": "0"}), "rail": ("rail", {}),
+    "open gate": ("oak_fence_gate", {"open": "true", "facing": "east"}),
+}
+
+
+@pytest.mark.parametrize("name", PASSABLE)
+def test_passable(name):
+    block, properties = PASSABLE[name]
+    assert find(corridor(((3, 1, 0), (3, 1, 0), block, properties)))
+
+
+@pytest.mark.parametrize("ground,block,possible", [
+    ("farmland", "stone", True), ("dirt_path", "stone", True), ("soul_sand", "stone", True),
+    ("honey_block", "stone", False), ("honey_block", "stone_slab", True), ("stone", "stone", True),
+])
+def test_step_up_from_ground_that_is_lower(ground, block, possible):
+    """A jump reaches 1.25; from honey only half as strong."""
+    grid = corridor(((-1, 0, 0), (3, 0, 0), ground), ((4, 1, 0), (7, 1, 0), "stone"), ((4, 0, 0), (7, 0, 0), "stone"))
+    if block == "stone_slab":
+        fill(grid, (4, 1, 0), (7, 1, 0), "stone_slab", type="bottom")
+    start = (0, 1, 0) if ground == "stone" else (0, 0, 0)
+    goal = (6, 2, 0) if block == "stone" else (6, 1, 0)
+    assert bool(find(grid, start=start, goal=goal)) == possible
+
+
+@pytest.mark.parametrize("harm", ["lava", "fire", "cobweb"])
+def test_harm_at_the_head(harm):
+    # going down from a block
+    down = corridor(((0, 1, 0), (2, 1, 0), "stone"), ((3, 3, 0), (3, 3, 0), harm))
+    assert find(down, start=(0, 2, 0)) is None
+    # jumping up, the head gets over three blocks
+    up = corridor(((3, 1, 0), (7, 1, 0), "stone"), ((2, 4, 0), (2, 4, 0), harm))
+    assert find(up, goal=(6, 2, 0)) is None
+    # walking under it is all right
+    assert find(corridor(((3, 3, 0), (3, 3, 0), harm)))
+
+
+@pytest.mark.parametrize("post,properties", [
+    ("brewing_stand", {}), ("lightning_rod", {"facing": "up"}), ("sulfur_spike", {}), ("lava_cauldron", {}),
+])
+def test_does_not_step_on(post, properties):
+    assert find(corridor(((3, 1, 0), (3, 1, 0), post, properties))) is None
+
+
+def test_long_way_around_near_goal():
+    assert find(make_grid([((2, 1, -20), (2, 3, 20), "stone")], radius=3), goal=(4, 1, 0))
+
+
+def test_avoids_given_move():
+    grid = make_grid()
+    move = Vector(2, 1, 0), Vector(3, 1, 0)
+    astar = AStar(grid, Vector(0, 1, 0), Vector(6, 1, 0), {move})
+    list(astar)
+    assert move not in list(itertools.pairwise(astar.path))
+    assert len(astar.path) == 7
+
+
+def test_low_ceiling():
+    assert find(corridor(((3, 3, 0), (3, 3, 0), "stone")))
+    assert find(corridor(((3, 2, 0), (3, 2, 0), "stone"))) is None
+    # There is no room to jump on the block.
+    assert find(corridor(((3, 1, 0), (3, 1, 0), "stone"), ((2, 3, 0), (2, 3, 0), "stone"))) is None
+
+
+@pytest.mark.parametrize("depth,possible", [(3, True), (4, False)])
+def test_falls_only_from_a_safe_height(depth, possible):
+    grid = make_grid([((1, 0, -32), (31, 0, 31), "air"), ((1, -depth, -32), (31, -depth, 31), "stone")])
+    assert bool(find(grid, goal=(6, 1 - depth, 0))) == possible
+
+
+def test_ladder_both_ways():
+    grid = make_grid([((3, 1, -32), (31, 5, 31), "stone"), ((2, 1, 0), (2, 5, 0), "ladder", {"facing": "west"})])
+    up = find(grid, goal=(5, 6, 0))
+    assert (2, 5, 0) in up
+    assert find(grid, start=(5, 6, 0), goal=(0, 1, 0))
+    fill(grid, (2, 1, 0), (2, 5, 0), "air")
+    assert find(grid, goal=(5, 6, 0)) is None
+
+
+def test_corners_are_not_cut():
+    grid = make_grid([((1, 1, 0), (1, 2, 0), "stone")])
+    path = find(grid, goal=(1, 1, 1))
+    assert path == [(0, 1, 0), (0, 1, 1), (1, 1, 1)]
+
+
+def test_does_not_leave_loaded_chunks():
+    assert find(make_grid(), goal=(40, 1, 0)) is None
+
+
+def test_steps_follow_each_other():
+    grid = make_grid([((2, 1, -4), (4, 1, 4), "stone"), ((3, 2, -4), (3, 2, 4), "stone_slab", {"type": "bottom"})])
+    path = find(grid)
+    for a, b in itertools.pairwise(path):
+        assert max(abs(a[0] - b[0]), abs(a[2] - b[2])) <= 1
+    assert path[-1] == (6, 1, 0)

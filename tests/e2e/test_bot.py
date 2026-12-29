@@ -1,0 +1,601 @@
+import re
+import time
+
+import pytest
+from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, Bot, join, wait_until
+from delay import SlowConnection
+from player import Player
+
+
+def answer(commander, before, text, timeout=15):
+    """Wait for a chat message of the bot with the text."""
+    def find():
+        return next((m for name, m in commander.chat[before:] if name == BOT and text in m), None)
+    return wait_until(find, timeout, f"{text!r} in {commander.chat[before:]}")
+
+
+def arrives(server, x, y, z, timeout=40):
+    wait_until(lambda: server.cell() == (x, y, z), timeout,
+               lambda: f"the bot at {x} {y} {z}, it is at {server.position()}")
+
+
+# ---- chat
+
+def test_answers_only_to_commander(bot, server, commander):
+    answer(commander, 0, f"look at player {COMMANDER}")
+    stranger = Player(HOST, PORT, STRANGER)
+    try:
+        before = len(commander.chat)
+        stranger.say("help")
+        wait_until(lambda: (STRANGER, "help") in commander.chat[before:])
+        time.sleep(2)
+        assert not [m for name, m in commander.chat[before:] if name == BOT]
+    finally:
+        stranger.close()
+    before = commander.say("help")
+    assert "follow" in answer(commander, before, "circulate")
+
+
+def test_whispered_command_and_console(bot, commander):
+    answer(commander, commander.whisper(BOT, "help go"), "go to specific sign")
+    before = len(commander.chat)
+    bot.write("help follow")
+    answer(commander, before, "bot starts following you")
+
+
+def test_whispers_when_asked(arena, commander):
+    bot = join(arena)
+    bot.stop()
+    wait_until(lambda: BOT not in arena.players())
+    bot = Bot("--whisper")
+    stranger = Player(HOST, PORT, STRANGER)
+    try:
+        wait_until(lambda: BOT in arena.players())
+        time.sleep(1)
+        before = commander.say("help")
+        answer(commander, before, "circulate")
+        assert not [m for name, m in stranger.chat if name == BOT]
+    finally:
+        stranger.close()
+        bot.stop()
+
+
+def test_long_help_is_not_spam(bot, server, commander):
+    for _ in range(12):
+        commander.whisper(BOT, "help show")
+        time.sleep(1.2)
+    wait_until(lambda: sum("cursor - prints" in m for _, m in commander.chat) == 12, 90)
+    assert BOT in server.players()
+
+
+# ---- walking
+
+def go(server, commander, *target):
+    commander.say(f"go {BASE}")
+    arrives(server, *target)
+
+
+def test_go_over_obstacles(bot, arena, commander):
+    """A corridor with one way through: a step, stairs, slabs, a gap to fall in and get out of."""
+    y = FLOOR
+    arena(f"fill ~-1 {y} 1 ~-1 {y + 4} 16 stone", f"fill ~1 {y} 1 ~1 {y + 4} 16 stone",
+          f"setblock ~0 {y} 2 stone",
+          f"setblock ~0 {y} 4 stone_slab", f"setblock ~0 {y} 5 stone",
+          f"setblock ~0 {y + 1} 6 oak_stairs[facing=south]", f"setblock ~0 {y} 6 stone",
+          f"setblock ~0 {y + 1} 7 stone", f"setblock ~0 {y} 7 stone",
+          f"setblock ~0 {y - 1} 10 air",
+          f"fill ~0 {y} 12 ~0 {y} 13 oak_stairs[facing=north]")
+    arena.sign(0, y, 15, "waypoint", BASE)
+    go(arena, commander, 0, y, 15)
+
+
+def test_go_walks_around_danger(bot, arena, commander):
+    """The straight way leads through lava, fire, a cactus, a cobweb and a closed door."""
+    y = FLOOR
+    arena(f"fill ~-8 {y} 3 ~8 {y + 3} 3 stone",
+          f"fill ~0 {y} 3 ~0 {y + 1} 3 fire", f"setblock ~0 {y - 1} 3 netherrack",
+          f"fill ~2 {y} 3 ~2 {y + 1} 3 cobweb",
+          f"setblock ~4 {y} 3 iron_door[half=lower]", f"setblock ~4 {y + 1} 3 iron_door[half=upper]",
+          f"fill ~7 {y} 3 ~7 {y + 1} 3 air",  # the safe way
+          f"fill ~-6 {y - 1} 6 ~5 {y - 1} 6 lava", f"setblock ~6 {y - 1} 6 sand", f"setblock ~6 {y} 6 cactus",
+          f"fill ~-7 {y} 6 ~-7 {y + 3} 6 stone")
+    arena.sign(0, y, 9, "waypoint", BASE)
+    commander.say(f"go {BASE}")
+    lowest = 20
+    end = time.monotonic() + 40
+    while arena.cell() != (0, y, 9):
+        lowest = min(lowest, arena.health())
+        assert time.monotonic() < end, arena.position()
+        time.sleep(0.1)
+    assert lowest == 20
+
+
+def test_go_up_and_down_a_ladder(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~-20 {y} 5 ~20 {y + 4} 5 stone", f"fill ~0 {y} 4 ~0 {y + 4} 4 ladder[facing=north]",
+          f"fill ~0 {y} 6 ~0 {y + 4} 6 ladder[facing=south]")
+    arena.sign(0, y, 9, "waypoint", BASE)
+    go(arena, commander, 0, y, 9)
+    arena.sign(0, y, -3, "waypoint", "back")
+    commander.say("go back")
+    arrives(arena, 0, y, -3)
+
+
+def test_go_down_through_a_hole(bot, arena, commander):
+    """The ladder hangs on the far side of the hole, so the bot arrives facing it."""
+    y = FLOOR
+    arena(f"fill ~-4 {y + 3} -1 ~4 {y + 3} 8 stone", f"fill ~-4 {y} 6 ~4 {y + 7} 6 stone",
+          f"fill ~0 {y} 5 ~0 {y + 4} 5 ladder[facing=north]", f"tp {BOT} ~0.5 {y + 4} 1.5")
+    bot.teleports += 1
+    arena.sign(0, y, 0, "waypoint", BASE)
+    go(arena, commander, 0, y, 0)
+    arena.sign(3, y + 4, 2, "waypoint", "up")
+    commander.say("go up")
+    arrives(arena, 3, y + 4, 2)
+
+
+def test_go_on_ice_above_lava(bot, arena, commander):
+    """A path one block wide with a corner. Sliding past the corner or the end would be deadly."""
+    y = FLOOR
+    arena(f"fill ~-3 {y - 1} 2 ~12 {y - 1} 14 lava", f"fill ~0 {y - 1} 1 ~0 {y - 1} 8 packed_ice",
+          f"fill ~0 {y - 1} 8 ~8 {y - 1} 8 packed_ice")
+    arena.sign(8, y, 8, "waypoint", BASE, block="crimson_sign")  # lava would light a fire beside another one
+    go(arena, commander, 8, y, 8)
+    time.sleep(2)
+    assert arena.cell() == (8, y, 8)
+    assert arena.health() == 20
+
+
+def test_go_beside_lava_at_the_head(bot, arena, commander):
+    """The jump to a block a little lower than a full one would lead diagonally between the two."""
+    y = FLOOR
+    arena(f"setblock ~1 {y} 1 soul_sand", f"setblock ~1 {y + 2} 0 lava strict", f"setblock ~0 {y + 2} 1 lava strict")
+    arena.sign(1, y + 1, 1, "waypoint", BASE, block="crimson_sign")
+    go(arena, commander, 1, y, 1)
+    time.sleep(1)
+    assert arena.health() == 20
+
+
+def test_go_down_from_ice(bot, arena, commander):
+    """The lower block is the last one before the lava."""
+    y = FLOOR
+    arena(f"fill ~-3 {y - 1} 2 ~3 {y - 1} 14 lava", f"fill ~0 {y} 1 ~0 {y} 1 stone",
+          f"fill ~0 {y + 1} 2 ~0 {y + 1} 7 packed_ice", f"setblock ~0 {y} 8 stone")
+    arena.sign(0, y + 1, 8, "waypoint", BASE, block="crimson_sign")
+    go(arena, commander, 0, y + 1, 8)
+    time.sleep(2)
+    assert arena.cell() == (0, y + 1, 8)
+    assert arena.health() == 20
+    assert "stuck" not in bot.log
+
+
+def test_go_on_ice_when_too_slow(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~-5 {y - 1} -2 ~5 {y - 1} 10 packed_ice", f"effect give {BOT} slowness 5 6")
+    arena.sign(0, y, 6, "waypoint", BASE)
+    time.sleep(0.5)
+    go(arena, commander, 0, y, 6)  # when the effect ends
+
+
+def test_go_up_a_ladder_that_starts_higher(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~-3 {y} 2 ~3 {y + 4} 4 stone", f"fill ~0 {y + 1} 1 ~0 {y + 4} 1 ladder[facing=north]")
+    arena.sign(0, y + 5, 3, "waypoint", BASE)
+    go(arena, commander, 0, y + 5, 3)
+    assert "stuck" not in bot.log
+
+
+def test_go_over_a_lantern(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~-1 {y} 1 ~1 {y + 4} 10 stone", f"fill ~0 {y} 1 ~0 {y + 4} 9 air", f"setblock ~0 {y} 5 lantern")
+    arena.sign(0, y, 8, "waypoint", BASE)
+    go(arena, commander, 0, y, 8)
+
+
+def test_go_up_from_farmland(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~-20 {y} 6 ~20 {y} 12 stone", f"fill ~-20 {y - 1} 2 ~20 {y - 1} 5 farmland[moisture=7]")
+    arena.sign(0, y + 1, 9, "waypoint", BASE)
+    go(arena, commander, 0, y + 1, 9)
+
+
+def test_go_through_water(bot, arena, commander):
+    """A pool two blocks deep across the whole way."""
+    y = FLOOR
+    arena(f"fill ~-20 {y} 4 ~-20 {y + 2} 8 stone", f"fill ~20 {y} 4 ~20 {y + 2} 8 stone",
+          f"fill ~-19 {y - 2} 4 ~19 {y - 1} 8 water")
+    arena.sign(0, y, 11, "waypoint", BASE)
+    go(arena, commander, 0, y, 11)
+
+
+def test_new_command_interrupts_a_search(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~5 {y} 5 ~9 {y + 3} 9 stone hollow", f"fill ~6 {y} 6 ~8 {y + 5} 8 air")
+    arena.sign(7, y, 7, "waypoint", "closed")
+    arena.sign(-3, y, 0, "waypoint", BASE)
+    answer(commander, commander.say("go closed"), "new goal behavior is go to closed")
+    time.sleep(0.3)
+    answer(commander, commander.say(f"go {BASE}"), f"new goal behavior is go to {BASE}", 1.5)
+    arrives(arena, -3, y, 0)
+
+
+def test_go_nowhere(bot, arena, commander):
+    """Behind a wall that is too high the bot gives up and stays able to listen."""
+    y = FLOOR
+    arena(f"fill ~5 {y} 5 ~9 {y + 3} 9 stone hollow", f"fill ~6 {y} 6 ~8 {y + 5} 8 air")
+    arena.sign(7, y, 7, "waypoint", BASE)
+    before = commander.say(f"go {BASE}")
+    answer(commander, before, f"cannot get to {BASE}", 60)
+    answer(commander, commander.say("go somewhere"), "cannot identify sign with name somewhere")
+    answer(commander, commander.say("help go"), "go to specific sign")
+
+
+def test_floats_in_water(bot, arena):
+    """Standing idle in deep water, the bot must not drown."""
+    y = FLOOR
+    arena(f"fill ~-3 {y} -3 ~3 {y + 6} 3 glass hollow", f"fill ~-2 {y + 1} -2 ~2 {y + 5} 2 water",
+          f"fill ~-2 {y + 6} -2 ~2 {y + 6} 2 air")
+    time.sleep(10)
+    assert arena.position()[1] > y + 4
+    assert arena.health() == 20
+
+
+def test_pushed_by_explosion_and_current(bot, arena):
+    """The server agrees with where the bot ends (checked by the fixture)."""
+    y = FLOOR
+    arena(f"setblock ~3 {y} 0 water")
+    start = arena.position()
+    wait_until(lambda: arena.position() != start, what="the current moves the bot")
+    time.sleep(3)
+    arena(f"setblock ~3 {y} 0 air")
+    x, _, z = arena.position()
+    arena("gamerule tnt_explodes true", f"summon tnt ~{x + 2} {y + 0.5} {z} {{fuse:1}}",
+          f"effect give {BOT} resistance 10 4")
+    before = arena.position()
+    wait_until(lambda: abs(arena.position()[0] - before[0]) > 0.3, what="the explosion throws the bot")
+    time.sleep(2)
+
+
+# ---- groups of signs
+
+def visits(server, cells, count, timeout=60):
+    """Order in which the bot comes to the places."""
+    seen = []
+
+    def look():
+        cell = server.cell()
+        if cell in cells and (not seen or seen[-1] != cells[cell]):
+            seen.append(cells[cell])
+        return len(seen) >= count
+    wait_until(look, timeout, f"{count} visits, there were {seen}")
+    return seen
+
+
+@pytest.mark.parametrize("verb,order", [("rotate", [1, 2, 10, 1, 2]), ("circulate", [1, 2, 10, 2, 1, 2])])
+def test_walk_signs(bot, arena, commander, verb, order):
+    y = FLOOR
+    places = {(5, y, 0): 1, (5, y, 5): 2, (0, y, 5): 10}
+    for (x, _, z), n in places.items():
+        arena.sign(x, y, z, "waypoint", str(n), TOUR, f"stop {n}")
+    arena.sign(-5, y, -5, "waypoint", "3", "other")
+    commander.say(f"{verb} {TOUR}")
+    assert visits(arena, places, len(order)) == order
+
+
+def test_sign_is_forgotten_when_broken(bot, arena, commander):
+    y = FLOOR
+    arena.sign(5, y, 5, "waypoint", BASE)
+    assert "base" in answer(commander, commander.say(f"show sign {BASE}"), f"coords:<{MIDDLE + 5} -60 5>")
+    arena(f"setblock ~5 {y} 5 air")
+    time.sleep(0.2)  # the chat can overtake the change of the block
+    answer(commander, commander.say(f"go {BASE}"), f"cannot identify sign with name {BASE}")
+
+
+def test_moved_sign(bot, arena, commander):
+    y = FLOOR
+    arena.sign(5, y, 5, "waypoint", BASE)
+    arena(f"setblock ~5 {y} 5 air")
+    arena.sign(-5, y, 5, "waypoint", BASE)
+    go(arena, commander, -5, y, 5)
+
+
+def test_emoji(bot, arena, commander):
+    """In a name of a waypoint, and so many that the answer is longer than one message can be."""
+    arena.sign(4, FLOOR, 4, "waypoint", "\U0001f3e0")
+    commander.say("go \U0001f3e0")
+    arrives(arena, 4, FLOOR, 4)
+    answer(commander, commander.say("\U0001f3e0" * 128), "Unknown command")
+    time.sleep(1)
+    assert "Connection lost" not in bot.log
+
+
+# ---- the commander
+
+def test_follow(bot, arena, commander):
+    commander.say("follow")
+    for x, z in ((12, 0), (12, 12), (-10, 5)):
+        arena(f"tp {COMMANDER} ~{x + 0.5} {FLOOR} {z + 0.5}")
+        wait_until(lambda x=x, z=z: arena.distance(x + 0.5, z + 0.5) < 3.5, 30,
+                   f"the bot next to {x} {z}, the commander is at {arena.position(COMMANDER)}")
+    commander.say("stop")
+    time.sleep(1.5)
+    stopped = arena.position()
+    arena(f"tp {COMMANDER} ~12.5 {FLOOR} 0.5")
+    time.sleep(3)
+    assert arena.position() == stopped
+
+
+def test_follows_commander_in_a_minecart(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",
+          f'summon minecart ~0.5 {y} -7.5 {{Tags:["cart{MIDDLE}"]}}')
+    commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, -7.5) < 3.5)
+    arena(f"ride {COMMANDER} mount @e[tag=cart{MIDDLE},limit=1]",
+          f"data merge entity @e[tag=cart{MIDDLE},limit=1] {{Motion:[0.4d,0.0d,0.0d]}}")
+    wait_until(lambda: arena.position(COMMANDER)[0] > 5, what="the minecart moves")
+    time.sleep(3)
+    place = arena.position(COMMANDER)
+    wait_until(lambda: arena.distance(place[0], place[2]) < 3.5, what=f"the bot at {place}, it is {arena.position()}")
+    arena(f"ride {COMMANDER} dismount", f"tp {COMMANDER} ~-8.5 {y} 3.5")
+    wait_until(lambda: arena.distance(-8.5, 3.5) < 3.5, what="the bot follows also after that")
+
+
+def test_follows_commander_on_a_horse_over_a_hole(bot, arena, commander):
+    """The middle of the horse is over the hole, its legs stand beside it."""
+    y = FLOOR
+    arena(f"fill ~10 {y - 3} 0 ~10 {y - 1} 0 air",
+          f'summon horse ~10.5 {y} 0.5 {{NoAI:1b,Tame:1b,Tags:["horse{MIDDLE}"]}}')
+    commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, -8.5) < 3.5)  # from there the last steps are diagonal
+    time.sleep(1)
+    arena(f"ride {COMMANDER} mount @e[tag=horse{MIDDLE},limit=1]")
+    wait_until(lambda: arena.distance(10.5, 0.5) < 4, 8, what=f"the bot near the horse, it is {arena.position()}")
+    assert "no path" not in bot.log
+    arena(f"ride {COMMANDER} dismount")
+
+
+def test_does_not_follow_a_jump_into_a_trench(bot, arena, commander):
+    """The bot could not get out of it."""
+    y = FLOOR
+    arena(f"fill ~-20 {y - 3} 4 ~20 {y - 1} 9 air",
+          f'summon horse ~0.5 {y} 2.5 {{NoAI:1b,Tame:1b,Tags:["horse{MIDDLE}"]}}')
+    arena(f"ride {COMMANDER} mount @e[tag=horse{MIDDLE},limit=1]")
+    commander.say("follow")
+    time.sleep(2)
+    for height in (0.5, 1.2):
+        arena(f"tp @e[tag=horse{MIDDLE},limit=1] ~0.5 {y + height} 6.5")
+        time.sleep(1.5)
+    arena(f"tp @e[tag=horse{MIDDLE},limit=1] ~8.5 {y} 0.5")
+    wait_until(lambda: arena.distance(8.5, 0.5) < 4, 10, what=f"the bot near the horse, it is {arena.position()}")
+    assert arena.cell()[1] == y
+    arena(f"ride {COMMANDER} dismount")
+
+
+def test_looks_at_commander(bot, arena, commander):
+    for x, z, yaw in ((10, 0, -90), (0, 10, 0), (-10, 0, 90)):
+        arena(f"tp {COMMANDER} ~{x + 0.5} {FLOOR} {z + 0.5}")
+        wait_until(lambda yaw=yaw: abs(float(re.findall(r"-?[\d.]+", arena.data(BOT, "Rotation"))[0]) - yaw) < 1,
+                   what=f"yaw {yaw}, it is {arena.data(BOT, 'Rotation')}")
+
+
+def test_show_cursor(bot, arena, commander):
+    """The commander looks at the middle of two blocks and then up."""
+    y = FLOOR
+    arena(f"setblock ~3 {y + 1} -5 diamond_block", f"setblock ~-4 {y} -4 gold_block",
+          f"tp {COMMANDER} ~0.5 {y} -8.5 -36.87 1.37")
+    before = commander.say("show cursor")
+    answer(commander, before, f"cursor at diamond block at <{MIDDLE + 3} -59 -5>")
+    arena(f"tp {COMMANDER} ~0.5 {y} -8.5 38.66 9.93")
+    answer(commander, before, f"cursor at gold block at <{MIDDLE - 4} -60 -4>")
+    arena(f"tp {COMMANDER} ~0.5 {y} -8.5 0 -90")
+    answer(commander, before, "cursor too far")
+
+
+def test_show_cursor_of_a_player_who_turns_and_sneaks(bot, arena, commander):
+    """As a player does it, without a command. A slab hides the block from the eyes until they get lower."""
+    y = FLOOR
+    arena(f"setblock ~3 {y + 1} -5 diamond_block", f"setblock ~0 {y + 1} -6 oak_slab[type=top]",
+          f"setblock ~0 {y + 1} -4 gold_block")
+    before = commander.say("show cursor")
+    commander.turn(-36.87, 1.37)
+    answer(commander, before, f"cursor at diamond block at <{MIDDLE + 3} -59 -5>")
+    commander.turn(0, 0)
+    answer(commander, before, f"cursor at oak slab at <{MIDDLE} -59 -6>")
+    commander.sneak(True)
+    answer(commander, before, f"cursor at gold block at <{MIDDLE} -59 -4>")
+
+
+# ---- inventory
+
+ITEMS = [
+    'diamond_sword[enchantments={sharpness:5,unbreaking:3},custom_name={text:"Žihadlo",color:"red"},lore=["a","b"]]',
+    'potion[potion_contents={potion:"swiftness",custom_color:123,custom_effects:[{id:"speed",duration:20}]}]',
+    'written_book[written_book_content={title:"t",author:"a",pages:["one",{text:"two"}]}]',
+    'shulker_box[container=[{slot:3,item:{id:"apple",count:5}},{slot:7,item:{id:"stick"}}]]',
+    'firework_rocket[fireworks={flight_duration:2,explosions:[{shape:"star",colors:[I;1,2]}]}]',
+    'player_head[profile={name:"someone"}]',
+    "leather_boots[dyed_color=255,trim={pattern:sentry,material:gold}]",
+    "bundle[bundle_contents=[{id:stick,count:3}]]",
+    "iron_pickaxe[damage=10,unbreakable={}]",
+    "stone 64", "dirt 64", "bread 3",
+]
+
+
+def test_drop_inventory(bot, arena, commander):
+    arena(*(f"give {BOT} {item}" for item in ITEMS), f"item replace entity {BOT} armor.head with iron_helmet",
+          f"item replace entity {BOT} weapon.offhand with shield")
+    assert arena.data(BOT, "Inventory").count("id:") >= len(ITEMS)
+    before = commander.say("show inventory")
+    for item in ("diamond_sword", "potion", "written_book", "shulker_box", "64x stone", "3x bread", "iron_helmet",
+                 "shield", "bundle", "player_head", "firework_rocket", "leather_boots"):
+        answer(commander, before, item, 40)
+    before = commander.say("drop inventory")
+    answer(commander, before, "drop inventory finished", 60)
+    assert arena.data(BOT, "Inventory") == "[]"
+    assert arena.data(BOT, "equipment") in ("", "{}")
+
+
+def test_drop_inventory_with_cursed_armour(bot, arena, commander):
+    """What cannot be dropped must not keep the bot busy for ever."""
+    arena(f"give {BOT} stone",
+          f"item replace entity {BOT} armor.head with iron_helmet[enchantments={{binding_curse:1}}]")
+    answer(commander, commander.say("drop inventory"), "failed", 30)
+    assert arena.data(BOT, "Inventory") == "[]"
+    assert "iron_helmet" in arena.data(BOT, "equipment")
+
+
+def test_hold_item(bot, arena, commander):
+    arena(f"item replace entity {BOT} hotbar.4 with iron_pickaxe",
+          f"item replace entity {BOT} inventory.20 with diamond_axe",
+          *(f"item replace entity {BOT} hotbar.{i} with stone" for i in (0, 1, 2, 3, 5, 6, 7, 8)))
+    for item in ("iron pickaxe", "diamond_axe"):
+        before = commander.say(f"debug inventoryselect {item}")
+        answer(commander, before, "finished")
+        assert f'"minecraft:{item.replace(" ", "_")}"' in arena.data(BOT, "SelectedItem")
+    answer(commander, commander.say("debug inventoryselect bow"), "don't have bow")
+
+
+def test_hold_item_on_a_slow_connection(arena, commander):
+    connection = SlowConnection(HOST, PORT, 0.2)
+    bot = join(arena, port=connection.port)
+    try:
+        time.sleep(1)
+        arena(f"item replace entity {BOT} inventory.11 with bread")
+        time.sleep(1)
+        answer(commander, commander.say("debug inventoryselect bread"), "finished")
+        time.sleep(1)
+        assert '"minecraft:bread"' in arena.data(BOT, "SelectedItem")
+    finally:
+        bot.stop()
+        connection.close()
+        wait_until(lambda: BOT not in arena.players())
+
+
+# ---- life and death
+
+def test_respawns_and_continues(bot, arena, commander):
+    y = FLOOR
+    arena(f"spawnpoint {BOT} ~0 {y} 0")
+    for x, n in ((6, 1), (-6, 2)):
+        arena.sign(x, y, 6, "waypoint", str(n), TOUR)
+    commander.say(f"rotate {TOUR}")
+    arrives(arena, 6, y, 6)
+    arena(f"kill {BOT}")
+    bot.teleports += 1
+    bot.wait_for("I am dead")
+    wait_until(lambda: arena.health() == 20)
+    seen = visits(arena, {(6, y, 6): 1, (-6, y, 6): 2}, 3)
+    assert len(seen) == 3
+
+
+def test_changes_dimension(bot, arena, commander):
+    nether = f"execute in the_nether positioned {MIDDLE}.0 0.0 0.0 run "
+    arena(nether + "forceload add ~0 0",
+          nether + "fill ~-3 99 -3 ~3 99 12 stone", nether + "fill ~-3 100 -3 ~3 104 12 air",
+          nether + f"tp {COMMANDER} ~0.5 100 -1.5", nether + f"tp {BOT} ~0.5 100 0.5")
+    bot.teleports += 1
+    bot.wait_for("dimension the_nether")
+    arena.sign(0, 100, 9, "waypoint", BASE, before=nether)
+    time.sleep(1)
+    commander.say(f"go {BASE}")
+    arrives(arena, 0, 100, 9)
+    arena(f"tp {BOT} ~0.5 {FLOOR} 0.5", f"tp {COMMANDER} ~0.5 {FLOOR} -4.5")
+    bot.teleports += 1
+    time.sleep(2)
+    answer(commander, commander.say(f"go {BASE}"), "cannot identify sign")
+
+
+# ---- connection
+
+def test_follows_again_when_commander_returns_later(bot, arena, commander):
+    """As after a restart of the server."""
+    commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, -8.5) < 3.5)
+    arena(f"kick {BOT} restart")
+    commander.close()
+    wait_until(lambda: BOT not in arena.players())
+    wait_until(lambda: BOT in arena.players() and COMMANDER not in arena.players())
+    time.sleep(2.5)
+    bot.teleports = bot.count("received location")
+    returned = Player(HOST, PORT, COMMANDER)
+    try:
+        arena(f"tp {COMMANDER} ~10.5 {FLOOR} 8.5")
+        wait_until(lambda: arena.distance(10.5, 8.5) < 3.5, what=f"the bot follows, it is {arena.position()}")
+    finally:
+        returned.close()
+
+
+@pytest.mark.parametrize("event", ["kick", "death"])
+@pytest.mark.parametrize("command", [
+    f"go {BASE}", f"rotate {TOUR}", f"circulate {TOUR}", "follow", "look at me", "show cursor", "drop inventory",
+], ids=lambda command: command.split()[0])  # the names of signs are not the same in all the workers of xdist
+def test_every_command_goes_on(bot, arena, commander, command, event):
+    y = FLOOR
+    arena(f"spawnpoint {BOT} ~0 {y} 0")
+    arena.sign(15, y, 6, "waypoint", BASE)
+    for x, n in ((9, 1), (-9, 2)):
+        arena.sign(x, y, 6, "waypoint", str(n), TOUR)
+    if command == "drop inventory":  # one that takes long enough to be interrupted
+        arena(f"item replace entity {BOT} armor.head with iron_helmet[enchantments={{binding_curse:1}}]")
+    before = commander.say(command)
+    answer(commander, before, "new goal behavior is " if command != "show cursor" else "cursor")
+    time.sleep(1)
+    before = len(commander.chat)
+    arena(f"kick {BOT} restart" if event == "kick" else f"kill {BOT}")
+    if event == "kick":
+        wait_until(lambda: BOT not in arena.players())
+        wait_until(lambda: BOT in arena.players())
+        time.sleep(0.5)
+        bot.teleports = bot.count("received location")
+        arena(f"gamemode survival {BOT}")
+    else:
+        bot.teleports += 1
+        bot.wait_for("I am dead")
+        wait_until(lambda: arena.health() == 20)
+    if command.startswith("go"):
+        arrives(arena, 15, y, 6)
+    elif TOUR in command:
+        assert len(visits(arena, {(9, y, 6): 1, (-9, y, 6): 2}, 3)) == 3
+    elif command == "drop inventory":
+        answer(commander, before, "drop inventory f")  # finished or failed
+    elif command == "show cursor":
+        answer(commander, before, "cursor")
+    else:
+        arena(f"tp {COMMANDER} ~-10.5 {y} 8.5")
+        if command == "follow":
+            wait_until(lambda: arena.distance(-10.5, 8.5) < 3.5, what=f"the bot follows, it is {arena.position()}")
+        else:
+            answer(commander, before, f"new goal behavior is look at player {COMMANDER}")
+    assert bot.process.poll() is None
+
+
+def test_looks_up_at_commander(bot, arena, commander):
+    arena(f"setblock ~0 {FLOOR + 5} 0 stone", f"tp {COMMANDER} ~0.5 {FLOOR + 6} 0.5")
+    wait_until(lambda: re.findall(r"-?[\d.]+", arena.data(BOT, "Rotation"))[1] == "-90.0",
+               what=f"it is {arena.data(BOT, 'Rotation')}")
+
+
+def test_does_not_return_after_kick(arena):
+    bot = join(arena)
+    arena(f"kick {BOT} go away")
+    try:
+        bot.process.wait(5)
+        raise AssertionError("a kick with an unknown reason should lead to a new connection")
+    except Exception as e:
+        assert "timed out" in str(e)
+    assert "message: go away" in bot.log
+    wait_until(lambda: BOT in arena.players(), what="the bot connected again")
+    arena(f"kick {BOT}")
+    assert bot.process.wait(10) == 1
+    assert "Kicked by an operator" in bot.log or "disconnect.kicked" in bot.log
+
+
+def test_banned(arena):
+    arena(f"ban {BOT}")
+    try:
+        bot = Bot()
+        assert bot.process.wait(20) == 1
+        assert "disconnect.banned" in bot.log
+    finally:
+        arena(f"pardon {BOT}")

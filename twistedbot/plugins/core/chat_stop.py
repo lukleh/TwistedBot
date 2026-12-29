@@ -1,4 +1,3 @@
-
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -11,8 +10,8 @@ class Stop(PluginChatBase):
     def help(self):
         return "cancel current activity"
 
-    def command(self, sender, command, args):
-        self.world.bot.behavior_tree.cancel_running()
+    def command(self, verb, args):
+        self.world.bot.behavior_tree.stop()
 
 
 plugin = Stop

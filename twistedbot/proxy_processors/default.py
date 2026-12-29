@@ -1,120 +1,56 @@
+"""Prints the packets and at the end how many there were."""
 
-import operator
-import types
-from collections import defaultdict
+from collections import Counter
 
-import twistedbot.logbot as logbot
-from twistedbot.packets import packets
-from twistedbot.packets import Container, Metadata
-
-from pynbt import NBTFile
-
+from twistedbot import logbot, packets
+from twistedbot.wire import Reader
 
 log = logbot.getlogger("-")
 
-#########################################################################################################
-# ignore_packets = [0, 4, 11, 12, 13, 24, 28, 29, 30, 31, 32, 33, 34, 35, 62] #these bring a lot of noise
-# 0 keep alive
-# 4 time update
-# 11 player position
-# 12 player look
-# 13 player position&look
-# 24 spawn mob
-# 28 entity velocity
-# 29 desctoy entity
-# 30 entity
-# 31 entity relative move
-# 32 entity look
-# 33 entity look and relative move
-# 34 entity teleport
-# 35 entity head look
-# 62 named sound effect
-#########################################################################################################
+SHOWN_BYTES = 20
+SHOWN_TEXT = 200
 
+# Names of packets, optionally with the state and the direction before them. These make the most noise:
+# move_entity_pos move_entity_pos_rot move_entity_rot rotate_head set_entity_motion set_entity_data set_time
+# level_chunk_with_light client_tick_end move_player_pos move_player_pos_rot
 ignore_packets = []
 filter_packets = []
 
-statistics = defaultdict(lambda: defaultdict(int))
+statistics = {"CLIENT": Counter(), "SERVER": Counter()}
+DIRECTIONS = {"CLIENT": "serverbound", "SERVER": "clientbound"}
 
 
-def format_packet(data, prefix="  ", depth=1):
-    """ return formated string of the packet """
-    prefixstr = prefix * depth
-    if isinstance(data, NBTFile):
-        return data.pretty(indent=depth, indent_str=prefix)
-    if isinstance(data, Container) or isinstance(data, types.DictType):
-        out = []
-        for k, v in data.iteritems():
-            if isinstance(v, Metadata):
-                pr = str(v.value)
-            elif isinstance(v, types.StringType):
-                if len(v) < 20:
-                    pr = v
-                else:
-                    pr = v[:20], "... string is %d bytes long" % len(v)
-            elif isinstance(v, types.BooleanType) or isinstance(v, types.IntType):
-                pr = str(v)
-            elif isinstance(v, types.LongType) or isinstance(v, types.FloatType):
-                pr = str(v)
-            elif isinstance(v, types.UnicodeType):
-                pr = v.encode('utf8')
-            elif isinstance(v, Container):
-                pr = "\n%s" % format_packet(v, depth=depth + 1)
-            elif isinstance(v, types.TupleType) or isinstance(v, types.ListType):
-                pr = "array length %d, first element:\n%s" % (len(v), format_packet(v[0], depth=depth + 1))
-            elif isinstance(v, types.NoneType):
-                pr = str(v)
-            elif isinstance(v, types.DictType):
-                pr = "\n%s" % format_packet(v, depth=depth + 1)
-            else:
-                pr = str(v)
-            out.append("%s%s: %s" % (prefixstr, k, pr))
-        if len(out) == 0:
-            return "%s%s" % (prefixstr, "no body")
-        else:
-            return "\n".join(out)
-    else:
-        return str(data)
+def format_body(state, source, name, body):
+    if state == "play" and source == "SERVER" and name in packets.CLIENTBOUND:
+        try:
+            fields = packets.CLIENTBOUND[name](Reader(body))
+            return "\n".join(f"  {key}: {shorten(str(value))}" for key, value in fields.items())
+        except Exception as e:
+            return f"  cannot decode: {e!r}"
+    if not body:
+        return "  no body"
+    return f"  {len(body)} bytes: {body[:SHOWN_BYTES].hex(' ')}{' ...' if len(body) > SHOWN_BYTES else ''}"
 
 
-def process_packets(streamtype, pcks, encrypted=False, leftover=None):
-    """
-        main function to use
-        @streamtype - values 'CLIENT' or 'SERVER', depending where this data came from
-    """
-    if not pcks:
+def shorten(text):
+    return text if len(text) <= SHOWN_TEXT else f"{text[:SHOWN_TEXT]}... ({len(text)} characters)"
+
+
+def process_packet(source, state, name, packet_id, body):
+    """Called for every packet. The source is CLIENT or SERVER, depending on who sent it."""
+    full_name = f"{state}/{DIRECTIONS[source]}/{name}"
+    statistics[source][full_name] += 1
+    names = {name, f"{DIRECTIONS[source]}/{name}", full_name}
+    if names & set(ignore_packets) or (filter_packets and not names & set(filter_packets)):
         return
-    for p in pcks:
-        packet_id = p[0]
-        packet_body = p[1]
-        statistics[streamtype][packet_id] += 1
-        if packet_id in ignore_packets:
-            continue
-        if filter_packets and packet_id not in filter_packets:
-            continue
-        log.msg("id %d %s\n%s" % (packet_id, packets[packet_id].name, format_packet(packet_body)), header=streamtype)
+    log.msg(f"id {packet_id} {state} {name}\n{format_body(state, source, name, body)}", header=source)
 
 
 def finish():
-    """
-        this is called when the proxy is about to exit to the system
-        put here anything usefull, like printing statistics :)
-    """
+    """Called when the proxy is about to exit."""
     log.msg("STATISTICS")
-    combined = defaultdict(int)
-    for ptype in statistics.keys():
-        psum = 0
-        log.msg('from %s' % ptype)
-        sorted_p = sorted(statistics[ptype].iteritems(), key=operator.itemgetter(1), reverse=True)
-        for pid, pcount in sorted_p:
-            log.msg("\tid:\t%d\tcount\t%d\t%s" % (pid, pcount, packets[pid].name))
-            combined[pid] += pcount
-            psum += pcount
-        log.msg("TOTAL: %d packets" % psum)
-    log.msg("COMBINED")
-    sorted_p = sorted(combined.iteritems(), key=operator.itemgetter(1), reverse=True)
-    psum = 0
-    for pid, pcount in sorted_p:
-        log.msg("\tid:\t%d\tcount\t%d\t%s" % (pid, pcount, packets[pid].name))
-        psum += pcount
-    log.msg("TOTAL: %d packets" % psum)
+    for source, counts in statistics.items():
+        log.msg(f"from {source}")
+        for name, count in counts.most_common():
+            log.msg(f"\t{count}\t{name}")
+        log.msg(f"TOTAL: {counts.total()} packets")

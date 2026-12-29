@@ -1,0 +1,331 @@
+"""Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
+
+import random
+
+import pytest
+from builder import fill, make_grid
+
+from twistedbot import utils
+from twistedbot.behavior_tree import GoToSign, MoveTo, Status, TravelTo, cell_under
+from twistedbot.botentity import BotEntity
+from twistedbot.pathfinding import AStar
+from twistedbot.physics import Physics
+
+SEEDS_WITH_HARM = [30, 38, 55, 59, 123, 135, 264, 275, 508, 613, 641, 642, 687]
+SEEDS_WITHOUT_PATH = {1, 2, 5, 13, 20, 24, 31, 32, 46, 69, 78}
+
+
+class FakeWorld:
+    def __init__(self, grid):
+        self.grid = grid
+        self.game_ticks = 0
+        self.bot = BotEntity(self, "bot")
+
+
+class Walker:
+    def __init__(self, grid, start):
+        self.world = FakeWorld(grid)
+        self.bot = self.world.bot
+        self.body = self.bot.bot_object
+        self.body.set_xyz(start[0] + 0.5, start[1], start[2] + 0.5)
+        self.idle(5)
+
+    def tick(self):
+        Physics(self.world.grid).tick(self.body)
+        self.body.direction = utils.Vector2D(0, 0)
+        self.body.is_jumping = self.body.is_sneaking = False
+        for block in self.world.grid.blocks_in_aabb(self.body.aabb.expand(-1e-5, -1e-5, -1e-5)):
+            assert not block.state.is_harmful, f"the bot at {self.body.position} touches {block}"
+
+    def idle(self, ticks):
+        for _ in range(ticks):
+            self.bot.hold_position(self.body)
+            self.tick()
+
+    def go(self, goal):
+        """At the first attempt."""
+        travel = TravelTo(self.world, coords=utils.Vector(*goal))
+        astar = AStar(self.world.grid, self.world.grid.standing_on(self.body.aabb), travel.travel_coords)
+        list(astar)
+        assert astar.path is not None, "no path"
+        travel.path = astar.path
+        for step in travel.choices():
+            step.tick()
+            while step.status == Status.running:
+                self.tick()
+                step.tick()
+            assert step.status == Status.success, f"{step} from {step.start_coords} ended at {self.body.position}"
+        self.idle(60)
+        assert self.world.grid.standing_on(self.body.aabb).tuple == goal
+
+
+def shaft(kind, height, above):
+    """An upper floor with a hole, and in it something to climb on a wall in the south."""
+    grid = make_grid(radius=1)
+    fill(grid, (0, height, 0), (10, height, 10), "stone")
+    fill(grid, (0, 1, 6), (10, height + 4, 6), "stone")
+    properties = {"facing": "north"} if kind == "ladder" else {"south": "true"}
+    fill(grid, (5, 1, 5), (5, height + above, 5), kind, **properties)
+    return grid
+
+
+@pytest.mark.parametrize("kind", ["ladder", "vine"])
+@pytest.mark.parametrize("height", [3, 4, 6])
+@pytest.mark.parametrize("above", [0, 1, 2])
+@pytest.mark.parametrize("x,z", [(5, 2), (2, 5), (8, 5), (3, 3)])
+def test_climbs_both_ways(kind, height, above, x, z):
+    walker = Walker(shaft(kind, height, above), (x, height + 1, z))
+    walker.go((5, 1, 2))
+    walker.go((x, height + 1, z))
+
+
+@pytest.mark.parametrize("kind,side", [("ladder", {"facing": "west"}), ("vine", {"east": "true"})])
+def test_steps_from_a_ledge_on_a_ladder(kind, side):
+    """The first cell with it is as high as the ledge and there is no floor under it."""
+    grid = make_grid([((-2, 1, -1), (-1, 8, 9), "stone"), ((1, 1, -1), (2, 8, 9), "stone"),
+                      ((0, 1, 0), (0, 3, 5), "stone")], radius=1)
+    fill(grid, (0, 1, 6), (0, 4, 6), kind, **side)
+    Walker(grid, (0, 4, 2)).go((0, 1, 8))
+
+
+@pytest.mark.parametrize("ice", ["ice", "packed_ice", "blue_ice", "slime_block", "stone"])
+def test_does_not_slide_into_lava(ice):
+    grid = make_grid([((-10, 0, -10), (14, 0, 14), "lava")], radius=1)
+    fill(grid, (0, 0, 0), (0, 0, 7), ice)
+    fill(grid, (0, 0, 7), (7, 0, 7), ice)
+    walker = Walker(grid, (0, 1, 0))
+    walker.go((7, 1, 7))
+    if ice != "stone":
+        assert abs(walker.body.x - 7.5) < 0.15  # it has stopped before it was there
+
+
+@pytest.mark.parametrize("beyond", ["lava", "air"])
+@pytest.mark.parametrize("ice", ["ice", "packed_ice", "slime_block"])
+@pytest.mark.parametrize("below", ["stone", "packed_ice"])
+@pytest.mark.parametrize("drop", [-1, 1, 2, 3])
+@pytest.mark.parametrize("turn", [False, True])
+def test_steps_from_ice_to_another_height(beyond, ice, below, drop, turn):
+    """On the first try, and not further than to the target. Around it is lava, or a deep fall."""
+    grid = make_grid([((-3, 0, -3), (12, 0, 9), "air" if beyond == "air" else "stone"),
+                      ((-3, 1, -3), (12, 1, 9), beyond)], radius=1)
+    fill(grid, (0, 6, 0), (4, 6, 0), ice)
+    fill(grid, (5, 6 - drop, 0), (5, 6 - drop, 3 if turn else 0), below)
+    Walker(grid, (0, 7, 0)).go((5, 7 - drop, 3 if turn else 0))
+
+
+@pytest.mark.parametrize("ice", ["ice", "packed_ice", "blue_ice"])
+@pytest.mark.parametrize("length", [1, 2, 3])
+@pytest.mark.parametrize("up", [False, True])
+def test_stairs_of_ice(ice, length, up):
+    grid = make_grid(radius=1)
+    for i in range(4):
+        fill(grid, (i * length, 1, 0), ((i + 1) * length - 1, 4 - i, 0), ice)
+    ends = (0, 5, 0), (4 * length + 1, 1, 0)
+    start, goal = reversed(ends) if up else ends
+    Walker(grid, start).go(goal)
+
+
+@pytest.mark.parametrize("ground", ["packed_ice", "stone"])
+def test_too_slow_to_move(ground):
+    """With Slowness VII and more the speed is zero."""
+    walker = Walker(make_grid([((-2, 1, 2), (4, 1, 2), "cactus")], ground=ground), (0, 1, 0))
+    walker.body.attributes["movement_speed"] = 0.0
+    step = MoveTo(walker.world, start=utils.Vector(0, 1, 0), target=utils.Vector(1, 1, 1))
+    for _ in range(MoveTo.max_ticks + 5):
+        step.tick()
+        walker.tick()
+    assert step.is_stuck
+    walker.idle(5)
+    assert abs(walker.body.x - 0.5) < 0.01
+
+
+@pytest.mark.parametrize("kind", ["ladder", "vine"])
+@pytest.mark.parametrize("start", [(0, 1, 1), (0, 1, 4), (-3, 1, 5), (-3, 1, 2), (0, 1, 5)])
+def test_jumps_on_a_ladder_that_starts_above_the_ground(kind, start):
+    grid = make_grid([((-3, 1, 6), (3, 5, 8), "stone")], radius=1)
+    fill(grid, (0, 2, 5), (0, 5, 5), kind, **({"facing": "north"} if kind == "ladder" else {"south": "true"}))
+    Walker(grid, start).go((0, 6, 7))
+
+
+@pytest.mark.parametrize("facing", ["north", "south", "east", "west"])
+@pytest.mark.parametrize("goal", [(-5, 1, 3), (5, 1, 3), (0, 1, 3)])
+def test_gets_over_a_wall_from_stairs(facing, goal):
+    """The wall is only half a block higher than the stairs, but there may be a gap between them."""
+    wall = {"up": "true", "east": "low", "west": "low"}
+    grid = make_grid([((-12, 1, 1), (12, 1, 1), "cobblestone_wall", wall),
+                      ((0, 1, 0), (0, 1, 0), "oak_stairs", {"facing": facing, "half": "bottom"})], radius=1)
+    Walker(grid, (-6, 1, -1)).go(goal)
+
+
+def test_jumps_from_a_slab_on_a_ladder():
+    """It is only half a block higher, but there is nothing to step on, only a pit."""
+    grid = make_grid([((-3, 1, 6), (3, 5, 8), "stone"), ((0, 1, 4), (0, 1, 4), "stone_slab", {"type": "bottom"}),
+                      ((0, 0, 5), (0, 0, 5), "air"), ((0, 2, 5), (0, 5, 5), "ladder", {"facing": "north"})], radius=1)
+    Walker(grid, (0, 1.5, 4)).go((0, 6, 7))
+
+
+def test_jumps_on_a_ladder_in_a_shaft():
+    grid = make_grid([((-2, 1, 3), (2, 5, 8), "stone"), ((0, 1, 5), (0, 5, 5), "air"),
+                      ((0, 2, 5), (0, 5, 5), "ladder", {"facing": "north"})], radius=1)
+    Walker(grid, (0, 1, 5)).go((0, 6, 7))
+
+
+@pytest.mark.parametrize("post,properties,top", [
+    ("lantern", {"hanging": "false"}, 0.5625), ("candle", {}, 0.375), ("brewing_stand", {}, 0.875),
+    ("end_rod", {"facing": "up"}, 1), ("iron_chain", {"axis": "y"}, 1), ("oak_fence", {}, 1.5),
+])
+def test_leaves_a_thin_post(post, properties, top):
+    """It can get there by a teleport."""
+    Walker(make_grid([((0, 1, 0), (0, 1, 0), post, properties)]), (0, 1 + top, 0)).go((4, 1, 0))
+
+
+@pytest.mark.parametrize("small", ["lantern", "candle", "sea_pickle"])
+def test_steps_over_small_things(small):
+    properties = {"hanging": "false"} if small == "lantern" else {}
+    grid = make_grid([((-1, 1, -1), (9, 4, 1), "stone"), ((0, 1, 0), (8, 3, 0), "air"),
+                      ((4, 1, 0), (4, 1, 0), small, properties)], radius=1)
+    Walker(grid, (0, 1, 0)).go((8, 1, 0))
+
+
+@pytest.mark.parametrize("place,cell", [
+    ((3.5, 1.0, 0.5), (3, 1, 0)),
+    ((3.5, 2.6, 0.5), None),  # in a jump
+    ((9.5, 1.4, 0.5), None),  # in a jump over a trench
+    ((3.5, 1.0625, 0.5), (3, 1, 0)),  # a minecart on rails
+    ((14.99, 2.05, 0.5), (14, 1, 0)),  # a minecart at the top of a slope
+    ((13.5, 0.5, 0.5), (13, 0, 0)),  # a boat on water
+    ((6.5, 1.0, 0.5), "beside"),  # the middle is over a deep hole, the legs beside it
+])
+def test_cell_under_a_vehicle(place, cell):
+    grid = make_grid([((6, -40, 0), (6, 0, 0), "air"), ((8, -2, -3), (11, 0, 3), "air"),
+                      ((13, 0, 0), (13, 0, 0), "water"),
+                      ((14, 1, 0), (14, 1, 0), "powered_rail", {"shape": "ascending_east"})], radius=1)
+    found = cell_under(grid, utils.Vector(*place))
+    if cell is None:
+        assert found is None
+    elif cell == "beside":
+        assert found.y == 1 and max(abs(found.x - 6), abs(found.z)) == 1
+    else:
+        assert found.tuple == cell
+
+
+@pytest.mark.parametrize("post,properties,top", [
+    ("cobblestone_wall", {"up": "true"}, None), ("cobblestone_wall", {"up": "true"}, "lantern"),
+    ("stone", {}, "lantern"), ("stone", {}, "stone_slab"),
+])
+def test_walks_up_low_steps_after_a_turn(post, properties, top):
+    """With a jump it would not have the time to stop moving to the side, and there is lava."""
+    grid = make_grid([((-6, 1, -6), (14, 1, 12), "lava")], radius=1)
+    for x, z in [(-1, 1), (0, 1), (1, 1), (2, 0), *((x, 1) for x in range(4, 10))]:
+        fill(grid, (x, 1, z), (x, 3, z), "stone")
+    fill(grid, (3, 1, 1), (3, 3, 1), post, **properties)
+    if top:
+        fill(grid, (3, 4, 1), (3, 4, 1), top, **({"hanging": "false"} if top == "lantern" else {"type": "bottom"}))
+    Walker(grid, (0, 4, 1)).go((8, 4, 1))
+
+
+def test_command_stops_the_search():
+    walker = Walker(make_grid([((5, 1, 5), (9, 4, 9), "stone")]), (0, 1, 0))
+    goal = GoToSign(walker.world, sign_name="closed")
+    travel = goal.in_setup = TravelTo(walker.world, coords=utils.Vector(7, 2, 7))
+    finished = []
+    travel.setup().addCallback(finished.append)
+    assert not finished
+    tree = walker.bot.behavior_tree
+    tree.bqueue = [goal]
+    tree.new_command(None)
+    assert finished and travel.path is None and not travel.no_path
+
+
+@pytest.mark.parametrize("height,pitch", [(5, -90), (-5, 90), (0, 7)])
+def test_looks_straight_up_and_down(height, pitch):
+    walker = Walker(make_grid(), (0, 1, 0))
+    walker.body.yaw, walker.body.pitch = 30.0, 7.0
+    walker.bot.turn_to_point(walker.body, walker.body.position_eyelevel.offset(dy=height))
+    assert (walker.body.yaw, walker.body.pitch) == (30, pitch)
+
+
+@pytest.mark.parametrize("block", ["farmland", "dirt_path", "soul_sand"])
+@pytest.mark.parametrize("harm", ["lava", "cobweb"])
+@pytest.mark.parametrize("corners", [[(5, 4)], [(4, 5)], [(5, 4), (4, 5)]])
+def test_jumps_diagonally_within_one_cell(block, harm, corners):
+    """The block is lower than a full one, but the head of the bot still gets to the third block above the ground."""
+    grid = make_grid(radius=1)
+    fill(grid, (0, 0, 0), (10, 0, 10), "stone")
+    fill(grid, (5, 1, 5), (5, 1, 5), block)
+    for x, z in corners:
+        fill(grid, (x, 3, z), (x, 3, z), harm)
+    Walker(grid, (4, 1, 4)).go((5, 1, 5))
+
+
+def test_goes_diagonally_under_harm_above_the_jump():
+    grid = make_grid(radius=1)
+    fill(grid, (0, 0, 0), (10, 0, 10), "stone")
+    fill(grid, (5, 1, 5), (5, 1, 5), "soul_sand")
+    fill(grid, (5, 5, 4), (5, 5, 4), "lava")
+    astar = AStar(grid, utils.Vector(4, 1, 4), utils.Vector(5, 1, 5))
+    list(astar)
+    assert len(astar.path) == 2
+
+
+@pytest.mark.parametrize("near,steps", [
+    ((6.5, 1.0, 6.5), 2), ((6.7, 1.0, 6.7), 1),  # to someone who stands there
+    ((7.5, 1.0, 7.0), 1), ((8.0, 1.0, 8.0), 0),  # to a rider beside the last cell
+])
+def test_stops_near(near, steps):
+    path = [utils.Vector(i, 1, i) for i in range(7)]
+    travel = TravelTo(FakeWorld(make_grid()), coords=path[-1], near=utils.Vector(*near))
+    assert travel.shorten(path) == path[:len(path) - steps]
+    end = travel.shorten(path)[-1].offset(0.5, 0, 0.5)
+    assert end.distance(travel.near) <= 3
+
+
+def test_stays_when_it_is_near():
+    path = [utils.Vector(0, 1, 0), utils.Vector(1, 1, 0)]
+    assert TravelTo(FakeWorld(make_grid()), coords=path[-1], near=utils.Vector(1.5, 1, 0.5)).shorten(path) == []
+
+
+def test_stuck_move_is_avoided():
+    world = FakeWorld(make_grid())
+    avoid = set()
+    travel = TravelTo(world, coords=utils.Vector(3, 1, 0), avoid=avoid)
+    a, b = utils.Vector(0, 1, 0), utils.Vector(1, 1, 0)
+    step = MoveTo(world, start=a, target=b)
+    world.bot.bot_object.set_xyz(0.5, 1, 0.5)
+    step.duration_ticks = MoveTo.max_ticks + 1
+    step.tick()
+    travel.from_child(step)
+    assert travel.status == Status.failure
+    assert avoid == {(a, b)}
+
+
+def test_does_not_slide_when_stopped():
+    grid = make_grid(ground="packed_ice")
+    walker = Walker(grid, (0, 1, 0))
+    walker.body.velocities.x = 0.2
+    walker.idle(60)
+    assert walker.body.x < 1.6
+
+
+def rough_terrain(seed, harm=None):
+    """Columns of random height, among them spiral stairs with corners to slide from."""
+    rng = random.Random(seed)
+    grid = make_grid([((-2, 1, -2), (12, 9, 5), "stone"), ((0, 1, 0), (10, 9, 3), "air")], radius=1)
+    for x in range(1, 10):
+        for z in range(4):
+            if height := rng.choice([0, 0, 0, 1, 1, 2, 3]):
+                fill(grid, (x, 1, z), (x, height, z), "stone")
+            if harm and rng.random() < 0.2:
+                fill(grid, (x, height + 1, z), (x, height + 1, z), harm)
+    return grid
+
+
+@pytest.mark.parametrize("seed", [s for s in range(80) if s not in SEEDS_WITHOUT_PATH])
+def test_rough_terrain(seed):
+    Walker(rough_terrain(seed), (0, 1, 1)).go((10, 1, 1))
+
+
+@pytest.mark.parametrize("seed", SEEDS_WITH_HARM)
+def test_does_not_touch_harm_after_a_step(seed):
+    """The bot must not go too far where there is something harmful behind the place it goes to."""
+    Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1))

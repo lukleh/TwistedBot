@@ -1,835 +1,383 @@
+"""Layout of the packets that the bot understands. The rest is skipped.
 
-# original version from https://github.com/MostAwesomeDude/bravo
+CLIENTBOUND has decoders of the packets of the play phase, which return the arguments of the event of the same
+name (see eventregister). The functions at the end build the bodies of the serverbound packets.
+"""
 
-from StringIO import StringIO
+import math
+import struct
 
-from collections import namedtuple
-from codecs import register
-from codecs import (BufferedIncrementalDecoder, CodecInfo, IncrementalEncoder,
-                    StreamReader, StreamWriter, utf_16_be_encode,
-                    utf_16_be_decode)
+from . import wire
+from .chunk import SECTION_SIZE, Chunk, Section, read_longs
+from .components import item_stack
+from .utils import Vector
 
+# flags of player_position
+REL_X, REL_Y, REL_Z, REL_YAW, REL_PITCH, REL_DX, REL_DY, REL_DZ, REL_ROTATE = (1 << i for i in range(9))
 
-from construct import Struct, Container, Embed, MetaField, Value
-from construct import MetaArray, If, IfThenElse, Switch, Const, Peek
-from construct import OptionalGreedyRange, RepeatUntil
-from construct import Flag, PascalString, Adapter
-from construct import UBInt8, UBInt16, UBInt32
-from construct import SBInt8, SBInt16, SBInt32, SBInt64
-from construct import BFloat32, BFloat64
-from construct import BitStruct, BitField
-from construct import StringAdapter, LengthValueAdapter, Sequence
-
-from pynbt import NBTFile
-
-import logbot
-
-# Strings.
-# This one is a UCS2 string, which effectively decodes single writeChar()
-# invocations. We need to import the encoding for it first, though.
-
-log = logbot.getlogger("BOT_ENTITY")
+ENTITY_POSE_INDEX = 6
+POSE_CROUCHING = 5
 
 
-def ucs2(name):
-    if name.lower() not in ("ucs2", "ucs-2"):
+def vec3(r):
+    return Vector(r.f64(), r.f64(), r.f64())
+
+
+def block_pos(r):
+    return Vector(*r.position())
+
+
+def low_precision_vec3(r):
+    """Velocity in blocks per tick, usually in 6 bytes. [network.LpVec3]"""
+    first = r.u8()
+    if first == 0:
+        return Vector(0.0, 0.0, 0.0)
+    bits = first | r.u8() << 8 | (r.i32() & 0xFFFFFFFF) << 16
+    scale = first & 3
+    if first & 4:
+        scale |= (r.varint() & 0xFFFFFFFF) << 2
+    return Vector(*((min(bits >> shift & 0x7FFF, 32766) * 2 / 32766 - 1) * scale for shift in (3, 18, 33)))
+
+
+def spawn_info(r):
+    info = {"dimension_type": r.varint(), "dimension": r.string(), "game_mode": r.varint()}
+    r.varint()  # previous game mode
+    r.bool()  # flat world
+    r.optional(lambda: (r.string(), r.position()))  # last death
+    r.varint()  # portal cooldown
+    r.varint()  # sea level
+    return info
+
+
+def login(r):
+    eid = r.i32()
+    r.bool()  # hardcore
+    r.list(r.string)  # dimensions
+    r.varint()  # max players
+    r.varint()  # view distance
+    r.varint()  # simulation distance
+    r.bool()  # reduced debug info
+    r.bool()  # death screen
+    r.bool()  # limited crafting
+    return {"eid": eid, **spawn_info(r)}
+
+
+def respawn(r):
+    return spawn_info(r)
+
+
+def player_position(r):
+    return {"teleport_id": r.varint(), "position": vec3(r), "velocity": vec3(r),
+            "yaw": r.f32(), "pitch": r.f32(), "relative": r.i32()}
+
+
+def player_rotation(r):
+    return {"yaw": r.f32(), "relative_yaw": r.bool(), "pitch": r.f32(), "relative_pitch": r.bool()}
+
+
+def set_health(r):
+    return {"health": r.f32(), "food": r.varint(), "saturation": r.f32()}
+
+
+def update_attributes(r):
+    eid = r.varint()
+
+    def attribute():
+        return r.varint(), r.f64(), r.list(lambda: (r.string(), r.f64(), r.varint()))
+    return {"eid": eid, "attributes": r.list(attribute)}
+
+
+# ---- players and chat
+
+def game_profile(r):
+    name = r.string()
+    r.list(lambda: (r.string(), r.string(), r.optional(r.string)))
+    return name
+
+
+def player_info_update(r):
+    actions = r.u8()
+    names = {}
+    for _ in range(r.varint()):
+        uuid = r.uuid()
+        if actions & 0x01:
+            names[uuid] = game_profile(r)
+        if actions & 0x02:
+            r.optional(lambda: (r.uuid(), r.i64(), r.bytes(r.varint()), r.bytes(r.varint())))
+        if actions & 0x04:
+            r.varint()  # game mode
+        if actions & 0x08:
+            r.bool()  # listed
+        if actions & 0x10:
+            r.varint()  # latency
+        if actions & 0x20:
+            r.optional(r.nbt)  # display name
+        if actions & 0x40:
+            r.varint()  # order
+        if actions & 0x80:
+            r.bool()  # hat
+    return {"names": names}
+
+
+def player_info_remove(r):
+    return {"uuids": r.list(r.uuid)}
+
+
+def player_chat(r):
+    r.varint()  # index among all messages
+    sender = r.uuid()
+    r.varint()  # index among messages of the sender
+    signature = r.optional(lambda: r.bytes(256))
+    message = r.string()
+    r.i64()  # time
+    r.i64()  # salt
+    r.list(lambda: r.varint() or r.bytes(256))  # messages seen before
+    r.optional(r.nbt)  # changed by the server
+    if r.varint() == 2:
+        r.bytes(r.varint())  # filtered characters
+    return {"sender": sender, "message": message, "signed": signature is not None, "chat_type": r.varint() - 1}
+
+
+def system_chat(r):
+    return {"message": r.text(), "overlay": r.bool()}
+
+
+# ---- blocks
+
+
+def skip_biomes(r):
+    bits = r.u8()
+    if bits == 0:
+        r.varint()
+        return
+    if bits <= 8:
+        r.list(r.varint)
+    read_longs(r, SECTION_SIZE, bits)
+
+
+def level_chunk_with_light(r):
+    x, z = r.i32(), r.i32()
+    for _ in range(r.varint()):  # heightmaps
+        r.varint()
+        r.bytes(r.varint() * 8)
+    data = wire.Reader(r.bytes(r.varint()))
+    sections = []
+    while data.remaining:
+        data.i16()  # number of blocks
+        data.i16()  # number of fluids
+        sections.append(Section.read(data))
+        skip_biomes(data)
+    signs = []
+
+    def block_entity():
+        xz, y = r.u8(), r.i16()
+        r.varint()  # type
+        lines = sign_lines(r.nbt())
+        if lines is not None:
+            signs.append((Vector(x * 16 + (xz >> 4), y, z * 16 + (xz & 15)), lines))
+    r.list(block_entity)
+    return {"chunk": Chunk(x, z, None, sections), "signs": signs}
+
+
+def forget_level_chunk(r):
+    z, x = r.i32(), r.i32()
+    return {"x": x, "z": z}
+
+
+def block_update(r):
+    return {"changes": [(*r.position(), r.varint())]}
+
+
+def section_blocks_update(r):
+    packed = r.i64() & 0xFFFFFFFFFFFFFFFF
+    x, z, y = (_signed(packed >> 42, 22) * 16, _signed(packed >> 20 & 0x3FFFFF, 22) * 16,
+               _signed(packed & 0xFFFFF, 20) * 16)
+    changes = [(x + (v >> 8 & 15), y + (v & 15), z + (v >> 4 & 15), v >> 12) for v in r.list(r.varlong)]
+    return {"changes": changes}
+
+
+def _signed(value, bits):
+    return value - (1 << bits) if value >> (bits - 1) else value
+
+
+def block_entity_data(r):
+    coords = block_pos(r)
+    r.varint()  # type
+    return {"coords": coords, "lines": sign_lines(r.nbt())}
+
+
+def sign_lines(tag):
+    """The four lines on the front of a sign, None for other block entities."""
+    front = tag.get("front_text") if isinstance(tag, dict) else None
+    if not isinstance(front, dict):
         return None
-
-    def ucs2_encode(data, errors="replace"):
-        data = u"".join(i if ord(i) < 65536 else u"?" for i in data)
-        return utf_16_be_encode(data, errors)
-
-    ucs2_decode = utf_16_be_decode
-
-    class UCS2IncrementalEncoder(IncrementalEncoder):
-        def encode(self, input, final=False):
-            return ucs2_encode(input, self.errors)[0]
-
-    class UCS2IncrementalDecoder(BufferedIncrementalDecoder):
-        _buffer_decode = ucs2_decode
-
-    class UCS2StreamWriter(StreamWriter):
-        encode = ucs2_encode
-
-    class UCS2StreamReader(StreamReader):
-        decode = ucs2_decode
-
-    return CodecInfo(
-        name="ucs2",
-        encode=ucs2_encode,
-        decode=ucs2_decode,
-        incrementalencoder=UCS2IncrementalEncoder,
-        incrementaldecoder=UCS2IncrementalDecoder,
-        streamwriter=UCS2StreamWriter,
-        streamreader=UCS2StreamReader,
-    )
-
-register(ucs2)
+    lines = [wire.plain_text(m) for m in front.get("messages", [])]
+    return (lines + [""] * 4)[:4]
 
 
-class DoubleAdapter(LengthValueAdapter):
+# ---- entities
 
-    def _encode(self, obj, context):
-        return len(obj) / 2, obj
-
-
-def AlphaString(name):
-    return StringAdapter(
-        DoubleAdapter(
-            Sequence(name,
-                     UBInt16("length"),
-                     MetaField("data", lambda ctx: ctx["length"] * 2),
-                     )
-        ),
-        encoding="ucs2",
-    )
-
-# Boolean converter.
+def add_entity(r):
+    eid = r.varint()
+    return {"eid": eid, "uuid": r.uuid(), "etype": r.varint(), "position": vec3(r),
+            "velocity": low_precision_vec3(r), "pitch": r.angle(), "yaw": r.angle(), "head_yaw": r.angle()}
 
 
-def Bool(*args, **kwargs):
-    return Flag(*args, default=True, **kwargs)
-
-# Flying, position, and orientation, reused in several places.
-grounded = Struct("grounded", UBInt8("grounded"))
-position = Struct("position",
-                  BFloat64("x"),
-                  BFloat64("y"),
-                  BFloat64("stance"),
-                  BFloat64("z")
-                  )
-orientation = Struct("orientation", BFloat32("yaw"), BFloat32("pitch"))
+def remove_entities(r):
+    return {"eids": r.list(r.varint)}
 
 
-def ByteString(name, size_name, encoding=None):
-    return StringAdapter(MetaField("data", lambda ctx: ctx[size_name]),
-                         encoding=encoding)
+def move_entity_pos(r):
+    """The move is in 1/4096 of a block. It can have several steps, each from the end of the previous one."""
+    eid, steps = r.varint(), r.varint() >> 1
+    if steps == 0:
+        return {"eid": eid, "delta": (r.i16(), r.i16(), r.i16())}
+    r.bool()  # start immediately
+    delta = (0, 0, 0)
+    for _ in range(steps):
+        r.varint()  # ticks
+        delta = tuple(d + r.i16() for d in delta)
+    return {"eid": eid, "delta": delta}
 
 
-class NBTAdapter(Adapter):
-
-    def _decode(self, obj, context):
-        return NBTFile(StringIO(obj), compression=NBTFile.Compression.GZIP)
+def move_entity_pos_rot(r):
+    return {**move_entity_pos(r), "yaw": r.angle(), "pitch": r.angle()}
 
 
-def NBTdata(name, size_name):
-    return NBTAdapter(MetaField(name, lambda ctx: ctx[size_name]))
+def move_entity_rot(r):
+    eid = r.varint()
+    r.bool()  # on ground
+    return {"eid": eid, "yaw": r.angle(), "pitch": r.angle()}
 
 
-# item packing
-slotdata = Struct("slotdata",
-                  SBInt16("id"),
-                  If(lambda context: context["id"] >= 0,
-                     Embed(Struct("item_information",
-                                  UBInt8("count"),
-                                  UBInt16("damage"),
-                                  SBInt16("size"),
-                                  If(lambda context: context["size"] >= 0,
-                                     NBTdata("data", size_name="size")
-                                     )
-                                  ))
-                     )
-                  )
+def rotate_head(r):
+    return {"eid": r.varint(), "head_yaw": r.angle()}
 
 
-def itemstack_as_slotdata(itemstack):
-    if itemstack is None:
-        data = {'id': -1}
+def entity_position_sync(r):
+    eid = r.varint()
+    if r.varint() == 0:
+        position = vec3(r)
     else:
-        data = {'id': itemstack.number,
-                'count': itemstack.count,
-                'damage': itemstack.meta}
-        if itemstack.nbt is None:
-            data['size'] = -1
-            data['data'] = None
-        else:
-            nbt = itemstack.nbt
-            f = StringIO()
-            nbt.save(f)
-            nbt_data = f.getvalue()
-            data['size'] = len(nbt_data)
-            data['data'] = nbt_data
-    return Container(**data)
+        path = r.list(lambda: (vec3(r), r.varint()))
+        if not path:
+            raise wire.WireError("empty path of an entity")
+        position = path[-1][0]
+        r.bool()  # start immediately
+    return {"eid": eid, "position": position, "yaw": r.f32(), "pitch": r.f32(), "head_yaw": r.f32()}
 
 
-Metadata = namedtuple("Metadata", "type value")
-metadata_types = ["byte", "short", "int", "float", "string16", "slotdata",
-                  "int_tup"]
-
-# Metadata adaptor.
-
-
-class MetadataAdapter(Adapter):
-
-    def _decode(self, obj, context):
-        d = {}
-        for m in obj.data:
-            d[m.id.identifier] = Metadata(metadata_types[m.id.data_type], m.value)
-        return d
-
-    def _encode(self, obj, context):
-        c = Container(data=[], terminator=None)
-        for k, v in obj.iteritems():
-            t, value = v
-            d = Container(
-                id=Container(data_type=metadata_types.index(t), identifier=k),
-                value=value,
-                peeked=None)
-            c.data.append(d)
-        c.data[-1].peeked = 127
-        return c
-
-# Metadata inner container.
-metadata_switch = {
-    0: SBInt8("value"),
-    1: SBInt16("value"),
-    2: SBInt32("value"),
-    3: BFloat32("value"),
-    4: AlphaString("value"),
-    5: slotdata,
-    6: Struct("int_tup",
-              SBInt32("x"),
-              SBInt32("y"),
-              SBInt32("z"),
-              ),
-}
-
-# Metadata subconstruct.
-entity_metadata = MetadataAdapter(
-    Struct("metadata",
-           RepeatUntil(lambda obj, context: obj["peeked"] == 0x7f,
-                       Struct("data",
-                              BitStruct("id",
-                                        BitField("data_type", 3),  # first
-                                        BitField("identifier", 5),  # second
-                                        ),
-                              Switch("value",
-                                     lambda context: context["id"]["data_type"],
-                                     metadata_switch),
-                              Peek(SBInt8("peeked")),
-                              ),
-                       ),
-           Const(UBInt8("terminator"), 0x7f),
-           ),
-)
+def teleport_entity(r):
+    eid, position = r.varint(), vec3(r)
+    vec3(r)  # velocity
+    return {"eid": eid, "position": position, "yaw": r.f32(), "pitch": r.f32(), "relative": r.i32()}
 
 
-# The actual packet list.
-packets = {
-    0: Struct("keep alive",
-              SBInt32("pid"),
-              ),
-    1: Struct("login request ",
-              SBInt32("eid"),
-              AlphaString("level_type"),
-              SBInt8("game_mode"),
-              SBInt8("dimension"),
-              SBInt8("difficulty"),
-              UBInt8("unused"),
-              UBInt8("players"),
-              ),
-    2: Struct("handshake",
-              UBInt8("protocol"),
-              AlphaString("username"),
-              AlphaString("server_host"),
-              SBInt32("server_port"),
-              ),
-    3: Struct("chat message",
-              AlphaString("message"),
-              ),
-    4: Struct("time update",
-              SBInt64("timestamp"),
-              SBInt64("daytime"),
-              ),
-    5: Struct("entity equipment",
-              UBInt32("eid"),
-              UBInt16("slot"),
-              slotdata,
-              ),
-    6: Struct("spawn position",
-              SBInt32("x"),
-              SBInt32("y"),
-              SBInt32("z"),
-              ),
-    7: Struct("use entity",
-              UBInt32("eid"),
-              UBInt32("target"),
-              UBInt8("button"),
-              ),
-    8: Struct("update health",
-              SBInt16("hp"),
-              SBInt16("fp"),
-              BFloat32("saturation"),
-              ),
-    9: Struct("respawn",
-              SBInt32("dimension"),
-              UBInt8("difficulty"),
-              UBInt8("game_mode"),
-              UBInt16("world_height"),
-              AlphaString("level_type"),
-              ),
-    10: Struct("player", UBInt8("grounded")),
-    11: Struct("player position", position, grounded),
-    12: Struct("player look", orientation, grounded),
-    13: Struct("player position&look", position, orientation, grounded),
-    14: Struct("player digging",
-               UBInt8("state"),
-               SBInt32("x"),
-               SBInt8("y"),
-               SBInt32("z"),
-               SBInt8("face"),
-               ),
-    15: Struct("player block placement",
-               SBInt32("x"),
-               UBInt8("y"),
-               SBInt32("z"),
-               SBInt8("face"),
-               slotdata,
-               SBInt8("cursor_x"),  # position of crosshair on block
-               SBInt8("cursor_y"),
-               SBInt8("cursor_z"),
-               ),
-    16: Struct("held item change",
-               UBInt16("active_slot"),
-               ),
-    17: Struct("use bed",
-               UBInt32("eid"),
-               UBInt8("unknown"),
-               SBInt32("x"),
-               UBInt8("y"),
-               SBInt32("z"),
-               ),
-    18: Struct("animation",
-               UBInt32("eid"),
-               UBInt8("animation"),
-               ),
-    19: Struct("entity action",
-               UBInt32("eid"),
-               UBInt8("action"),
-               ),
-    20: Struct("spawn named entity",
-               UBInt32("eid"),
-               AlphaString("username"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               UBInt8("yaw"),
-               UBInt8("pitch"),
-               SBInt16("item"),
-               entity_metadata,
-               ),
-    22: Struct("collect item",
-               UBInt32("collected_eid"),
-               UBInt32("collector_eid"),
-               ),
-    23: Struct("spawn object/vehicle",
-               SBInt32("eid"),
-               UBInt8("type"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               SBInt8("yawn"),
-               SBInt8("pitch"),
-               SBInt32("object_data"),
-               If(lambda context: context["object_data"] != 0,
-                  Struct("velocity",
-                         UBInt16("x"),
-                         UBInt16("y"),
-                         UBInt16("z"),
-                         ),
-                  ),
-               ),
-    24: Struct("spawn mob",
-               UBInt32("eid"),
-               UBInt8("type"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               SBInt8("yaw"),
-               SBInt8("pitch"),
-               SBInt8("head_yaw"),
-               UBInt16("velocity_x"),
-               UBInt16("velocity_y"),
-               UBInt16("velocity_z"),
-               entity_metadata,
-               ),
-    25: Struct("spawn painting",
-               UBInt32("eid"),
-               AlphaString("title"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               UBInt32("direction"),
-               ),
-    26: Struct("spawn experience orb",
-               UBInt32("eid"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               UBInt16("count"),
-               ),
-    28: Struct("entity velocity",
-               UBInt32("eid"),
-               SBInt16("x"),
-               SBInt16("y"),
-               SBInt16("z"),
-               ),
-    29: Struct("destroy entity",
-               SBInt8("count"),
-               MetaArray(lambda ctx: ctx.count, UBInt32("eids")),
-               ),
-    30: Struct("entity",
-               UBInt32("eid"),
-               ),
-    31: Struct("entity relative move",
-               UBInt32("eid"),
-               SBInt8("dx"),
-               SBInt8("dy"),
-               SBInt8("dz")
-               ),
-    32: Struct("entity look",
-               UBInt32("eid"),
-               UBInt8("yaw"),
-               UBInt8("pitch")
-               ),
-    33: Struct("entity look and relative move",
-               UBInt32("eid"),
-               SBInt8("dx"),
-               SBInt8("dy"),
-               SBInt8("dz"),
-               UBInt8("yaw"),
-               UBInt8("pitch")
-               ),
-    34: Struct("entity teleport",
-               UBInt32("eid"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               UBInt8("yaw"),
-               UBInt8("pitch"),
-               ),
-    35: Struct("entity head look",
-               UBInt32("eid"),
-               UBInt8("yaw"),
-               ),
-    38: Struct("entity status",
-               SBInt32("eid"),
-               SBInt8("status"),
-               ),
-    39: Struct("attach entity",
-               UBInt32("eid"),
-               UBInt32("vehicle_id"),
-               ),
-    40: Struct("entity metadata",
-               UBInt32("eid"),
-               entity_metadata,
-               ),
-    41: Struct("entity effect",
-               UBInt32("eid"),
-               UBInt8("effect"),
-               UBInt8("amount"),
-               UBInt16("duration"),
-               ),
-    42: Struct("remove entity effect",
-               UBInt32("eid"),
-               UBInt8("effect"),
-               ),
-    43: Struct("set experience",
-               BFloat32("current"),
-               UBInt16("level"),
-               UBInt16("total"),
-               ),
-    51: Struct("chunk data",
-               SBInt32("x"),
-               SBInt32("z"),
-               Bool("continuous"),
-               UBInt16("primary_bitmap"),
-               UBInt16("add_bitmap"),
-               SBInt32("size"),
-               #ByteString("data", size_name="size", encoding="zlib"),
-               MetaField("data", lambda ctx: ctx["size"]),
-               ),
-    52: Struct("multi block change",
-               SBInt32("x"),
-               SBInt32("z"),
-               UBInt16("count"),
-               SBInt32("datasize"),
-               MetaArray(lambda ctx: ctx.count,
-                         BitStruct("blocks",
-                                   BitField("x", 4),
-                                   BitField("z", 4),
-                                   BitField("y", 8),
-                                   BitField("block_id", 12),
-                                   BitField("meta", 4),
-                                   )
-                         ),
-               ),
-    53: Struct("block change",
-               SBInt32("x"),
-               UBInt8("y"),
-               SBInt32("z"),
-               UBInt16("type"),
-               UBInt8("meta"),
-               ),
-    54: Struct("block action",
-               SBInt32("x"),
-               SBInt16("y"),
-               SBInt32("z"),
-               UBInt8("byte1"),
-               UBInt8("byte2"),
-               UBInt16("block_id"),
-               ),
-    55: Struct("block break animation",
-               SBInt32("eid"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               UBInt8("distance"),
-               ),
-    56: Struct("map chunk bulk",
-               SBInt16("count"),
-               SBInt32("size"),
-               Bool("light_data"),
-               MetaField("data", lambda ctx: ctx["size"]),
-               MetaArray(lambda ctx: ctx.count,
-                         Struct("meta",
-                                SBInt32("x"),
-                                SBInt32("z"),
-                                SBInt16("primary_bitmap"),
-                                SBInt16("add_bitmap"),
-                                )
-                         ),
-               ),
-    60: Struct("explosion",
-               BFloat64("x"),
-               BFloat64("y"),
-               BFloat64("z"),
-               BFloat32("radius"),
-               UBInt32("count"),
-               MetaArray(lambda context: context.count,
-                         Struct("records",
-                                SBInt8("x"),
-                                SBInt8("y"),
-                                SBInt8("z")
-                                ),
-                         ),
-               BFloat32("player_motion_x"),
-               BFloat32("player_motion_y"),
-               BFloat32("player_motion_z"),
-               ),
-    61: Struct("sound/particle effect",
-               UBInt32("sid"),
-               SBInt32("x"),
-               SBInt8("y"),
-               SBInt32("z"),
-               SBInt32("data"),
-               Bool("volume_decrease"),
-               ),
-    62: Struct("named sound effect",
-               AlphaString("sound_name"),
-               SBInt32("x"),
-               UBInt32("y"),
-               SBInt32("z"),
-               BFloat32("volume"),
-               UBInt8("pitch"),
-               ),
-    63: Struct("particle",
-               AlphaString("particle_name"),
-               BFloat32("x"),
-               BFloat32("y"),
-               BFloat32("z"),
-               BFloat32("offset_x"),
-               BFloat32("offset_y"),
-               BFloat32("offset_z"),
-               BFloat32("speed"),
-               UBInt32("count"),
-               ),
-    70: Struct("change game state",
-               UBInt8("state"),
-               UBInt8("creative"),
-               ),
-    71: Struct("thunderbolt",
-               UBInt32("eid"),
-               Bool("unknown"),
-               SBInt32("x"),
-               SBInt32("y"),
-               SBInt32("z"),
-               ),
-    100: Struct("open window",
-                UBInt8("window_id"),
-                UBInt8("window_type"),
-                AlphaString("title"),
-                UBInt8("extra_slots"),
-                Bool("use_provided_title"),
-                ),
-    101: Struct("close window",
-                UBInt8("window_id"),
-                ),
-    102: Struct("click window",
-                SBInt8("window_id"),
-                SBInt16("slot"),
-                SBInt8("mouse_button"),
-                SBInt16("action_number"),
-                Bool("hold_shift"),
-                slotdata,
-                ),
-    103: Struct("set slot",
-                SBInt8("window_id"),
-                SBInt16("slot"),
-                slotdata,
-                ),
-    104: Struct("set window items",
-                SBInt8("window_id"),
-                SBInt16("length"),
-                MetaArray(lambda context: context["length"], slotdata),
-                ),
-    105: Struct("update window property",
-                UBInt8("window_id"),
-                UBInt16("bar"),
-                UBInt16("progress"),
-                ),
-    106: Struct("confirm transaction",
-                SBInt8("window_id"),
-                SBInt16("action_number"),
-                Bool("confirmed"),
-                ),
-    107: Struct("creative inventory action ",
-                UBInt16("slot"),
-                slotdata,
-                ),
-    108: Struct("enchant item",
-                UBInt8("window_id"),
-                UBInt8("enchantment"),
-                ),
-    130: Struct("update sign",
-                SBInt32("x"),
-                UBInt16("y"),
-                SBInt32("z"),
-                AlphaString("line1"),
-                AlphaString("line2"),
-                AlphaString("line3"),
-                AlphaString("line4"),
-                ),
-    131: Struct("item data",
-                SBInt16("primary"),
-                SBInt16("secondary"),
-                PascalString("data", length_field=UBInt16("length")),
-                ),
-    132: Struct("update tile entity",
-                SBInt32("x"),
-                UBInt16("y"),
-                SBInt32("z"),
-                SBInt8("action"),
-                SBInt16("size"),
-                If(lambda context: context["size"] > 0,
-                   NBTdata("nbt", "size")
-                   ),
-                ),
-    200: Struct("increment statistics",
-                UBInt32("sid"),
-                UBInt8("count"),
-                ),
-    201: Struct("player list item",
-                AlphaString("name"),
-                Bool("online"),
-                UBInt16("ping"),
-                ),
-    202: Struct("player abilities",
-                UBInt8("flags"),
-                Value("is_god", lambda ctx: ctx["flags"] & 1),
-                Value("is_flying", lambda ctx: ctx["flags"] & 2),
-                Value("can_fly", lambda ctx: ctx["flags"] & 4),
-                Value("is_creative", lambda ctx: ctx["flags"] & 8),
-                UBInt8("walking_speed"),
-                UBInt8("flying_speed"),
-                ),
-    203: Struct("tab complete",
-                AlphaString("text"),
-                ),
-    204: Struct("locale view distance",
-                AlphaString("locale"),
-                UBInt8("view_distance"),  # 0 0:far, 1:normal, 2:short, 3:tiny
-                UBInt8("chat_flags"),  # 0 on, no colors
-                UBInt8("difficulty"),  # 0 0-peacefull,easy, normal, 3-hard
-                Bool("show_cape"),
-                ),
-    205: Struct("client statuses",
-                UBInt8("status"),
-                ),
-    206: Struct("create scoreboard",
-                AlphaString("name"),
-                AlphaString("display_text"),
-                SBInt8("create_remove"),
-                ),
-    207: Struct("update scoreboard",
-                AlphaString("item_name"),
-                SBInt8("update_remove"),
-                If(lambda context: context["update_remove"] != 1,
-                  Embed(Struct("namevalue",
-                    AlphaString("score_name"),
-                    SBInt32("value"),
-                    )
-                  )
-                  )
-                ),
-    208: Struct("display scoreboard",
-                SBInt8("position"),
-                AlphaString("name"),
-                ),
-    209: Struct("teams",
-                AlphaString("team_name"),
-                SBInt8("mode"),
-                If(lambda context: context["mode"] == 0 or context["mode"] == 2,
-                   Embed(Struct("team_info",
-                                AlphaString("team_display_name"),
-                                AlphaString("team_prefix"),
-                                AlphaString("team_suffix"),
-                                SBInt8("friendly_fire"),
-                                )
-                         )
-                   ),
-                If(lambda context: context["mode"] == 0 or context["mode"] == 3 or context["mode"] == 4,
-                   Embed(Struct("players",
-                                SBInt16("player_count"),
-                                MetaArray(lambda ctx: ctx.player_count, AlphaString("names")),
-                                )
-                         )
-                   ),
-                ),
-    250: Struct("plugin message",
-                AlphaString("channel"),
-                PascalString("data", length_field=SBInt16("length")),
-                ),
-    252: Struct("encryption key response",
-                UBInt16("shared_length"),
-                MetaField("shared_secret", lambda ctx: ctx.shared_length),
-                UBInt16("token_length"),
-                MetaField("token_secret", lambda ctx: ctx.token_length),
-                ),
-    253: Struct("encryption key request",
-                AlphaString("server_id"),
-                UBInt16("public_key_length"),
-                MetaField("public_key", lambda ctx: ctx.public_key_length),
-                UBInt16("token_length"),
-                MetaField("verify_token", lambda ctx: ctx.token_length),
-                ),
-    254: Struct("server list ping",
-                UBInt8("magic_number"),
-                ),
-    255: Struct("disconnect/kick",
-                AlphaString("message"),
-                ),
-}
+def set_passengers(r):
+    return {"vehicle": r.varint(), "passengers": r.list(r.varint)}
 
 
-def packet_stream_print_header(context):
-    #if context["header"] not in [28, 31, 32, 33, 34, 35]:
-    #log.msg("packet_stream_print_header %s" % context["header"])
-    return context["header"]
+def set_entity_motion(r):
+    return {"eid": r.varint(), "velocity": low_precision_vec3(r)}
 
 
-def print_and_return(pv, rv):
-    log.msg("packet_stream_print_header %s" % pv)
-    return rv
-
-packet_stream = Struct("packet_stream",
-                       OptionalGreedyRange(
-                           Struct("full_packet",
-                                  UBInt8("header"),
-                                  Switch("payload",
-                                         packet_stream_print_header,
-                                         packets),
-                                  ),
-                       ),
-                       OptionalGreedyRange(
-                           UBInt8("leftovers"),
-                       ),
-                       )
+def add_entity_motion(r):
+    return {"eid": r.varint(), "velocity": low_precision_vec3(r)}
 
 
-def parse_packets(bytestream):
-    """
-    Opportunistically parse out as many packets as possible from a raw
-    bytestream.
-
-    Returns a tuple containing a list of unpacked packet containers, and any
-    leftover unparseable bytes.
-    """
-
-    container = packet_stream.parse(bytestream)
-
-    l = [(i.header, i.payload) for i in container.full_packet]
-    leftovers = "".join(chr(i) for i in container.leftovers)
-
-    return l, leftovers
-
-incremental_packet_stream = \
-    Struct("incremental_packet_stream",
-           Struct("full_packet",
-                  UBInt8("header"),
-                  IfThenElse("payload",
-                             lambda context: context["header"] != 252,
-                             Switch("payload",
-                                    packet_stream_print_header,
-                                    packets),
-                             Value("payload", lambda _: "")
-                             ),
-                  ),
-           OptionalGreedyRange(
-               UBInt8("leftovers"),
-           ),
-           )
+def set_entity_data(r):
+    """Only the pose. It is among the first fields, which have simple types; what follows is not needed."""
+    readers = {0: r.i8, 1: r.varint, 6: lambda: r.optional(r.nbt), 8: r.bool, 20: r.varint}
+    eid, pose = r.varint(), None
+    while (index := r.u8()) <= ENTITY_POSE_INDEX:
+        serializer = r.varint()
+        if serializer not in readers:
+            raise wire.WireError(f"unexpected type {serializer} of entity field {index}")
+        value = readers[serializer]()
+        if index == ENTITY_POSE_INDEX:
+            pose = value
+    return {"eid": eid, "pose": pose}
 
 
-def parse_packets_incrementally(bytestream):
-    """
-    Parse out packets one-by-one, yielding a tuple of packet header and packet
-    payload.
+# ---- inventory
 
-    This function returns a generator.
-
-    This function will yield all valid packets in the bytestream up to the
-    first invalid packet.
-
-    :returns: a generator yielding tuples of headers and payloads
-    """
-
-    while bytestream:
-        parsed = incremental_packet_stream.parse(bytestream)
-        header = parsed.full_packet.header
-        payload = parsed.full_packet.payload
-        bytestream = "".join(chr(i) for i in parsed.leftovers)
-
-        yield header, payload
-
-packets_by_name = dict((v.name, k) for (k, v) in packets.iteritems())
+def container_set_content(r):
+    return {"window_id": r.varint(), "state_id": r.varint(),
+            "slots": r.list(lambda: item_stack(r)), "carried": item_stack(r)}
 
 
-def make_packet(packet, payload, template=None):
-    """
-    Constructs a packet bytestream from a packet header and payload.
-
-    The payload should be passed as keyword arguments. Additional containers
-    or dictionaries to be added to the payload may be passed positionally, as
-    well.
-    """
-
-    if packet not in packets_by_name:
-        log.err("Couldn't find packet name %s!" % packet)
-        return ""
-
-    header = packets_by_name[packet]
-    container = Container(**payload)
-
-    if template is None:
-        template = packets[header]
-    payload = template.build(container)
-    return chr(header) + payload
+def container_set_slot(r):
+    return {"window_id": r.varint(), "state_id": r.varint(), "slot": r.i16(), "itemstack": item_stack(r)}
 
 
-def make_error_packet(message):
-    """
-    Convenience method to generate an error packet bytestream.
-    """
+def set_player_inventory(r):
+    return {"index": r.varint(), "itemstack": item_stack(r)}
 
-    return make_packet("error", message=message)
+
+def set_cursor_item(r):
+    return {"itemstack": item_stack(r)}
+
+
+def set_held_slot(r):
+    return {"active_slot": r.varint()}
+
+
+def open_screen(r):
+    return {"window_id": r.varint()}
+
+
+def mount_screen_open(r):
+    return {"window_id": r.varint()}
+
+
+def container_close(r):
+    return {"window_id": r.varint()}
+
+
+CLIENTBOUND = {f.__name__: f for f in (
+    login, respawn, player_position, player_rotation, set_health, update_attributes,
+    player_info_update, player_info_remove, player_chat, system_chat,
+    level_chunk_with_light, forget_level_chunk, block_update, section_blocks_update, block_entity_data,
+    add_entity, remove_entities, move_entity_pos, move_entity_pos_rot, move_entity_rot, rotate_head,
+    entity_position_sync, teleport_entity, set_passengers, set_entity_motion, add_entity_motion, set_entity_data,
+    container_set_content, container_set_slot, set_player_inventory, set_cursor_item, set_held_slot,
+    open_screen, mount_screen_open, container_close,
+)}
+
+
+# ---- serverbound
+
+def intention(protocol, host, port):
+    return wire.varint(protocol) + wire.string(host) + struct.pack(">H", port) + wire.varint(2)
+
+
+def client_information(locale, view_distance):
+    return (wire.string(locale) + struct.pack(">b", view_distance)
+            + wire.varint(0) + b"\x01" + b"\x7f"  # all chat, with colours, all parts of the skin
+            + wire.varint(1) + b"\x00" + b"\x01" + wire.varint(2))  # right hand, no filter, listed, few particles
+
+
+def accept_teleportation(teleport_id, position, yaw, pitch):
+    return wire.varint(teleport_id) + struct.pack(">dddff", *position.tuple, yaw, pitch)
+
+
+def move_player_pos_rot(position, yaw, pitch, on_ground, collided):
+    if not all(map(math.isfinite, (*position.tuple, yaw, pitch))):
+        raise ValueError(f"cannot move to {position} {yaw} {pitch}")
+    return struct.pack(">dddffB", *position.tuple, yaw, pitch, on_ground | collided << 1)
+
+
+def player_input(jump, sneak):
+    return struct.pack(">B", jump << 4 | sneak << 5)
+
+
+def chat(message, timestamp, seen):
+    """Without a signature, which servers in offline mode accept. Seen is the number of signed messages received."""
+    return (wire.string(message) + struct.pack(">qq", timestamp, 0) + b"\x00"
+            + wire.varint(seen) + b"\x00\x00\x00" + b"\x01")
+
+
+def container_click(window_id, state_id, slot, button, mode):
+    """Says that nothing changed and nothing is held, so the server answers with everything that did."""
+    return (wire.varint(window_id) + wire.varint(state_id) + struct.pack(">hb", slot, button) + wire.varint(mode)
+            + b"\0\0")

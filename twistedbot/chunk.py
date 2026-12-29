@@ -1,0 +1,86 @@
+"""Chunks: columns of 16x16 blocks, divided into sections 16 blocks high."""
+
+import array
+import sys
+
+from . import gamedata
+
+SECTION_SIZE = 16 * 16 * 16
+DIRECT_BITS = (gamedata.STATE_COUNT - 1).bit_length()
+
+
+class Section:
+    """Block state ids of 16x16x16 blocks.
+
+    They stay packed as the server sent them, 64 bit longs with indexes to a palette, because most of them are
+    never read. The first change that does not fit in the palette unpacks the section.
+    """
+
+    def __init__(self, bits, palette, longs):
+        self.bits = bits
+        self.palette = palette  # None when the longs hold the state ids themselves
+        self.longs = longs
+        self.unpacked = None
+
+    @classmethod
+    def read(cls, reader):
+        bits = reader.u8()
+        if bits == 0:
+            return cls(0, [reader.varint()], None)
+        if bits <= 8:
+            bits = max(bits, 4)
+            palette = reader.list(reader.varint)
+        else:
+            bits = DIRECT_BITS
+            palette = None
+        return cls(bits, palette, read_longs(reader, SECTION_SIZE, bits))
+
+    @classmethod
+    def air(cls):
+        return cls(0, [0], None)
+
+    def get(self, index):
+        if self.unpacked is not None:
+            return self.unpacked[index]
+        if self.bits == 0:
+            return self.palette[0]
+        per_long = 64 // self.bits
+        value = self.longs[index // per_long] >> (index % per_long * self.bits) & ((1 << self.bits) - 1)
+        return value if self.palette is None else self.palette[value]
+
+    def set(self, index, state_id):
+        if self.unpacked is None:
+            self.unpacked = array.array("H", [self.get(i) for i in range(SECTION_SIZE)])
+            self.longs = self.palette = None
+        self.unpacked[index] = state_id
+
+
+def read_longs(reader, entries, bits):
+    """Packed array; its length is not sent, it follows from the number of entries."""
+    count = -(-entries // (64 // bits))
+    longs = array.array("Q", bytes(reader.bytes(count * 8)))
+    if sys.byteorder == "little":
+        longs.byteswap()
+    return longs
+
+
+class Chunk:
+    def __init__(self, x, z, min_y, sections):
+        self.x = x
+        self.z = z
+        self.min_y = min_y
+        self.sections = sections
+
+    def _locate(self, x, y, z):
+        return (y - self.min_y) >> 4, (y & 15) << 8 | (z & 15) << 4 | x & 15
+
+    def get(self, x, y, z):
+        section, index = self._locate(x, y, z)
+        return self.sections[section].get(index) if 0 <= section < len(self.sections) else 0
+
+    def set(self, x, y, z, state_id):
+        section, index = self._locate(x, y, z)
+        if 0 <= section < len(self.sections):
+            self.sections[section].set(index, state_id)
+
+
