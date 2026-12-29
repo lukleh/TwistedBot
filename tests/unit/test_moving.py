@@ -237,6 +237,14 @@ def test_command_stops_the_search():
     assert finished and travel.path is None and not travel.no_path
 
 
+@pytest.mark.parametrize("height,pitch", [(5, -90), (-5, 90), (0, 7)])
+def test_looks_straight_up_and_down(height, pitch):
+    walker = Walker(make_grid(), (0, 1, 0))
+    walker.body.yaw, walker.body.pitch = 30.0, 7.0
+    walker.bot.turn_to_point(walker.body, walker.body.position_eyelevel.offset(dy=height))
+    assert (walker.body.yaw, walker.body.pitch) == (30, pitch)
+
+
 def test_stuck_move_is_avoided():
     world = FakeWorld(make_grid())
     avoid = set()

@@ -4,7 +4,7 @@ import pytest
 from builder import find_state
 
 from twistedbot import config
-from twistedbot.behavior_tree import WalkSigns
+from twistedbot.behavior_tree import FollowPlayer, GoToSign, WalkSigns
 from twistedbot.components import ItemStack
 from twistedbot.entities import PLAYER, Entity, EntityPlayer
 from twistedbot.gamedata import ITEM_IDS
@@ -154,6 +154,63 @@ def test_sign_that_is_sent_again_is_not_newer(world):
     assert world.sign_waypoints.find("home").coords.x == 2
     place_sign(world, 1, "waypoint", "home", "", "changed")
     assert world.sign_waypoints.find("home").coords.x == 1
+
+
+# ---- commands
+
+@pytest.fixture
+def following(world, monkeypatch):
+    """The bot has followed the commander, came back after a lost connection and does not see them."""
+    world.said = []
+    monkeypatch.setattr(world.chat, "send_chat_message", world.said.append)
+    tree = world.bot.behavior_tree
+    tree.new_command(FollowPlayer)
+    tree.check_new_command()
+    commander = world.commander.entity
+    tree.restart()
+    world.entities.remove([commander.eid])
+    tree.check_new_command()
+    tree.select_goal()
+    assert tree.current_behavior.name == "doing nothing"
+    return tree, commander
+
+
+def test_follows_again_when_the_commander_comes_later(world, following):
+    tree, commander = following
+    tree.restart()  # once more, before they are here
+    tree.check_new_command()
+    world.entities.add(commander)
+    tree.select_goal()
+    tree.check_new_command()
+    assert tree.current_behavior.name == "following Boss"
+    assert "cannot start following Boss" not in world.said
+
+
+def test_new_command_replaces_the_waiting_one(world, following):
+    tree, commander = following
+    sign(world, 1, "waypoint", "home")
+    tree.new_command(GoToSign, sign_name="home")
+    tree.check_new_command()
+    world.entities.add(commander)
+    tree.check_new_command()
+    assert tree.current_behavior.name == "go to home"
+
+
+def test_stop_cancels_the_waiting_command(world, following):
+    tree, commander = following
+    tree.stop()
+    world.entities.add(commander)
+    tree.select_goal()
+    tree.check_new_command()
+    assert tree.current_behavior.name == "look at player Boss"
+
+
+def test_new_follow_without_commander_is_refused(world, following):
+    tree, _ = following
+    tree.new_command(FollowPlayer)
+    tree.check_new_command()
+    assert tree.user_command is None
+    assert "cannot start following Boss" in world.said
 
 
 # ---- chat

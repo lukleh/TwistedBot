@@ -36,6 +36,7 @@ class BehaviorTree:
         self.bqueue = []
         self.running = False
         self.user_command = None
+        self.is_resuming = False  # the command was given before the bot has died, reconnected...
         self.sleep_until = 0
 
     @property
@@ -113,6 +114,8 @@ class BehaviorTree:
         if self.user_command is None:
             return
         behavior, kwargs = self.user_command
+        if self.is_resuming and behavior.needs_commander and not self.world.commander.in_game:
+            return  # until they come back
         self.user_command = None
         self.cancel_running()
         bh = behavior(self.world, **kwargs)
@@ -126,6 +129,7 @@ class BehaviorTree:
 
     def new_command(self, behavior, **kwargs):
         self.user_command = (behavior, kwargs)
+        self.is_resuming = False
         for b in self.bqueue:  # so that the command does not wait until a path is found
             b.cancel()
 
@@ -137,6 +141,7 @@ class BehaviorTree:
         """The bot is somewhere else, so paths are not valid any more. Whatever it was told to do starts again."""
         if self.bqueue and self.bqueue[0].priority == Priorities.user_command and self.user_command is None:
             self.user_command = self.bqueue[0].command
+        self.is_resuming = True
         self.cancel_running()
         self.sleep_until = self.world.game_ticks + ARRIVAL_TICKS
 
@@ -186,6 +191,8 @@ class BTbase:
 
 class BTGoal(BTbase):
     """Repeats the behaviors from choices() until the goal is reached. None stands for nothing to do now."""
+
+    needs_commander = False
 
     def __init__(self, world):
         super().__init__(world)
@@ -300,6 +307,8 @@ class Idle(BTGoal):
 
 
 class LookAtPlayer(BTGoal):
+    needs_commander = True
+
     def __init__(self, world):
         super().__init__(world)
         self.name = f"look at player {world.commander.name}"
@@ -313,6 +322,8 @@ class LookAtPlayer(BTGoal):
 
 
 class ShowPlayerCursor(BTGoal):
+    needs_commander = True
+
     def __init__(self, world):
         super().__init__(world)
         self.last_look_at = None
@@ -362,6 +373,8 @@ class WalkSigns(BTGoal):
 
 
 class FollowPlayer(BTGoal):
+    needs_commander = True
+
     def __init__(self, world):
         super().__init__(world)
         self.name = f"following {world.commander.name}"

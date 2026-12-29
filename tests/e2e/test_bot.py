@@ -478,6 +478,31 @@ def test_changes_dimension(bot, arena, commander):
 
 # ---- connection
 
+def test_follows_again_when_commander_returns_later(bot, arena, commander):
+    """As after a restart of the server."""
+    commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, -8.5) < 3.5)
+    arena(f"kick {BOT} restart")
+    commander.close()
+    wait_until(lambda: BOT not in arena.players())
+    wait_until(lambda: BOT in arena.players() and COMMANDER not in arena.players())
+    bot.teleports = bot.count("received location") + 1
+    time.sleep(2.5)
+    returned = Player(HOST, PORT, COMMANDER)
+    try:
+        arena(f"tp {COMMANDER} ~10.5 {FLOOR} 8.5")
+        wait_until(lambda: arena.distance(10.5, 8.5) < 3.5, what=f"the bot follows, it is {arena.position()}")
+    finally:
+        returned.close()
+    bot.teleports = bot.count("received location")
+
+
+def test_looks_up_at_commander(bot, arena, commander):
+    arena(f"setblock ~0 {FLOOR + 5} 0 stone", f"tp {COMMANDER} ~0.5 {FLOOR + 6} 0.5")
+    wait_until(lambda: re.findall(r"-?[\d.]+", arena.data(BOT, "Rotation"))[1] == "-90.0",
+               what=f"it is {arena.data(BOT, 'Rotation')}")
+
+
 def test_does_not_return_after_kick(arena):
     bot = join(arena)
     arena(f"kick {BOT} go away")

@@ -98,7 +98,9 @@ class BotEntity:
         self.turn_to_vector(b_obj, utils.Vector(x, y, z))
 
     def turn_to_vector(self, b_obj, vect):
-        if vect.x == 0 and vect.z == 0:
+        if vect.x == 0 and vect.z == 0:  # straight up or down, any yaw is right
+            if vect.y != 0:
+                b_obj.pitch = -90.0 if vect.y > 0 else 90.0
             return
         b_obj.yaw, b_obj.pitch = utils.vector_to_yaw_pitch(vect.x, vect.y, vect.z)
 

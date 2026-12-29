@@ -104,5 +104,7 @@ class Player:
         self.send("client_tick_end")
 
     def close(self):
+        if self.socket.fileno() == -1:  # a test has closed it already
+            return
         self.socket.shutdown(socket.SHUT_RDWR)
         self.socket.close()
