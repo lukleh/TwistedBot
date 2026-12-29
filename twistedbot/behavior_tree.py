@@ -15,6 +15,7 @@ ARRIVAL_TICKS = 20  # until the bot has also received the players and signs arou
 
 
 RIDEABLE_RADIUS = 0.7  # of a horse
+NEAR_DISTANCE = 3  # where the bot stops when it follows
 
 
 class Status:
@@ -152,6 +153,7 @@ class BehaviorTree:
 
 class BTbase:
     name = None
+    needs_commander = False  # nothing to do when they are not around
 
     def __init__(self, world):
         self.world = world
@@ -191,8 +193,6 @@ class BTbase:
 
 class BTGoal(BTbase):
     """Repeats the behaviors from choices() until the goal is reached. None stands for nothing to do now."""
-
-    needs_commander = False
 
     def __init__(self, world):
         super().__init__(world)
@@ -387,11 +387,13 @@ class FollowPlayer(BTGoal):
         while True:
             entity = self.world.commander.entity
             if entity.vehicle is None:
+                position = entity.position
                 coords = self.world.grid.standing_on(entity.aabb)
             else:
-                coords = cell_under(self.world.grid, entity.vehicle.position)
-            if coords is not None and (coords != last_coords or coords.distance(self.bot_object.position) > 4):
-                travel = TravelTo(self.world, coords=coords, shorten_path_by=2, avoid=self.stuck_moves)
+                position = entity.vehicle.position
+                coords = cell_under(self.world.grid, position)
+            if coords is not None and (coords != last_coords or position.distance(self.bot_object.position) > 4):
+                travel = TravelTo(self.world, coords=coords, near=position, avoid=self.stuck_moves)
                 yield travel
                 last_coords = coords if travel.status == Status.success else None
             if self.is_valid():
@@ -458,13 +460,15 @@ class GoToSign(BTGoal):
 
 
 class TravelTo(BTSequencer):
-    def __init__(self, world, coords=None, shorten_path_by=0, avoid=None):
+    """Near is the position of someone the bot goes to. It stops up to two steps before the end, but close to them."""
+
+    def __init__(self, world, coords=None, near=None, avoid=None):
         super().__init__(world)
         self.avoid = set() if avoid is None else avoid
         self.search = None
         self.no_path = False
         self.travel_coords = coords
-        self.shorten_path_by = shorten_path_by
+        self.near = near
         self.path = None
         self.name = f"travel to {coords}"
 
@@ -488,7 +492,14 @@ class TravelTo(BTSequencer):
             return
         if start != self.world.grid.standing_on(self.bot_object.aabb):
             return
-        self.path = astar.path[:len(astar.path) - self.shorten_path_by]
+        self.path = astar.path if self.near is None else self.shorten(astar.path)
+
+    def shorten(self, path):
+        for _ in range(2):
+            if len(path) > 1 and path[-2].offset(0.5, 0, 0.5).distance(self.near) > NEAR_DISTANCE:
+                break
+            path = path[:-1]
+        return path
 
     def cancel(self):
         super().cancel()

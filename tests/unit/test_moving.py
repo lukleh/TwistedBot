@@ -245,6 +245,23 @@ def test_looks_straight_up_and_down(height, pitch):
     assert (walker.body.yaw, walker.body.pitch) == (30, pitch)
 
 
+@pytest.mark.parametrize("near,steps", [
+    ((6.5, 1.0, 6.5), 2), ((6.7, 1.0, 6.7), 1),  # to someone who stands there
+    ((7.5, 1.0, 7.0), 1), ((8.0, 1.0, 8.0), 0),  # to a rider beside the last cell
+])
+def test_stops_near(near, steps):
+    path = [utils.Vector(i, 1, i) for i in range(7)]
+    travel = TravelTo(FakeWorld(make_grid()), coords=path[-1], near=utils.Vector(*near))
+    assert travel.shorten(path) == path[:len(path) - steps]
+    end = travel.shorten(path)[-1].offset(0.5, 0, 0.5)
+    assert end.distance(travel.near) <= 3
+
+
+def test_stays_when_it_is_near():
+    path = [utils.Vector(0, 1, 0), utils.Vector(1, 1, 0)]
+    assert TravelTo(FakeWorld(make_grid()), coords=path[-1], near=utils.Vector(1.5, 1, 0.5)).shorten(path) == []
+
+
 def test_stuck_move_is_avoided():
     world = FakeWorld(make_grid())
     avoid = set()

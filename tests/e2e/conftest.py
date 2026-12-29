@@ -35,7 +35,7 @@ def wait_until(condition, timeout=20, what=None):
         if result := condition():
             return result
         time.sleep(0.1)
-    raise AssertionError(f"did not happen in {timeout} s: {what or condition}")
+    raise AssertionError(f"did not happen in {timeout} s: {what() if callable(what) else what or condition}")
 
 
 class Server:

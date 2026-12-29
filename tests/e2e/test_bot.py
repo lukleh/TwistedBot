@@ -14,7 +14,8 @@ def answer(commander, before, text, timeout=15):
 
 
 def arrives(server, x, y, z, timeout=40):
-    wait_until(lambda: server.cell() == (x, y, z), timeout, f"the bot at {x} {y} {z}, it is at {server.position()}")
+    wait_until(lambda: server.cell() == (x, y, z), timeout,
+               lambda: f"the bot at {x} {y} {z}, it is at {server.position()}")
 
 
 # ---- chat
@@ -137,7 +138,7 @@ def test_go_on_ice_above_lava(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-3 {y - 1} 2 ~12 {y - 1} 14 lava", f"fill ~0 {y - 1} 1 ~0 {y - 1} 8 packed_ice",
           f"fill ~0 {y - 1} 8 ~8 {y - 1} 8 packed_ice")
-    arena.sign(8, y, 8, "waypoint", BASE)
+    arena.sign(8, y, 8, "waypoint", BASE, block="crimson_sign")  # lava would light a fire beside another one
     go(arena, commander, 8, y, 8)
     time.sleep(2)
     assert arena.cell() == (8, y, 8)
@@ -149,7 +150,7 @@ def test_go_down_from_ice(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-3 {y - 1} 2 ~3 {y - 1} 14 lava", f"fill ~0 {y} 1 ~0 {y} 1 stone",
           f"fill ~0 {y + 1} 2 ~0 {y + 1} 7 packed_ice", f"setblock ~0 {y} 8 stone")
-    arena.sign(0, y + 1, 8, "waypoint", BASE)
+    arena.sign(0, y + 1, 8, "waypoint", BASE, block="crimson_sign")
     go(arena, commander, 0, y + 1, 8)
     time.sleep(2)
     assert arena.cell() == (0, y + 1, 8)
@@ -334,8 +335,10 @@ def test_follows_commander_on_a_horse_over_a_hole(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~10 {y - 3} 0 ~10 {y - 1} 0 air",
           f'summon horse ~10.5 {y} 0.5 {{NoAI:1b,Tame:1b,Tags:["horse{MIDDLE}"]}}')
-    arena(f"ride {COMMANDER} mount @e[tag=horse{MIDDLE},limit=1]")
     commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, -8.5) < 3.5)  # from there the last steps are diagonal
+    time.sleep(1)
+    arena(f"ride {COMMANDER} mount @e[tag=horse{MIDDLE},limit=1]")
     wait_until(lambda: arena.distance(10.5, 0.5) < 4, 8, what=f"the bot near the horse, it is {arena.position()}")
     assert "no path" not in bot.log
     arena(f"ride {COMMANDER} dismount")
@@ -486,15 +489,58 @@ def test_follows_again_when_commander_returns_later(bot, arena, commander):
     commander.close()
     wait_until(lambda: BOT not in arena.players())
     wait_until(lambda: BOT in arena.players() and COMMANDER not in arena.players())
-    bot.teleports = bot.count("received location") + 1
     time.sleep(2.5)
+    bot.teleports = bot.count("received location")
     returned = Player(HOST, PORT, COMMANDER)
     try:
         arena(f"tp {COMMANDER} ~10.5 {FLOOR} 8.5")
         wait_until(lambda: arena.distance(10.5, 8.5) < 3.5, what=f"the bot follows, it is {arena.position()}")
     finally:
         returned.close()
-    bot.teleports = bot.count("received location")
+
+
+@pytest.mark.parametrize("event", ["kick", "death"])
+@pytest.mark.parametrize("command", [
+    f"go {BASE}", f"rotate {TOUR}", f"circulate {TOUR}", "follow", "look at me", "show cursor", "drop inventory",
+], ids=lambda command: command.split()[0])  # the names of signs are not the same in all the workers of xdist
+def test_every_command_goes_on(bot, arena, commander, command, event):
+    y = FLOOR
+    arena(f"spawnpoint {BOT} ~0 {y} 0")
+    arena.sign(15, y, 6, "waypoint", BASE)
+    for x, n in ((9, 1), (-9, 2)):
+        arena.sign(x, y, 6, "waypoint", str(n), TOUR)
+    if command == "drop inventory":  # one that takes long enough to be interrupted
+        arena(f"item replace entity {BOT} armor.head with iron_helmet[enchantments={{binding_curse:1}}]")
+    before = commander.say(command)
+    answer(commander, before, "new goal behavior is " if command != "show cursor" else "cursor")
+    time.sleep(1)
+    before = len(commander.chat)
+    arena(f"kick {BOT} restart" if event == "kick" else f"kill {BOT}")
+    if event == "kick":
+        wait_until(lambda: BOT not in arena.players())
+        wait_until(lambda: BOT in arena.players())
+        time.sleep(0.5)
+        bot.teleports = bot.count("received location")
+        arena(f"gamemode survival {BOT}")
+    else:
+        bot.teleports += 1
+        bot.wait_for("I am dead")
+        wait_until(lambda: arena.health() == 20)
+    if command.startswith("go"):
+        arrives(arena, 15, y, 6)
+    elif TOUR in command:
+        assert len(visits(arena, {(9, y, 6): 1, (-9, y, 6): 2}, 3)) == 3
+    elif command == "drop inventory":
+        answer(commander, before, "drop inventory f")  # finished or failed
+    elif command == "show cursor":
+        answer(commander, before, "cursor")
+    else:
+        arena(f"tp {COMMANDER} ~-10.5 {y} 8.5")
+        if command == "follow":
+            wait_until(lambda: arena.distance(-10.5, 8.5) < 3.5, what=f"the bot follows, it is {arena.position()}")
+        else:
+            answer(commander, before, f"new goal behavior is look at player {COMMANDER}")
+    assert bot.process.poll() is None
 
 
 def test_looks_up_at_commander(bot, arena, commander):

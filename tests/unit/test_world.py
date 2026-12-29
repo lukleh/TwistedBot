@@ -186,6 +186,44 @@ def test_follows_again_when_the_commander_comes_later(world, following):
     assert "cannot start following Boss" not in world.said
 
 
+# What starts each command that takes some time, and what it is called then.
+LONG_COMMANDS = {
+    "go home": "go to home", "rotate tour": 'rotate signs in group "tour"',
+    "circulate tour": 'circulate signs in group "tour"', "follow": "following Boss",
+    "look at me": "look at player Boss", "show cursor": "show player Boss cursor",
+    "drop inventory": "drop inventory", "debug inventoryselect bread": "hold item bread",
+}
+SHORT_COMMANDS = {"help", "stop"}
+
+
+def test_every_command_is_known_here(world):
+    """So that a new one is not forgotten in the test below."""
+    assert {c.split()[0] for c in LONG_COMMANDS} | SHORT_COMMANDS == {
+        verb for verb, plugin in world.eventregister.chat_commands.items() if ".core." in type(plugin).__module__}
+
+
+@pytest.mark.parametrize("command,name", LONG_COMMANDS.items())
+@pytest.mark.parametrize("commander_is_late", [False, True])
+@pytest.mark.parametrize("restarts", [1, 2])
+def test_every_command_goes_on_after_a_restart(world, command, name, commander_is_late, restarts):
+    sign(world, 1, "waypoint", "home")
+    sign(world, 2, "waypoint", "1", "tour")
+    sign(world, 3, "waypoint", "2", "tour")
+    world.inventory.set_slot(0, 9, 20, stack("bread"))
+    tree, commander = world.bot.behavior_tree, world.commander.entity
+    world.chat.process_command_line(command)
+    tree.check_new_command()
+    assert tree.current_behavior.name == name
+    for _ in range(restarts):
+        world.bot.on_new_surroundings()
+        if commander_is_late:
+            world.entities.remove([commander.eid])
+            tree.check_new_command()
+    world.entities.add(commander)
+    tree.check_new_command()
+    assert tree.current_behavior.name == name
+
+
 def test_new_command_replaces_the_waiting_one(world, following):
     tree, commander = following
     sign(world, 1, "waypoint", "home")
