@@ -1,9 +1,9 @@
 
-import sys
 import os
+import sys
 from datetime import datetime
 
-from twisted.internet import reactor
+from twisted.internet import error, reactor
 from twisted.python import log, util
 
 
@@ -11,11 +11,11 @@ def exit_on_error(_stuff=None, _why=None):
     log.err(_stuff=_stuff, _why=_why)
     try:
         reactor.stop()
-    except:
+    except error.ReactorNotRunning:
         pass
 
 
-class MinecraftLogObserver(object):
+class MinecraftLogObserver:
 
     def __init__(self, f):
         self.write = f.write
@@ -43,7 +43,7 @@ class MinecraftLogObserver(object):
         util.untilConcludes(self.flush)
 
 
-class Logger(object):
+class Logger:
 
     def __init__(self, name):
         self.name = name
@@ -70,17 +70,17 @@ def getlogger(name):
 
 def start_filelog(filename=None, kind="other_log"):
     if filename is None:
-        filename = "%s.%s.txt" % (kind, datetime.now().strftime("%Y.%m.%d_%H.%M.%S"))
-    fullfile = os.getcwd() + filename
+        filename = "{}.{}.txt".format(kind, datetime.now().strftime("%Y.%m.%d_%H.%M.%S"))
+    fullfile = os.path.abspath(filename)
     try:
-        f = open(filename, "w")
-    except IOError as e:
-        msg("Cannot open log file %s for writing" % fullfile)
-        msg("%s" % e)
+        f = open(filename, "w", encoding="utf-8")
+    except OSError as e:
+        msg(f"Cannot open log file {fullfile} for writing")
+        msg(f"{e}")
         msg("Exiting...")
-        sys.exit()
+        sys.exit(1)
     log.addObserver(MinecraftLogObserver(f).emit)
-    msg("Started logging to file %s" % fullfile)
+    msg(f"Started logging to file {fullfile}")
 
 
 def start_bot_filelog():
@@ -91,6 +91,8 @@ def start_proxy_filelog():
     start_filelog(kind="proxy_log")
 
 
+if hasattr(sys.stdout, "reconfigure"):  # a character that the terminal does not know must not lose the line
+    sys.stdout.reconfigure(errors="backslashreplace")
 log.startLoggingWithObserver(MinecraftLogObserver(sys.stdout).emit, setStdout=0)
 default_logger = getlogger("-")
 default_logger.msg("Start logging")

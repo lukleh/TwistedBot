@@ -1,8 +1,5 @@
+from twistedbot import logbot
+from twistedbot.plugins.base import load
 
-import twistedbot.logbot as logbot
-from twistedbot.plugins.base import load, PluginChatBase
-
-
-name = __name__.split('.')[-1]
-log = logbot.getlogger("%s PLUGINS" % name.upper())
-plugs = load(log, __file__, name)
+log = logbot.getlogger(f"{__name__.rpartition('.')[2].upper()} PLUGINS")
+plugs = load(log, __path__, __name__)

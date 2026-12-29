@@ -1,6 +1,5 @@
-
-from twistedbot.plugins.base import PluginChatBase
 from twistedbot.behavior_tree import WalkSigns
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Rotate(PluginChatBase):
@@ -16,13 +15,13 @@ class Rotate(PluginChatBase):
     def help(self):
         return ["rotate/circulate sign group",
                 "rotate - 'group' rotates (after the end, goes back to the beginning) between signs (see readme)",
-                "circulate -'group' circulates (at the end, goes backward towards the beginnings) between signs"]
+                "circulate -'group' circulates (at the end, goes backward towards the beginning) between signs"]
 
-    def command(self, sender, command, args):
-        if subject:
-            self.world.bot.behavior_tree.new_command(WalkSigns, group=" ".join(subject), walk_type=verb)
+    def command(self, verb, args):
+        if args:
+            self.world.bot.behavior_tree.new_command(WalkSigns, group=" ".join(args), walk_type=verb)
         else:
-            self.send_chat_message("which sign group to %s?" % verb)
+            self.send_chat_message(f"which sign group to {verb}?")
 
 
 plugin = Rotate

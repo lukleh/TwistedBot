@@ -1,314 +1,119 @@
+import math
 
-import collections
-
-import logbot
-import items
-import utils
-import config
-from axisbox import AABB
-from utils import Vector
-
+from . import config, gamedata, logbot
+from .axisbox import AABB
+from .utils import Vector
 
 log = logbot.getlogger("ENTITIES")
 
+PLAYER = gamedata.ENTITIES.index("player")
 
-class Entity(object):
-    def __init__(self, eid=None, x=None, y=None, z=None):
+# How much higher than the vehicle the feet of a player are, measured on the server. About zero for the others.
+RIDER_HEIGHT = {
+    "minecart": -0.41, "horse": 0.84, "skeleton_horse": 0.72, "zombie_horse": 0.72, "donkey": 0.51, "mule": 0.61,
+    "pig": 0.27, "strider": 1.1, "camel": 1.4, "camel_husk": 1.4, "llama": 0.77, "trader_llama": 0.77, "nautilus": 0.54,
+    "zombie_nautilus": 0.54, "happy_ghast": 3.4,
+}
+
+
+class Entity:
+    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0):
         self.eid = eid
-        self.x = x
-        self.y = y
-        self.z = z
-        self.velocity = Vector(0, 0, 0)
-        self.is_bot = False
-        self.is_mob = False
-        self.is_player = False
-        self.is_xp_orb = False
-        self.is_object = False
-        self.is_itemstack = False
-        self.is_painting = False
-
-    def __hash__(self):
-        return self.eid
-
-    def __eq__(self, o):
-        return self.eid == o.eid
+        self.etype = etype
+        self.vehicle = None
+        self.position = position
+        self.body_yaw = yaw
+        self.pitch = pitch
+        self.yaw = head_yaw  # where it looks
 
     def __repr__(self):
-        return "EID %d %s" % (self.eid, self.__class__.__name__)
+        return f"EID {self.eid} {gamedata.ENTITIES[self.etype]}"
 
     @property
     def position(self):
-        return Vector(self.x / 32.0, self.y / 32.0, self.z / 32.0)
+        """The server does not send the position of those who ride, only that of the vehicle."""
+        if self.vehicle is None:
+            return self._position
+        name = gamedata.ENTITIES[self.vehicle.etype]
+        height = -0.41 if name.endswith("_boat") else -0.1 if name.endswith("_raft") else RIDER_HEIGHT.get(name, 0)
+        return self.vehicle.position.offset(dy=height)
 
-    @property
-    def grid_position(self):
-        return self.position.grid_shift()
-
-    @property
-    def section_position(self):
-        return Vector(self.x / 512.0, self.y / 512.0, self.z / 512.0).grid_shift()
-
-
-class EntityBot(Entity):
-    def __init__(self, **kwargs):
-        super(EntityBot, self).__init__(**kwargs)
-        self.is_bot = True
+    @position.setter
+    def position(self, position):
+        self._position = position
 
 
-class EntityLiving(Entity):
-    def __init__(self, yaw=None, pitch=None, **kwargs):
-        super(EntityLiving, self).__init__(**kwargs)
-        self.yaw = yaw
-        self.pitch = pitch
-
-    @property
-    def orientation(self):
-        return (self.yaw, self.pitch)
-
-    @property
-    def location(self):
-        x, y, z = self.position
-        yaw, pitch = self.orientation
-        return (x, y, z, yaw, pitch)
-
-
-class EntityMob(EntityLiving):
-    def __init__(self, etype=None, head_yaw=None, velocity_x=None, velocity_y=None, velocity_z=None, metadata=None, **kwargs):
-        super(EntityMob, self).__init__(**kwargs)
-        self.etype = etype
-        self.head_yaw = head_yaw
-        self.status = None
-        self.is_mob = True
-        #TODO assign mob type according to the etype and metadata
-
-
-class EntityPlayer(EntityLiving):
-    width = config.PLAYER_WIDTH
-    height = config.PLAYER_HEIGHT
-
-    def __init__(self, world=None, username=None, held_item=None, **kwargs):
-        super(EntityPlayer, self).__init__(**kwargs)
+class EntityPlayer(Entity):
+    def __init__(self, username=None, **kwargs):
+        super().__init__(**kwargs)
         self.username = username
-        self.held_item = held_item
-        self.is_player = True
-        self.commander = None
-        if world.commander.name == self.username:
-            world.commander.eid = self.eid
+        self.is_sneaking = False
 
     @property
     def position_eyelevel(self):
-        return utils.Vector(self.x / 32.0, self.y / 32.0 + config.PLAYER_EYELEVEL, self.z / 32.0)
+        eyelevel = config.PLAYER_SNEAKING_EYELEVEL if self.is_sneaking else config.PLAYER_EYELEVEL
+        return self.position.offset(dy=eyelevel)
 
     @property
     def aabb(self):
-        return AABB.from_point_and_dimensions(self.position, self.width, self.height)
+        return AABB.from_player_coords(self.position)
 
 
-class EntityObjectVehicle(Entity):
-    def __init__(self, etype=None, object_data=None, velocity=None, **kwargs):
-        super(EntityObjectVehicle, self).__init__(**kwargs)
-        self.etype = etype
-        self.thrower = object_data
-        self.is_object = True
-        if self.thrower > 0:
-            self.vel_x = velocity["x"]
-            self.vel_y = velocity["y"]
-            self.vel_z = velocity["z"]
+class Entities:
+    """Entities around the bot. The bot itself is not among them."""
 
-
-class EntityItem(EntityObjectVehicle):
-    width = 0.25
-    height = 0.25
-
-    def __init__(self, **kwargs):
-        super(EntityItem, self).__init__(**kwargs)
-        self.is_itemstack = True
-        self.itemstack = None
-
-    @property
-    def aabb(self):
-        return AABB.from_point_and_dimensions(self.position, self.width, self.height)
-
-
-class EntityExperienceOrb(Entity):
-    def __init__(self, count=0, **kwargs):
-        super(EntityExperienceOrb, self).__init__(**kwargs)
-        self.quantity = count
-        self.is_xp_orb = True
-
-
-class EntityPainting(Entity):
-    def __init__(self, title=None, **kwargs):
-        super(EntityPainting, self).__init__(**kwargs)
-        self.title = title
-        self.is_painting = True
-
-
-class Entities(object):
-    def __init__(self, dimension):
-        self.dimension = dimension
-        self.world = dimension.world
+    def __init__(self):
         self.entities = {}
-        self.snap_entity2grid = {}
-        self.snap_grid2entity = collections.defaultdict(set)
-
-    def entities_in_distance(self, coords, distance=159):
-        center_section = (coords / 16.0).grid_shift()
-        for crd in utils.grid_sections_around(center_section, distance=distance / 16 + 1):
-            if crd in self.snap_grid2entity:
-                for ent in self.snap_grid2entity[crd]:
-                    yield ent
-
-    def has_entity_eid(self, eid):
-        return eid in self.entities
 
     def get_entity(self, eid):
-        if eid is None:
-            return None
-        return self.entities.get(eid, None)
+        return self.entities.get(eid)
 
-    def delete_entity(self, eid):
+    def find_player(self, name):
+        for entity in self.entities.values():
+            if isinstance(entity, EntityPlayer) and entity.username.lower() == name.lower():
+                return entity
+        return None
+
+    def add(self, entity):
+        self.entities[entity.eid] = entity
+
+    def remove(self, eids):
+        for eid in eids:
+            self.set_passengers(eid, [])
+            self.entities.pop(eid, None)
+
+    def set_passengers(self, eid, passengers):
+        """Who rides the entity now; the others have got off."""
+        vehicle = self.get_entity(eid)
+        if vehicle is None:
+            return
+        for entity in self.entities.values():
+            if entity.eid in passengers:
+                entity.vehicle = vehicle
+            elif entity.vehicle is vehicle:
+                entity.position = entity.position  # until the server says where they are
+                entity.vehicle = None
+
+    def move(self, eid, delta):
+        """Move by 1/4096 of a block. The server counts from a position rounded to the same units."""
         entity = self.get_entity(eid)
         if entity is not None:
-            if entity.eid == self.world.commander.eid:
-                self.world.commander.eid = None
-            old_sec_pos = self.snap_entity2grid[entity]
-            self.snap_grid2entity[old_sec_pos].remove(entity)
-            if not self.snap_grid2entity[old_sec_pos]:
-                del self.snap_grid2entity[old_sec_pos]
-            del self.entities[eid]
-            return True
-        else:
-            return False
+            entity.position = Vector(*(
+                p if d == 0 else (math.floor(p * 4096 + 0.5) + d) / 4096
+                for p, d in zip(entity.position.tuple, delta, strict=True)))
 
-    def position_updated(self, entity, remove=False):
-        old_sec_pos = self.snap_entity2grid[entity]
-        sec_pos = entity.section_position
-        if old_sec_pos != sec_pos:
-            self.snap_entity2grid[entity] = entity.section_position
-            self.snap_grid2entity[old_sec_pos].remove(entity)
-            if not self.snap_grid2entity[old_sec_pos]:
-                del self.snap_grid2entity[old_sec_pos]
-            self.snap_grid2entity[sec_pos].add(entity)
+    def teleport(self, eid, position):
+        entity = self.get_entity(eid)
+        if entity is not None:
+            entity.position = position
 
-    def maybe_commander(self, entity):
-        if self.world.commander.eid != entity.eid:
+    def look(self, eid, yaw=None, pitch=None, head_yaw=None):
+        entity = self.get_entity(eid)
+        if entity is None:
             return
-        gpos = entity.grid_position
-        block = self.dimension.grid.standing_on_block(entity.aabb)
-        if block is None:
-            return
-        if self.world.commander.last_block is not None and self.world.commander.last_block == block:
-            return
-        self.world.commander.last_block = block
-        #TODO put some nice debug code here
-        self.world.commander.last_possition = gpos
-
-    def entityupdate(fn):
-        def f(self, eid=None, **kwargs):
-            entity = self.get_entity(eid)
-            if entity is None:
-                # received entity update packet for entity that was not initialized with new_*, this should not happen
-                log.msg("do not have entity id %d registered call by %s" % (eid, fn.__name__))
-                return
-            if entity.is_bot:
-                # server is trying to change my parameters, like velocity, and I can ignore it :)
-                pass
-            fn(self, entity, eid=eid, **kwargs)
-            self.maybe_commander(entity)
-        return f
-
-    def entitynew(fn):
-        def f(self, **kwargs):
-            entity = fn(self, **kwargs)
-            if entity.eid in self.entities:
-                self.delete_entity(entity.eid)
-            self.entities[entity.eid] = entity
-            self.snap_entity2grid[entity] = entity.section_position
-            self.snap_grid2entity[entity.section_position].add(entity)
-        return f
-
-    def new_bot(self, eid):
-        self.entities[eid] = EntityBot(eid=eid, x=0, y=0, z=0)
-
-    @entitynew
-    def new_player(self, **kwargs):
-        return EntityPlayer(world=self.world, **kwargs)
-
-    @entitynew
-    def new_objectvehicle(self, etype, **kwargs):
-        if etype == 2:
-            return EntityItem(**kwargs)
-        else:
-            return EntityObjectVehicle(etype=etype, **kwargs)
-
-    @entitynew
-    def new_mob(self, **kwargs):
-        return EntityMob(**kwargs)
-
-    @entitynew
-    def new_painting(self, **kwargs):
-        return EntityPainting(**kwargs)
-
-    @entitynew
-    def new_experience_orb(self, **kwargs):
-        return EntityExperienceOrb(**kwargs)
-
-    @entityupdate
-    def velocity(self, entity, eid, x, y, z):
-        entity.velocity = Vector(x, y, z)
-
-    def destroy(self, eids):
-        for eid in eids:
-            if not self.delete_entity(eid):
-                log.msg('Cannot destroy entity id %d because it is not registered' % eid)
-                pass
-
-    @entityupdate
-    def move(self, entity, eid, dx, dy, dz):
-        entity.x += dx
-        entity.y += dy
-        entity.z += dz
-        self.position_updated(entity)
-
-    @entityupdate
-    def look(self, entity, eid, yaw, pitch):
-        entity.yaw = yaw
-        entity.pitch = pitch
-
-    @entityupdate
-    def move_look(self, entity, eid, dx, dy, dz, yaw, pitch):
-        entity.x += dx
-        entity.y += dy
-        entity.z += dz
-        entity.yaw = yaw
-        entity.pitch = pitch
-        self.position_updated(entity)
-
-    @entityupdate
-    def teleport(self, entity, eid, x, y, z, yaw, pitch):
-        entity.x = x
-        entity.y = y
-        entity.z = z
-        entity.yaw = yaw
-        entity.pitch = pitch
-        self.position_updated(entity)
-
-    @entityupdate
-    def head_look(self, entity, eid, yaw):
-        entity.yaw = yaw
-
-    @entityupdate
-    def status(self, entity, eid, status):
-        entity.status = status
-
-    @entityupdate
-    def attach(self, entity, eid, vehicle_id):
-        pass
-
-    @entityupdate
-    def metadata(self, entity, eid, metadata):
-        if entity.is_itemstack:
-            slotdata = metadata[10].value
-            istack = items.ItemStack.from_slotdata(slotdata)
-            entity.itemstack = istack
+        if yaw is not None:
+            entity.body_yaw = yaw
+        if pitch is not None:
+            entity.pitch = pitch
+        if head_yaw is not None:
+            entity.yaw = head_yaw

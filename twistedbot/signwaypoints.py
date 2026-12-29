@@ -1,158 +1,105 @@
+"""Waypoints: places that players mark with signs. The format of the text is described in README."""
 
 import re
 
-import logbot
-import utils
+from . import logbot
 
 log = logbot.getlogger("SIGNS")
 
+NUMBER = re.compile(r"-?\d+([.,]\d+)?")
 
-class Sign(object):
-    def __init__(self, coords, line1, line2, line3, line4):
+
+class Sign:
+    def __init__(self, coords, lines):
+        lines = [" ".join(line.lower().split()) for line in lines]
         self.coords = coords
-        self.line1 = line1.strip().lower()
-        self.line2 = line2.strip().lower()
-        self.line3 = line3.strip().lower()
-        self.line4 = line4.strip().lower()
-        self.value = None
-        self.decode()
-        self.is_waypoint = self.line1 == "waypoint"
-        self.is_groupable = self.group and self.value is not None
-
-    def decode(self):
-        self.line2 = re.sub(ur"\s+", " ", self.line2)
-        self.line3 = re.sub(ur"\s+", " ", self.line3)
-        self.line4 = re.sub(ur"\s+", " ", self.line4)
-        try:
-            self.name = self.line4
-            self.value = float(re.sub(ur",", ".", self.line2))
-        except ValueError:
-            self.name = self.line2
+        self.lines = lines
+        self.is_waypoint = lines[0] == "waypoint"
+        self.group = lines[2]
+        if NUMBER.fullmatch(lines[1]):
+            self.value = float(lines[1].replace(",", "."))
+            self.name = lines[3] or ("" if self.group else lines[1])
+        else:
             self.value = None
-        self.group = self.line3
+            self.name = lines[1]
 
-    def __gt__(self, sign):
-        return self.value > sign.value
+    @property
+    def is_groupable(self):
+        return bool(self.group) and self.value is not None
 
-    def __lt__(self, sign):
-        return self.value < sign.value
-
-    def __eq__(self, sgn):
-        if sgn is None:
-            return False
-        return self.coords == sgn.coords
+    @property
+    def order(self):
+        return self.value, self.coords.tuple  # signs with the same number still have an order
 
     def __repr__(self):
-        return "$coords:%s group:%s value:%s name:%s$" % (str(self.coords), self.group, self.value, self.name)
+        return f"$coords:{self.coords} group:{self.group} value:{self.value} name:{self.name}$"
 
 
-class SignWayPoints(object):
-    def __init__(self, dimension):
-        self.dimension = dimension
-        self.sign_points = {}
-        self.crd_to_sign = {}
-        self.ordered_sign_groups = {}
+class SignWayPoints:
+    def __init__(self, grid):
+        self.grid = grid
+        self.signs = {}
 
-    def update_sign(self, x, y, z, line1, line2, line3, line4):
-        sign = Sign(utils.Vector(x, y, z), line1, line2, line3, line4)
+    def update_sign(self, coords, lines):
+        sign = Sign(coords, lines)
+        known = self.signs.get(coords)
+        if known is not None and known.lines == sign.lines:  # sent again with the chunk, that does not make it newer
+            return
+        self.signs.pop(coords, None)
         if sign.is_waypoint:
-            self.new(sign)
+            self.signs[coords] = sign
+
+    def forget_broken(self, coords):
+        """One in a part of the world that is not loaded is believed to be still there."""
+        if (coords in self.signs and self.grid.is_loaded(coords.x, coords.z)
+                and not self.grid.get_state(*coords.tuple).is_sign):
+            del self.signs[coords]
 
     def check_sign(self, sign):
-        sblk = self.dimension.grid.get_block_coords(sign.coords)
-        if not sblk.is_sign:
-            self.remove(sign.coords)
-            return False
-        else:
-            return self.has_sign_at(sign.coords)
+        """Whether the sign is still there."""
+        self.forget_broken(sign.coords)
+        return sign.coords in self.signs
 
-    def has_sign_at(self, crd):
-        return crd in self.crd_to_sign
+    def existing(self):
+        """Signs that are still there, the newest first."""
+        return [s for s in reversed(list(self.signs.values())) if self.check_sign(s)]
 
-    def has_group(self, group):
-        return group in self.ordered_sign_groups
+    def group(self, name):
+        """Signs of the group in their order."""
+        return sorted((s for s in self.existing() if s.is_groupable and s.group == name), key=lambda s: s.order)
 
-    def has_name_point(self, name):
-        return name in self.sign_points
+    def has_group(self, name):
+        return bool(self.group(name))
 
-    def log_new_sign(self, sign):
-        msg = "adding sign at %s" % str(sign.coords)
-        if sign.group:
-            msg += " group '%s'" % sign.group
-        if sign.value:
-            msg += " value '%s'" % sign.value
-        if sign.name:
-            msg += " name '%s'" % sign.name
-        log.msg(msg)
+    def find(self, name):
+        """Sign with the name, or with the group and order separated by a space. None when there is not any."""
+        for sign in self.existing():
+            if sign.name and sign.name == name:
+                return sign
+        group, _, order = name.rpartition(" ")
+        if NUMBER.fullmatch(order):
+            value = float(order.replace(",", "."))
+            return next((s for s in self.group(group) if s.value == value), None)
+        return None
 
-    def new(self, sign):
-        if self.has_sign_at(sign.coords):
-            self.remove(sign.coords)
-        if sign.is_groupable:
-            if sign.group not in self.ordered_sign_groups:
-                self.ordered_sign_groups[sign.group] = utils.OrderedLinkedList(name=sign.group)
-            self.ordered_sign_groups[sign.group].add(sign.value, sign)
-        if sign.name:
-            self.sign_points[sign.name] = sign
-        if sign.coords not in self.crd_to_sign:
-            # self.log_new_sign(sign)
-            pass
-        self.crd_to_sign[sign.coords] = sign
+    def next_rotate(self, group, current, forward):
+        """After the last sign goes the first one. Returns the sign and the direction."""
+        signs = self.group(group)
+        if current is None:
+            return signs[0], forward
+        return next((s for s in signs if s.order > current.order), signs[0]), forward
 
-    def remove(self, crd):
-        if crd in self.crd_to_sign:
-            sign = self.crd_to_sign[crd]
-            if sign.group in self.ordered_sign_groups:
-                self.ordered_sign_groups[sign.group].remove(sign)
-                if self.ordered_sign_groups[sign.group].is_empty:
-                    del self.ordered_sign_groups[sign.group]
-            if sign.name in self.sign_points:
-                del self.sign_points[sign.name]
-
-    def get_namepoint(self, name):
-        if self.has_name_point(name):
-            s = self.sign_points[name]
-            return s
-        else:
-            return None
-
-    def get_name_from_group(self, name):
-        group, _, order = name.rpartition(' ')
-        if not self.has_group(group):
-            return None
-        try:
-            order = float(order)
-        except ValueError:
-            return None
-        return self.ordered_sign_groups[group].get_by_order(order)
-
-    def get_groupnext_rotate(self, group, current_sign=None, forward_direction=None):
-        sgroup = self.ordered_sign_groups[group]
-        if current_sign is None:
-            return sgroup.first_sign, None
-        for sign in sgroup.iter():
-            if sign > current_sign:
-                return sign, None
-        else:
-            return sgroup.first_sign, None
-
-    def get_groupnext_circulate(self, group, current_sign=None, forward_direction=True):
-        sgroup = self.ordered_sign_groups[group]
-        if current_sign is None:
-            return sgroup.first_sign, forward_direction
-        for sign in sgroup.iter(forward_direction):
-            if forward_direction:
-                if sign > current_sign:
-                    return sign, forward_direction
-            else:
-                if sign < current_sign:
-                    return sign, forward_direction
-        else:
-            forward_direction = not forward_direction
-            for sign in sgroup.iter(forward_direction):
-                if forward_direction:
-                    if sign > current_sign:
-                        return sign, forward_direction
-                else:
-                    if sign < current_sign:
-                        return sign, forward_direction
+    def next_circulate(self, group, current, forward):
+        """At the end turns back. Returns the sign and the direction."""
+        signs = self.group(group)
+        if current is None:
+            return signs[0], forward
+        after = [s for s in signs if s.order > current.order]
+        before = [s for s in signs if s.order < current.order]
+        if forward and not after or not forward and not before:
+            forward = not forward
+        if forward and after:
+            return after[0], forward
+        if not forward and before:
+            return before[-1], forward
+        return signs[0], forward

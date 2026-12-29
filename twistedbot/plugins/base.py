@@ -1,34 +1,24 @@
-
-import os
-import pkgutil
 import abc
-
-from functools import wraps
-
-
-class PluginMeta(abc.ABCMeta): 
-    def __new__(meta, name, bases, dct):
-        cls = super(PluginMeta, meta).__new__(meta, name, bases, dct)
-        cls.handlers = []
-        for name, obj in cls.__dict__.iteritems():
-            if hasattr(obj, "__call__") and  name.startswith("on_"):
-                cls.handlers.append(name)
-        return cls
+import importlib
+import pkgutil
 
 
-class PluginBase(object):
-    __metaclass__ = PluginMeta
-
+class PluginBase:
     def __init__(self, world):
         self.world = world
 
+    @property
+    def handlers(self):
+        """Names of the methods that handle events."""
+        return [name for name in dir(type(self)) if name.startswith("on_") and callable(getattr(type(self), name))]
 
-class PluginChatBase(PluginBase):
 
+class PluginChatBase(PluginBase, abc.ABC):
     def send_chat_message(self, msg):
         self.world.chat.send_chat_message(msg)
 
-    @abc.abstractproperty
+    @property
+    @abc.abstractmethod
     def command_verb(self):
         pass
 
@@ -36,12 +26,13 @@ class PluginChatBase(PluginBase):
     def aliases(self):
         return []
 
-    @abc.abstractproperty
+    @property
+    @abc.abstractmethod
     def help(self):
         pass
 
     @abc.abstractmethod
-    def command(self, sender, command, args):
+    def command(self, verb, args):
         pass
 
 
@@ -49,33 +40,19 @@ class PluginEventHandlerBase(PluginBase):
     pass
 
 
-class PluginPlannerBase(object):
-    pass
-
-
-def load(log, call_file, group):
+def load(log, path, package):
+    """Plugin classes from the modules of a package. A broken module is skipped."""
     plugs = []
-    path = [os.path.dirname(os.path.realpath(call_file))]
-    for loader, name, _ in list(pkgutil.iter_modules(path=path)):
+    for info in pkgutil.iter_modules(path):
+        name = f"{package}.{info.name}"
         try:
-            mpath = ".".join([__package__, group, name])
-            module = loader.find_module(mpath).load_module(mpath)
-            if not getattr(module, "plugin", False):
-                log.msg("module %s does not include plugin" % module.__name__)
-                continue
-            plugin_class = module.plugin
-            plugin_path = "%s.%s" % (module.__name__, plugin_class.__name__)
-            if issubclass(plugin_class, PluginChatBase):
-                log.msg("loaded chat plugin %s" % plugin_path)
-                plugs.append(plugin_class)
-            elif issubclass(plugin_class, PluginEventHandlerBase):
-                log.msg("loaded event plugin %s" % plugin_path)
-                plugs.append(plugin_class)
-            elif issubclass(plugin_class, PluginPlannerBase):
-                log.msg("loaded planner plugin %s" % plugin_path)
-                plugs.append(plugin_class)
-            else:
-                log.msg("class %s is not plugin" % plugin_path)
+            plugin_class = getattr(importlib.import_module(name), "plugin", None)
         except Exception as e:
-            log.err(_stuff=e, _why="could not load plugin %s.py" % os.path.join(path[0], name))
+            log.err(e, f"could not load plugin {name}")
+            continue
+        if isinstance(plugin_class, type) and issubclass(plugin_class, PluginBase):
+            log.msg(f"loaded plugin {name}.{plugin_class.__name__}")
+            plugs.append(plugin_class)
+        else:
+            log.msg(f"module {name} does not include a plugin")
     return plugs

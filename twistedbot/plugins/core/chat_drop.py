@@ -1,6 +1,5 @@
-
-from twistedbot.plugins.base import PluginChatBase
 from twistedbot.behavior_tree import DropInventory
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Drop(PluginChatBase):
@@ -12,7 +11,7 @@ class Drop(PluginChatBase):
     def help(self):
         return "'drop inventory' drops all items from inventory"
 
-    def command(self, sender, command, args):
+    def command(self, verb, args):
         if args:
             what = args[0]
             if what == "inventory":

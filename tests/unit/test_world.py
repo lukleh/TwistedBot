@@ -1,0 +1,382 @@
+"""Signs, chat, inventory and events, with a protocol that only remembers what the bot sends."""
+
+import pytest
+from builder import find_state
+
+from twistedbot import config
+from twistedbot.behavior_tree import WalkSigns
+from twistedbot.components import ItemStack
+from twistedbot.entities import PLAYER, Entity, EntityPlayer
+from twistedbot.gamedata import ITEM_IDS
+from twistedbot.plugins.base import PluginChatBase, PluginEventHandlerBase
+from twistedbot.plugins.core.protocol_events import attribute_value
+from twistedbot.utils import Vector
+from twistedbot.world import World
+
+
+class Recorder:
+    def __init__(self):
+        self.sent = []
+        self.chat = []
+
+    def send(self, name, body=b""):
+        self.sent.append((name, body))
+
+    def send_chat(self, message):
+        self.chat.append(message)
+
+    def send_command(self, command):
+        self.chat.append("/" + command)
+
+
+@pytest.fixture
+def world():
+    world = World("localhost", 1, "Boss", "bot")
+    world.protocol = Recorder()
+    world.logged_in = True
+    world.entities.add(EntityPlayer(username="Boss", eid=5, etype=PLAYER, position=Vector(0, 0, 0)))
+    return world
+
+
+def said(world):
+    for _ in range(3000):
+        world.chat.tick()
+    return world.protocol.chat
+
+
+# ---- signs
+
+def sign(world, x, *lines):
+    world.sign_waypoints.update_sign(Vector(x, 0, 0), [*lines, "", "", ""][:4])
+
+
+def order(step, count, group="tour"):
+    current, forward, out = None, True, []
+    for _ in range(count):
+        current, forward = step(group, current, forward)
+        out.append(current.value)
+    return out
+
+
+def test_sign_formats(world):
+    signs = world.sign_waypoints
+    sign(world, 1, " WayPoint ", "My   Home")
+    sign(world, 2, "waypoint", "3,5", "Tour", "kitchen")
+    sign(world, 3, "hello", "nowhere")
+    sign(world, 4, "waypoint", "nan", "tour")
+    assert signs.find("my home").coords.x == 1
+    assert signs.find("kitchen").coords.x == signs.find("tour 3.5").coords.x == 2
+    assert signs.find("nowhere") is signs.find("tour 3") is signs.find("tour") is None
+    assert signs.find("nan").coords.x == 4
+    assert len(signs.group("tour")) == 1
+
+
+def test_orders(world):
+    for x, n in enumerate(("10", "2", "1", "2")):
+        sign(world, x, "waypoint", n, "tour")
+    assert order(world.sign_waypoints.next_rotate, 6) == [1, 2, 2, 10, 1, 2]
+    assert order(world.sign_waypoints.next_circulate, 8) == [1, 2, 2, 10, 2, 2, 1, 2]
+
+
+def test_one_sign_and_changed_sign(world):
+    sign(world, 1, "waypoint", "1", "tour")
+    assert order(world.sign_waypoints.next_circulate, 3) == [1, 1, 1]
+    sign(world, 1, "something", "else")
+    assert not world.sign_waypoints.has_group("tour")
+
+
+def place_sign(world, x, *lines):
+    from twistedbot.chunk import Chunk, Section
+    if not world.grid.is_loaded(x, 0):
+        world.grid.load_chunk(Chunk(x >> 4, 0, 0, [Section.air()]))
+    world.grid.change_block(x, 0, 0, find_state("oak_sign"))
+    sign(world, x, *lines)
+
+
+def test_moved_sign(world):
+    place_sign(world, 1, "waypoint", "home")
+    place_sign(world, 2, "waypoint", "1", "tour")
+    world.grid.change_block(1, 0, 0, 0)
+    world.grid.change_block(2, 0, 0, 0)
+    place_sign(world, 3, "waypoint", "home")
+    place_sign(world, 4, "waypoint", "1", "tour")
+    assert world.sign_waypoints.find("home").coords.x == 3
+    assert world.sign_waypoints.find("tour 1").coords.x == 4
+    place_sign(world, 5, "waypoint", "home")  # the newest of those that exist
+    assert world.sign_waypoints.find("home").coords.x == 5
+
+
+def test_number_without_group_is_a_name(world):
+    sign(world, 1, "waypoint", "5")
+    sign(world, 2, "waypoint", "6", "", "six")
+    sign(world, 3, "waypoint", "7", "tour")
+    signs = world.sign_waypoints
+    assert signs.find("5").coords.x == 1
+    assert signs.find("six").coords.x == 2
+    assert signs.find("6") is signs.find("7") is None
+
+
+def test_sign_with_changed_number(world):
+    """The tour goes on from the new number."""
+    for x in (1, 2, 3):
+        sign(world, x, "waypoint", str(x), "tour")
+    walk = WalkSigns(world, group="tour", walk_type="rotate")
+    assert next(walk.choices_queue).travel_coords.x == 1
+    sign(world, 1, "waypoint", "1.5", "tour")
+    assert next(walk.choices_queue).travel_coords.x == 2
+
+
+@pytest.mark.parametrize("walk_type", ["rotate", "circulate"])
+@pytest.mark.parametrize("lines", [("waypoint", "shop", "tour"), ("waypoint", "9", "other"), ("hello",)])
+def test_sign_that_left_the_group(world, walk_type, lines):
+    for x in (1, 2, 3):
+        sign(world, x, "waypoint", str(x), "tour")
+    walk = WalkSigns(world, group="tour", walk_type=walk_type)
+    assert next(walk.choices_queue).travel_coords.x == 1
+    sign(world, 1, *lines)
+    assert next(walk.choices_queue).travel_coords.x == 2
+
+
+def test_sign_placed_again_is_the_newest(world):
+    place_sign(world, 1, "waypoint", "home")
+    place_sign(world, 2, "waypoint", "home")
+    world.eventregister.fire("on_block_update", changes=[(1, 0, 0, 0)])
+    world.eventregister.fire("on_block_update", changes=[(1, 0, 0, find_state("oak_sign"))])
+    sign(world, 1, "waypoint", "home")
+    assert world.sign_waypoints.find("home").coords.x == 1
+
+
+def test_sign_that_is_sent_again_is_not_newer(world):
+    """As after a death, when the server sends the chunks again."""
+    place_sign(world, 1, "waypoint", "home")
+    place_sign(world, 2, "waypoint", "home")
+    place_sign(world, 1, "waypoint", "home")
+    assert world.sign_waypoints.find("home").coords.x == 2
+    place_sign(world, 1, "waypoint", "home", "", "changed")
+    assert world.sign_waypoints.find("home").coords.x == 1
+
+
+# ---- chat
+
+def test_only_commander_is_obeyed(world):
+    world.eventregister.fire("on_chat", sender="Bossy", message="help")
+    world.eventregister.fire("on_chat", sender=None, message="help")
+    assert said(world) == []
+    world.eventregister.fire("on_chat", sender="boss", message="\u00a7aHELP go")
+    assert said(world) == ["go to specific sign, can be group name and order separated with space"]
+
+
+@pytest.mark.parametrize("command,answer", [
+    ("nonsense", "Unknown command: nonsense"), ("go", "go where?"), ("drop", "drop what?"),
+    ("rotate", "which sign group"),
+    ("show sign", "show which sign?"), ("show inventory", "inventory is empty"),
+    ("debug inventoryselect x", "unknown item"),
+    ("help nonsense", "unknown command"), ("look away", "look at what?"),
+])
+def test_wrong_commands(world, command, answer):
+    world.chat.process_command_line(command)
+    assert answer in said(world)[0]
+
+
+def test_chat_rate(world):
+    """The server kicks when its counter reaches 200; it adds 20 for a message and takes 1 every tick."""
+    world.chat.send_chat_message([f"m{i}" for i in range(30)])
+    counter = seen = 0
+    for _ in range(1000):
+        world.chat.tick()
+        counter = max(0, counter - 1) + 20 * (len(world.protocol.chat) - seen)
+        seen = len(world.protocol.chat)
+        assert counter < 200
+    assert world.protocol.chat == [f"m{i}" for i in range(30)]
+
+
+def test_long_line_is_divided(world, monkeypatch):
+    monkeypatch.setattr(config, "WHISPER", True)
+    world.chat.send_chat_message("x" * 600)
+    parts = said(world)
+    assert all(len(p) <= 256 and p.startswith("/tell Boss ") for p in parts)
+    assert sum(p.count("x") for p in parts) == 600
+
+
+def test_length_is_in_utf16(world):
+    """The server disconnects a client that sends more than 256 units of UTF-16; an emoji has two."""
+    world.chat.send_chat_message("a" + "\U0001f3e0" * 200)
+    parts = said(world)
+    assert "".join(parts) == "a" + "\U0001f3e0" * 200
+    assert all(len(p.encode("utf-16-le")) <= 512 for p in parts)
+
+
+@pytest.mark.parametrize("text", ["x" * 256 + "/op stranger", "/op stranger"])
+def test_text_is_never_a_command(world, text):
+    """It can come from a sign that anybody has written."""
+    world.chat.send_chat_message(text)
+    assert not [p for p in said(world) if p.startswith("/")]
+
+
+def test_only_the_last_cursor_is_said(world):
+    for i in range(50):
+        world.chat.send_chat_message(f"cursor {i}", replaces="cursor")
+        world.chat.send_chat_message(f"other {i}") if i < 2 else None
+    assert said(world) == ["other 0", "other 1", "cursor 49"]
+
+
+def test_silent_without_commander(world):
+    world.entities.remove([5])
+    world.chat.send_chat_message("hello")
+    assert said(world) == []
+
+
+# ---- inventory
+
+def stack(name, count=1):
+    return ItemStack(ITEM_IDS[name], count)
+
+
+def test_inventory_numbers(world):
+    inventory = world.inventory
+    for index, name in ((0, "stone"), (9, "dirt"), (36, "iron_boots"), (39, "iron_helmet"), (40, "shield")):
+        inventory.set_by_index(index, stack(name))
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [
+        (5, "iron_helmet"), (8, "iron_boots"), (9, "dirt"), (36, "stone"), (45, "shield")]
+    inventory.set_slot(0, 7, 0, stack("bread"))
+    assert 0 not in [i for i, _ in inventory.occupied_slots()]
+    inventory.set_slot(3, 7, 10, stack("bread"))
+    assert inventory.find_item("bread") is None
+
+
+def test_hold_and_drop(world):
+    inventory = world.inventory
+    inventory.set_slot(0, 9, 20, stack("bread"))
+    inventory.hold_slot(20)
+    assert world.protocol.sent == [("container_click", bytes([0, 9, 0, 20, 0, 2, 0, 0])), ("set_carried_item", b"\0\0")]
+    world.protocol.sent.clear()
+    inventory.drop_slot(38)
+    assert world.protocol.sent == [("container_click", bytes([0, 9, 0, 38, 1, 4, 0, 0]))]
+    world.protocol.sent.clear()
+    inventory.hold_slot(38)
+    assert world.protocol.sent == [("set_carried_item", b"\0\x02")]
+
+
+def test_changes_in_another_window(world):
+    """While a chest is open, changes of the inventory come only with the numbers of its window."""
+    inventory = world.inventory
+    fire = world.eventregister.fire
+    fire("on_open_screen", window_id=4)
+    fire("on_container_set_content", window_id=4, state_id=1, slots=[stack("apple")] * 27 + [None] * 36, carried=None)
+    assert inventory.occupied_slots() == []
+    fire("on_container_set_slot", window_id=4, state_id=1, slot=26, itemstack=stack("dirt"))
+    fire("on_container_set_slot", window_id=4, state_id=1, slot=27, itemstack=stack("bread"))
+    fire("on_container_set_slot", window_id=4, state_id=1, slot=62, itemstack=stack("stone"))
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (44, "stone")]
+
+
+def test_empty_slot_is_used_for_holding(world):
+    inventory = world.inventory
+    inventory.set_slot(0, 9, 36, stack("dirt"))
+    inventory.set_slot(0, 9, 37, stack("dirt"))
+    inventory.set_slot(0, 9, 20, stack("bread"))
+    inventory.hold_slot(20)
+    assert inventory.active_slot == 2
+
+
+def test_selected_slot_after_death(world):
+    """The server selects the first slot and does not say it."""
+    world.protocol.dimension_types = [{"min_y": -64}]
+    world.inventory.active_slot = 5
+    world.eventregister.fire("on_respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=0)
+    assert world.inventory.active_slot == 0
+
+
+# ---- entities
+
+def test_rider_is_where_the_vehicle_is(world):
+    from twistedbot.gamedata import ENTITIES
+    fire = world.eventregister.fire
+    boat = Entity(eid=8, etype=ENTITIES.index("oak_boat"), position=Vector(10, 64, 0))
+    world.entities.add(boat)
+    fire("on_set_passengers", vehicle=8, passengers=[5])
+    fire("on_move_entity_pos", eid=8, delta=(4096, 0, 0))
+    assert world.commander.entity.position == Vector(11, 63.59, 0)
+    fire("on_set_passengers", vehicle=8, passengers=[])
+    fire("on_move_entity_pos", eid=8, delta=(4096, 0, 0))
+    assert world.commander.entity.position.x == 11
+    fire("on_set_passengers", vehicle=8, passengers=[5])
+    fire("on_remove_entities", eids=[8])
+    assert world.commander.entity.vehicle is None
+
+
+# ---- events
+
+def test_broken_plugin_is_skipped(world):
+    class NoHelp(PluginChatBase):
+        command_verb = "mine"
+
+        def command(self, verb, args):
+            pass
+
+    world.eventregister.register_plugin(NoHelp)
+    assert "mine" not in world.eventregister.chat_commands
+
+
+@pytest.mark.parametrize("wrong", ["none", "raises"])
+def test_plugin_with_broken_aliases_is_skipped(world, wrong):
+    class Broken(PluginChatBase):
+        command_verb = "mine"
+        help = "nothing"
+        aliases = None if wrong == "none" else property(lambda self: self.nope)
+
+        def command(self, verb, args):
+            pass
+
+        def on_system_chat(self, message, overlay):
+            raise AssertionError("half registered")
+
+    handlers = len(world.eventregister.events["on_system_chat"].handlers)
+    world.eventregister.register_plugin(Broken)
+    assert "mine" not in world.eventregister.chat_commands
+    assert len(world.eventregister.events["on_system_chat"].handlers) == handlers
+
+
+def test_plugin_can_use_the_world_when_created(monkeypatch):
+    seen = []
+
+    class Reads(PluginEventHandlerBase):
+        def __init__(self, world):
+            super().__init__(world)
+            seen.append((world.bot.name, world.chat, world.commander.name))
+
+    monkeypatch.setattr("twistedbot.plugins.custom.plugs", [Reads])
+    World("localhost", 1, "Boss", "bot")
+    assert seen[0][0] == "bot"
+
+
+def test_error_in_a_plugin_does_not_stop_the_others(world):
+    calls = []
+
+    class Broken(PluginEventHandlerBase):
+        def on_system_chat(self, message, overlay):
+            raise RuntimeError("broken")
+
+    class Child(Broken):
+        def on_system_chat(self, message, overlay):
+            calls.append(message)
+
+    class Inherits(Child):
+        pass
+
+    class Static(PluginEventHandlerBase):
+        @staticmethod
+        def on_system_chat(message, overlay):
+            raise RuntimeError("broken")
+
+    for plugin in (Broken, Static, Child, Inherits):
+        world.eventregister.register_plugin(plugin)
+    world.eventregister.fire("on_system_chat", message="hi", overlay=False)
+    assert calls == ["hi", "hi"]
+
+
+def test_attribute_modifiers():
+    assert attribute_value("movement_speed", 0.1, []) == 0.1
+    assert (attribute_value("movement_speed", 10, [("a", 0.5, 2), ("b", 2, 0), ("c", 0.5, 1), ("d", 0.5, 1)])
+            == (12 + 6 + 6) * 1.5)
+    assert attribute_value("movement_speed", 0.1, [("slowness", -1.05, 2)]) == 0  # Slowness VII

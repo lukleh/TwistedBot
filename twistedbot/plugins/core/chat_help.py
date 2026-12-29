@@ -1,4 +1,3 @@
-
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -9,11 +8,11 @@ class Help(PluginChatBase):
 
     @property
     def help(self):
-        return "without argument shows aviable commands or help for specfic command"
+        return "without argument shows available commands or help for a specific command"
 
-    def command(self, sender, command, args):
+    def command(self, verb, args):
         if not args:
-            msg = ["%s [COMMAND]" % self.command_verb]
+            msg = [f"{self.command_verb} [COMMAND]"]
             msg.append(" ".join(self.world.eventregister.chat_commands.keys()))
             self.send_chat_message(msg)
         else:
@@ -21,7 +20,7 @@ class Help(PluginChatBase):
             if cmd in self.world.eventregister.chat_commands:
                 self.send_chat_message(self.world.eventregister.chat_commands[cmd].help)
             else:
-                self.send_chat_message("unknown comamnd %s" % cmd)
+                self.send_chat_message(f"unknown command {cmd}")
 
 
 plugin = Help

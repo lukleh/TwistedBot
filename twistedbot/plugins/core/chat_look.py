@@ -1,6 +1,5 @@
-
-from twistedbot.plugins.base import PluginChatBase
 from twistedbot.behavior_tree import LookAtPlayer
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Look(PluginChatBase):
@@ -12,11 +11,11 @@ class Look(PluginChatBase):
     def help(self):
         return "'look at me' bot keep looking at you"
 
-    def command(self, sender, command, args):
+    def command(self, verb, args):
         if args == ["at", "me"]:
             self.world.bot.behavior_tree.new_command(LookAtPlayer)
         else:
-            self.world.chat.send_chat_message("look at what?")
+            self.send_chat_message("look at what?")
 
 
 plugin = Look

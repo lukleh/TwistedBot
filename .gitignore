@@ -1,9 +1,9 @@
+__pycache__/
 *.pyc
-*.py~
 *.swp
-*_log*.txt
-NOTEPAD
-TODO
-libs/originals
-
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+*_log.*.txt
 .DS_Store

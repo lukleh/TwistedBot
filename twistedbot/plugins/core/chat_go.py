@@ -1,6 +1,5 @@
-
-from twistedbot.plugins.base import PluginChatBase
 from twistedbot.behavior_tree import GoToSign
+from twistedbot.plugins.base import PluginChatBase
 
 
 class Go(PluginChatBase):
@@ -12,11 +11,11 @@ class Go(PluginChatBase):
     def help(self):
         return "go to specific sign, can be group name and order separated with space"
 
-    def command(self, sender, command, args):
-        if subject:
-            self.world.bot.behavior_tree.new_command(GoToSign, sign_name=" ".join(subject))
+    def command(self, verb, args):
+        if args:
+            self.world.bot.behavior_tree.new_command(GoToSign, sign_name=" ".join(args))
         else:
-            self.world.chat.send_chat_message("go where?")
+            self.send_chat_message("go where?")
 
 
 plugin = Go

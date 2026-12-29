@@ -1,0 +1,359 @@
+"""The bot and the proxy as a user starts them, against a server made of a socket. For what a real server does rarely.
+
+The packets sent here have the layout of the official server.
+"""
+
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from twistedbot import gamedata, proxy, proxy_processors, wire
+from twistedbot.frames import FrameDecoder
+
+ROOT = Path(__file__).parents[2]
+HOST = "127.0.0.1"
+
+
+def frame(state, direction, name, body=b""):
+    packet = wire.varint(gamedata.PACKET_IDS[state][direction][name]) + body
+    return wire.varint(len(packet)) + packet
+
+
+def nbt_text(text):
+    return b"\x08" + struct.pack(">H", len(text)) + text.encode()
+
+
+class Peer:
+    """The other end of a connection: sends packets and waits for those that come."""
+
+    def __init__(self, connection, direction):
+        self.socket = connection
+        self.socket.settimeout(15)
+        self.direction = direction
+        self.state = "handshake"
+        self.decoder = FrameDecoder()
+
+    def send(self, name, body=b""):
+        other = {"serverbound": "clientbound", "clientbound": "serverbound"}[self.direction]
+        self.socket.sendall(frame(self.state, other, name, body))
+
+    def expect(self, name):
+        """Body of the next packet with the name."""
+        while True:
+            while (packet := self.decoder.next_packet()) is not None:
+                if gamedata.PACKET_NAMES[self.state][self.direction][packet[0]] == name:
+                    return packet[1].rest()
+            data = self.socket.recv(65536)
+            assert data, f"closed instead of sending {name}"
+            self.decoder.feed(data)
+
+    def is_closed(self):
+        try:
+            while self.socket.recv(65536):
+                pass
+        except ConnectionResetError:
+            pass
+        return True
+
+
+class Program:
+    def __init__(self, *args, cwd=ROOT, **kwargs):
+        self.lines = []
+        self.process = subprocess.Popen([sys.executable, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, encoding="utf-8", cwd=cwd, **kwargs)
+        threading.Thread(target=lambda: self.lines.extend(iter(self.process.stdout.readline, "")), daemon=True).start()
+
+    @property
+    def log(self):
+        return "".join(list(self.lines))
+
+    def wait_for(self, text):
+        end = time.monotonic() + 15
+        while text not in self.log:
+            assert time.monotonic() < end, f"no {text!r} in\n{self.log}"
+            time.sleep(0.02)
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(10)
+
+
+@pytest.fixture
+def listener():
+    with socket.create_server((HOST, 0)) as listener:
+        listener.settimeout(15)
+        yield listener
+
+
+@pytest.fixture
+def programs():
+    programs = []
+
+    def start(*args, **kwargs):
+        programs.append(Program(*args, **kwargs))
+        return programs[-1]
+    yield start
+    for program in programs:
+        program.stop()
+
+
+def accept(listener):
+    server = Peer(listener.accept()[0], "serverbound")
+    server.expect("intention")
+    server.state = "login"
+    return server
+
+
+def configure(server):
+    server.expect("hello")
+    server.send("login_finished", bytes(16) + wire.string("twistedbot") + b"\0" + bytes(16) + b"\0")
+    server.expect("login_acknowledged")
+    server.state = "configuration"
+    server.expect("client_information")
+
+
+def start_bot(programs, listener, *args, **kwargs):
+    return programs(str(ROOT / "bot.py"), "--serverport", str(listener.getsockname()[1]), *args, **kwargs)
+
+
+# ---- bot
+
+@pytest.mark.parametrize("reason", ["not_whitelisted", "outdated_client", "incompatible", "banned.reason"])
+def test_bot_ends_when_not_welcome(programs, listener, reason):
+    """Even when the server forgets to close the connection."""
+    bot = start_bot(programs, listener)
+    server = accept(listener)
+    server.send("login_disconnect", wire.string(json.dumps({"translate": f"multiplayer.disconnect.{reason}"})))
+    assert bot.process.wait(10) == 1
+    assert reason in bot.log
+
+
+def test_bot_ends_in_online_mode(programs, listener):
+    bot = start_bot(programs, listener)
+    accept(listener).send("key", wire.string("") + b"\x01\0" + b"\x01\0" + b"\x01")
+    assert bot.process.wait(10) == 1
+    assert "online mode" in bot.log
+
+
+def test_bot_returns_after_other_reasons(programs, listener):
+    start_bot(programs, listener)
+    accept(listener).send("login_disconnect", wire.string(json.dumps({"text": "restarting"})))
+    accept(listener).expect("hello")
+
+
+def test_answers_during_configuration(programs, listener):
+    start_bot(programs, listener)
+    server = accept(listener)
+    configure(server)
+    server.send("ping", b"\1\2\3\4")
+    assert server.expect("pong") == b"\1\2\3\4"
+    server.send("cookie_request", wire.string("a:b"))
+    assert server.expect("cookie_response") == wire.string("a:b") + b"\0"
+    server.send("resource_pack_push", bytes(range(16)) + wire.string("http://localhost") + wire.string("") + b"\1\0")
+    assert [server.expect("resource_pack") for _ in range(3)] == [bytes(range(16)) + bytes([n]) for n in (3, 4, 0)]
+    server.send("finish_configuration")
+    server.expect("finish_configuration")
+    server.state = "play"
+    server.send("start_configuration")
+    server.expect("configuration_acknowledged")
+    server.state = "configuration"
+    server.send("keep_alive", bytes(8))
+    assert server.expect("keep_alive") == bytes(8)
+
+
+def test_silent_server_is_left(programs, listener):
+    code = "import twistedbot.factory as f, twistedbot.cli as c; f.SILENCE_TIMEOUT = 1; c.main()"
+    bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
+    first = accept(listener)
+    configure(first)
+    for i in range(8):  # not silent
+        time.sleep(0.25)
+        first.send("ping", struct.pack(">i", i))
+        assert first.expect("pong") == struct.pack(">i", i)
+    assert "Nothing came" not in bot.log
+    accept(listener)
+    assert "Nothing came from the server" in bot.log
+    assert first.is_closed()
+
+
+def test_waits_longer_after_repeated_kicks(programs, listener):
+    """Getting into the game must not make the next attempt immediate."""
+    start_bot(programs, listener)
+    times = []
+    for _ in range(5):
+        server = accept(listener)
+        times.append(time.monotonic())
+        configure(server)
+        dimension = wire.varint(0) + wire.string("minecraft:overworld")
+        server.send("registry_data", wire.string("minecraft:dimension_type") + b"\x01" + wire.string("overworld")
+                    + b"\x01" + b"\x0a" + b"\x03" + struct.pack(">H", 5) + b"min_y" + struct.pack(">i", -64) + b"\0")
+        server.send("finish_configuration")
+        server.expect("finish_configuration")
+        server.state = "play"
+        server.send("login", struct.pack(">i", 1) + b"\0" + b"\0" + b"\x01\x01\x01" + b"\0\0\0" + dimension
+                    + b"\0\0\0\0\0\0")
+        server.expect("client_tick_end")
+        server.send("disconnect", nbt_text("no"))
+        assert server.is_closed()
+    assert times[4] - times[3] > 0.8
+
+
+def test_console_survives_a_long_line(programs, listener):
+    bot = start_bot(programs, listener)
+    accept(listener)
+    bot.wait_for("connected to")
+    for line in ("x" * 20000, "x" * 200000, "nonsense"):
+        bot.process.stdin.write(line + "\n")
+        bot.process.stdin.flush()
+    bot.wait_for("possible command >nonsense<")
+    assert "possible command >x" not in bot.log
+
+
+@pytest.mark.parametrize("port", ["0", "-5", "99999", "abc"])
+@pytest.mark.parametrize("script,option", [
+    ("bot.py", "--serverport"), ("proxy.py", "--serverport"), ("proxy.py", "--proxyport"),
+])
+def test_wrong_port(programs, script, option, port):
+    program = programs(str(ROOT / script), f"{option}={port}")
+    assert program.process.wait(10) == 2
+
+
+# ---- log
+
+@pytest.mark.parametrize("script", ["bot.py", "proxy.py"])
+def test_log_file(programs, listener, tmp_path, script):
+    option = "--serverport" if script == "bot.py" else "--proxyport"
+    with socket.socket() as unused:
+        unused.bind((HOST, 0))
+        port = str((listener if script == "bot.py" else unused).getsockname()[1])
+    program = programs(str(ROOT / script), "--log2file", option, port, cwd=tmp_path)
+    program.wait_for("connected to" if script == "bot.py" else "Proxy ready")
+    file, = tmp_path.iterdir()
+    assert ("connected to" if script == "bot.py" else "Proxy ready") in file.read_text("utf-8")
+
+
+@pytest.mark.parametrize("script", ["bot.py", "proxy.py"])
+def test_log_file_that_cannot_be_created(programs, tmp_path, script):
+    tmp_path.chmod(0o500)
+    refused = programs(str(ROOT / script), "--log2file", cwd=tmp_path)
+    assert refused.process.wait(10) == 1
+
+
+def test_character_unknown_to_the_terminal(programs, listener):
+    bot = start_bot(programs, listener, env={**os.environ, "PYTHONIOENCODING": "ascii"})
+    accept(listener).send("login_disconnect", wire.string(json.dumps({"text": "bye 你"})))
+    bot.wait_for(r"bye \u4f60")
+
+
+# ---- proxy
+
+@pytest.fixture
+def through_proxy(programs, listener):
+    """Starts the proxy and returns it with a client and the server connected through it."""
+    def start(*args, code=None):
+        with socket.socket() as unused:
+            unused.bind((HOST, 0))
+            port = unused.getsockname()[1]
+        proxy = programs(*(["-c", code] if code else [str(ROOT / "proxy.py")]), "--proxyport", str(port),
+                         "--serverport", str(listener.getsockname()[1]), *args)
+        proxy.wait_for("Proxy ready")
+        client = Peer(socket.create_connection((HOST, port), timeout=15), "clientbound")
+        server = Peer(listener.accept()[0], "serverbound")
+        return proxy, client, server
+    return start
+
+
+def intention(client, server, phase, number):
+    client.send("intention", wire.varint(gamedata.PROTOCOL) + wire.string("localhost") + b"\0\1" + bytes([number]))
+    server.expect("intention")
+    client.state = server.state = phase
+
+
+def test_proxy_shows_status(through_proxy):
+    proxy, client, server = through_proxy()
+    intention(client, server, "status", 1)
+    client.send("status_request")
+    server.expect("status_request")
+    server.send("status_response", wire.string("{}"))
+    client.expect("status_response")
+    proxy.wait_for("status status_response")
+
+
+def test_proxy_passes_encrypted_data(through_proxy):
+    proxy, client, server = through_proxy()
+    intention(client, server, "login", 2)
+    server.send("key", wire.string("") + b"\x01\0" + b"\x01\0" + b"\x01")
+    client.expect("key")
+    noise = bytes(range(256)) * 40
+    client.socket.sendall(noise)
+    server.socket.sendall(noise[::-1])
+    for peer, data in ((server, noise), (client, noise[::-1])):
+        received = b""
+        while len(received) < len(data):
+            received += peer.socket.recv(65536)
+        assert received == data
+    assert "going to be encrypted" in proxy.log
+    assert "Traceback" not in proxy.log
+
+
+def test_proxy_goes_on_after_error_in_processor(through_proxy):
+    code = """
+import twistedbot.proxy as p, twistedbot.proxy_processors.default as d
+old = d.process_packet
+def process(source, state, name, packet_id, body):
+    if name == "status_request":
+        raise ValueError("mine")
+    old(source, state, name, packet_id, body)
+d.process_packet = process
+p.main()"""
+    proxy, client, server = through_proxy(code=code)
+    intention(client, server, "status", 1)
+    client.send("status_request")
+    client.send("ping_request", bytes(8))
+    proxy.wait_for("status ping_request")
+    assert "ValueError: mine" in proxy.log
+
+
+@pytest.mark.parametrize("broken", ["server", "client"])
+def test_proxy_closes_the_slow_side(through_proxy, broken):
+    """One side sends more than the other reads, and then its connection breaks."""
+    proxy, client, server = through_proxy()
+    fast, slow = (server, client) if broken == "server" else (client, server)
+    fast.socket.settimeout(1)
+    try:
+        while True:
+            fast.socket.sendall(bytes(65536))
+    except TimeoutError:
+        pass
+    fast.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    fast.socket.close()
+    time.sleep(0.2)
+    slow.socket.sendall(b"\x01\x00")
+    proxy.wait_for(f"Lost connection from {broken}")
+    assert slow.is_closed()
+
+
+def test_proxy_start_mistakes(programs, listener):
+    taken = programs(str(ROOT / "proxy.py"), "--proxyport", str(listener.getsockname()[1]))
+    assert taken.process.wait(10) == 1
+    missing = programs(str(ROOT / "proxy.py"), "--processor", "nope")
+    assert missing.process.wait(10) == 2
+    time.sleep(0.1)
+    assert "in use" in taken.log and "Traceback" not in taken.log
+    assert "no module twistedbot.proxy_processors.nope" in missing.log and "Traceback" not in missing.log
+
+
+def test_error_in_processor_is_shown(monkeypatch, tmp_path):
+    """And not only that the argument is wrong."""
+    (tmp_path / "broken.py").write_text('int("abc")')
+    monkeypatch.setattr(proxy_processors, "__path__", [str(tmp_path)])
+    with pytest.raises(ValueError, match="abc"):
+        proxy.parse_args(["--processor", "broken"])
