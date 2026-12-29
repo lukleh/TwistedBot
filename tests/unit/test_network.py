@@ -357,3 +357,9 @@ def test_error_in_processor_is_shown(monkeypatch, tmp_path):
     monkeypatch.setattr(proxy_processors, "__path__", [str(tmp_path)])
     with pytest.raises(ValueError, match="abc"):
         proxy.parse_args(["--processor", "broken"])
+
+
+def test_server_for_tests_is_only_local():
+    """It has no accounts and a public password for RCON."""
+    path = Path(__file__).parent.parent / "e2e" / "server.properties"
+    assert "server-ip=127.0.0.1" in path.read_text().splitlines()

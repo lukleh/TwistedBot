@@ -4,7 +4,7 @@ import pytest
 from builder import find_state
 
 from twistedbot import config
-from twistedbot.behavior_tree import FollowPlayer, GoToSign, WalkSigns
+from twistedbot.behavior_tree import FollowPlayer, GoToSign, InventorySelectActive, Status, WalkSigns
 from twistedbot.components import ItemStack
 from twistedbot.entities import PLAYER, Entity, EntityPlayer
 from twistedbot.gamedata import ITEM_IDS
@@ -321,6 +321,16 @@ def test_silent_without_commander(world):
     assert said(world) == []
 
 
+def test_queued_lines_are_not_sent_after_the_commander_left(world):
+    chat, commander = world.chat, world.commander.entity
+    chat.send_chat_message(["one", "two"])
+    chat.tick()
+    world.entities.remove([commander.eid])
+    chat.tick()
+    world.entities.add(commander)
+    assert said(world) == ["one"]
+
+
 # ---- inventory
 
 def stack(name, count=1):
@@ -350,6 +360,43 @@ def test_hold_and_drop(world):
     world.protocol.sent.clear()
     inventory.hold_slot(38)
     assert world.protocol.sent == [("set_carried_item", b"\0\x02")]
+
+
+def swaps(world):
+    return [body for name, body in world.protocol.sent if name == "container_click"]
+
+
+def run(action, ticks):
+    for _ in range(ticks):
+        if action.status == Status.running:
+            action.tick()
+
+
+def test_swaps_once_on_a_slow_connection(world):
+    """The second swap would put the bread back."""
+    inventory = world.inventory
+    inventory.set_slot(0, 7, 20, stack("bread"))
+    action = InventorySelectActive(world, item_name="bread")
+    run(action, 30)
+    assert len(swaps(world)) == 1
+    inventory.set_slot(0, 8, 10, stack("dirt"))  # picked up meanwhile, not an answer
+    run(action, 10)
+    inventory.set_slot(0, 9, 20, None)
+    run(action, 10)
+    inventory.set_slot(0, 9, 36, stack("bread"))
+    run(action, 5)
+    assert action.status == Status.success
+    assert len(swaps(world)) == 1
+    assert said(world) == ["hold item bread finished"]
+
+
+def test_swap_without_an_answer(world):
+    world.inventory.set_slot(0, 7, 20, stack("bread"))
+    action = InventorySelectActive(world, item_name="bread")
+    run(action, 200)
+    assert action.status == Status.failure
+    assert len(swaps(world)) == 1
+    assert said(world) == ["hold item bread failed, the server did not accept it"]
 
 
 def test_changes_in_another_window(world):

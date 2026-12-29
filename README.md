@@ -82,7 +82,7 @@ Unit tests and lint
 	uv run pytest
 	uv run ruff check .
 
-The tests in tests/e2e run the bot and the proxy against a real server. They need the official server, version 26.4.1, on localhost with `tests/e2e/server.properties` and an accepted EULA. **Use a new world, the tests overwrite blocks around its middle.**
+The tests in tests/e2e run the bot and the proxy against a real server. They need the official server, version 26.4.1, on localhost with `tests/e2e/server.properties` and an accepted EULA. **Use a new world, the tests overwrite blocks around its middle.** The password for RCON is public, so the server listens only on this computer (`server-ip`). In a container remove that line and publish the ports only to this computer, such as `-p 127.0.0.1:25565:25565`.
 
 	uv run pytest tests/e2e -n 6
 

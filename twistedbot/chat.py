@@ -39,6 +39,8 @@ class Chat:
     def tick(self):
         if self.spam_count > 0:
             self.spam_count -= 1
+        if not self.world.commander.in_game:  # they have left since the lines were queued
+            self.outgoing.clear()
         if self.outgoing and self.spam_count + SPAM_PER_MESSAGE <= SPAM_LIMIT:
             self.spam_count += SPAM_PER_MESSAGE
             text, _ = self.outgoing.popleft()

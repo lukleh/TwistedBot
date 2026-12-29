@@ -3,6 +3,7 @@ import time
 
 import pytest
 from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, Bot, join, wait_until
+from delay import SlowConnection
 from player import Player
 
 
@@ -142,6 +143,16 @@ def test_go_on_ice_above_lava(bot, arena, commander):
     go(arena, commander, 8, y, 8)
     time.sleep(2)
     assert arena.cell() == (8, y, 8)
+    assert arena.health() == 20
+
+
+def test_go_beside_lava_at_the_head(bot, arena, commander):
+    """The jump to a block a little lower than a full one would lead diagonally between the two."""
+    y = FLOOR
+    arena(f"setblock ~1 {y} 1 soul_sand", f"setblock ~1 {y + 2} 0 lava strict", f"setblock ~0 {y + 2} 1 lava strict")
+    arena.sign(1, y + 1, 1, "waypoint", BASE, block="crimson_sign")
+    go(arena, commander, 1, y, 1)
+    time.sleep(1)
     assert arena.health() == 20
 
 
@@ -443,6 +454,22 @@ def test_hold_item(bot, arena, commander):
         answer(commander, before, "finished")
         assert f'"minecraft:{item.replace(" ", "_")}"' in arena.data(BOT, "SelectedItem")
     answer(commander, commander.say("debug inventoryselect bow"), "don't have bow")
+
+
+def test_hold_item_on_a_slow_connection(arena, commander):
+    connection = SlowConnection(HOST, PORT, 0.2)
+    bot = join(arena, port=connection.port)
+    try:
+        time.sleep(1)
+        arena(f"item replace entity {BOT} inventory.11 with bread")
+        time.sleep(1)
+        answer(commander, commander.say("debug inventoryselect bread"), "finished")
+        time.sleep(1)
+        assert '"minecraft:bread"' in arena.data(BOT, "SelectedItem")
+    finally:
+        bot.stop()
+        connection.close()
+        wait_until(lambda: BOT not in arena.players())
 
 
 # ---- life and death

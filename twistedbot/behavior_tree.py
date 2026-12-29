@@ -730,6 +730,7 @@ class InventorySelectActive(InventoryAction):
         super().__init__(world)
         self.item_name = item_name
         self.name = f"hold item {item_name}"
+        self.has_swapped = False
 
     def is_valid(self):
         if self.inventory.find_item(self.item_name) is None:
@@ -742,6 +743,11 @@ class InventorySelectActive(InventoryAction):
         if held is not None and held.name == self.item_name:
             return True
         slot = self.inventory.find_item(self.item_name)
-        if slot is not None:
+        if slot is None:
+            return False
+        if self.inventory.is_active(slot):
+            self.inventory.hold_slot(slot)
+        elif not self.has_swapped:  # once: before the answer to the first swap comes, another one would undo it
+            self.has_swapped = True
             self.inventory.hold_slot(slot)
         return False

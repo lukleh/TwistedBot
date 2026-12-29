@@ -75,10 +75,15 @@ class Inventory:
     def occupied_slots(self):
         return [(i, item) for i, item in enumerate(self.slots) if item is not None and i != CRAFTED_SLOT]
 
+    @staticmethod
+    def is_active(slot):
+        """Whether it is in the bottom row, where the bot can hold it."""
+        return FIRST_ACTIVE_SLOT <= slot < OFFHAND_SLOT
+
     def find_item(self, name):
         """Slot with the item, one in the bottom row if possible."""
         slots = [i for i, item in self.occupied_slots() if item.name == name and i >= 9]
-        return max(slots, key=lambda i: FIRST_ACTIVE_SLOT <= i < OFFHAND_SLOT, default=None)
+        return max(slots, key=self.is_active, default=None)
 
     # ---- clicks
 
@@ -100,7 +105,7 @@ class Inventory:
         self._click(slot, 1, THROW)
 
     def hold_slot(self, slot):
-        if FIRST_ACTIVE_SLOT <= slot < OFFHAND_SLOT:
+        if self.is_active(slot):
             self.active_slot = slot - FIRST_ACTIVE_SLOT
         else:
             row = self.slots[FIRST_ACTIVE_SLOT:OFFHAND_SLOT]

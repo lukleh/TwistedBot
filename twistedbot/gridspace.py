@@ -183,9 +183,14 @@ class GridSpace:
 
     def _is_corner_harmless(self, from_state, to_state):
         """On a diagonal the bot brushes the two blocks beside it."""
+        start, end = from_state.platform_y, to_state.platform_y
+        rises = to_state.y > from_state.y
+        head = max(start, end) + config.PLAYER_HEIGHT
+        if fops.gt(end, start):  # maybe within one cell, such as from the ground to farmland
+            head = max(head, start + config.MAX_JUMP_HEIGHT + config.PLAYER_HEIGHT)
+        top = max(max(from_state.y, to_state.y) + 1 + rises, utils.grid_shift(head - fops.TOLERANCE))
         for x, z in ((from_state.x, to_state.z), (to_state.x, from_state.z)):
-            rises = to_state.y > from_state.y  # the head gets higher in a jump
-            for y in range(min(from_state.y, to_state.y) - 1, max(from_state.y, to_state.y) + 2 + rises):
+            for y in range(min(from_state.y, to_state.y) - 1, top + 1):
                 if self.grid.get_state(x, y, z).is_harmful:
                     return False
         return True

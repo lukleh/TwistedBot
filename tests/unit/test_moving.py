@@ -245,6 +245,29 @@ def test_looks_straight_up_and_down(height, pitch):
     assert (walker.body.yaw, walker.body.pitch) == (30, pitch)
 
 
+@pytest.mark.parametrize("block", ["farmland", "dirt_path", "soul_sand"])
+@pytest.mark.parametrize("harm", ["lava", "cobweb"])
+@pytest.mark.parametrize("corners", [[(5, 4)], [(4, 5)], [(5, 4), (4, 5)]])
+def test_jumps_diagonally_within_one_cell(block, harm, corners):
+    """The block is lower than a full one, but the head of the bot still gets to the third block above the ground."""
+    grid = make_grid(radius=1)
+    fill(grid, (0, 0, 0), (10, 0, 10), "stone")
+    fill(grid, (5, 1, 5), (5, 1, 5), block)
+    for x, z in corners:
+        fill(grid, (x, 3, z), (x, 3, z), harm)
+    Walker(grid, (4, 1, 4)).go((5, 1, 5))
+
+
+def test_goes_diagonally_under_harm_above_the_jump():
+    grid = make_grid(radius=1)
+    fill(grid, (0, 0, 0), (10, 0, 10), "stone")
+    fill(grid, (5, 1, 5), (5, 1, 5), "soul_sand")
+    fill(grid, (5, 5, 4), (5, 5, 4), "lava")
+    astar = AStar(grid, utils.Vector(4, 1, 4), utils.Vector(5, 1, 5))
+    list(astar)
+    assert len(astar.path) == 2
+
+
 @pytest.mark.parametrize("near,steps", [
     ((6.5, 1.0, 6.5), 2), ((6.7, 1.0, 6.7), 1),  # to someone who stands there
     ((7.5, 1.0, 7.0), 1), ((8.0, 1.0, 8.0), 0),  # to a rider beside the last cell
