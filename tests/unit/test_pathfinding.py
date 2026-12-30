@@ -82,6 +82,48 @@ def test_step_up_from_ground_that_is_lower(ground, block, possible):
     assert bool(find(grid, start=start, goal=goal)) == possible
 
 
+@pytest.mark.parametrize("entrance", ["stone", "farmland"])
+def test_goes_around_to_a_field(entrance):
+    """Down a block the bot would spoil it. When there is no other way, it goes down."""
+    grid = make_grid([((1, 0, -8), (9, 0, 8), "farmland"), ((-4, 1, -8), (0, 1, 8), "stone"),
+                      ((1, 0, 6), (1, 0, 6), entrance), ((-4, 1, -9), (10, 4, -9), "stone"),
+                      ((-4, 1, 9), (10, 4, 9), "stone"), ((10, 1, -9), (10, 4, 9), "stone"),
+                      ((-5, 1, -9), (-5, 4, 9), "stone")], radius=2)
+    path = AStar(grid, Vector(-1, 2, 0), [Vector(4, 0, 0)])
+    for _ in path:
+        pass
+    states = [path.graph.get_state_coords(coords) for coords in path.path]
+    assert sum(path.graph.spoils_farmland(a, b) for a, b in itertools.pairwise(states)) == (entrance == "farmland")
+
+
+def falls_on_a_long_way(*changes):
+    """How often the bot falls on a field. The way starts a block higher and is nearly as long as the search goes."""
+    way = [((-30, 0, 0), (30, 0, 0)), ((30, 0, 0), (30, 0, 4)), ((-30, 0, 4), (30, 0, 4)), ((-30, 0, 4), (-30, 0, 8)),
+           ((-30, 0, 8), (-18, 0, 8))]
+    grid = make_grid([*((*part, "stone") for part in way), ((-30, 1, 0), (-30, 1, 0), "stone"),
+                      ((-29, 0, 0), (-29, 0, 0), "farmland"), *changes], ground=None)
+    search = AStar(grid, Vector(-30, 2, 0), [Vector(-18, 1, 8)])
+    for _ in search:
+        pass
+    states = [search.graph.get_state_coords(coords) for coords in search.path]
+    return sum(search.graph.spoils_farmland(a, b) for a, b in itertools.pairwise(states))
+
+
+def test_field_on_a_long_way_without_another():
+    """What a fall on the field costs must not make the way too long, nor let the bot fall on the next one."""
+    assert falls_on_a_long_way() == 1
+    second = ((-1, 1, 0), (-1, 1, 0), "stone"), ((0, 0, 0), (0, 0, 0), "farmland")
+    assert falls_on_a_long_way(*second) == 2
+    assert falls_on_a_long_way(*second, ((0, 0, -1), (0, 0, -1), "stone")) == 1
+
+
+def test_field_when_the_way_around_is_too_long():
+    """It costs less than the fall, but it is longer than the search goes."""
+    around = (((-30, 1, -7), (-30, 1, -1), "stone"), ((-29, 1, -7), (-29, 1, -7), "stone"),
+              ((-28, 0, -7), (-28, 0, -1), "stone"))
+    assert falls_on_a_long_way(*around) == 1
+
+
 @pytest.mark.parametrize("harm", ["lava", "fire", "cobweb"])
 def test_harm_at_the_head(harm):
     # going down from a block

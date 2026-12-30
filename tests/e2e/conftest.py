@@ -175,6 +175,9 @@ def join(server, x=0, y=FLOOR, z=0, **kwargs):
         wait_until(lambda: BOT in server.players(), what=f"the bot joined:\n{bot.log}")
         # An answer to the first position that comes before the first tick of the server makes it send another one.
         time.sleep(0.5)
+        if bot.count("I am dead"):  # since the test before; it comes back to life at another moment
+            wait_until(lambda: bot.count("] dimension ") > 1, what="the bot came back to life")
+            time.sleep(0.5)
         bot.teleports = bot.count("received location")
         server(f"gamemode survival {BOT}", f"clear {BOT}", f"tp {BOT} ~{x + 0.5} {y} {z + 0.5}",
                f"effect give {BOT} instant_health")
