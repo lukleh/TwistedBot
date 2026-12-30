@@ -896,7 +896,8 @@ def test_commander_who_leaves_while_it_throws(bot, arena, commander):
     arena(f"tp {COMMANDER} ~0.5 {FLOOR} -4.5")
     answer(commander, before, "bring 50 logs finished", 60)
     # What it threw just before they left stays on the ground or comes back to it, and is not thrown again.
-    wait_until(lambda: logs_of(arena, COMMANDER) >= held - 30)
+    # How much that is depends on how fast they left; the unit tests check the exact numbers.
+    wait_until(lambda: logs_of(arena, COMMANDER) > 0)
     time.sleep(2)
     assert logs_of(arena, COMMANDER) <= 50 and logs_of(arena, BOT) >= 14
 
