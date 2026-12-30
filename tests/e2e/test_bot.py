@@ -895,14 +895,26 @@ def test_leaves_a_wall_at_a_tree_alone(bot, arena, commander):
     assert "Test passed" in arena(f"execute if block ~6 {y} 5 birch_log")
 
 
+@pytest.mark.parametrize("distance", [0, 0.5, 1])
+def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
+    """When the commander stands so near that it would get it sooner than they do."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 30",
+          f"tp {COMMANDER} ~0.5 {FLOOR} {0.5 - distance}")
+    time.sleep(0.5)
+    answer(commander, commander.say("bring 20 logs"), "bring 20 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, BOT) == 10
+
+
 def test_picks_up_while_it_hands_over(bot, arena, commander):
     """What lies there comes to the bot in the middle of throwing. The commander still gets as many as they wanted."""
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 30",
           f"item replace entity {BOT} hotbar.3 with oak_log 20")
-    x, _, z = arena.position(BOT)
     before = commander.say("bring 40 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 50)
+    x, _, z = arena.position(BOT)
     for _ in range(4):
-        arena.rcon(f"summon item {x} {FLOOR} {z} {{Item:{{id:oak_log,count:3}},PickupDelay:0}}")
+        arena(f"summon item ~{x} {FLOOR} {z} {{Item:{{id:oak_log,count:3}},PickupDelay:2,Motion:[0.0,0.0,0.0]}}")
     answer(commander, before, "bring 40 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) == 40, 10, lambda: logs_of(arena, COMMANDER))
     wait_until(lambda: logs_of(arena, BOT) == 22, 10, lambda: logs_of(arena, BOT))

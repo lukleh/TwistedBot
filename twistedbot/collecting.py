@@ -1,12 +1,13 @@
 """Getting blocks for the commander: finding trees, cutting them down, picking up what falls and handing it over."""
 
 import functools
+import itertools
 import math
 from collections import Counter
 from dataclasses import dataclass
 
 from . import gamedata, logbot
-from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to_block, stand_still
+from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to_block, eyes_in, stand_still
 from .gridspace import GridSpace
 from .inventory import CLICK_ONE, MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
@@ -22,6 +23,7 @@ MAX_FAILURES = 5  # in a row
 DROPS_DISTANCE = 16
 MAX_PICK_UP_TICKS = 60  # they cannot be picked up at once
 HAND_OVER_DISTANCE = 4
+TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
 MAX_TREE = 1000  # logs that are together
@@ -441,6 +443,8 @@ async def meet(job, wanted, count, meeting_place):
             is_near = position.distance(job.body.position) <= HAND_OVER_DISTANCE
             if is_near and (can_see(grid, job.body.position_eyelevel, entity.position_eyelevel)
                             or grid.standing_on(job.body.aabb) == coords):
+                if position.distance(job.body.position) < TOO_NEAR:
+                    await step_back(job, entity)
                 return
             if attempt == MAX_FAILURES:
                 raise Failed(Reason.NO_PATH, f"I have {count} {wanted.name} but cannot get to {commander.name}")
@@ -452,6 +456,26 @@ async def meet(job, wanted, count, meeting_place):
                 raise
             log.msg(e.detail)
             await job.wait(PAUSE)
+
+
+async def step_back(job, entity):
+    """Somewhere near from where the bot can throw. When there is no such place it stays."""
+    grid = job.world.grid
+    space, cells = GridSpace(grid), set()
+    for coords in itertools.product(range(-3, 4), range(-1, 2), range(-3, 4)):
+        state = space.get_state_coords(entity.position.grid_shift().offset(*coords))
+        if not state.can_stand:
+            continue
+        distance = Vector(state.center_x, state.platform_y, state.center_z).distance(entity.position)
+        if (TOO_NEAR + 0.3 < distance < HAND_OVER_DISTANCE - 0.3
+                and can_see(grid, eyes_in(state), entity.position_eyelevel)):
+            cells.add(state.coords)
+    try:
+        if cells:
+            await travel(job, cells)
+            await stand_still(job)
+    except Failed as e:
+        log.msg(e.detail)
 
 
 def can_see(grid, eyes, point):

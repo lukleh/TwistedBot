@@ -363,9 +363,9 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
         yield from search(self)
         searches.append(self.path is not None)
     monkeypatch.setattr(AStar, "__iter__", count_search)
-    world.chat.process_command_line("bring 5 logs")
+    world.chat.process_command_line("bring 6 logs")
     play(world, server, 6000)
-    assert "bring 5 logs finished" in said(world)
+    assert "I have 5 and cannot get to the other logs that I see" in said(world)
     assert searches.count(False) == 1
 
 
@@ -1136,3 +1136,26 @@ def test_finds_a_far_tree_behind_those_it_cannot_get_to(world, server, monkeypat
     tree(world.grid, 28, 0)
     assert bring(world, server, 3).reason is None
     assert {x for x, _, _ in logs_broken(server)} == {28}
+
+
+@pytest.mark.parametrize("x", [0.5, 0.2, -0.5])
+def test_steps_back_from_who_is_too_near(world, server, x):
+    world.commander.entity.position = Vector(x, 1, 0.5)
+    world.inventory.set_slot(0, 20, stack("oak_log", 9))
+    places = []
+    old = server.click
+
+    def click(r):
+        places.append(world.bot.bot_object.position.distance(world.commander.entity.position))
+        old(r)
+    server.click = click
+    assert bring(world, server, 9).reason is None
+    assert all(2 <= distance <= 4 for distance in places[1:])
+
+
+def test_throws_also_where_it_cannot_step_back(world, server):
+    fill(world.grid, (-1, 1, -1), (1, 3, 1), "stone")
+    fill(world.grid, (0, 1, 0), (0, 2, 0), "air")
+    world.commander.entity.position = Vector(0.5, 1, 0.5)
+    world.inventory.set_slot(0, 20, stack("oak_log", 9))
+    assert bring(world, server, 9).reason is None
