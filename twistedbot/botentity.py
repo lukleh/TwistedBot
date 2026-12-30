@@ -33,6 +33,7 @@ class BotEntity:
         self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
         self.dangers = Dangers()
+        self.bad_beds = {}  # and until which tick the bot does not try them again
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
         self.acknowledged = 0  # of the last one that the server has done

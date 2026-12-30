@@ -3,8 +3,6 @@
 The rules are those of the official server, ServerPlayer.startSleepInBed.
 """
 
-import itertools
-
 from . import gamedata, logbot, packets
 from .blocks import state
 from .jobs import Failed, Reason, need, skill
@@ -19,7 +17,9 @@ MAX_BEDS = 3  # that it tries
 SIDEWAYS, UP_OR_DOWN = 3, 2  # the bed must not be further
 MAX_ANSWER_TICKS = 20
 BEDS = {block["name"] for block in gamedata.BLOCKS if block["name"].endswith("_bed")}
-BED_STATES = frozenset(number for number in range(gamedata.STATE_COUNT) if state(number).name in BEDS)
+HEADS = frozenset(number for number in range(gamedata.STATE_COUNT)
+                  if state(number).name in BEDS and state(number).properties["part"] == "head")
+FORGET = 12000  # ticks, until the next night
 REFUSALS = {
     "no_sleep": "it is not night", "too_far_away": "the bed is too far",
     "obstructed": "there is something above the bed", "occupied": "somebody else is in the bed",
@@ -37,7 +37,7 @@ def bed_of(world):
 
 
 def get_up(world):
-    if bed_of(world) is not None:
+    if bed_of(world) is not None and world.protocol is not None:
         world.protocol.send("player_command", packets.player_command(world.bot.eid, packets.STOP_SLEEPING))
 
 
@@ -45,37 +45,54 @@ def get_up(world):
 def night(world):
     """Only while it has nothing else to do: an order does not wait until the morning."""
     is_night = world.dimension.name == "overworld" and is_dark(world.day_clock)
-    return sleep if is_night and world.bot.jobs.command is None else None
+    return sleep_at_night if is_night and world.bot.jobs.command is None else None
+
+
+async def sleep_at_night(job):
+    await sleep(job)
+    await job.wait(MAX_ANSWER_TICKS)
+    if is_dark(job.world.day_clock):  # others are awake, or the time stands still
+        raise Failed(Reason.REFUSED, "I got up and it is still night")
 
 
 def own_bed(world):
     return next((item.name for _, item in world.inventory.occupied_slots() if item.name in BEDS), None)
 
 
-def beds_near(world):
-    """The blocks of beds in which nobody lies."""
-    here = world.bot.bot_object.position
-    for coords in itertools.chain.from_iterable(chunk.find(BED_STATES) for chunk in world.grid.chunks.values()):
-        if (coords.distance(here) <= MAX_WAY
-                and world.grid.get_state(*coords.tuple).properties["occupied"] == "false"):
-            yield coords
+async def beds_near(job):
+    """The heads of beds in which nobody lies, the nearest first."""
+    grid, here, found = job.world.grid, job.body.position, []
+    for chunk in list(grid.chunks.values()):
+        if max(abs(chunk.x * 16 + 8 - here.x), abs(chunk.z * 16 + 8 - here.z)) <= MAX_WAY + 8:
+            found += [coords for coords in chunk.find(HEADS) if coords.distance(here) <= MAX_WAY
+                      and grid.get_state(*coords.tuple).properties["occupied"] == "false"
+                      and job.bot.bad_beds.get(coords, 0) <= job.world.game_ticks]
+            await job.pause()
+    return sorted(found, key=lambda coords: coords.distance(here))[:MAX_BEDS]
+
+
+class NotNow(Failed):
+    """Another bed would not help."""
 
 
 @skill("sleep", title=lambda world: "sleep")
 async def sleep(job):
     """Until the morning. In a bed that is near, otherwise in its own one."""
-    world, reason = job.world, None
+    world = job.world
     if world.dimension.name != "overworld":
         raise Failed(Reason.REFUSED, f"a bed explodes in {world.dimension.name}")
-    beds = sorted(beds_near(world), key=lambda coords: coords.distance(job.body.position))[:MAX_BEDS * 2]
-    for coords in beds:
+    reason = None
+    for coords in await beds_near(job):
         try:
             return await sleep_in(job, coords)
+        except NotNow:
+            raise
         except Failed as e:
             log.msg(e.detail)
             reason = e
+            job.bot.bad_beds[coords] = world.game_ticks + FORGET
     name = own_bed(world)
-    if reason is not None or name is None:
+    if name is None:
         raise reason or Failed(Reason.MISSING, "I have no bed and see none")
     coords = place_for_bed(world)
     if coords is None:
@@ -102,7 +119,8 @@ async def sleep_in(job, coords):
                         f"the server does not let me sleep in the bed at {coords}")
         if bed_of(job.world) is None:
             why = (status.overlay or "").removeprefix("block.minecraft.bed.")
-            raise Failed(Reason.REFUSED, f"cannot sleep, {REFUSALS.get(why, why)}")
+            raise (NotNow if why in ("no_sleep", "not_safe") else Failed)(
+                Reason.REFUSED, f"cannot sleep, {REFUSALS.get(why, why)}")
         log.msg(f"sleep in the bed at {coords}")
         while bed_of(job.world) is not None:
             await job.tick()

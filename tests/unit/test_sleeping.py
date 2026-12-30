@@ -7,6 +7,7 @@ from test_danger import mob
 from test_using import UsingServer, do, server  # noqa: F401
 
 from twistedbot import sleeping
+from twistedbot.digging import looks_at
 from twistedbot.jobs import PATIENCE, Reason
 from twistedbot.packets import STOP_SLEEPING
 
@@ -22,7 +23,11 @@ def bedroom(world, server, monkeypatch):  # noqa: F811
     def answer(r):
         name = world.inventory.held_item and world.inventory.held_item.name
         before = len(server.clicks)
+        beds, allows = [c for chunk in world.grid.chunks.values() for c in chunk.find(sleeping.HEADS)], server.allows
+        server.allows = allows and (server.is_sneaking or not any(looks_at(world.grid, world.bot.bot_object, bed)
+                                                                  for bed in beds))  # a bed takes the click
         click(r)
+        server.allows = allows
         coords = server.clicks[before][0]
         if "bed" in world.grid.get_state(*coords.tuple).name and not (name in sleeping.BEDS and server.is_sneaking):
             if server.answer:
@@ -108,6 +113,60 @@ def test_places_its_own_bed(world, bedroom):
     assert len(bedroom.nights) == 1
 
 
+def walled_in(world, x, z):
+    fill(world.grid, (x - 1, 1, z - 1), (x + 1, 3, z + 2), "stone")
+    bed(world, x, z)
+
+
+def test_uses_its_own_bed_when_the_other_one_is_walled_in(world, bedroom, monkeypatch):
+    """And does not look for a way there again the whole night."""
+    searches = []
+    old = sleeping.reach
+
+    async def reach(job, coords, find):
+        searches.append(coords)
+        await old(job, coords, find)
+    monkeypatch.setattr(sleeping, "reach", reach)
+    walled_in(world, 6, 0)
+    world.inventory.slots[36] = stack("white_bed")
+    assert do(world, bedroom, "sleep", during=wakes(world, bedroom)).reason is None
+    assert do(world, bedroom, "sleep", during=wakes(world, bedroom)).reason is None
+    assert len(bedroom.nights) == 2 and sum(coords.x == 6 for coords in searches) == 1
+
+
+@pytest.mark.parametrize("answer,places", [("obstructed", True), ("occupied", True), ("not_safe", False),
+                                           ("no_sleep", False)])
+def test_uses_its_own_bed_only_when_that_can_help(world, bedroom, answer, places):
+    bed(world, 3, 0)
+    world.inventory.slots[36] = stack("white_bed")
+    bedroom.answer = answer
+    do(world, bedroom, "sleep")
+    beds = [coords for chunk in world.grid.chunks.values() for coords in chunk.find(sleeping.HEADS)]
+    assert len(beds) == 1 + places
+    assert len(bedroom.clicks) == 1 + 2 * places  # one for each bed, and one to place it
+
+
+def test_waits_when_the_night_goes_on(world, bedroom):
+    """The server wakes who sleeps, but others are awake."""
+    bed(world, 2, 0)
+    world.bot.jobs.forget_command()
+    during = wakes(world, bedroom)
+    for _ in range(PATIENCE + 100):
+        steps(world, bedroom, 1)
+        during()
+    assert len(bedroom.nights) == 1
+
+
+def test_program_ends_while_it_sleeps(world, bedroom):
+    """The connection is gone then."""
+    bed(world, 2, 0)
+    wait_around(world, bedroom, 60)
+    assert lies(world)
+    world.protocol = None
+    world.bot.jobs.close("the bot has ended")
+    assert world.bot.jobs.job is None
+
+
 def test_no_room_for_its_bed(world, bedroom):
     world.inventory.slots[36] = stack("white_bed")
     fill(world.grid, (-5, 1, -5), (5, 4, 5), "stone")
@@ -166,7 +225,11 @@ def test_a_mob_gets_it_up(world, bedroom):
 
 def test_without_a_bed_it_does_not_ask_all_the_time(world, bedroom, monkeypatch):
     asked = []
-    monkeypatch.setattr(sleeping, "beds_near", lambda world: asked.append(world.game_ticks) or [])
+
+    async def beds_near(job):
+        asked.append(world.game_ticks)
+        return []
+    monkeypatch.setattr(sleeping, "beds_near", beds_near)
     wait_around(world, bedroom, PATIENCE * 2 + 10)
     assert len(asked) == 3 and all(b - a >= PATIENCE for a, b in zip(asked, asked[1:], strict=False))
 

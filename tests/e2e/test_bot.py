@@ -593,6 +593,22 @@ def test_sleeping_skips_the_night(bot, arena, commander):
         arena("gamerule advance_time false", "gamerule players_sleeping_percentage 100", "time set noon")
 
 
+@pytest.mark.alone
+def test_own_bed_when_another_one_is_walled_in(bot, arena, commander):
+    """The program ends while the bot sleeps, without an error."""
+    y = FLOOR
+    bot.teleports += 1
+    arena(f"clear {BOT}", f"give {BOT} red_bed", f"fill ~-7 {y} 5 ~-4 {y + 2} 7 stone",
+          f"setblock ~-6 {y} 6 blue_bed[facing=east,part=foot]", f"setblock ~-5 {y} 6 blue_bed[facing=east,part=head]")
+    time.sleep(1)
+    arena("time set midnight")
+    try:
+        wait_until(lambda: is_asleep(arena), 40, "the bot sleeps")
+        bot.stop()
+    finally:
+        arena("time set noon")
+
+
 # ---- danger
 
 @pytest.fixture
