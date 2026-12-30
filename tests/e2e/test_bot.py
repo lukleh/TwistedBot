@@ -979,11 +979,13 @@ def test_is_moved_in_the_moment_of_throwing(bot, arena, commander, delay):
     time.sleep(delay)
     arena(f"tp {BOT} ~6.5 {y} 0.5 -90 0")
     bot.teleports += 1
-    answer(commander, before, "bring 1 logs finished", 60)
-    if delay < 0.15:
-        wait_until(lambda: logs_of(arena, COMMANDER) == 1, 5, lambda: f"the bot was moved after {delay} s")
+    text = wait_until(lambda: next((m for name, m in commander.chat[before:] if name == BOT and (
+        "finished" in m or "did not get to you, they lie at" in m or "I have picked up" in m)), None), 60, "the end")
     time.sleep(0.5)
-    assert logs_of(arena, BOT) == 19 and logs_of(arena, COMMANDER) <= 1
+    has_it = "finished" in text
+    assert has_it or delay >= 0.15, f"the bot was moved after {delay} s"
+    assert logs_of(arena, COMMANDER) == has_it and logs_of(arena, BOT) == 19 + ("picked up" in text), text
+    assert logs_on_the_ground(arena) == ("lie at" in text), text
 
 
 @pytest.mark.alone

@@ -12,14 +12,15 @@ NEAR_HAND = 0.5  # blocks, where something thrown appears
 
 class Thrown:
     def __init__(self):
-        self.hand = None  # where it is while the bot throws
+        self.hands = None  # gives the places from where the bot throws, only while it does
         self.lying = {}  # entity: how many of it the bot has thrown; there can be others in the stack
         self.takers = {}  # entity: who has taken something of it last
         self.taken = Counter()  # by "commander", "bot" or "somebody"
         self.gone = []  # what has gone away and nobody has taken: entity, how many
 
     def on_added(self, entity):
-        if self.hand is not None and entity.name == "item" and entity.position.distance(self.hand) < NEAR_HAND:
+        if (self.hands is not None and entity.name == "item"
+                and any(entity.position.distance(hand) < NEAR_HAND for hand in self.hands())):
             self.lying[entity] = 1
 
     def on_taken(self, entity, taker):
