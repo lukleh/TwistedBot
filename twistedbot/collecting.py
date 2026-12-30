@@ -23,6 +23,9 @@ MAX_FAR_SEARCHES = 10  # for paths to what is behind the end of a search that wa
 MAX_FAILURES = 5  # in a row
 DROPS_DISTANCE = 16
 MAX_PICK_UP_TICKS = 60  # they cannot be picked up at once
+MAX_SILENCE = 25  # ticks in which the server says where something that falls is, at the latest
+MAX_CHASE_TICKS = 600  # for something that does not stop moving, such as in a stream
+MOVED = 0.2  # blocks; what lies in water moves a little all the time
 HAND_OVER_DISTANCE = 4
 MAX_MISSES = 20  # times in a row that the commander has moved before the bot could throw
 AIM_TOLERANCE = 0.1  # blocks that the bot may slide after it has aimed
@@ -505,20 +508,37 @@ class Blocks:
 
 
 async def pick_up(job, entity):
-    """Goes near enough. Done when the thing is not there any more, whoever has it."""
-    def is_gone():
-        return job.world.entities.get_entity(entity.eid) is not entity
-    for _ in range(3):  # it may be still falling
-        cells = cells_to_pick_up_from(job.world.grid, entity.position)
-        if cells:
-            break
-        await job.wait(PAUSE)
-        if is_gone():
-            return
-    else:
-        raise Failed(Reason.NO_PATH, f"cannot get to {entity.data['item']}")
-    await travel(job, cells)
-    await job.until(is_gone, MAX_PICK_UP_TICKS, Reason.REFUSED, f"cannot pick up {entity.data['item']}")
+    """Goes near enough, and again when it turns out that the thing is elsewhere. Done when it is not there any more,
+    whoever has it.
+
+    The server says only about once a second where something flies, so the last known place can be far from it.
+    """
+    grid, world = job.world.grid, job.world
+    ends = world.game_ticks + MAX_CHASE_TICKS
+    place, cells, waited, has_path, is_there = entity.position, None, 0, True, False
+    while world.entities.get_entity(entity.eid) is entity:
+        if entity.position.distance(place) > MOVED:
+            place, waited = entity.position, 0
+        if (now := cells_to_pick_up_from(grid, entity.position)) != cells:
+            cells, has_path, is_there = now, True, False
+        can_wait_there = cells and has_path
+        if world.game_ticks > ends:
+            raise Failed(Reason.REFUSED, f"{entity.data['item']} does not stop moving")
+        if can_wait_there and not (is_there and grid.standing_on(job.body.aabb) in cells):
+            is_there = True  # in the middle of the cell, beside it can be too far
+            try:
+                await travel(job, cells)
+            except Failed as e:
+                if e.reason is not Reason.NO_PATH:
+                    raise
+                has_path = False
+        elif not can_wait_there and waited >= MAX_SILENCE:
+            raise Failed(Reason.NO_PATH, f"cannot get to {entity.data['item']}")
+        elif waited >= MAX_PICK_UP_TICKS:
+            raise Failed(Reason.REFUSED, f"cannot pick up {entity.data['item']}")
+        else:
+            await job.tick()
+            waited += 1
 
 
 def cells_to_pick_up_from(grid, position):
