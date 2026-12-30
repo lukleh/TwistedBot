@@ -33,6 +33,7 @@ class Inventory:
     def clear(self):
         self.slots = [None] * SLOTS
         self.picked_up = Counter()  # how many of each item, since the connection was made; never less than it was
+        self.taken = Counter()  # the same by the number of the entity
         self.unanswered = 0  # clicks
         self.answer = None
         self.active_slot = 0
@@ -138,11 +139,15 @@ class Inventory:
             self.world.protocol.send("container_close", wire.varint(self.opened_window))
             self.window_closed()
 
-    def drop_slot(self, slot, how_much=CLICK_STACK):
+    def throw_one(self, slot):
+        """The server does nothing when there is something on the cursor."""
+        self._click(slot, CLICK_ONE, THROW)
+
+    def drop_slot(self, slot):
         if self.cursor_item is not None:
             self._click(OUTSIDE, 0, CLICK)
             self.cursor_item = None
-        self._click(slot, how_much, THROW)
+        self._click(slot, CLICK_STACK, THROW)
 
     def hold_slot(self, slot):
         if self.is_active(slot):

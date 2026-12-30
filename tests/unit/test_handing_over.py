@@ -6,12 +6,14 @@ pick up, then it does what the client has sent. What is picked up goes first whe
 
 import random
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from builder import make_grid
 from fakes import stack, tags
 
-from twistedbot import gamedata, packets, wire
+from twistedbot import gamedata, packets, utils, wire
+from twistedbot.collecting import thrown_distance
 from twistedbot.entities import Entity
 from twistedbot.jobs import Reason
 from twistedbot.utils import Vector
@@ -40,8 +42,10 @@ class LateServer:
         self.now, self.seen = 0, 0
         self.to_server, self.to_bot = [], []
         self.lying = {}  # tick when it can be picked up: name and count
+        self.gifts = {}  # tick: slot and name of one that comes there
         self.thrown = Counter()
         self.allows = lambda: True
+        self.on_cursor = {}  # tick: what somebody puts there
 
     def tick(self):
         self.now += 1
@@ -52,6 +56,12 @@ class LateServer:
         self.send_changes()
         if self.now in self.lying:
             self.pick_up(*self.lying.pop(self.now))
+        if self.now in self.gifts:
+            slot, name = self.gifts.pop(self.now)
+            self.slots[slot] = stack(name, self.slots[slot].count + 1 if self.slots[slot] else 1)
+        if self.now in self.on_cursor:
+            self.cursor = self.on_cursor.pop(self.now)
+            self.send("set_cursor_item", itemstack=self.cursor)
         while self.to_server and self.to_server[0][0] <= self.now:
             self.click(wire.Reader(self.to_server.pop(0)[1]))
         while self.to_bot and self.to_bot[0][0] <= self.now:
@@ -97,7 +107,7 @@ class LateServer:
         elif mode == 2:
             other = 36 + button
             self.slots[slot], self.slots[other] = self.slots[other], self.slots[slot]
-        elif mode == 4 and self.slots[slot] and self.allows():
+        elif mode == 4 and self.slots[slot] and not self.cursor and self.allows():
             item = self.slots[slot]
             self.thrown[item.name] += 1
             self.slots[slot] = stack(item.name, item.count - 1) if item.count > 1 else None
@@ -108,6 +118,11 @@ class LateServer:
             self.state += 1
             self.send("container_set_content", window_id=0, state_id=self.state, slots=list(self.slots),
                       carried=self.cursor)
+
+    def clicks(self):
+        """That throw something."""
+        bodies = [wire.Reader(body) for name, body in self.world.protocol.sent if name == "container_click"]
+        return sum((r.varint(), r.varint(), r.i16(), r.i8(), r.varint())[-1] == 4 for r in bodies)
 
     def run(self, ticks=3000):
         for _ in range(ticks):
@@ -143,6 +158,9 @@ def test_random(world, seed):
     server = LateServer(world, slots, r.randint(0, 6), seed)
     for _ in range(r.randint(0, 6)):
         server.lying[r.randint(1, 60)] = r.choice(["oak_log", "birch_log", "dirt"]), r.randint(1, 20)
+    for _ in range(r.randint(0, 2)):
+        free = [slot for slot in ORDER if slot not in slots]
+        server.gifts[r.randint(1, 40)] = r.choice(free), r.choice(["oak_log", "birch_log"])
     if r.random() < 0.3:
         server.allows = lambda: r.random() < 0.7
     have = sum(item.count for item in slots.values() if item.name != "dirt")
@@ -165,7 +183,115 @@ def test_random(world, seed):
     if outcome.reason is None:
         assert server.thrown.total() == count
     else:
-        assert outcome.reason is Reason.REFUSED and (restart_at or server.allows() is not None)
+        assert outcome.reason is Reason.REFUSED
+
+
+@pytest.mark.parametrize("latency", range(5))
+@pytest.mark.parametrize("ready", range(1, 25))
+@pytest.mark.parametrize("slot", [20, 21])
+def test_somebody_gives_it_more_while_it_throws(world, latency, ready, slot):
+    """The server does not say where that has come from, so it looks as if a throw was refused. None is repeated."""
+    server = LateServer(world, {20: stack("oak_log", 32)}, latency, seed=ready)
+    server.gifts[ready] = slot, "oak_log"
+    outcome = server.bring(20)
+    assert server.thrown == {"oak_log": 20}
+    assert outcome.reason is None or outcome.detail.startswith("1 logs may be missing")
+
+
+@pytest.mark.parametrize("latency", range(4))
+@pytest.mark.parametrize("ready", range(1, 25))
+def test_something_comes_on_the_cursor(world, latency, ready):
+    server = LateServer(world, {20: stack("oak_log", 20)}, latency, seed=ready)
+    server.on_cursor[ready] = stack("oak_log", 12)
+    outcome = server.bring(9)
+    assert server.thrown["oak_log"] <= 9
+    assert server.thrown["oak_log"] == 9 or outcome.reason is Reason.REFUSED and "may be missing" in outcome.detail
+
+
+@pytest.mark.parametrize("ticks", range(1, 12))
+@pytest.mark.parametrize("what", ["on the cursor", "in the slot"])
+def test_what_the_bot_knows_before_it_throws_does_not_confuse_it(world, ticks, what):
+    server = LateServer(world, {20: stack("oak_log", 20)})
+    server.random = SimpleNamespace(random=lambda: 1)  # everything comes in time
+    world.bot.jobs.order("bring", what="logs", count=1)
+    for _ in range(ticks):
+        server.tick()
+    if what == "on the cursor":
+        server.cursor = world.inventory.cursor_item = stack("oak_log", 12)
+    else:
+        server.slots[20] = world.inventory.slots[20] = stack("oak_log", server.slots[20].count + 1)
+        server.known = list(server.slots)
+    if world.bot.jobs.command is not None:
+        assert server.run().reason is None
+    assert server.thrown == {"oak_log": 1}
+
+
+@pytest.mark.parametrize("latency", range(4))
+@pytest.mark.parametrize("ready", range(1, 16))
+@pytest.mark.parametrize("count", [1, 2])
+def test_as_many_come_as_it_throws(world, latency, ready, count):
+    """It looks as if nothing was thrown. The bot does not know better, so it must not say that the server refused."""
+    server = LateServer(world, {20: stack("oak_log", 20)}, latency, seed=ready)
+    for i in range(count):
+        server.gifts[ready + i] = 20, "oak_log"
+    outcome = server.bring(count)
+    assert server.thrown == {"oak_log": count}
+    assert outcome.reason is None or "may be missing" in outcome.detail
+
+
+@pytest.mark.parametrize("ticks", range(1, 12))
+@pytest.mark.parametrize("change", ["place", "look"])
+def test_bot_is_moved_while_it_aims(world, ticks, change):
+    """It looks the other way then, and has to aim again before it throws."""
+    server = LateServer(world, {20: stack("oak_log", 8)})
+    body = world.bot.bot_object
+    aimed = []
+
+    def throw_one(slot):
+        aimed.append((body.position.x < -1.5, round(body.yaw) % 360))
+        throw(slot)
+    throw, world.inventory.throw_one = world.inventory.throw_one, throw_one
+    world.bot.jobs.order("bring", what="logs", count=8)
+    for _ in range(ticks):
+        server.tick()
+    if not aimed:
+        if change == "place":
+            body.set_xyz(-4.5, 1, 0.5)
+        body.yaw = 90.0 if change == "place" else -90.0
+    assert server.run().reason is None
+    assert set(aimed) <= {(False, 90), (True, 270)}  # towards the commander at x -1.5
+
+
+@pytest.mark.parametrize("latency", [0, 2])
+@pytest.mark.parametrize("ticks", range(1, 12))
+@pytest.mark.parametrize("change", ["leaves", "moves"])
+def test_commander_who_goes_before_it_throws(world, latency, ticks, change):
+    server = LateServer(world, {20: stack("oak_log", 8)}, latency)
+    commander = world.commander.entity
+    world.bot.jobs.order("bring", what="logs", count=8)
+    for _ in range(ticks):
+        server.tick()
+    sent = server.clicks()
+    if change == "leaves":
+        world.entities.remove([commander.eid])
+    else:
+        commander.position = Vector(-12.5, 1, 0.5)
+    for _ in range(10):
+        server.tick()
+    assert server.clicks() == sent
+
+
+def test_commander_who_never_stands_still(world):
+    server = LateServer(world, {20: stack("oak_log", 8)}, latency=2)
+    commander = world.commander.entity
+    old = server.tick
+
+    def tick():
+        commander.position = Vector(2.5 if commander.position.x < 0 else -1.5, 1, 0.5)
+        old()
+    server.tick = tick
+    outcome = server.bring(8)
+    assert outcome.reason is Reason.NO_PATH and not server.thrown
 
 
 def test_restart_with_clicks_on_the_way(world):
@@ -237,3 +363,77 @@ def test_question_does_nothing_else():
     """Mode 3 copies an item for those in creative, but outside of the window there is none."""
     r = wire.Reader(packets.container_click(0, 1 << 15, -999, 0, 3))
     assert [r.varint(), r.varint(), r.i16(), r.i8(), r.varint()] == [0, 32768, -999, 0, 3]
+
+
+class Ground(LateServer):
+    """What is thrown flies from the hand of the bot to the commander and can be picked up after 40 ticks."""
+    def __init__(self, world, slots, latency, walks_at, speed):
+        super().__init__(world, slots, latency)
+        self.walks_at, self.speed = walks_at, speed
+        self.on_ground, self.got, self.taken_back = [], 0, 0
+        world.bot.location_received = True
+        self.step, world.bot.jobs.step = world.bot.jobs.step, lambda: None
+
+    def tick(self):
+        bot, commander = self.world.bot, self.world.commander.entity
+        bot.jobs.step = self.step  # the job moves the bot, so it belongs into its tick
+        bot.tick()
+        bot.jobs.step = lambda: None
+        if self.now >= self.walks_at and commander.position.x > -10:
+            commander.position = commander.position.offset(dx=-self.speed)
+        super().tick()
+        for drop in list(self.on_ground):
+            entity, ready = drop
+            if self.now < ready:
+                continue
+            for position in (commander.position, bot.bot_object.position):
+                if max(abs(position.x - entity.position.x), abs(position.z - entity.position.z)) < 1.425:
+                    self.on_ground.remove(drop)
+                    if position is commander.position:
+                        self.got += 1
+                    else:
+                        self.taken_back += 1
+                        self.slots[20] = stack("oak_log", (self.slots[20].count if self.slots[20] else 0) + 1)
+                        self.send("take_item_entity", eid=entity.eid, taker=7, count=1)
+                    self.send("remove_entities", eids=[entity.eid])
+                    break
+
+    def click(self, r):
+        before = self.thrown.total()
+        super().click(r)
+        if self.thrown.total() > before:
+            body = self.world.bot.bot_object
+            look = utils.yaw_pitch_to_vector(body.yaw, 0)
+            way = thrown_distance(round(body.pitch), round(body.position_eyelevel.y - 1.3, 1))
+            entity = Entity(5000 + self.thrown.total(), gamedata.ENTITIES.index("item"),
+                            body.position_eyelevel.offset(dy=-0.3))
+            entity.data["item"] = stack("oak_log")
+            entity.position = body.position + Vector(look.x * way, 0, look.z * way)
+            self.world.entities.add(entity)
+            self.on_ground.append((entity, self.now + 40))
+
+
+@pytest.mark.parametrize("speed", [0, .1, .2])
+@pytest.mark.parametrize("walks_at", [10, 20, 30, 45])
+@pytest.mark.parametrize("latency", [1, 2, 3, 4])
+def test_picks_up_what_it_has_thrown(world, latency, walks_at, speed):
+    """It throws that again. The commander gets what they can, never more than they wanted."""
+    server = Ground(world, {20: stack("oak_log", 40)}, latency, walks_at, speed)
+    world.bot.jobs.order("bring", what="logs", count=32)
+    order = world.bot.jobs.command
+    outcome = server.run()
+    for _ in range(60):
+        server.tick()
+    assert server.got <= 32
+    if outcome.reason is None:
+        assert order.given == 32  # with this number it would start again
+        assert server.got + len(server.on_ground) == 32 and server.slots[20].count == 8
+    elif not speed:
+        raise AssertionError(outcome)
+
+
+def test_does_not_throw_again_what_others_have_given(world):
+    """A log that the bot picks up while it throws was not thrown by it."""
+    server = LateServer(world, {20: stack("oak_log", 40)})
+    server.lying = {tick: ("oak_log", 1) for tick in range(5, 40, 5)}
+    assert server.bring(32).reason is None and server.thrown == {"oak_log": 32}

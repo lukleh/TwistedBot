@@ -160,8 +160,8 @@ async def stand_still(job):
 async def dig(job, coords, point, may_go_on=lambda: True):
     """Looks at the point and breaks the block with the best tool the bot has.
 
-    Done when the server says that the block is not there. Stops when it may not go on, for example because of lava that
-    has come to the block.
+    Done when the server says that the block is not there. It asks in every tick whether it may go on, because anything
+    can change while it turns, takes a tool and digs.
     """
     world, grid = job.world, job.world.grid
     await job.until(lambda: job.body.on_ground, MAX_LANDING_TICKS, Reason.MOVED, "nothing to stand on")
@@ -188,10 +188,12 @@ async def dig(job, coords, point, may_go_on=lambda: True):
 
     def check():
         if not may_go_on():
-            raise Failed(Reason.BLOCKED, f"it is not safe to break {state.name} at {coords} any more")
+            raise Failed(Reason.BLOCKED, f"I must not break {state.name} at {coords} any more")
         if distance_to_block(job.body.position_eyelevel, coords) > REACH:
             raise Failed(Reason.MOVED, f"too far from {state.name} at {coords}")
 
+    if is_broken():
+        raise Failed(Reason.MOVED, f"{state.name} at {coords} is not there any more")
     check()
     is_digging = True
     send(packets.DIG_START)
@@ -205,7 +207,7 @@ async def dig(job, coords, point, may_go_on=lambda: True):
                 raise Failed(Reason.MISSING, f"cannot break {state.name}")
             await job.tick()
             if is_broken():  # by somebody else
-                is_digging = False
+                is_digging = not grid.get_state(*coords.tuple).is_air
                 return
             check()
             progress += progress_per_tick(world, state, world.inventory.held_item)

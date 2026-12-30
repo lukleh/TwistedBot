@@ -178,7 +178,7 @@ class Updates:
 
     def on_add_entity(self, eid, uuid, etype, position, velocity, yaw, pitch, head_yaw, extra):
         kwargs = {"eid": eid, "etype": etype, "position": position, "velocity": velocity,
-                  "yaw": yaw, "pitch": pitch, "head_yaw": head_yaw}
+                  "yaw": yaw, "pitch": pitch, "head_yaw": head_yaw, "extra": extra}
         if etype == PLAYER:
             self.world.entities.add(EntityPlayer(username=self.world.players.get(uuid, ""), **kwargs))
         else:
@@ -249,6 +249,7 @@ class Updates:
         stack = entity and entity.data.get("item")
         if stack and taker == self.world.bot.eid:
             self.world.inventory.picked_up[stack.name] += count
+            self.world.inventory.taken[eid] += count
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 

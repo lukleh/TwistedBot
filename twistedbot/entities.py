@@ -20,14 +20,15 @@ RIDER_HEIGHT = {
 
 
 class Entity:
-    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0, velocity=ZERO):
+    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0, velocity=ZERO, extra=0):
         self.eid = eid
         self.velocity = velocity  # the last that the server has sent, in blocks per tick
+        self.extra = extra  # depends on the kind, for a painting or an item frame it is the side where it looks
         self.data = {}  # see gamedata.ENTITY_FIELDS; only what is not usual for the entity
         self.equipment = {}  # see packets.EQUIPMENT_SLOTS
         self.etype = etype
         self.vehicle = None
-        self.position = position
+        self.position = self.first_position = position
         self.body_yaw = yaw
         self.pitch = pitch
         self.yaw = head_yaw  # where it looks

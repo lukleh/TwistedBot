@@ -1,5 +1,6 @@
 """Blocks of one dimension that the server has sent, and questions about them."""
 
+import contextlib
 import math
 
 from . import blocks, fops, logbot, utils
@@ -34,14 +35,17 @@ class Block:
 class Grid:
     def __init__(self):
         self.chunks = {}
+        self.watches = []
 
     def is_loaded(self, x, z):
         return (x >> 4, z >> 4) in self.chunks
 
     def load_chunk(self, chunk):
+        self.forget_chunk(chunk.x, chunk.z)
         self.chunks[chunk.x, chunk.z] = chunk
 
     def unload_chunk(self, x, z):
+        self.forget_chunk(x, z)
         self.chunks.pop((x, z), None)
 
     def get_state(self, x, y, z):
@@ -53,8 +57,32 @@ class Grid:
 
     def change_block(self, x, y, z, state_id):
         chunk = self.chunks.get((x >> 4, z >> 4))
-        if chunk is not None:
-            chunk.set(x, y, z, state_id)
+        if chunk is None:
+            return
+        if self.watches and chunk.get(x, y, z) != state_id:
+            coords = utils.Vector(x, y, z)
+            for places in self.watched_places():
+                places.pop(coords, None)
+        chunk.set(x, y, z, state_id)
+
+    @contextlib.contextmanager
+    def watching(self):
+        """A list for dicts by coordinates. The grid removes from them every block that changes, or that the bot does
+        not see any more. What is still there has been the same all the time, not only the same again."""
+        watched = []
+        self.watches.append(watched)
+        try:
+            yield watched
+        finally:
+            self.watches = [other for other in self.watches if other is not watched]
+
+    def watched_places(self):
+        return [places for watched in self.watches for places in watched]
+
+    def forget_chunk(self, x, z):
+        for places in self.watched_places():
+            for coords in [c for c in places if (c.x >> 4, c.z >> 4) == (x, z)]:
+                del places[coords]
 
     def blocks_in_aabb(self, bb):
         """Blocks whose cell the box overlaps; touching its side is not enough."""
