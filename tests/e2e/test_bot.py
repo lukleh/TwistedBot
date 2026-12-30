@@ -501,6 +501,35 @@ def test_transfer(server):
         bot.stop()
 
 
+@pytest.mark.alone  # hunger does not grow when the server is peaceful
+@pytest.mark.parametrize("is_going", [False, True])
+def test_eats_when_it_is_hungry(bot, arena, commander, is_going):
+    """It does so on its way, and gets there. Nothing is eaten before."""
+    y = FLOOR
+    arena(f"clear {BOT}", *(f"give {BOT} {what}" for what in ("oak_log", "golden_apple", "rotten_flesh", "bread 2")))
+    arena.sign(0, y, 10, "waypoint", BASE)
+    arena.sign(0, y, -3, "waypoint", "near")
+    time.sleep(3)
+    arena("difficulty easy", f"effect give {BOT} hunger 60 100 true")
+    try:
+        if is_going:
+            wait_until(lambda: food_of(arena) < 18)
+            before = commander.say(f"go {BASE}")
+        wait_until(lambda: logs_of(arena, BOT, "bread") < 2, 20, "the bot has eaten")
+        arena(f"effect clear {BOT} hunger")
+        if is_going:
+            answer(commander, before, f"go to {BASE} finished", 20)
+            arrives(arena, 0, y, 10)
+        wait_until(lambda: food_of(arena) >= 15, 10, "the bot is not hungry")
+    finally:
+        arena("difficulty peaceful")
+    assert logs_of(arena, BOT, "golden_apple") == logs_of(arena, BOT, "rotten_flesh") == 1
+
+
+def food_of(arena):
+    return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
+
+
 @pytest.mark.alone
 def test_time_of_the_day(bot, server, commander):
     """The server sends the clock when it changes and then only the game time."""
