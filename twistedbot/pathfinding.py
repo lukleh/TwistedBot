@@ -33,7 +33,7 @@ class AStar:
     """Iterate over it to search, others can run between the steps.
 
     After that `path` holds the coordinates from start to goal, or None. `closed` are the cells it has gone through;
-    when there is no path these are all that the bot can get to, up to the limits.
+    when there is no path these are all that the bot can get to, unless the search `was_cut_off` by a limit.
     """
 
     def __init__(self, grid, start, goals, avoid=()):
@@ -47,6 +47,7 @@ class AStar:
             max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
         self.path = None
         self.closed = set()
+        self.was_cut_off = False
 
     def _estimate(self, coords):
         return min(heuristics(coords, goal) for goal in self.goals)
@@ -67,11 +68,15 @@ class AStar:
                 break
             closed.add(current)
             if len(closed) >= config.PATHFIND_MAX_NODES:
+                self.was_cut_off = True
                 break
             for state in self.graph.neighbours_of(current):
                 coords = state.coords
                 cost = costs[current] + edge_cost(current, coords)
-                if cost > self.max_cost or cost >= costs.get(coords, math.inf) or (current, coords) in self.avoid:
+                if cost > self.max_cost:
+                    self.was_cut_off = True
+                    continue
+                if cost >= costs.get(coords, math.inf) or (current, coords) in self.avoid:
                     continue
                 costs[coords] = cost
                 came_from[coords] = current

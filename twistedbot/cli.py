@@ -113,6 +113,7 @@ async def run(args):
     for task in (clock, connection):
         task.cancel()
     await asyncio.wait([clock, connection])
+    world.bot.jobs.close("the bot has ended because of an error" if failed else "the bot has ended")
     return 1 if failed or not connection.cancelled() else 0
 
 

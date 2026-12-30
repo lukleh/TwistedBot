@@ -57,6 +57,7 @@ class Updates:
 
     def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes, keep_data):
         self.world.inventory.close_window()
+        self.world.inventory.unanswered = 0  # the server ignores the clicks of the dead
         old = self.world.bot.bot_object
         self.new_dimension(dimension_type, dimension)
         if keep_data:  # the next position of the bot can be relative to it
@@ -253,10 +254,10 @@ class Updates:
     # ---- inventory
 
     def on_container_set_content(self, window_id, state_id, slots, carried):
-        self.world.inventory.set_slots(window_id, state_id, slots, carried)
+        self.world.inventory.set_slots(window_id, slots, carried)
 
     def on_container_set_slot(self, window_id, state_id, slot, itemstack):
-        self.world.inventory.set_slot(window_id, state_id, slot, itemstack)
+        self.world.inventory.set_slot(window_id, slot, itemstack)
 
     def on_set_player_inventory(self, index, itemstack):
         self.world.inventory.set_by_index(index, itemstack)

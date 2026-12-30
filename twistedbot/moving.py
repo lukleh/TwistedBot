@@ -1,6 +1,7 @@
 """Walking: finding a path and going along it."""
 
 import math
+from dataclasses import dataclass, field
 
 from . import config, fops, utils
 from .axisbox import AABB
@@ -12,6 +13,14 @@ RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
 MAX_DEPTH = 64  # of the ground under those who fly
 MAX_STEP_TICKS = 100  # after that the bot is stuck
+
+
+@dataclass
+class Area:
+    """Cells that the bot can get to, by a search without a result."""
+
+    cells: set = field(default_factory=set)
+    is_whole: bool = True  # not when the search was too long
 
 
 def cell_under(grid, position):
@@ -57,19 +66,19 @@ def cell_at_sign(grid, sign):
     return sign.coords
 
 
-async def travel(job, coords, near=None, avoid=None, reachable=None):
+async def travel(job, coords, near=None, avoid=None, area=None):
     """Goes to the cell, or to the easiest one of more cells.
 
     Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
     is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
-    reachable gets all the cells that the bot can get to.
+    area gets the cells that the bot can get to.
     """
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, reachable)
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area)
     if path is None:
         avoid.clear()
         raise Failed(Reason.NO_PATH, "no path")
@@ -79,13 +88,12 @@ async def travel(job, coords, near=None, avoid=None, reachable=None):
     avoid.clear()
 
 
-async def find_path(job, start, goals, avoid, reachable=None):
+async def find_path(job, start, goals, avoid, area=None):
     astar = AStar(job.world.grid, start, goals, avoid)
     for _ in astar:
         await job.pause()
-    if astar.path is None and reachable is not None:
-        reachable.clear()
-        reachable |= astar.closed
+    if astar.path is None and area is not None:
+        area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
 
 

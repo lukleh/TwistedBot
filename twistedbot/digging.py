@@ -189,6 +189,8 @@ async def dig(job, coords, point, may_go_on=lambda: True):
     def check():
         if not may_go_on():
             raise Failed(Reason.BLOCKED, f"it is not safe to break {state.name} at {coords} any more")
+        if distance_to_block(job.body.position_eyelevel, coords) > REACH:
+            raise Failed(Reason.MOVED, f"too far from {state.name} at {coords}")
 
     check()
     is_digging = True

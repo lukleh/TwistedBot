@@ -84,6 +84,7 @@ class Order:
     waited: int = 0  # ticks for the commander
     deaths: list = field(default_factory=list)
     given: int = 0  # so many has the commander already got, for when it starts again
+    unconfirmed: int = 0  # of them, not yet by the server
 
 
 @dataclass(frozen=True)
@@ -185,7 +186,12 @@ class Jobs:
 
     def stop(self):
         self.forget_command()
-        self.cancel_reason = Reason.CANCELLED
+        self.cancel_reason = self.cancel_reason or Reason.CANCELLED
+
+    def close(self, detail):
+        """The program ends."""
+        self.forget_command()
+        self.cancel(self.cancel_reason or Reason.CANCELLED, detail)
 
     def restart(self):
         """The bot is somewhere else, so paths are not valid any more. Whatever it was told to do starts again."""
@@ -263,10 +269,10 @@ class Jobs:
         log.msg(f"start: {self.job.title}")
         self.job.say(f"new goal behavior is {self.job.title}")
 
-    def cancel(self, reason):
+    def cancel(self, reason, detail=""):
         if self.job is not None:
             self.job.running.close()
-            self.end(reason)
+            self.end(reason, detail)
 
     def end(self, reason=None, detail=""):
         job, self.job = self.job, None

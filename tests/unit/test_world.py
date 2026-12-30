@@ -197,9 +197,9 @@ def test_inventory_numbers(world):
         inventory.set_by_index(index, stack(name))
     assert [(i, s.name) for i, s in inventory.occupied_slots()] == [
         (5, "iron_helmet"), (8, "iron_boots"), (9, "dirt"), (36, "stone"), (45, "shield")]
-    inventory.set_slot(0, 7, 0, stack("bread"))
+    inventory.set_slot(0, 0, stack("bread"))
     assert 0 not in [i for i, _ in inventory.occupied_slots()]
-    inventory.set_slot(3, 7, 10, stack("bread"))
+    inventory.set_slot(3, 10, stack("bread"))
     assert inventory.find_item("bread") is None
 
 
@@ -208,7 +208,7 @@ def test_show_inventory(world, monkeypatch, whisper):
     """In few messages, none of which breaks in the middle of an item."""
     monkeypatch.setattr(config, "WHISPER", whisper)
     for slot in range(1, 46):
-        world.inventory.set_slot(0, 1, slot, stack("waxed_weathered_cut_copper_stairs", 64))
+        world.inventory.set_slot(0, slot, stack("waxed_weathered_cut_copper_stairs", 64))
     world.chat.process_command_line("show inventory")
     parts = said(world)
     items = [item for part in parts for item in part.removeprefix("/tell Boss ").split(", ")]
@@ -218,12 +218,13 @@ def test_show_inventory(world, monkeypatch, whisper):
 
 def test_hold_and_drop(world):
     inventory = world.inventory
-    inventory.set_slot(0, 9, 20, stack("bread"))
+    inventory.set_slot(0, 20, stack("bread"))
     inventory.hold_slot(20)
-    assert world.protocol.sent == [("container_click", bytes([0, 9, 0, 20, 0, 2, 0, 0])), ("set_carried_item", b"\0\0")]
+    assert world.protocol.sent == [("container_click", bytes([0, 128, 128, 2, 0, 20, 0, 2, 0, 0])),
+                                   ("set_carried_item", b"\0\0")]
     world.protocol.sent.clear()
     inventory.drop_slot(38)
-    assert world.protocol.sent == [("container_click", bytes([0, 9, 0, 38, 1, 4, 0, 0]))]
+    assert world.protocol.sent == [("container_click", bytes([0, 128, 128, 2, 0, 38, 1, 4, 0, 0]))]
     world.protocol.sent.clear()
     inventory.hold_slot(38)
     assert world.protocol.sent == [("set_carried_item", b"\0\x02")]
@@ -361,9 +362,9 @@ def test_many_nearby(world):
 
 def test_empty_slot_is_used_for_holding(world):
     inventory = world.inventory
-    inventory.set_slot(0, 9, 36, stack("dirt"))
-    inventory.set_slot(0, 9, 37, stack("dirt"))
-    inventory.set_slot(0, 9, 20, stack("bread"))
+    inventory.set_slot(0, 36, stack("dirt"))
+    inventory.set_slot(0, 37, stack("dirt"))
+    inventory.set_slot(0, 20, stack("bread"))
     inventory.hold_slot(20)
     assert inventory.active_slot == 2
 
