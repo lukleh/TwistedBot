@@ -3,6 +3,7 @@
 import math
 
 from . import entity_data, gamedata, logbot, packets, utils
+from .dayclock import DayClock
 from .entities import PLAYER, Entity, EntityPlayer
 from .physics import ATTRIBUTE_RANGES
 from .status import Status
@@ -50,6 +51,7 @@ class Updates:
         self.world.logged_in = True
         self.world.players.clear()
         self.world.inventory.clear()
+        self.world.day_clock = DayClock()
         self.new_dimension(dimension_type, dimension)
 
     def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes, keep_data):
@@ -94,10 +96,11 @@ class Updates:
             self.world.bot.status.set_game_mode(int(value))
 
     def on_set_time(self, game_time, clocks):
+        self.world.day_clock.advance(game_time)
         self.world.game_time = game_time
-        for clock, ticks in clocks.items():
+        for clock, state in clocks.items():
             if self.world.protocol.registries["minecraft:world_clock"][clock][0] == DAY_CLOCK:
-                self.world.day_time = ticks
+                self.world.day_clock.set(*state)
 
     def on_set_experience(self, progress, level, total):
         self.world.bot.status.level = level
@@ -219,7 +222,7 @@ class Updates:
             b_obj = self.world.bot.bot_object
             b_obj.velocities = b_obj.velocities + velocity
 
-    def on_set_entity_data(self, eid, data):
+    def on_set_entity_data(self, eid, data, pose=None):  # the pose is also in the data
         entity = self.world.entities.get_entity(eid)
         if eid == self.world.bot.eid:
             self.world.bot.status.data.update(entity_data.named(PLAYER, data))

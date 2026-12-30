@@ -1,5 +1,6 @@
 """Item stacks. Their data components have no length on the wire, so every kind has to be understood to skip it."""
 
+import copy
 import functools
 
 from . import gamedata
@@ -271,7 +272,7 @@ class ItemStack:
     def get(self, component, default=None):
         """Value of a data component, for example damage or max_stack_size. See DECODERS for the form."""
         value = self.changes[component] if component in self.changes \
-            else usual_components(self.item_id).get(component)
+            else copy.deepcopy(usual_components(self.item_id).get(component))  # the usual ones belong to all stacks
         return default if value is None else value
 
     def __repr__(self):

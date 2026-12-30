@@ -454,6 +454,39 @@ def test_status(bot, arena, commander):
     answer(commander, commander.say("show status"), "creative, health")
 
 
+@pytest.mark.alone
+def test_time_of_the_day(bot, server, commander):
+    """The server sends the clock when it changes and then only the game time."""
+    def times():
+        text = answer(commander, commander.say("show status"), ", time ")
+        day, time_of_day = re.search(r"day (\d+), time (\d+)", text).groups()
+        return int(day) * 24000 + int(time_of_day), int(
+            re.search(r"at (\d+)", server.rcon("time of minecraft:overworld query time"))[1])
+    try:
+        server("time set 47900", "gamerule advance_time true", "time rate 4")
+        time.sleep(4)
+        bots, servers = times()
+        assert servers > 48100
+        assert abs(bots - servers) < 4 * 40  # the bot hears it once in 20 ticks, and the question takes a while
+        server("gamerule advance_time false")
+        time.sleep(3)
+        bots, servers = times()
+        assert bots == servers
+    finally:
+        server("time rate 1", "gamerule advance_time false", "time set noon")
+
+
+@pytest.mark.parametrize("particle", ["block", "dust_pillar", "block_crumble", "dust", "entity_effect"])
+def test_particles_of_a_cloud(bot, arena, commander, particle):
+    """What the server says about it must not end the connection."""
+    options = {"dust": ",color:[1.0,0.0,0.0],scale:1.0", "entity_effect": ",color:255"}.get(
+        particle, ',block_state:"minecraft:stone"')
+    arena(f"summon area_effect_cloud ~5.5 {FLOOR} 0.5 {{Duration:100,custom_particle:{{type:{particle}{options}}}}}")
+    time.sleep(1)
+    assert "area_effect_cloud" in answer(commander, commander.say("show nearby"), "area_effect_cloud")
+    assert "cannot process" not in bot.log
+
+
 def test_status_in_another_dimension(bot, arena, commander):
     """The server sends the effects again."""
     arena(f"effect give {BOT} haste 100 1")
