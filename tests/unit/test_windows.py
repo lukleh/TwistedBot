@@ -76,7 +76,9 @@ class WindowServer(UsingServer):
         self.is_open = False
         if self.cursor is not None:
             if None in self.shared:
-                self.shared[self.shared.index(None)] = self.cursor
+                i = self.shared.index(None)
+                self.shared[i] = self.cursor
+                self.send("set_player_inventory", index=i + 9 if i < 27 else i - 27, itemstack=self.cursor)
             else:
                 self.on_ground.append(self.cursor)
             self.cursor = None
