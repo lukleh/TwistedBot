@@ -1,5 +1,10 @@
 from twistedbot import gamedata
 from twistedbot.plugins.base import PluginChatBase
+from twistedbot.utils import Vector
+
+SKILLS = {"use": ("use block", {}), "break": ("break", {}), "open": ("open", {"is_open": True}),
+          "close": ("open", {"is_open": False})}
+MAX_COORDINATE = 30_000_000
 
 
 class Debug(PluginChatBase):
@@ -9,21 +14,45 @@ class Debug(PluginChatBase):
 
     @property
     def help(self):
-        return "'debug inventoryselect item' takes the item in hand, for example 'debug inventoryselect iron pickaxe'"
+        return ("'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', "
+                "'debug place item x y z', 'debug use x y z', also break, open and close")
 
     def command(self, verb, args):
         if not args:
             self.send_chat_message("debug what?")
-        elif args[0] != "inventoryselect":
-            self.send_chat_message("unknown subject")
-        elif not args[1:]:
-            self.send_chat_message("specify item")
-        else:
-            item_name = "_".join(args[1:]).removeprefix("minecraft:")
-            if item_name in gamedata.ITEM_IDS:
+            return
+        subject, *args = args
+        if subject == "inventoryselect":
+            if not args:
+                self.send_chat_message("specify item")
+            elif item_name := self.item(args):
                 self.world.bot.jobs.order("hold item", item_name=item_name)
-            else:
-                self.send_chat_message(f"unknown item {item_name}")
+        elif subject != "place" and subject not in SKILLS:
+            self.send_chat_message("unknown subject")
+        elif (coords := coordinates(args[-3:])) is None:
+            self.send_chat_message("where? Three whole numbers, for example 10 64 -3")
+        elif subject in SKILLS:
+            name, more = SKILLS[subject]
+            self.world.bot.jobs.order(name, coords=coords, **more)
+        elif not args[:-3]:
+            self.send_chat_message("place what?")
+        elif item_name := self.item(args[:-3]):
+            self.world.bot.jobs.order("place", item_name=item_name, coords=coords)
+
+    def item(self, words):
+        name = "_".join(words).removeprefix("minecraft:")
+        if name in gamedata.ITEM_IDS:
+            return name
+        self.send_chat_message(f"unknown item {name}")
+        return None
+
+
+def coordinates(words):
+    try:
+        numbers = [int(word) for word in words]
+    except ValueError:
+        return None
+    return Vector(*numbers) if len(numbers) == 3 and max(map(abs, numbers)) <= MAX_COORDINATE else None
 
 
 plugin = Debug

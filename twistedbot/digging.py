@@ -112,10 +112,9 @@ def aim_at(grid, eyes, coords, may_break):
     return in_the_way
 
 
-def cells_to_dig_from(grid, coords, may_break, among=None):
-    """Cells to stand in, only from the given ones if there are any. Between them also None, for a pause.
-
-    Not those where the bot would have to dig what it stands on, and not in water, where it swims up and down.
+def cells_around(grid, coords, among=None):
+    """Cells to stand in from which the block is near enough, only from the given ones if there are any. Between them
+    also None, for a pause. Not in water, where the bot swims up and down.
     """
     space = GridSpace(grid)
     radius = math.ceil(REACH)
@@ -130,9 +129,17 @@ def cells_to_dig_from(grid, coords, may_break, among=None):
                     continue
                 state = space.get_state_coords(cell)
                 if state.can_stand and not state.can_hold:
-                    aim = aim_at(grid, eyes_in(state), coords, may_break)
-                    if aim is not None and aim[0].coords != cell.offset(dy=-1):
-                        yield cell
+                    yield state
+
+
+def cells_to_dig_from(grid, coords, may_break, among=None):
+    """Not those where the bot would have to dig what it stands on."""
+    for state in cells_around(grid, coords, among):
+        aim = state and aim_at(grid, eyes_in(state), coords, may_break)
+        if state is None:
+            yield None
+        elif aim is not None and aim[0].coords != state.coords.offset(dy=-1):
+            yield state.coords
 
 
 # ---- and how

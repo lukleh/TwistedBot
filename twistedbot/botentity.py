@@ -1,4 +1,12 @@
-from . import collecting, eating, logbot, packets, skills, utils  # noqa: F401, they register what the bot can do
+from . import (  # noqa: F401, they register what the bot can do
+    collecting,
+    eating,
+    logbot,
+    packets,
+    skills,
+    using,
+    utils,
+)
 from .danger import Dangers
 from .gridspace import SLIPPERY
 from .jobs import Jobs
@@ -26,6 +34,7 @@ class BotEntity:
         self.dangers = Dangers()
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
+        self.acknowledged = 0  # of the last one that the server has done
 
     @property
     def physics(self):

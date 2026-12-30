@@ -773,6 +773,121 @@ def test_hold_item_on_a_slow_connection(arena, commander):
         wait_until(lambda: BOT not in arena.players())
 
 
+# ---- using the world
+
+def ask(commander, command, end="finished", timeout=40):
+    time.sleep(0.3)  # until the bot gets the blocks; a message in the chat can come sooner
+    before = len(commander.chat)
+    commander.say(command)
+    ends = [end, "cannot", "did not", "does not", "there is no", "don't have", "error"]
+    wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), timeout)
+    said = [m for name, m in commander.chat[before:] if name == BOT]
+    assert any(end in m for m in said), said
+
+
+@pytest.mark.parametrize(("item", "block"), [
+    ("cobblestone", "cobblestone"), ("oak_log", "oak_log[axis=y]"), ("chest", "chest"), ("furnace", "furnace"),
+    ("crafting_table", "crafting_table"), ("torch", "torch"), ("oak_door", "oak_door[half=lower]"),
+    ("white_bed", "white_bed[part=foot]"), ("oak_slab", "oak_slab[type=bottom]"), ("oak_stairs", "oak_stairs"),
+    ("oak_fence", "oak_fence"), ("ladder", None)])
+def test_places(bot, arena, commander, item, block):
+    y = FLOOR
+    arena(f"give {BOT} {item} 2")
+    end = "finished" if block else "did not let me"  # a ladder needs a wall
+    ask(commander, f"debug place {item} {MIDDLE + 6} {y} 5", end)
+    if block:
+        assert "Test passed" in arena(f"execute if block ~6 {y} 5 {block}")
+        assert arena.data(BOT, "Inventory").count("count: 1") == 1
+
+
+def test_places_in_grass_and_on_a_wall(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~4 {y} 4 short_grass", f"fill ~8 {y} 4 ~8 {y + 2} 4 stone",
+          f"give {BOT} cobblestone", f"give {BOT} torch")
+    ask(commander, f"debug place cobblestone {MIDDLE + 4} {y} 4")
+    assert "Test passed" in arena(f"execute if block ~4 {y} 4 cobblestone")
+    ask(commander, f"debug place torch {MIDDLE + 7} {y + 1} 4")
+    assert "Test passed" in arena(f"execute if block ~7 {y + 1} 4 wall_torch[facing=west]")
+
+
+def test_places_beside_a_chest_without_opening_it(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"give {BOT} cobblestone")
+    ask(commander, f"debug place cobblestone {MIDDLE + 5} {y + 1} 5")
+    assert "Test passed" in arena(f"execute if block ~5 {y + 1} 5 cobblestone")
+
+
+def test_places_where_it_stands(bot, arena, commander):
+    """It has to go away first."""
+    arena(f"give {BOT} cobblestone")
+    x, y, z = arena.cell()
+    ask(commander, f"debug place cobblestone {MIDDLE + x} {y} {z}")
+    assert "Test passed" in arena(f"execute if block ~{x} {y} {z} cobblestone")
+
+
+def test_does_not_place_over_another_block(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~4 {y} 4 stone", f"give {BOT} cobblestone")
+    ask(commander, f"debug place cobblestone {MIDDLE + 4} {y} 4", "there is stone")
+    ask(commander, f"debug place cobblestone {MIDDLE + 4} {y + 5} 4", "no place from which")
+    assert "count: 1" in arena.data(BOT, "Inventory")
+
+
+@pytest.mark.parametrize("kind", ["door[half=lower]", "fence_gate", "trapdoor[half=bottom]"])
+def test_opens_and_closes(bot, arena, commander, kind):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 oak_{kind}")
+    if "door[half=lower]" in kind and "trap" not in kind:
+        arena(f"setblock ~5 {y + 1} 5 oak_door[half=upper]")
+    name = kind.split("[")[0]
+    for verb, state in (("open", "true"), ("open", "true"), ("close", "false")):
+        ask(commander, f"debug {verb} {MIDDLE + 5} {y} 5")
+        assert "Test passed" in arena(f"execute if block ~5 {y} 5 oak_{name}[open={state}]")
+
+
+def test_does_not_change_another_block(bot, arena, commander):
+    """Snow of more layers is not replaced, and a slab on a slab makes one block of them."""
+    y = FLOOR
+    arena(f"setblock ~4 {y} 4 snow[layers=3]", f"setblock ~4 {y} -4 oak_slab[type=bottom]",
+          f"give {BOT} cobblestone", f"give {BOT} oak_slab")
+    ask(commander, f"debug place cobblestone {MIDDLE + 4} {y} 4", "there is snow")
+    ask(commander, f"debug place oak_slab {MIDDLE + 4} {y + 1} -4", "no place from which")
+    for block in (f"~4 {y} 4 snow[layers=3]", f"~4 {y + 1} 4 air", f"~4 {y} -4 oak_slab[type=bottom]"):
+        assert "Test passed" in arena(f"execute if block {block}")
+    assert arena.data(BOT, "Inventory").count("count: 1") == 2
+
+
+def test_does_not_place_what_it_holds_when_it_uses_a_block(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 iron_door[half=lower]", f"setblock ~5 {y + 1} 5 iron_door[half=upper]",
+          f"setblock ~5 {y} -5 stone", *[f"item replace entity {BOT} hotbar.{i} with cobblestone" for i in range(9)])
+    ask(commander, f"debug open {MIDDLE + 5} {y} 5", "does not open")
+    ask(commander, f"debug use {MIDDLE + 5} {y} -5")
+    assert arena.data(BOT, "Inventory").count("cobblestone") == 9
+    ask(commander, f"debug break {MIDDLE + 5} {y} -5")
+
+
+def test_iron_door_does_not_open(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 iron_door[half=lower]", f"setblock ~5 {y + 1} 5 iron_door[half=upper]")
+    ask(commander, f"debug open {MIDDLE + 5} {y} 5", "does not open")
+
+
+@pytest.mark.parametrize(("block", "tool", "drops"), [
+    ("stone", "wooden_pickaxe", "cobblestone"), ("dirt", "wooden_shovel", "dirt"), ("torch", None, "torch"),
+    ("oak_leaves[persistent=true]", None, "by chance"), ("glass", None, None), ("stone", None, None),
+    ("chest", "wooden_axe", "chest")])
+def test_breaks(bot, arena, commander, block, tool, drops):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 {block}", *([f"give {BOT} {tool}"] if tool else []))
+    ask(commander, f"debug break {MIDDLE + 5} {y} 5")
+    assert "Test passed" in arena(f"execute if block ~5 {y} 5 air")
+    fallen = arena.rcon(f"execute positioned {MIDDLE + 5}.5 {y} 5.5 run "
+                        "data get entity @e[type=item,distance=..3,limit=1] Item.id")
+    if drops != "by chance":  # leaves: a stick or a sapling now and then
+        assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
