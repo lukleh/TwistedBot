@@ -1,5 +1,6 @@
 """Digging, trees, picking up and handing over, with a server that does what the official one does with the clicks."""
 
+import itertools
 import json
 import math
 import struct
@@ -1338,3 +1339,171 @@ def test_nothing_is_watched_after_the_job(world, server):
     play(world, server, 3)
     world.bot.jobs.step()
     assert world.grid.watches == []
+
+
+# ---- what others have, and what does not come
+
+def test_item_frames_are_no_drops(world, server):
+    for i in range(6):
+        frame = Entity(900 + i, gamedata.ENTITIES.index("item_frame"), Vector(-3.5 + i, 2.5, -3.97))
+        frame.data["item"] = stack("oak_log")
+        world.entities.add(frame)
+    tree(world.grid, 5, 5)
+    assert bring(world, server, 3).reason is None
+
+
+@pytest.mark.parametrize("block,where", [
+    ("oak_wall_sign", (6, 2, 0)), ("ladder", (6, 2, 0)), ("wall_torch", (6, 2, 0)), ("redstone_wall_torch", (6, 2, 0)),
+    ("stone_button", (6, 2, 0)), ("lever", (6, 2, 0)), ("tripwire_hook", (6, 2, 0)), ("lantern", (6, 2, 0)),
+    ("cocoa", (6, 2, 0)), ("vine", (6, 2, 0)), ("torch", (6, 2, 0))])
+def test_what_a_player_has_put_on_a_log(world, server, block, where):
+    """A lantern or a torch beside it stands on something else. Cocoa and vines grow there."""
+    tree(world.grid, 5, 0)
+    fill(world.grid, where, where, block)
+    bring(world, server, 5)
+    is_held = block not in ("lantern", "cocoa", "vine", "torch")
+    assert server.broken and ((5, 2, 0) not in logs_broken(server)) == is_held
+
+
+@pytest.mark.parametrize("block,dy,is_held", [
+    ("torch", 1, True), ("oak_sign", 1, True), ("rail", 1, True), ("snow", 1, False), ("moss_carpet", 1, False),
+    ("lantern", -1, True), ("oak_hanging_sign", -1, True), ("torch", -1, False), ("iron_chain", -1, True)])
+def test_what_stands_on_a_log_or_hangs_below(world, chosen, block, dy, is_held):
+    fill(world.grid, (5, 3, 0), (5, 3, 0), "oak_log", axis="x")
+    fill(world.grid, (5, 3 + dy, 0), (5, 3 + dy, 0), block)
+    assert chosen.holds_something(Vector(5, 3, 0)) == is_held
+
+
+@pytest.mark.parametrize("name,position,side,is_held", [
+    ("item_frame", (6, 2, 0), 5, True), ("item_frame", (6, 2, 0), 3, False), ("item_frame", (4, 2, 0), 4, True),
+    ("glow_item_frame", (5, 2, -1), 2, True), ("glow_item_frame", (5, 2, 1), 3, True),
+    ("item_frame", (5, 3, 0), 1, True), ("item_frame", (5, 1, 0), 0, True),
+    ("item_frame", (6, 3, 0), 5, False), ("painting", (6, 4, 2), 5, True),
+    ("painting", (6, 5, 0), 5, False), ("painting", (6, 2, 0), 3, False), ("cow", (6, 2, 0), 5, False)])
+def test_frames_and_paintings_on_a_log(world, chosen, name, position, side, is_held):
+    """In a real message the position is that of the block with the frame, and the side is a number."""
+    tree(world.grid, 5, 0)
+    world.updates.packet("add_entity", {
+        "eid": 900, "uuid": 0, "etype": gamedata.ENTITIES.index(name), "position": Vector(*map(float, position)),
+        "velocity": Vector(0, 0, 0), "pitch": 0.0, "yaw": 0.0, "head_yaw": 0.0, "extra": side})
+    assert chosen.holds_something(Vector(5, 2, 0)) == is_held
+
+
+def forest(world):
+    for x, z in itertools.product(range(-24, 25, 8), repeat=2):
+        if (x, z) != (0, 0):
+            tree(world.grid, x, z)
+
+
+@pytest.mark.parametrize("held", [0, 20])
+def test_stops_when_logs_give_nothing(world, server, held):
+    server.drop = lambda *args: None
+    if held:
+        world.inventory.set_slot(0, 20, stack("oak_log", held))
+    forest(world)
+    outcome = bring(world, server, held + 1, ticks=20000)
+    assert outcome.reason is Reason.REFUSED and f"I have {held}," in outcome.detail and "9 are gone" in outcome.detail
+    assert len(logs_broken(server)) == 9
+
+
+def test_goes_on_when_only_some_logs_are_gone(world, server):
+    drop, number = server.drop, itertools.count()
+    server.drop = lambda *args: next(number) % 3 and drop(*args)
+    forest(world)
+    assert bring(world, server, 40, ticks=40000).reason is None
+
+
+@pytest.mark.parametrize("n", [4, 5, 8])
+def test_logs_where_it_cannot_get(world, server, n):
+    fill(world.grid, (3, 1, 3), (9, 4, 12), "stone")
+    for x, z in list(itertools.product((4, 6, 8), (4, 7, 10)))[:n]:
+        server.drop("oak_log", Vector(x + .5, 5, z + .5))
+    tree(world.grid, -6, -5)
+    assert bring(world, server, 3).reason is None
+
+
+# ---- the way back and the end
+
+@pytest.mark.parametrize("ticks", [3, 25])
+def test_way_back_that_is_closed_for_a_moment(world, server, ticks):
+    commander, body = world.commander.entity, world.bot.bot_object
+    tree(world.grid, 14, 0)
+    world.chat.process_command_line("bring 2 logs")
+    play(world, server, 3000, until=lambda: Wanted(world, "logs").held() == 1)
+    world.entities.remove([commander.eid])
+    play(world, server, 3000, until=lambda: Wanted(world, "logs").held() == 2)
+    start = body.x
+    play(world, server, 300, until=lambda: body.x < start - 3)
+    x = math.floor(body.x) - 1
+    fill(world.grid, (x, 1, -40), (x, 4, 40), "stone")
+    play(world, server, ticks)
+    fill(world.grid, (x, 1, -40), (x, 4, 40), "air")
+    play(world, server, 1000, until=lambda: body.x < 4)
+    assert body.x < 4
+    world.entities.add(commander)
+    play(world, server, 1500)
+    assert world.bot.jobs.history[-1].reason is None
+
+
+@pytest.mark.parametrize("view", [2, 3])
+def test_way_back_to_where_it_does_not_see(world, server, view):
+    """The server sends only what is near the bot, the commander too."""
+    whole, grid, commander, body = make_grid(radius=8), world.grid, world.commander.entity, world.bot.bot_object
+    for x in (30, 60, 90):
+        tree(whole, x, 0)
+    grid.chunks.clear()
+
+    def send():
+        cx, cz = int(body.x // 16), int(body.z // 16)
+        for (x, z), chunk in whole.chunks.items():
+            is_near = max(abs(x - cx), abs(z - cz)) <= view
+            if is_near and (x, z) not in grid.chunks:
+                grid.load_chunk(chunk)
+            elif not is_near:
+                grid.unload_chunk(x, z)
+        if (commander.position - body.position).size > view * 16:
+            world.entities.remove([commander.eid])
+        elif not world.commander.in_game:
+            world.entities.add(commander)
+    tick = server.tick
+    server.tick = lambda: (tick(), send())
+    send()
+    world.chat.process_command_line("bring 12 logs")
+    play(world, server, 12000)
+    assert body.x < 10 and world.bot.jobs.history[-1].reason is None
+
+
+def test_way_back_that_stays_closed(world, server):
+    """It waits where it is, not longer than the commander is worth it."""
+    tree(world.grid, 14, 0)
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 3000, until=lambda: Wanted(world, "logs").held() == 1)
+    world.entities.remove([world.commander.entity.eid])
+    fill(world.grid, (6, 1, -40), (6, 4, 40), "stone")
+    play(world, server, 4000)
+    outcome = world.bot.jobs.history[-1]
+    assert outcome.reason is Reason.NOT_FOUND and "I have 1 logs but cannot see" in outcome.detail
+
+
+def test_says_what_it_has_and_what_it_has_thrown(world, server):
+    world.inventory.set_slot(0, 20, stack("oak_log", 40))
+    world.chat.process_command_line("bring 16 logs")
+    play(world, server, 200, until=lambda: world.bot.jobs.command.given and not world.bot.jobs.command.unconfirmed)
+    world.commander.entity.position = Vector(-3.5, 9, 0.5)
+    play(world, server, 1000)
+    detail = world.bot.jobs.history[-1].detail
+    assert "may be missing" not in detail
+    assert "I have 32 logs but cannot get to" in detail and "I have thrown 8 logs" in detail
+
+
+def test_says_what_may_be_missing_also_after_another_failure(world, server):
+    world.inventory.set_slot(0, 20, stack("oak_log", 20))
+    server.accepts = 0
+    world.chat.process_command_line("bring 16 logs")
+    play(world, server, 200, until=lambda: world.bot.jobs.command.given)
+    play(world, server, 1)
+    world.commander.entity.position = Vector(-3.5, 9, 0.5)
+    play(world, server, 1000)
+    detail = world.bot.jobs.history[-1].detail
+    assert "I have 20 logs but cannot get to" in detail and "8 logs may be missing" in detail
+    assert "I have thrown 0" not in detail and "I have thrown 8" not in detail

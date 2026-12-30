@@ -25,6 +25,7 @@ MAX_PICK_UP_TICKS = 60  # they cannot be picked up at once
 HAND_OVER_DISTANCE = 4
 MAX_MISSES = 20  # times in a row that the commander has moved before the bot could throw
 AIM_TOLERANCE = 0.1  # blocks that the bot may slide after it has aimed
+PICK_UP_DISTANCE = 1.5
 TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
@@ -32,6 +33,18 @@ MAX_TREE = 1000  # logs that are together
 MAX_FROM_LEAVES = {"y": 3, "x": 2, "z": 2}  # by the axis of a log that is not straight above the ground
 FAR = 8  # the next tree
 WAIT_FOR_COMMANDER = 1200
+
+MAX_MISSING = 8  # logs that were cut and that the bot did not get, unless it got more
+MAX_RETURNS = 20  # times that the bot has picked up what it had thrown
+STEP_BACK = 4  # blocks that the bot has to come nearer to a place that it does not see, to go on
+
+# what players put on blocks
+ON_THE_SIDE = "ladder", "_button", "lever", "tripwire_hook", "bell"
+BELOW = "lantern", "hanging_sign", "chain", "bell", "_button", "lever"
+ON_TOP = ("torch", "sign", "_banner", "_button", "lever", "lantern", "rail", "redstone_wire", "repeater", "comparator",
+          "_pressure_plate", "candle", "_door", "flower_pot", "bell")
+HANGING = {"item_frame": 0, "glow_item_frame": 0, "painting": 2}  # and how many blocks they cover to each side
+LOOKS = (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)  # by the number of the direction
 
 AROUND = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z]
 SIDES = [step for step in AROUND if sum(map(abs, step)) == 1]
@@ -96,11 +109,21 @@ async def bring(job, what, count):
     count -= job.order.given
     if count > 0:
         meeting_place = cell_below(job.world.grid, place_of(job.world.grid, commander_entity(job))[0])
-        await collect(job, wanted, count)
-        await hand_over(job, wanted, count, meeting_place)
+        try:
+            await collect(job, wanted, count)
+            await hand_over(job, wanted, count, meeting_place)
+        except Failed as e:
+            confirmed = job.order.given - job.order.unconfirmed
+            thrown = [f"I have thrown {confirmed} {wanted.name}"] if confirmed else []
+            raise Failed(e.reason, ", ".join([e.detail, *thrown, *what_may_be_missing(job, wanted)])) from e
     if job.order.unconfirmed:
-        raise Failed(Reason.REFUSED, f"{job.order.unconfirmed} {wanted.name} may be missing, I am not sure that I have "
-                                     "thrown them")
+        raise Failed(Reason.REFUSED, *what_may_be_missing(job, wanted))
+
+
+def what_may_be_missing(job, wanted):
+    if not job.order.unconfirmed:
+        return []
+    return [f"{job.order.unconfirmed} {wanted.name} may be missing, I am not sure that I have thrown them"]
 
 
 # ---- trees
@@ -185,6 +208,23 @@ async def is_tree(job, log_block, log_ids, tree):
     return len(tree) == size
 
 
+def is_fixed(state, height):
+    """Whether something next to a log, or above or below it, is there only as long as the log is."""
+    if state.block_id is None:
+        return False
+    if height == 0:
+        return "wall_" in state.name or state.name.endswith(ON_THE_SIDE)
+    return state.name.endswith(ON_TOP if height > 0 else BELOW)
+
+
+def hangs_on(entity, coords):
+    """The server sends the block where a frame or the middle of a painting is, and the side where it looks."""
+    side = LOOKS[entity.extra]
+    way = (coords - entity.position.grid_shift()).tuple
+    return all(distance == -step if step else abs(distance) <= HANGING[entity.name]
+               for distance, step in zip(way, side, strict=True))
+
+
 def is_plain_log(name):
     """Wood with bark on all sides and stripped logs are only made by players."""
     return name.endswith("_log") and not name.startswith("stripped_")
@@ -236,19 +276,26 @@ async def collect(job, wanted, count):
 
 async def collect_from(job, wanted, count, blocks):
     lost = set()  # drops that the bot cannot pick up
-    failures = lost_in_a_row = 0
+    failures = lost_in_a_row = gained = 0
+    held = wanted.held()
     while True:
+        before = held
         await ask_for_content(job)  # what was picked up comes into the inventory later than it is gone from the ground
         if (held := wanted.held()) >= count:
             return
+        gained += max(0, held - before)
         if not wanted.has_room():
             raise Failed(Reason.REFUSED, f"I have {held} and no room for more {wanted.name}")
         drops = [e for e in job.world.entities.near(job.body.position, DROPS_DISTANCE)
-                 if e.eid not in lost and "item" in e.data and e.data["item"] and wanted.is_item(e.data["item"])
+                 if e.eid not in lost and e.name == "item" and e.data.get("item") and wanted.is_item(e.data["item"])
                  and wanted.has_room_for(kind_of(e.data["item"]), Counter())]
         blocks.lying = Counter()
         for e in drops:
             blocks.lying[kind_of(e.data["item"])] += e.data["item"].count
+        missing = blocks.cut - gained - blocks.lying.total()
+        if missing > max(MAX_MISSING, gained):
+            raise Failed(Reason.REFUSED, f"I have {held}, and of the {blocks.cut} {wanted.name} that I have cut "
+                                         f"{missing} are gone")
         is_enough = held + sum(e.data["item"].count for e in drops) >= count
         try:
             # what lies here would be too far from another tree
@@ -260,8 +307,11 @@ async def collect_from(job, wanted, count, blocks):
             if drops:
                 try:
                     await pick_up(job, drops[0])
-                except Failed:
+                except Failed as e:
                     lost.add(drops[0].eid)
+                    if e.reason is Reason.NO_PATH:  # that says nothing about the others
+                        log.msg(e.detail)
+                        continue
                     lost_in_a_row += 1
                     raise
                 failures = lost_in_a_row = 0
@@ -286,6 +336,7 @@ class Blocks:
     def __init__(self, job, wanted):
         self.job = job
         self.wanted = wanted
+        self.cut = 0  # logs
         self.trees = {}  # all logs of the trees that have not changed since the bot has found them
         self.lying = Counter()  # what the bot is going to pick up
         self.unreachable = set()
@@ -295,9 +346,9 @@ class Blocks:
         self.avoid = set()
 
     def may_break(self, block):
-        """A log of a tree when there is room for it, or a leaf in the way. Nothing that holds lava."""
+        """A log of a tree when there is room for it, or a leaf in the way. Nothing that holds something."""
         has_room = block.coords in self.trees and self.wanted.has_room_for(block.state.name, self.lying)
-        return (has_room or is_grown_leaf(block.state)) and not self.holds_lava(block.coords)
+        return (has_room or is_grown_leaf(block.state)) and not self.holds_something(block.coords)
 
     def may_dig(self, coords):
         """The same, and it is not what the bot stands on. True has to hold in every tick of the digging."""
@@ -305,8 +356,14 @@ class Blocks:
         cell = grid.standing_on(self.job.body.aabb)
         return cell is not None and coords != cell.offset(dy=-1) and self.may_break(grid.get_block(*coords.tuple))
 
-    def holds_lava(self, coords):
-        return any(self.job.world.grid.get_state(*coords.offset(*side).tuple).is_lava for side in SIDES)
+    def holds_something(self, coords):
+        """Lava, or a thing that a player has put on it and that would fall down."""
+        for side in SIDES:
+            state = self.job.world.grid.get_state(*coords.offset(*side).tuple)
+            if state.is_lava or is_fixed(state, side[1]):
+                return True
+        return any(hangs_on(entity, coords) for entity in self.job.world.entities.entities.values()
+                   if entity.name in HANGING)
 
     async def remaining(self):
         x, y, z = self.job.body.position_eyelevel.offset(-0.5, -0.5, -0.5).tuple
@@ -367,7 +424,7 @@ class Blocks:
         cells = {}
         for coords in nearest:
             found = set()
-            if not self.holds_lava(coords):
+            if not self.holds_something(coords):
                 for cell in cells_to_dig_from(self.job.world.grid, coords, self.may_break, among):
                     if cell is None:
                         await self.job.pause()
@@ -402,6 +459,7 @@ class Blocks:
             hit, point = aim
             is_ours = hit.coords in self.trees
             await dig(self.job, hit.coords, point, functools.partial(self.may_dig, hit.coords))
+            self.cut += is_ours
             if hit.coords == coords:
                 return
             if is_ours:
@@ -451,14 +509,46 @@ def cells_to_pick_up_from(grid, position):
 
 async def hand_over(job, wanted, count, meeting_place):
     """Throws them to the commander, a few at once, and goes to them again when they have moved."""
-    misses = 0
+    misses = returns = 0
+    drops = {}  # that the bot has thrown, and how many of each it has picked up again
     while count > 0:
-        await meet(job, wanted, count, meeting_place)
-        thrown = await throw(job, wanted, count)
+        await meet(job, wanted, meeting_place)
+        thrown = await throw(job, wanted, count, drops)
         count -= thrown
+        if count == 0:
+            await leave_to_commander(job, drops)
+        if returned := take_back(job, drops):
+            count += returned
+            returns += 1
+            if returns == MAX_RETURNS:
+                raise Failed(Reason.REFUSED, f"I have {wanted.held()} {wanted.name} and pick up again what I throw")
         misses = 0 if thrown else misses + 1
         if misses == MAX_MISSES:
-            raise Failed(Reason.NO_PATH, f"I have {count} {wanted.name} but {job.world.commander.name} moves too much")
+            raise Failed(Reason.NO_PATH, f"I have {wanted.held()} {wanted.name} but {job.world.commander.name} moves "
+                                         "too much")
+
+
+async def leave_to_commander(job, drops):
+    """Waits as long as something thrown lies so near that the bot would pick it up."""
+    def are_far():
+        found = [entity for eid in drops if (entity := job.world.entities.get_entity(eid)) is not None]
+        return all(max(abs(way.x), abs(way.z)) > PICK_UP_DISTANCE
+                   for way in (entity.position - job.body.position for entity in found))
+    for _ in range(MAX_PICK_UP_TICKS):
+        if are_far():
+            return
+        await job.tick()
+
+
+def take_back(job, drops):
+    """What the bot has picked up of that which it has thrown, since the last time. The commander did not get it."""
+    returned = 0
+    for eid, known in drops.items():
+        drops[eid] = job.world.inventory.taken[eid]
+        returned += drops[eid] - known
+    returned = min(max(0, returned), job.order.given - job.order.unconfirmed)
+    job.order.given -= returned
+    return returned
 
 
 def can_hand_over(job):
@@ -472,18 +562,15 @@ def can_hand_over(job):
                  or grid.standing_on(job.body.aabb) == coords))
 
 
-async def meet(job, wanted, count, meeting_place):
+async def meet(job, wanted, meeting_place):
     """Goes where the bot can throw something to the commander, or waits for them. They can go away again at once."""
     commander, grid = job.world.commander, job.world.grid
     for attempt in range(MAX_FAILURES + 1):
         try:
             if not commander.in_game:
-                try:
-                    await travel(job, meeting_place)
-                except Failed as e:  # then it waits where it is
-                    log.msg(e.detail)
+                await go_back(job, meeting_place)
                 await job.until(lambda: commander.in_game, WAIT_FOR_COMMANDER, Reason.NOT_FOUND,
-                                f"I have {count} {wanted.name} but cannot see {commander.name}")
+                                f"I have {wanted.held()} {wanted.name} but cannot see {commander.name}")
             entity = commander.entity
             position, coords = place_of(grid, entity)
             is_near = position.distance(job.body.position) <= HAND_OVER_DISTANCE
@@ -492,7 +579,7 @@ async def meet(job, wanted, count, meeting_place):
                     await step_back(job, entity)
                 return
             if attempt == MAX_FAILURES:
-                raise Failed(Reason.NO_PATH, f"I have {count} {wanted.name} but cannot get to {commander.name}")
+                raise Failed(Reason.NO_PATH, f"I have {wanted.held()} {wanted.name} but cannot get to {commander.name}")
             if coords is None:
                 raise Failed(Reason.MOVED, f"{commander.name} is in the air")
             await travel(job, coords, near=None if is_near else position)  # near but behind a wall: go all the way
@@ -501,6 +588,27 @@ async def meet(job, wanted, count, meeting_place):
                 raise
             log.msg(e.detail)
             await job.wait(PAUSE)
+
+
+async def go_back(job, place):
+    """As near as it can, also when the place is so far that the server does not send it."""
+    failures = 0
+    while not job.world.commander.in_game and failures < MAX_FAILURES:
+        area = Area()
+        try:
+            await travel(job, place, area=area)
+            return
+        except Failed as e:
+            log.msg(e.detail)
+        nearest = min(area.cells, key=lambda cell: (cell - place).size, default=place)
+        if (job.body.position - place).size - (nearest - place).size > STEP_BACK:
+            try:
+                await travel(job, nearest)
+                continue
+            except Failed as e:
+                log.msg(e.detail)
+        failures += 1
+        await job.wait(PAUSE)
 
 
 async def step_back(job, entity):
@@ -551,7 +659,7 @@ def thrown_distance(pitch, height):
     return distance + speed * 1.43  # it slides
 
 
-async def throw(job, wanted, count):
+async def throw(job, wanted, count, drops):
     """Throws some of them from one slot. Returns how many were thrown, or could have been.
 
     One by one: a whole stack could have grown on the server by what the bot has just picked up. What the server may
@@ -583,9 +691,12 @@ async def throw(job, wanted, count):
     order.unconfirmed += count
     # What somebody gives the bot raises it. What the bot picks up can lower it, before the new slots come.
     before = max(before[item.name], inventory.count_items()[item.name])
+    old, hand = set(job.world.entities.entities), job.body.position_eyelevel.offset(dy=-0.3)
     for _ in range(count):
         inventory.throw_one(slot)
     after = await ask_for_content(job)
+    drops.update((e.eid, 0) for e in job.world.entities.entities.values()
+                 if e.eid not in old and e.name == "item" and e.first_position.distance(hand) < 0.5)
     # Less when the server has refused some, or when somebody has given the bot some. It cannot tell which.
     order.unconfirmed -= max(0, min(count, before - after[item.name]))
     return count

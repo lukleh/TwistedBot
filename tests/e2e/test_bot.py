@@ -969,7 +969,8 @@ def test_gets_logs_in_the_moment_of_throwing(bot, arena, commander, command, del
 
 @pytest.mark.parametrize("delay", [0, 0.05, 0.1, 0.15, 0.2])
 def test_is_moved_in_the_moment_of_throwing(bot, arena, commander, delay):
-    """To the other side of the commander, looking away from them."""
+    """To the other side of the commander, looking away from them. When the bot throws in the same moment, before it
+    can know that it was moved, the log lies behind it."""
     y = FLOOR
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 20",
           f"tp {COMMANDER} ~3.5 {y} 0.5")
@@ -979,7 +980,68 @@ def test_is_moved_in_the_moment_of_throwing(bot, arena, commander, delay):
     arena(f"tp {BOT} ~6.5 {y} 0.5 -90 0")
     bot.teleports += 1
     answer(commander, before, "bring 1 logs finished", 60)
-    wait_until(lambda: logs_of(arena, COMMANDER) == 1, 5, lambda: f"the bot was moved after {delay} s")
+    if delay < 0.15:
+        wait_until(lambda: logs_of(arena, COMMANDER) == 1, 5, lambda: f"the bot was moved after {delay} s")
+    time.sleep(0.5)
+    assert logs_of(arena, BOT) == 19 and logs_of(arena, COMMANDER) <= 1
+
+
+@pytest.mark.alone
+def test_throws_again_what_it_picks_up_on_the_way(bot, arena, commander):
+    """The commander walks away over what the bot has thrown to them, faster than they can pick it up."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64",
+          f"tp {COMMANDER} ~-3.5 {y} 0.5")
+    time.sleep(0.5)
+    before = commander.say("bring 32 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 64)
+    taken_back, held = 0, logs_of(arena, BOT)
+    for x in (-13, 12, -13):
+        arena(f"tp {COMMANDER} ~{x}.5 {y} 0.5")
+        end = time.monotonic() + 10
+        while abs(arena.position(BOT)[0] - x) > 6 and time.monotonic() < end:
+            time.sleep(0.02)
+            now = logs_of(arena, BOT)
+            taken_back, held = taken_back + max(0, now - held), now
+    answer(commander, before, "bring 32 logs finished", 90)
+    time.sleep(2.5)
+    lying = arena.rcon(f"execute positioned {MIDDLE} {y} 0 as @e[type=item,distance=..30] "
+                       "run data get entity @s Item.count")
+    lying = sum(int(count) for count in re.findall(r"entity data: (\d+)", lying))
+    assert logs_of(arena, BOT) == 32 and logs_of(arena, COMMANDER) + lying == 32, (taken_back, lying)
+    assert taken_back, "the test has not shown anything"
+
+
+@pytest.mark.alone
+def test_leaves_what_players_have_put_on_a_tree(bot, arena, commander):
+    y = FLOOR
+    grow(arena, (6, 5))
+    arena(f"clear {COMMANDER}", f"setblock ~7 {y + 1} 5 oak_wall_sign[facing=east]",
+          f"setblock ~5 {y} 5 wall_torch[facing=west]",
+          f"setblock ~6 {y + 2} 4 air",  # a frame falls down when there is a leaf in its place
+          f"summon item_frame ~6 {y + 2} 4 {{Facing:2,Item:{{id:oak_log}}}}")
+    time.sleep(0.5)
+    before = commander.say("bring 5 logs")
+    answer(commander, before, "bring 5 logs", 90)
+    answer(commander, before, "I have", 90)
+    assert is_whole(arena, "oak_wall_sign[facing=east]", (7, y + 1, 5), (7, y + 1, 5))
+    assert is_whole(arena, "wall_torch[facing=west]", (5, y, 5), (5, y, 5))
+    assert is_whole(arena, "oak_log", (6, y, 5), (6, y + 2, 5))
+    frame = f"@e[type=item_frame,x={MIDDLE + 6},y={y + 2},z=4,distance=..2]"
+    assert "Test passed" in arena.rcon(f"execute if entity {frame}")
+
+
+@pytest.mark.alone
+def test_does_not_cut_all_trees_when_it_gets_nothing(bot, arena, commander):
+    grow(arena, (8, 6), (-7, 7), (2, 13), (-8, -8))
+    arena(f"clear {COMMANDER}")
+    before = commander.say("bring 1 logs")
+    end = time.monotonic() + 100
+    while not any(name == BOT and "are gone" in m for name, m in commander.chat[before:]):
+        assert time.monotonic() < end, commander.chat[before:]
+        arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 run kill @e[type=item,distance=..40]")
+        time.sleep(0.02)
+    assert logs_of(arena, COMMANDER) == 0
 
 
 def test_picks_up_while_it_hands_over(bot, arena, commander):
