@@ -232,6 +232,18 @@ def test_go_up_from_farmland(bot, arena, commander):
     go(arena, commander, 0, y + 1, 9)
 
 
+def test_does_not_spoil_a_field(bot, arena, commander):
+    """The straight way is two blocks down onto it, where every jump would leave dirt. There is a way around."""
+    y = FLOOR
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.5 {y + 2} 0.5", f"fill ~-8 {y} -3 ~8 {y + 1} 2 stone",
+          f"fill ~-8 {y - 1} 3 ~7 {y - 1} 9 farmland[moisture=7]", f"fill ~8 {y - 1} 3 ~8 {y - 1} 9 stone",
+          f"fill ~-9 {y} -3 ~-9 {y + 4} 10 stone", f"fill ~9 {y} -3 ~9 {y + 4} 10 stone")
+    arena.sign(0, y, 10, "waypoint", BASE)
+    go(arena, commander, 0, y, 10)
+    assert is_whole(arena, "farmland", (-8, y - 1, 3), (7, y - 1, 9))
+
+
 def test_go_through_water(bot, arena, commander):
     """A pool two blocks deep across the whole way."""
     y = FLOOR
