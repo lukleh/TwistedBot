@@ -93,7 +93,7 @@ async def walk_step(job, step):
         if step.press_keys():
             return
         await job.tick()
-    if not step.press_keys():
+    if not step.is_done(job.body):
         raise step.stuck(job.body)
 
 
@@ -108,7 +108,7 @@ class Step:
         self.following_coords = following
         self.was_at_target = False
 
-    def _is_done(self, b_obj):
+    def is_done(self, b_obj):
         gs = GridSpace(self.world.grid, start=self.start_coords)
         self.start_state = gs.get_state_coords(self.start_coords)
         self.target_state = gs.get_state_coords(self.target_coords)
@@ -164,7 +164,7 @@ class Step:
     def press_keys(self):
         """Keys for the next tick. Returns True, and presses none, when the bot is there."""
         b_obj = self.bot.bot_object
-        if self._is_done(b_obj):
+        if self.is_done(b_obj):
             return True
         self.bot.is_holding_position = False
         elev = self.target_state.platform_y - b_obj.y
