@@ -316,6 +316,7 @@ async def collect(job, wanted, count, meeting_place):
 
 async def collect_from(job, wanted, count, blocks, meeting_place):
     lost = set()  # drops that the bot cannot pick up
+    out_of_reach = []  # those of them that lie where it cannot get to
     has_come = False
     failures = lost_in_a_row = gained = 0
     held = wanted.held()
@@ -351,6 +352,7 @@ async def collect_from(job, wanted, count, blocks, meeting_place):
                 except Failed as e:
                     lost.add(drops[0].eid)
                     if e.reason is Reason.NO_PATH:  # that says nothing about the others
+                        out_of_reach.append(drops[0])
                         log.msg(e.detail)
                         continue
                     lost_in_a_row += 1
@@ -364,17 +366,20 @@ async def collect_from(job, wanted, count, blocks, meeting_place):
             log.msg(e.detail)
             await job.wait(PAUSE)
             continue
+        left = sum(e.data["item"].count for e in out_of_reach if job.world.entities.get_entity(e.eid) is e)
+        those = f". {left} {wanted.name} lie where I cannot get to, or not back" if left else ""
         if blocks.trees.keys() - blocks.unreachable:
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             if not has_come and await come_down(job, meeting_place):
                 has_come = True
                 lost.clear()
+                out_of_reach.clear()
                 blocks.forget_area()
                 continue
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see, "
-                                         "or not back")
-        raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}")
+                                         f"or not back{those}")
+        raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}{those}")
 
 
 async def come_down(job, meeting_place):

@@ -1290,6 +1290,18 @@ def test_goes_to_a_terrace_that_it_leaves_on_another_way(world, server, nearer):
     assert bring(world, server, 2).reason is None
 
 
+def test_says_that_the_logs_have_fallen_where_it_does_not_go(world, server):
+    """The tree stands below an edge, and the bot cuts it from above."""
+    step_down(world, 6, 2)
+    tree(world.grid, 7, 0, height=7)
+    world.bot.bot_object.set_xyz(0.5, 3, 0.5)
+    world.commander.entity.position = Vector(-3.5, 3, 0.5)
+    outcome = bring(world, server, 3)
+    lying = sum(e.data["item"].count for e in world.entities.entities.values() if e.name == "item")
+    assert lying > 0 and f"{lying} logs lie where I cannot get to, or not back" in outcome.detail
+    assert world.bot.bot_object.position.y == 3
+
+
 def test_goes_a_long_way_back(world, server):
     """Longer than what the search looks at. The bot has come so far from one tree to the next."""
     for x, start, end in ((4, -32, 25), (10, -25, 31), (16, -32, 25)):
