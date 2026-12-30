@@ -492,6 +492,11 @@ def use_item(sequence, yaw, pitch):
     return wire.varint(0) + wire.varint(sequence) + struct.pack(">ff", yaw, pitch)
 
 
+def attack(eid):
+    """The server refuses it when the bot is too far or something is between."""
+    return wire.varint(eid)
+
+
 def container_click(window_id, state_id, slot, button, mode):
     """Says that nothing changed and nothing is held, so the server answers with everything that did."""
     return (wire.varint(window_id) + wire.varint(state_id) + struct.pack(">hb", slot, button) + wire.varint(mode)

@@ -8,6 +8,7 @@ from . import (  # noqa: F401, they register what the bot can do
     utils,
     windows,
 )
+from .danger import Dangers
 from .gridspace import SLIPPERY
 from .jobs import Jobs
 from .physics import BotObject, Physics
@@ -31,6 +32,7 @@ class BotEntity:
         self.is_loaded = False
         self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
+        self.dangers = Dangers()
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
         self.acknowledged = 0  # of the last one that the server has done

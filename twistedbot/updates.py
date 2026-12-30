@@ -230,6 +230,10 @@ class Updates:
         elif (entity := self.world.entities.get_entity(eid)) is not None:
             entity.velocity = entity.velocity + velocity
 
+    def on_damage_event(self, eid, kind, attacker, direct, position):
+        if eid == self.world.bot.eid:
+            self.world.bot.dangers.on_hit(self.world.entities.get_entity(attacker), self.world.game_ticks)
+
     def on_set_entity_data(self, eid, data):
         entity = self.world.entities.get_entity(eid)
         if eid == self.world.bot.eid:

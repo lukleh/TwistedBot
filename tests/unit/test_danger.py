@@ -1,0 +1,197 @@
+"""Mobs that attack the bot. The numbers and the order of the packets are those of the official server."""
+
+import pytest
+from builder import fill, make_grid
+from fakes import came, said, stack
+
+from twistedbot import danger, gamedata
+from twistedbot.entities import Entity
+from twistedbot.utils import Vector
+
+
+@pytest.fixture
+def field(world):
+    """A big floor in survival, the bot in the middle."""
+    world.dimension.grid = world.sign_waypoints.grid = make_grid(radius=3)
+    world.bot.bot_object.set_xyz(0.5, 1, 0.5)
+    world.bot.bot_object.on_ground = world.bot.location_received = True
+    world.bot.eid = 9
+    world.bot.status.game_mode, world.bot.status.health, world.bot.status.food = "survival", 20, 20
+    return world
+
+
+def mob(world, name, x, z=0.5, y=1.0, eid=20):
+    entity = Entity(eid=eid, etype=gamedata.ENTITIES.index(name), position=Vector(x, y, z))
+    world.entities.add(entity)
+    return entity
+
+
+def names(world):
+    return [entity.name for entity, _ in danger.threats(world)]
+
+
+@pytest.mark.parametrize("name,near,far", [("zombie", 5, 7), ("creeper", 6, 8), ("skeleton", 14, 16)])
+def test_what_is_near_enough_to_be_a_danger(field, name, near, far):
+    entity = mob(field, name, 0.5 + near)
+    assert names(field) == [name]
+    entity.position = Vector(0.5 + far, 1, 0.5)
+    assert names(field) == []
+
+
+def test_no_danger_from_the_others(field):
+    for eid, name in enumerate(("cow", "villager", "item", "enderman", "spider", "zombified_piglin"), 20):
+        mob(field, name, 3.5, eid=eid)
+    assert names(field) == []
+
+
+def test_dead_mob_is_no_danger(field):
+    mob(field, "zombie", 3.5).data["health"] = 0
+    assert names(field) == []
+
+
+def test_mob_behind_a_wall_is_no_danger(field):
+    mob(field, "zombie", 4.5)
+    fill(field.grid, (2, 1, -3), (2, 4, 3), "stone")
+    assert names(field) == []
+
+
+@pytest.mark.parametrize("name", ["short_grass", "torch", "cobweb", "tall_grass"])
+def test_plants_do_not_hide_a_mob(field, name):
+    """Neither those between them, nor those where the bot stands."""
+    mob(field, "zombie", 4.5)
+    fill(field.grid, (0, 1, 0), (3, 2, 0), name, **({"half": "upper"} if name == "tall_grass" else {}))
+    assert names(field) == ["zombie"]
+
+
+@pytest.mark.parametrize("item", ["iron_sword", "oak_log"])
+@pytest.mark.parametrize("ground", ["fence", "cliff"])
+def test_goes_on_when_the_mob_cannot_come(field, item, ground):
+    """The bot does not wait for it, and does not run away from it all the time."""
+    if ground == "fence":
+        fill(field.grid, (4, 1, -1), (6, 1, 1), "oak_fence")
+        fill(field.grid, (5, 1, 0), (5, 1, 0), "air")
+        mob(field, "zombie", 5.5)
+    else:
+        fill(field.grid, (-48, 0, -48), (47, 0, 47), "air")
+        fill(field.grid, (-3, 0, -3), (3, 0, 3), "stone")
+        fill(field.grid, (-48, -4, -48), (47, -4, 47), "stone")
+        mob(field, "zombie", 5.5, y=-3.0)
+    field.inventory.set_slot(0, 36, stack(item))
+    run(field, 3)
+    assert field.bot.jobs.urgent is None
+    busy = 0
+    for _ in range(300):
+        run(field, 1)
+        busy += field.bot.jobs.urgent is not None
+    assert busy < 15
+
+
+def test_a_way_goes_on_after_every_flight(field):
+    """The order takes only the time, it does not fail because the bot is somewhere else."""
+    fill(field.grid, (12, 1, 0), (12, 1, 0), "oak_sign")
+    field.sign_waypoints.update_sign(Vector(12, 1, 0), ["waypoint", "base", "", ""])
+    field.bot.jobs.order("go to sign", sign_name="base")
+    for _ in range(8):
+        run(field, 15)
+        zombie = mob(field, "zombie", field.bot.bot_object.position.x + 3)
+        run(field, 60)
+        field.entities.remove([zombie.eid])
+    run(field, 400)
+    assert field.bot.jobs.history[-1].skill == "go to sign" and field.bot.jobs.history[-1].reason is None
+    assert field.bot.bot_object.position.x == pytest.approx(12.5, abs=0.5)
+    assert sum("first I" in line for line in said(field)) == 1
+
+
+def test_who_hit_the_bot_is_a_danger_for_a_while(field):
+    spider = mob(field, "spider", 3.5)
+    came(field, "damage_event", eid=field.bot.eid, kind=1, attacker=spider.eid, direct=spider.eid, position=None)
+    assert names(field) == ["spider"]
+    field.game_ticks += danger.SEEN_TICKS
+    assert names(field) == []
+
+
+@pytest.mark.parametrize("items,best,damage,ticks", [
+    ([], None, 1, 5),
+    (["oak_log", "bread"], None, 1, 5),
+    (["wooden_sword", "iron_sword", "stone_sword"], "iron_sword", 6, 13),
+    (["wooden_pickaxe", "stone_axe"], "stone_axe", 9, 25),
+])
+def test_best_weapon(items, best, damage, ticks):
+    assert danger.weapon([stack(name) for name in items]) == (best, damage, ticks)
+
+
+@pytest.mark.parametrize("item,mobs,health,wins", [
+    ("iron_sword", ["zombie"], 20, True),
+    ("iron_sword", ["zombie"], 7, False),
+    ("iron_sword", ["zombie", "zombie", "zombie"], 20, False),
+    ("oak_log", ["zombie"], 20, False),
+    ("oak_log", ["silverfish"], 20, True),
+    ("iron_sword", ["creeper"], 20, False),
+    ("iron_sword", ["silverfish", "creeper"], 20, False),
+])
+def test_when_it_fights(field, item, mobs, health, wins):
+    field.inventory.set_slot(0, 36, stack(item))
+    field.bot.status.health = health
+    for eid, name in enumerate(mobs, 20):
+        mob(field, name, 3.5, eid=eid)
+    assert danger.can_win(field, danger.threats(field)) == wins
+
+
+def run(world, ticks):
+    for _ in range(ticks):
+        world.bot.tick()
+        world.game_ticks += 1
+
+
+def blows(world):
+    return [name for name, _ in world.protocol.sent if name in ("attack", "punch")]
+
+
+def test_hits_before_it_swings_and_waits_between_two_blows(field):
+    field.inventory.set_slot(0, 36, stack("iron_sword"))
+    mob(field, "zombie", 2.5)
+    run(field, 10)
+    assert blows(field) == ["attack", "punch"]
+    run(field, 10)
+    assert blows(field) == ["attack", "punch"] * 2
+
+
+def test_does_not_hit_what_is_too_far(field):
+    field.inventory.set_slot(0, 36, stack("iron_sword"))
+    mob(field, "zombie", 5.5)
+    run(field, 40)
+    assert blows(field) == [] and field.bot.bot_object.position.x == pytest.approx(0.5)
+
+
+def test_runs_from_a_creeper_and_stops(field):
+    creeper = mob(field, "creeper", 4.5)
+    run(field, 200)
+    away = field.bot.bot_object.position.distance(creeper.position)
+    assert away > 9 and field.bot.jobs.urgent is None
+    place = field.bot.bot_object.position
+    run(field, 40)
+    assert field.bot.bot_object.position.distance(place) < 0.1
+
+
+def test_does_not_run_over_the_edge(field):
+    """There is only a strip behind it, and air at both sides of that."""
+    fill(field.grid, (-48, 0, -48), (47, 0, 47), "air")
+    fill(field.grid, (-4, 0, 0), (6, 0, 0), "stone")
+    mob(field, "creeper", 4.5)
+    run(field, 200)
+    assert field.bot.bot_object.position.y == 1 and field.bot.bot_object.position.x < -2
+
+
+def test_hits_a_creeper_when_there_is_no_way_out(field):
+    fill(field.grid, (-1, 1, -1), (3, 3, 1), "stone")
+    fill(field.grid, (0, 1, 0), (3, 2, 0), "air")
+    mob(field, "creeper", 2.5)
+    run(field, 15)
+    assert "attack" in blows(field)
+
+
+def test_peaceful_player_is_left_alone_in_creative(field):
+    field.bot.status.game_mode = "creative"
+    mob(field, "zombie", 2.5)
+    run(field, 20)
+    assert blows(field) == []
