@@ -123,8 +123,9 @@ class Grid:
         state = self.get_state(center.x, center.y, center.z)
         return center if state.is_climbable or state.is_water else None
 
-    def raycast_to_block(self, position, direction, max_distance=40):
-        """The first block that the ray hits, None when there is none in the distance."""
+    def raycast_to_block(self, position, direction, max_distance=40, sees_through_plants=False):
+        """The first block that the ray hits, None when there is none in the distance. A click hits grass and torches
+        too, but mobs see through everything that does not stop them."""
         origin = position.tuple
         step = direction.tuple
         cell = [utils.grid_shift(c) for c in origin]
@@ -138,7 +139,8 @@ class Grid:
             state = self.get_state(*cell)
             if state is blocks.UNKNOWN:
                 return None
-            if any(_ray_hits(origin, step, box, cell) for box in state.outline):
+            boxes = state.collision if sees_through_plants else state.outline
+            if any(_ray_hits(origin, step, box, cell) for box in boxes):
                 return Block(*cell, state)
             axis = next_border.index(min(next_border))
             travelled = next_border[axis]
