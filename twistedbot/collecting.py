@@ -470,7 +470,7 @@ class Blocks:
                 except Failed as e:
                     if e.reason is not Reason.NO_PATH:
                         raise
-                    self.area = area
+                    self.area = area if area.cells else None
                     self.unreachable |= cells.keys()
                 else:
                     await self.dig_one_of(cells)

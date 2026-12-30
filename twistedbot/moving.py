@@ -93,11 +93,20 @@ async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False)
 
 async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None):
     """Both_ways: only where the bot can get back from, if it has to on another way."""
-    astar = await search(job, AStar(job.world.grid, start, goals, avoid, both_ways, among))
-    if astar.path is None and both_ways:
-        there = await search(job, AStar(job.world.grid, start, goals, avoid))
-        if there.path is not None and (await search(job, AStar(job.world.grid, there.path[-1], [start]))).path:
-            return there.path
+    grid = job.world.grid
+    astar = await search(job, AStar(grid, start, goals, avoid, both_ways, among))
+    if both_ways and astar.path is None:
+        goals = set(goals)
+        while goals:
+            astar = await search(job, AStar(grid, start, goals, avoid))
+            if astar.path is None:
+                break
+            back = await search(job, AStar(grid, astar.path[-1], [start]))
+            if back.path is not None:
+                return astar.path
+            goals -= {astar.path[-1], *back.closed}  # from there it does not get back either
+        else:
+            return None  # the area is not known, the last search has ended at a goal
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path

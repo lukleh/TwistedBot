@@ -1265,7 +1265,8 @@ def test_comes_down_from_a_ledge_to_the_commander(world, server):
     assert bring(world, server, 2).reason is None
 
 
-def test_goes_to_a_terrace_that_it_leaves_on_another_way(world, server):
+@pytest.mark.parametrize("nearer", [None, "walled in", "in a pit"])
+def test_goes_to_a_terrace_that_it_leaves_on_another_way(world, server, nearer):
     """Two blocks down to the tree, two more to the ground, and from there steps up to the commander."""
     step_down(world, 4, 2)
     fill(world.grid, (15, -2, -32), (31, -2, 31), "stone")
@@ -1276,6 +1277,14 @@ def test_goes_to_a_terrace_that_it_leaves_on_another_way(world, server):
     for i in range(4):
         fill(world.grid, (4 + i, -1, 20), (4 + i, 1 - i, 31), "stone")
     tree(world.grid, 9, 0)
+    if nearer == "walled in":
+        fill(world.grid, (-2, 3, -10), (2, 12, -6), "stone")
+        fill(world.grid, (-1, 3, -9), (1, 11, -7), "air")
+        fill(world.grid, (0, 3, -8), (0, 6, -8), "oak_log", axis="y")
+        fill(world.grid, (-1, 7, -9), (1, 7, -7), "oak_leaves", **LEAVES)
+    elif nearer == "in a pit":
+        fill(world.grid, (-3, 1, -11), (3, 2, -5), "air")
+        tree(world.grid, 0, -8)
     world.bot.bot_object.set_xyz(0.5, 3, 0.5)
     world.commander.entity.position = Vector(-3.5, 3, 0.5)
     assert bring(world, server, 2).reason is None
