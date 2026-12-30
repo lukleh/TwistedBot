@@ -77,6 +77,7 @@ def test_server_that_does_not_let_it_eat(world):
     """The bot does not try it all the time, and goes on with what it does."""
     hungry(world, stack("bread"))
     job = jobs.Job(world, world.bot.jobs.make_order("nothing", {}, is_command=False))
+    job.running.close()  # the test runs something else
     ends = []
 
     async def look():
