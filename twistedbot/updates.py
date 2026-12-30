@@ -52,7 +52,8 @@ class Updates:
         attributes = self.world.bot.bot_object.attributes
         self.new_dimension(dimension_type, dimension)
         if keep_attributes:  # the server does not send them again
-            self.world.bot.bot_object.attributes = attributes
+            for name, value in attributes.items():
+                self.world.bot.bot_object.set_attribute(name, value)
         self.world.inventory.send_active_slot()  # after a death the server does not say which one it is
 
     def new_dimension(self, dimension_type, dimension):
@@ -91,7 +92,7 @@ class Updates:
         if eid == self.world.bot.eid:
             for attribute, base, modifiers in attributes:
                 name = gamedata.ATTRIBUTES[attribute].rpartition(".")[2]
-                self.world.bot.bot_object.attributes[name] = attribute_value(name, base, modifiers)
+                self.world.bot.bot_object.set_attribute(name, attribute_value(name, base, modifiers))
 
     # ---- players and chat
 

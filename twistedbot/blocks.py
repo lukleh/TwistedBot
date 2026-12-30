@@ -20,7 +20,8 @@ HARMFUL = FIRE | CAMPFIRES | {
 } | PORTALS
 
 # How much a block slows down whoever moves through it (x and z, y); from Entity.makeStuckInBlock.
-STUCK_SPEED = {"cobweb": (0.25, 0.05), "sweet_berry_bush": (0.8, 0.75), "powder_snow": (0.9, 1.5)}
+STUCK_SPEED = {"cobweb": (0.25, 0.05000000074505806), "sweet_berry_bush": (0.800000011920929, 0.75),
+               "powder_snow": (0.8999999761581421, 1.5)}
 
 
 class BlockState:
@@ -38,6 +39,8 @@ class BlockState:
             self.properties[name] = values[index]
         self.collision = [tuple(box) for box in gamedata.SHAPES[of_state("collision")]]
         self.outline = [tuple(box) for box in gamedata.SHAPES[of_state("outline")]]
+        self.height = max((box[4] for box in self.collision), default=0)
+        self.is_full = self.collision == [(0, 0, 0, 1, 1, 1)]
         self.fluid, self.fluid_amount, self.fluid_height = gamedata.FLUIDS[of_state("fluid")]
         self.friction = block["friction"]
         self.speed_factor = block["speed_factor"]

@@ -88,9 +88,19 @@ The tests in tests/e2e run the bot and the proxy against a real server. They nee
 
 TWISTEDBOT_TEST_PORT, TWISTEDBOT_TEST_RCON_PORT and TWISTEDBOT_TEST_RCON_PASSWORD change where they connect.
 
+#### Movement against the official code
+
+The server repeats the movement of the bot and sends it back when the result differs, so physics.py has to do the same as the official code. This lets a player of the official server and our physics walk through the same random arenas and prints the first tick where they differ:
+
+	uv run tools/physics_reference/run.py --eula
+
+It covers every block with its own shape or movement, and water, ladders, corners, edges, sneaking, all attributes that change the movement, and knockback. It needs Docker, downloads the server from Mojang and opens no public port; `--eula` says that you agree to the [Minecraft EULA](https://aka.ms/MinecraftEULA). With `--java` and `--server` it uses your own Java (a JDK) and server instead. `--seed` and `--count` give other arenas and more of them.
+
+The unit tests notice most mistakes, but not all of them, so after a change in physics.py or collisions.py run it with a few seeds. `--save` writes some of the arenas to tests/unit/physics_cases.json.gz, which the unit tests repeat without Java.
+
 #### Another version of Minecraft
 Packet numbers, blocks, items and other registries are in twistedbot/data/minecraft.json.gz, generated from the official server. Docker is needed.
 
 	uv run tools/minecraft_data/update.py 26.4.1
 
-The layout of packets, components of items and the physics are written by hand in packets.py, components.py, connection.py and physics.py, and the names of harmful blocks in blocks.py, so check those against the new version too. The unit tests find blocks and components that are missing or have another name, and components with a new layout when some item has them from the start.
+The layout of packets, components of items and the physics are written by hand in packets.py, components.py, connection.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks and components that are missing or have another name, and components with a new layout when some item has them from the start.

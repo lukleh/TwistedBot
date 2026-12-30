@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from builder import find_state
 
-from twistedbot import config, packets, wire
+from twistedbot import config, gamedata, packets, wire
 from twistedbot.behavior_tree import FollowPlayer, GoToSign, InventorySelectActive, Status, WalkSigns
 from twistedbot.components import ItemStack
 from twistedbot.entities import PLAYER, Entity, EntityPlayer
@@ -475,6 +475,19 @@ def test_attributes_in_another_dimension(world, flags, speed):
     world.bot.bot_object.attributes["movement_speed"] = 0.03
     respawn(world, flags)
     assert world.bot.bot_object.attributes["movement_speed"] == pytest.approx(speed)
+
+
+def test_size_from_the_server(world):
+    """[EntityDimensions.scale] Half of 1.8 and 0.6, until a respawn that does not keep the attributes."""
+    body, scale = world.bot.bot_object, next(i for i, n in enumerate(gamedata.ATTRIBUTES) if n.endswith("scale"))
+    world.updates.packet("update_attributes", {"eid": world.bot.eid, "attributes": [(scale, 0.5, [])]})
+    assert (body.aabb.max_y - body.y, body.aabb.max_x - body.x) == pytest.approx((0.9, 0.15))
+    respawn(world, 1)
+    body = world.bot.bot_object
+    assert (body.aabb.max_y - body.y, body.aabb.max_x - body.x) == pytest.approx((0.9, 0.15))
+    respawn(world, 0)
+    body = world.bot.bot_object
+    assert (body.aabb.max_y - body.y, body.aabb.max_x - body.x) == pytest.approx((1.8, 0.3))
 
 
 MOTION = packets.REL_DX | packets.REL_DY | packets.REL_DZ
