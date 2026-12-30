@@ -57,6 +57,56 @@ def test_does_not_jump_from_the_fire_into_an_abyss(field):  # noqa: F811
     assert hurt(field, 60) <= 20 and field.bot.bot_object.y == 1
 
 
+def pillar(world, gap):
+    """Fire on it, an abyss around, and another place to stand beyond the gap."""
+    fill(world.grid, (-48, -8, -48), (47, 0, 47), "air")
+    fill(world.grid, (0, 0, 0), (0, 0, 0), "netherrack")
+    fill(world.grid, (0, 1, 0), (0, 1, 0), "fire")
+    if gap:
+        fill(world.grid, (gap + 1, 0, -3), (gap + 6, 0, 3), "stone")
+
+
+@pytest.mark.parametrize("gap", [None, 2, 4, 8])
+def test_hits_out_the_fire_when_there_is_an_abyss_on_every_side(field, gap):  # noqa: F811
+    pillar(field, gap)
+    seen = len(field.protocol.sent)
+    for _ in range(60):
+        run(field, 1)
+        if any(name == "player_action" for name, _ in field.protocol.sent[seen:]):
+            fill(field.grid, (0, 1, 0), (0, 1, 0), "air")  # the server does that at once
+    assert field.bot.bot_object.y == 1 and hazards.harm_at(field, field.bot.bot_object) == 0
+    assert field.bot.jobs.urgent is None
+
+
+def test_stays_when_it_cannot_hit_it(field):  # noqa: F811
+    """A campfire is not gone with one blow, and it hurts less than the fall."""
+    pillar(field, 5)
+    fill(field.grid, (0, 1, 0), (0, 1, 0), "campfire")
+    run(field, 60)
+    assert field.bot.bot_object.y > 0 and not field.bot.jobs.history  # it looks again, without a new job each time
+
+
+def test_ends_in_open_water(field):  # noqa: F811
+    """It does not swim on, the next danger or the order comes then."""
+    fill(field.grid, (-48, -8, -48), (47, 0, 47), "water")
+    fill(field.grid, (0, 0, 0), (0, 0, 0), "netherrack")
+    fill(field.grid, (0, 1, 0), (0, 1, 0), "fire")
+    run(field, 60)
+    body = field.bot.bot_object
+    assert field.bot.jobs.urgent is None and max(abs(body.x), abs(body.z)) < 5
+
+
+def test_puts_out_the_flames_once(field):  # noqa: F811
+    """Also when it is in the air at first."""
+    fill(field.grid, (5, 0, -1), (6, 0, 1), "water")
+    field.bot.bot_object.set_xyz(0.5, 2.5, 0.5)
+    field.bot.bot_object.on_ground = False
+    field.bot.status.data["shared_flags"] = 1
+    run(field, 12)
+    assert not [o for o in field.bot.jobs.history if o.skill == "put out the flames"]
+    assert field.bot.jobs.urgent is not None
+
+
 def test_fire_does_not_hurt_everybody(field):  # noqa: F811
     fill(field.grid, (0, 1, 0), (0, 1, 0), "fire")
     field.bot.status.effects["fire_resistance"] = 0

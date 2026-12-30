@@ -12,6 +12,7 @@ from collections import deque
 
 from . import logbot
 from .blocks import CAMPFIRES, FIRE
+from .digging import aim_at, dig
 from .jobs import Failed, Reason, alarm, skill
 from .moving import find_path, walk
 from .physics import Physics
@@ -27,6 +28,7 @@ WAYS = [Vector2D(math.cos(a * math.pi / 4), math.sin(a * math.pi / 4)) for a in 
 FORESEEN_TICKS = 60  # lava kills in 50
 SAFE_TICKS = 3  # out of it, on the ground
 MAX_FALL = 3  # blocks
+MAX_FALL_TICKS = 40
 KEPT_TICKS = 5  # then it looks again
 MAX_TICKS = 600
 WATER_NEAR = 8  # blocks
@@ -54,10 +56,15 @@ def is_burning(world):
     return bool(world.bot.status.data.get("shared_flags", 0) & ON_FIRE) and is_hot(world.bot.status)
 
 
+def touched_cells(body):
+    box = body.box
+    return itertools.product(*(range(grid_shift(box[i]), grid_shift(box[i + 3]) + 1) for i in range(3)))
+
+
 def harm_at(world, body):
     """How much the bot touches there: 0 is nothing, lava is worse than the others."""
-    box, worst = body.box, 0
-    for cell in itertools.product(*(range(grid_shift(box[i]), grid_shift(box[i + 3]) + 1) for i in range(3))):
+    worst = 0
+    for cell in touched_cells(body):
         state = world.grid.get_state(*cell)
         if state.is_lava and is_hot(world.bot.status):
             return 4
@@ -157,14 +164,32 @@ async def get_out(job):
     world, body = job.world, job.body
     if not harm_at(world, body):
         return await leave_the_lava(job)
+    fluids = job.bot.physics.fluid_heights
     for _ in range(MAX_TICKS):
-        way, is_jumping = best_way_out(world, body) or towards_ground(world, body)
+        keys = best_way_out(world, body)
+        if keys is None and body.on_ground and not any(fluids(body.aabb)):  # not when it bobs above the lava
+            await hit_it(job)
+            keys = Vector2D(0, 0), False
+        way, is_jumping = keys or towards_ground(world, body)
         for _ in range(KEPT_TICKS):
             body.direction, body.is_jumping = way, is_jumping
             await job.tick()
-            if not harm_at(world, body) and body.on_ground:
+            if not harm_at(world, body) and (body.on_ground or fluids(body.aabb)[0] > 0):
                 return None
     raise Failed(Reason.STUCK, "cannot get out of here")
+
+
+async def hit_it(job):
+    """Fire goes out with one blow. For when there is an abyss on every side. What stays is better than the fall."""
+    world, body = job.world, job.body
+    for cell in touched_cells(body):
+        state = world.grid.get_state(*cell)
+        if state.name in HURTS and state.hardness == 0:
+            coords = Vector(*cell)
+            aim = aim_at(world.grid, body.position_eyelevel, coords, lambda block: False)
+            if aim is not None:
+                await dig(job, coords, aim[1])
+                return
 
 
 async def leave_the_lava(job):
@@ -188,10 +213,8 @@ async def leave_the_lava(job):
 @skill("put out the flames", title=lambda world: "put out the flames")
 async def put_out(job):
     world, grid = job.world, job.world.grid
+    await job.until(lambda: grid.standing_on(job.body.aabb), MAX_FALL_TICKS, Reason.MOVED, "in the air")
     start = grid.standing_on(job.body.aabb)
-    if start is None:
-        await job.tick()
-        return
     cells = [cell for d in itertools.product(range(-WATER_NEAR, WATER_NEAR + 1), range(-3, 3),
                                              range(-WATER_NEAR, WATER_NEAR + 1))
              if grid.get_state(*(cell := start.offset(*d)).tuple).is_water]
