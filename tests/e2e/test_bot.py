@@ -904,6 +904,20 @@ def test_leaves_a_wall_at_a_tree_alone(bot, arena, commander):
     assert "Test passed" in arena(f"execute if block ~6 {y} 5 birch_log")
 
 
+@pytest.mark.parametrize("kind,axis", [("birch", "x"), ("jungle", "y")])
+def test_leaves_a_wall_under_another_tree_alone(bot, arena, commander, kind, axis):
+    """The lowest leaves of a grown oak are right above it. A bush in the jungle has such leaves, but only one log."""
+    y, log = FLOOR, f"{kind}_log[axis={axis}]"
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"fill ~7 {y} 0 ~7 {y + 3} 0 dirt")
+    wait_until(lambda: "Placed" in arena(f"place feature minecraft:oak ~7 {y + 4} 0"), 5, "a tree has grown")
+    low = next(h for h in range(y + 4, y + 12) if "Test passed" in arena(f"execute if block ~5 {h} 0 oak_leaves"))
+    arena(f"fill ~4 {y} 0 ~5 {low - 1} 0 {log}")
+    grow(arena, (-7, 7), kind="birch" if kind == "birch" else "jungle_tree_no_vine")
+    answer(commander, commander.say(f"bring 3 {kind} logs"), f"bring 3 {kind} log finished", 60)
+    assert is_whole(arena, log, (4, y, 0), (5, low - 1, 0))
+
+
 @pytest.mark.parametrize("distance", [0, 0.5, 1])
 def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
     """When the commander stands so near that it would get it sooner than they do."""

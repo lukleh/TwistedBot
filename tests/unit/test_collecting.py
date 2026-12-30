@@ -1063,6 +1063,46 @@ def test_building_that_touches_a_tree(world, server, build):
     assert {(x, z) for x, _, z in logs_broken(server)} == {(-8, 8)}
 
 
+@pytest.mark.parametrize("log,axis", [("birch_log", "x"), ("birch_log", "y"), ("oak_log", "x"), ("oak_log", "z"),
+                                      ("jungle_log", "x"), ("jungle_log", "y")])
+@pytest.mark.parametrize("height", [2, 7])
+def test_wall_under_the_leaves_of_another_tree(world, server, log, axis, height):
+    """All trees of the official server have upright trunks and leaves of their own."""
+    fill(world.grid, (4, 1, 0), (5, height, 0), log, axis=axis)
+    fill(world.grid, (5, height + 1, 0), (9, height + 2, 2), "oak_leaves", **LEAVES)
+    assert finds(world) == []
+
+
+@pytest.mark.parametrize("log,leaves,height", [("jungle_log", "oak_leaves", 1), ("oak_log", "azalea_leaves", 3),
+                                               ("oak_log", "flowering_azalea_leaves", 3)])
+def test_trees_with_leaves_of_another_name(world, server, log, leaves, height):
+    """A bush in the jungle, which has only one log, and an azalea."""
+    fill(world.grid, (4, 2, 4), (6, 4, 6), leaves, **LEAVES)
+    fill(world.grid, (5, 1, 5), (5, height, 5), log, axis="y")
+    assert finds(world) == [height]
+
+
+@pytest.mark.parametrize("ticks", range(1, 12))
+def test_log_that_goes_while_the_next_one_is_looked_at(world, server, chosen, monkeypatch, ticks):
+    """The leaves above it stay."""
+    fill(world.grid, (5, 3, 0), (5, 3, 0), "oak_leaves", **LEAVES)
+    fill(world.grid, (5, 1, 0), (5, 2, 0), "oak_log", axis="y")
+    tree_, start = {}, Vector(5, 1, 0)
+    with world.grid.watching() as watched:
+        watched.append(tree_)
+        monkeypatch.setattr(jobs, "SEARCH_TIME", 0)
+        chosen.job.start_tick()
+        search = collecting.is_tree(chosen.job, start, Wanted(world, "logs").state_ids(), tree_)
+        try:
+            for _ in range(ticks):
+                search.send(None)
+        except StopIteration as e:
+            assert e.value  # it was sooner
+            return
+        fill(world.grid, (5, 2, 0), (5, 2, 0), "air")
+        assert finish(world, server, search)[0] is False
+
+
 def test_wall_that_goes_on_where_the_bot_does_not_see(world, server):
     """Only two blocks of it are in the chunks that the bot has. When the others come, it is a wall."""
     tree(world.grid, 14, 8)
