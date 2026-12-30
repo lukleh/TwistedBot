@@ -761,6 +761,7 @@ def grow(server, *places, kind="oak"):
     for x, z in places:
         command = f"place feature minecraft:{kind} ~{x} {FLOOR} {z}"
         wait_until(lambda command=command: "Placed" in server(command), 5, "a tree has grown")
+    time.sleep(0.3)  # until the players get it; a message in the chat can come sooner
 
 
 @pytest.mark.alone  # the bots of the others would take them
