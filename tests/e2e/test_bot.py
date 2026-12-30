@@ -1,5 +1,6 @@
 import itertools
 import json
+import math
 import re
 import time
 
@@ -544,6 +545,102 @@ def test_eats_when_it_is_hungry(bot, arena, commander, is_going):
 
 def food_of(arena):
     return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
+
+
+# ---- danger
+
+@pytest.fixture
+def night(arena):
+    """Mobs live only when the server is not peaceful, and the sun burns some of them."""
+    arena("difficulty normal", "time set midnight")
+    yield
+    arena("difficulty peaceful", "time set noon")
+
+
+def summon(arena, name, x, z):
+    arena(f"summon {name} ~{x} {FLOOR} {z} {{PersistenceRequired:1b,Tags:[mob]}}")
+
+
+def mobs_of(arena):
+    answer = arena("execute if entity @e[tag=mob]")
+    return int(answer.rsplit(" ", 1)[1]) if "Count" in answer else 0
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["zombie", "skeleton"])
+def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
+    arena(f"clear {BOT}", f"give {BOT} oak_log", f"give {BOT} iron_sword")
+    summon(arena, name, 6.5, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 25, "the mob is dead")
+    assert arena.health() >= 10
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["zombie", "creeper"])
+def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
+    """The mob follows it for all that time."""
+    arena(f"clear {BOT}")
+    summon(arena, name, 6.5, 0.5)
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        assert arena.health() == 20
+        time.sleep(0.5)
+    assert mobs_of(arena) == 1
+    assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) > 5
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["zombie", "creeper"])
+def test_sees_a_mob_in_tall_grass(bot, arena, commander, night, name):
+    y = FLOOR
+    arena(f"clear {BOT}", f"fill ~-20 {y - 1} -20 ~20 {y - 1} 20 grass_block",
+          f"fill ~-20 {y} -20 ~20 {y} 20 tall_grass[half=lower] strict",
+          f"fill ~-20 {y + 1} -20 ~20 {y + 1} 20 tall_grass[half=upper] strict")
+    summon(arena, name, 7.5, 0.5)
+    end = time.monotonic() + 12
+    while time.monotonic() < end:
+        assert arena.health() == 20
+        time.sleep(0.5)
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("item", ["iron_sword", "oak_log"])
+def test_brings_logs_although_a_mob_waits_behind_a_fence(bot, arena, commander, night, item):
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"clear {BOT}", f"give {BOT} iron_axe", f"give {BOT} {item}",
+          f"fill ~-1 {y} 5 ~1 {y} 7 oak_fence", f"setblock ~0 {y} 6 air")
+    summon(arena, "zombie", 0.5, 6.5)
+    grow(arena, (6, 6), kind="birch")
+    answer(commander, commander.say("bring 2 birch logs"), "bring 2 birch log finished", 60)
+
+
+@pytest.mark.alone
+def test_order_survives_many_flights(bot, arena, commander, night):
+    """A zombie is after the bot, which has no weapon, for a while."""
+    arena(f"clear {COMMANDER}", f"clear {BOT}")
+    grow(arena, (6, 6), kind="birch")
+    before = commander.say("bring 2 birch logs")
+    summon(arena, "zombie", 5.5, 9.5)
+    time.sleep(25)
+    assert arena.health() == 20
+    arena("kill @e[tag=mob]")
+    answer(commander, before, "bring 2 birch log finished", 60)
+
+
+@pytest.mark.alone
+def test_goes_on_with_the_order_after_a_fight(bot, arena, commander, night):
+    """A zombie comes while it chops the first tree, another while it carries the logs."""
+    arena(f"clear {COMMANDER}", f"clear {BOT}", f"give {BOT} iron_axe", f"give {BOT} iron_sword")
+    grow(arena, (6, 5), (-7, 7), kind="birch")
+    before = commander.say("bring 6 birch logs")
+    wait_until(lambda: logs_of(arena, BOT) >= 1, 20, "the bot has a log")
+    summon(arena, "zombie", 0.5, 9.5)
+    wait_until(lambda: mobs_of(arena) == 0, 25, "the first zombie is dead")
+    wait_until(lambda: logs_of(arena, BOT) >= 5, 40, "the bot has more logs")
+    summon(arena, "zombie", 3.5, -4.5)
+    answer(commander, before, "bring 6 birch log finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 6, 10, lambda: logs_of(arena, COMMANDER))
+    answer(commander, before, "first I defend myself", 1)
 
 
 @pytest.mark.alone

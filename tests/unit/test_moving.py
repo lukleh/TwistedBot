@@ -37,7 +37,8 @@ class Walker:
     @property
     def job(self):
         job = SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick,
-                              pause_at=time.perf_counter() + jobs.SEARCH_TIME, order=SimpleNamespace(walked=set()))
+                              pause_at=time.perf_counter() + jobs.SEARCH_TIME, interruptions=0,
+                              order=SimpleNamespace(walked=set()))
         job.pause = partial(Job.pause, job)
         job.look_after_itself = partial(Job.look_after_itself, job)
         return job

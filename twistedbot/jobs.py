@@ -63,6 +63,8 @@ class Skill:
 
 SKILLS = {}
 NEEDS = []
+ALARMS = []
+QUIET = 600  # ticks
 PATIENCE = 200  # ticks after a need that could not be met
 
 
@@ -80,6 +82,14 @@ def need(check):
     """Registers what the bot looks after itself for, whatever it is doing: before every way and while it has nothing to
     do. The function gets the world and returns what to do now, an async function that gets the job, or None."""
     NEEDS.append(check)
+    return check
+
+
+def alarm(check):
+    """Registers what goes before everything else. The function is called in every tick, so it has to be quick. It gets
+    the world and returns the name of a skill without arguments, or None. The job that runs waits until it ends, and
+    then goes on from another place, as after a push."""
+    ALARMS.append(check)
     return check
 
 
@@ -119,6 +129,7 @@ class Job:
         self.world = world
         self.order = order
         self.title = order.title
+        self.interruptions = 0  # by what goes before everything else; the bot is somewhere else after each
         self.ticks = 0
         self.place = None  # dimension and position in the last tick
         self.start_tick()
@@ -182,6 +193,8 @@ class Jobs:
         self.attempts = attempts
         self.command = None  # the order that has not ended yet
         self.job = None
+        self.urgent = None  # the job that runs before it
+        self.quiet_until = 0  # it does not say each time that something goes before the order
         self.cancel_reason = None
         self.sleep_until = 0
         self.is_death_counted = False  # the server says again after every connection that the bot is dead
@@ -256,6 +269,8 @@ class Jobs:
             self.cancel_reason = None
         if self.sleep_until > self.world.game_ticks:
             return
+        if self.run_urgent():
+            return
         self.choose()
         self.job.start_tick()
         try:
@@ -268,6 +283,30 @@ class Jobs:
             if waits_for is not TICK:
                 raise TypeError(f"{self.job.title} waits for {waits_for!r} and not for a tick")
             self.job.ticks += 1
+
+    def run_urgent(self):
+        """Returns whether it took this tick."""
+        if self.urgent is None:
+            name = next(filter(None, (check(self.world) for check in ALARMS)), None)
+            if name is None:
+                return False
+            self.urgent = Job(self.world, self.make_order(name, {}, is_command=False))
+            log.msg(f"before everything else: {self.urgent.title}")
+            if self.job is not None and self.job.order.is_command and self.world.game_ticks >= self.quiet_until:
+                self.urgent.say(f"first I {self.urgent.title}")
+                self.quiet_until = self.world.game_ticks + QUIET
+        job = self.urgent
+        job.start_tick()
+        try:
+            job.running.send(None)
+        except (StopIteration, Failed) as e:
+            self.urgent = None
+            if self.job is not None:
+                self.job.interruptions += 1
+            self.record(job.order, getattr(e, "reason", None), str(e), job.ticks, job.place)
+        else:
+            job.ticks += 1
+        return True
 
     def choose(self):
         order = self.command
@@ -292,6 +331,9 @@ class Jobs:
         self.job.say(f"new goal behavior is {self.job.title}")
 
     def cancel(self, reason, detail=""):
+        if self.urgent is not None:
+            self.urgent.running.close()
+            self.urgent = None
         if self.job is not None:
             self.job.running.close()
             self.end(reason, detail)

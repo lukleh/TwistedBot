@@ -3,11 +3,13 @@
 import math
 from dataclasses import dataclass, field
 
-from . import config, fops, utils
+from . import config, fops, logbot, utils
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, Reason
 from .pathfinding import AStar
+
+log = logbot.getlogger("MOVING")
 
 RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
@@ -77,6 +79,19 @@ async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False)
     """
     await job.look_after_itself()
     avoid = set() if avoid is None else avoid
+    while True:
+        interruptions = job.interruptions
+        try:
+            return await travel_once(job, coords, near, avoid, area, both_ways)
+        except Failed as e:
+            if job.interruptions == interruptions:
+                raise
+            log.msg(f"on the way again after a danger: {e.detail}")
+            avoid.clear()
+            await job.tick()
+
+
+async def travel_once(job, coords, near, avoid, area, both_ways):
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)
     if start is None:
