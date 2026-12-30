@@ -375,7 +375,8 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
 
     def count_search(self):
         yield from search(self)
-        searches.append(self.path is not None)
+        if self.both_ways:  # the others are for ways that go only there
+            searches.append(self.path is not None)
     monkeypatch.setattr(AStar, "__iter__", count_search)
     world.chat.process_command_line("bring 6 logs")
     play(world, server, 6000)
@@ -792,7 +793,8 @@ def test_says_that_it_cannot_get_to_the_trees(world, server, monkeypatch):
     monkeypatch.setattr(moving, "AStar", lambda *args: searches.append(AStar(*args)) or searches[-1])
     outcome = bring(world, server, 1)
     assert outcome.reason is Reason.NO_PATH and "cannot get to the other logs that I see" in outcome.detail
-    assert [search.was_cut_off for search in searches if search.path is None] == [False]
+    assert [search.was_cut_off for search in searches
+            if search.path is None and search.both_ways] == [False]  # the others are for ways that go only there
 
 
 def test_restart_while_it_hands_over(world, server):
@@ -1261,6 +1263,31 @@ def test_comes_down_from_a_ledge_to_the_commander(world, server):
     tree(world.grid, 10, 0)
     world.bot.bot_object.set_xyz(0.5, 4, 0.5)
     assert bring(world, server, 2).reason is None
+
+
+def test_goes_to_a_terrace_that_it_leaves_on_another_way(world, server):
+    """Two blocks down to the tree, two more to the ground, and from there steps up to the commander."""
+    step_down(world, 4, 2)
+    fill(world.grid, (15, -2, -32), (31, -2, 31), "stone")
+    fill(world.grid, (4, -2, 20), (14, -2, 31), "stone")
+    fill(world.grid, (15, -1, -32), (31, 0, 31), "air")
+    fill(world.grid, (4, -1, 20), (14, 0, 31), "air")
+    fill(world.grid, (4, 1, 19), (14, 5, 19), "stone")
+    for i in range(4):
+        fill(world.grid, (4 + i, -1, 20), (4 + i, 1 - i, 31), "stone")
+    tree(world.grid, 9, 0)
+    world.bot.bot_object.set_xyz(0.5, 3, 0.5)
+    world.commander.entity.position = Vector(-3.5, 3, 0.5)
+    assert bring(world, server, 2).reason is None
+
+
+def test_goes_a_long_way_back(world, server):
+    """Longer than what the search looks at. The bot has come so far from one tree to the next."""
+    for x, start, end in ((4, -32, 25), (10, -25, 31), (16, -32, 25)):
+        fill(world.grid, (x, 1, start), (x, 3, end), "stone")
+    for x in (7, 13, 20):
+        tree(world.grid, x, 0)
+    assert bring(world, server, 12, ticks=8000).reason is None
 
 
 def test_goes_back_the_way_it_came_when_the_search_is_cut_off(world, server, monkeypatch):

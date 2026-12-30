@@ -48,6 +48,8 @@ class AStar:
         self.among = among  # the only cells to use, None for all
         self.max_length = max(config.PATHFIND_MIN_LIMIT, min(
             max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
+        if among is not None:  # they are few, and the way can be long
+            self.max_length = math.inf
         self.path = None
         self.closed = set()
         self.was_cut_off = False
