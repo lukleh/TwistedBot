@@ -454,6 +454,39 @@ def test_status(bot, arena, commander):
     answer(commander, commander.say("show status"), "creative, health")
 
 
+def look(server):
+    return [float(n) for n in re.findall(r"(-?[\d.E-]+)f", server.data(BOT, "Rotation"))]
+
+
+def commander_goes_away(server):
+    """Otherwise the bot turns to them."""
+    server.rcon(f"tp {COMMANDER} {MIDDLE} 100 3000")
+    time.sleep(1)
+
+
+def test_looks_where_the_server_says(bot, arena):
+    commander_goes_away(arena)
+    arena.rcon(f"execute as {BOT} at @s run tp @s ~ ~ ~ facing {MIDDLE - 8.5} {FLOOR + 9} 0.5")
+    bot.teleports += 1
+    time.sleep(1)
+    yaw, pitch = look(arena)
+    assert (round(yaw), round(pitch)) == (90, -45)  # from the feet
+
+
+def test_portal_keeps_the_direction(bot, arena):
+    """The server sends the place on the other side relative to how the bot looks."""
+    commander_goes_away(arena)
+    arena.rcon(f"tp {BOT} {MIDDLE}.5 {FLOOR} 0.5 135 20")
+    bot.teleports += 1
+    time.sleep(0.5)
+    before = bot.count("dimension the_end")
+    arena(f"setblock ~ {FLOOR} 0 end_portal")
+    wait_until(lambda: bot.count("dimension the_end") > before)
+    bot.teleports += 1
+    time.sleep(1)
+    assert round(look(arena)[1]) == 20
+
+
 def test_transfer(server):
     """The bot does not follow, and coming back would end the same way."""
     bot = Bot(name="transferred")

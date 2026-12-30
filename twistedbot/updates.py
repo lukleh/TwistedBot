@@ -3,6 +3,7 @@
 import math
 
 from . import entity_data, gamedata, logbot, packets, utils
+from .components import ItemStack
 from .dayclock import DayClock
 from .entities import PLAYER, Entity, EntityPlayer
 from .physics import ATTRIBUTE_RANGES
@@ -55,12 +56,16 @@ class Updates:
         self.new_dimension(dimension_type, dimension)
 
     def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes, keep_data):
-        attributes = self.world.bot.bot_object.attributes
+        self.world.inventory.close_window()
+        old = self.world.bot.bot_object
         self.new_dimension(dimension_type, dimension)
+        if keep_data:  # the next position of the bot can be relative to it
+            b_obj = self.world.bot.bot_object
+            b_obj.velocities, b_obj.yaw, b_obj.pitch = old.velocities, old.yaw, old.pitch
         self.world.bot.status.set_game_mode(game_mode)
         self.world.bot.status.respawned(keep_data)
         if keep_attributes:  # the server does not send them again
-            self.world.bot.bot_object.attributes = attributes
+            self.world.bot.bot_object.attributes = old.attributes
         self.world.inventory.send_active_slot()  # after a death the server does not say which one it is
 
     def new_dimension(self, dimension_type, dimension):
@@ -69,17 +74,8 @@ class Updates:
 
     def on_player_position(self, teleport_id, position, velocity, yaw, pitch, relative):
         b_obj = self.world.bot.bot_object
-        old_yaw, old_pitch = b_obj.yaw, b_obj.pitch
-        if relative & packets.REL_YAW:
-            yaw += old_yaw
-        if relative & packets.REL_PITCH:
-            pitch += old_pitch
-        pitch = max(-90.0, min(90.0, pitch))
-        kept = b_obj.velocities
-        if relative & packets.REL_ROTATE:
-            kept = utils.rotate_vector(kept, old_yaw - yaw, old_pitch - pitch)
-        position = add_relative(position, b_obj.position, relative)
-        velocity = add_relative(velocity, kept, relative >> 5)
+        position, velocity, yaw, pitch = place_after(
+            (position, velocity, yaw, pitch), relative, (b_obj.position, b_obj.velocities, b_obj.yaw, b_obj.pitch))
         log.msg(f"received location {position}")
         self.world.bot.new_location(position, velocity, yaw, pitch)
         self.world.protocol.send("accept_teleportation",
@@ -89,6 +85,11 @@ class Updates:
         b_obj = self.world.bot.bot_object
         b_obj.yaw = yaw + (b_obj.yaw if relative_yaw else 0)
         b_obj.pitch = max(-90.0, min(90.0, pitch + (b_obj.pitch if relative_pitch else 0)))
+
+    def on_player_look_at(self, from_eyes, point):
+        b_obj = self.world.bot.bot_object
+        start = b_obj.position_eyelevel if from_eyes else b_obj.position
+        b_obj.yaw, b_obj.pitch = utils.vector_to_yaw_pitch(*(point - start).tuple)
 
     def on_game_event(self, kind, value):
         if kind == packets.GAME_MODE_CHANGED:
@@ -199,13 +200,15 @@ class Updates:
         self.world.entities.teleport(eid, position)
         self.world.entities.look(eid, yaw=yaw, pitch=pitch, head_yaw=head_yaw)
 
-    def on_teleport_entity(self, eid, position, yaw, pitch, relative):
+    def on_teleport_entity(self, eid, position, velocity, yaw, pitch, relative):
         entity = self.world.entities.get_entity(eid)
         if entity is None:
             return
-        self.world.entities.teleport(eid, add_relative(position, entity.position, relative))
-        self.world.entities.look(eid, yaw=yaw + (entity.body_yaw if relative & packets.REL_YAW else 0),
-                                 pitch=pitch + (entity.pitch if relative & packets.REL_PITCH else 0))
+        position, entity.velocity, yaw, pitch = place_after(
+            (position, velocity, yaw, pitch), relative,
+            (entity.position, entity.velocity, entity.body_yaw, entity.pitch))
+        self.world.entities.teleport(eid, position)
+        self.world.entities.look(eid, yaw=yaw, pitch=pitch)
 
     def on_set_passengers(self, vehicle, passengers):
         self.world.entities.set_passengers(vehicle, passengers)
@@ -220,8 +223,10 @@ class Updates:
         if eid == self.world.bot.eid:
             b_obj = self.world.bot.bot_object
             b_obj.velocities = b_obj.velocities + velocity
+        elif (entity := self.world.entities.get_entity(eid)) is not None:
+            entity.velocity = entity.velocity + velocity
 
-    def on_set_entity_data(self, eid, data, pose=None):  # the pose is also in the data
+    def on_set_entity_data(self, eid, data):
         entity = self.world.entities.get_entity(eid)
         if eid == self.world.bot.eid:
             self.world.bot.status.data.update(entity_data.named(PLAYER, data))
@@ -232,6 +237,14 @@ class Updates:
         entity = self.world.entities.get_entity(eid)
         if entity is not None:
             entity.equipment.update(equipment)
+
+    def on_take_item_entity(self, eid, taker, count):
+        """The server does not say how much is left. When it says that all was taken, some can still be there: a player
+        with too little space takes a part and the message has the whole count. When nothing is left it says so."""
+        entity = self.world.entities.get_entity(eid)
+        stack = entity and entity.data.get("item")
+        if stack and stack.count > count:
+            entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 
     # ---- inventory
 
@@ -251,17 +264,28 @@ class Updates:
         self.world.inventory.active_slot = active_slot
 
     def on_open_screen(self, window_id, menu, title):
-        self.window_opened(window_id)
+        self.world.inventory.window_opened(window_id, gamedata.MENUS[menu])
 
     def on_mount_screen_open(self, window_id, columns, eid):
-        self.window_opened(window_id)
-
-    def window_opened(self, window_id):
-        self.world.inventory.opened_window = window_id
-        self.world.inventory.opened_window_size = 0
+        self.world.inventory.window_opened(window_id)
 
     def on_container_close(self, window_id):
-        self.world.inventory.opened_window = None
+        self.world.inventory.window_closed()
+
+
+def place_after(given, relative, current):
+    """Position, velocity, yaw and pitch after a teleport. The flags say what is an addition to the current ones."""
+    position, velocity, yaw, pitch = given
+    old_position, old_velocity, old_yaw, old_pitch = current
+    if relative & packets.REL_YAW:
+        yaw += old_yaw
+    if relative & packets.REL_PITCH:
+        pitch += old_pitch
+    pitch = max(-90.0, min(90.0, pitch))
+    if relative & packets.REL_ROTATE:
+        old_velocity = utils.rotate_vector(old_velocity, old_yaw - yaw, old_pitch - pitch)
+    return (add_relative(position, old_position, relative), add_relative(velocity, old_velocity, relative >> 5),
+            yaw, pitch)
 
 
 def add_relative(given, current, flags):

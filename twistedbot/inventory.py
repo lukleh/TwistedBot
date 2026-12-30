@@ -12,7 +12,8 @@ CRAFTED_SLOT = 0
 MAIN_SLOT = 9
 FIRST_ACTIVE_SLOT = 36
 OFFHAND_SLOT = 45
-SHARED_SLOTS = OFFHAND_SLOT - MAIN_SLOT  # at the end of every other window; changes come only for that one
+SHARED_SLOTS = OFFHAND_SLOT - MAIN_SLOT  # in every other window too; changes come only for that one
+SLOTS_AFTER_SHARED = {"crafter_3x3": 1}  # in the others the shared ones are the last
 OUTSIDE = -999
 
 CLICK, SWAP, THROW = 0, 2, 4
@@ -33,25 +34,37 @@ class Inventory:
         self.active_slot = 0
         self.cursor_item = None
         self.opened_window = None
-        self.opened_window_size = 0
+        self.first_shared = None  # number of the first shared slot in the opened window
+        self.slots_after = 0
 
     # ---- from the server
+
+    def window_opened(self, window_id, menu=None):
+        self.opened_window = window_id
+        self.first_shared = None
+        self.slots_after = SLOTS_AFTER_SHARED.get(menu, 0)
+
+    def window_closed(self):
+        """What was on the cursor goes back to the inventory or falls to the ground."""
+        self.opened_window = None
+        self.cursor_item = None
 
     def set_slots(self, window_id, state_id, slots, carried):
         self.cursor_item = carried
         if window_id == PLAYER_WINDOW:
             self.state_id = state_id
             self.slots = slots
-        elif window_id == self.opened_window and len(slots) >= SHARED_SLOTS:
-            self.opened_window_size = len(slots)
-            self.slots[MAIN_SLOT:OFFHAND_SLOT] = slots[-SHARED_SLOTS:]
+        elif window_id == self.opened_window and (first := len(slots) - self.slots_after - SHARED_SLOTS) >= 0:
+            self.first_shared = first
+            self.slots[MAIN_SLOT:OFFHAND_SLOT] = slots[first:first + SHARED_SLOTS]
 
     def set_slot(self, window_id, state_id, slot, itemstack):
         if window_id == PLAYER_WINDOW:
             self.state_id = state_id
             self.slots[slot] = itemstack
-        elif window_id == self.opened_window and slot >= self.opened_window_size - SHARED_SLOTS >= 0:
-            self.slots[slot - self.opened_window_size + OFFHAND_SLOT] = itemstack
+        elif (window_id == self.opened_window and self.first_shared is not None
+              and 0 <= slot - self.first_shared < SHARED_SLOTS):
+            self.slots[MAIN_SLOT + slot - self.first_shared] = itemstack
 
     def set_by_index(self, index, itemstack):
         """The numbers that the server uses for the inventory of the player differ from those of the window."""
@@ -97,7 +110,7 @@ class Inventory:
         """The server ignores clicks to the inventory while another window is open."""
         if self.opened_window is not None:
             self.world.protocol.send("container_close", wire.varint(self.opened_window))
-            self.opened_window = None
+            self.window_closed()
 
     def drop_slot(self, slot, how_much=CLICK_STACK):
         if self.cursor_item is not None:

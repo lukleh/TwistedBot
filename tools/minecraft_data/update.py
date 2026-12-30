@@ -146,7 +146,7 @@ def parse_blocks(lines, report):
 def parse_components(lines, items):
     """The components that items have from the start: a table with them in hex, and for each item its lines there."""
     values, of_item = Table(), {name: [] for name in items}
-    for line in lines:
+    for line in sorted(lines):  # Java gives them in another order each time
         item, _, data = line.split(" ")
         of_item[item].append(values.add(data))
     return {"component_values": values, "item_components": list(of_item.values())}
