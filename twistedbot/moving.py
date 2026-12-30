@@ -74,6 +74,7 @@ async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False)
     area gets the cells that the bot can get to. Both_ways is for what the bot does on its own: it does not go where it
     could not get back from.
     """
+    await job.look_after_itself()
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)

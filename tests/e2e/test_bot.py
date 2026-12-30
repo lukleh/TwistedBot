@@ -516,6 +516,35 @@ def test_transfer(server):
         bot.stop()
 
 
+@pytest.mark.alone  # hunger does not grow when the server is peaceful
+@pytest.mark.parametrize("is_going", [False, True])
+def test_eats_when_it_is_hungry(bot, arena, commander, is_going):
+    """It does so on its way, and gets there. Nothing is eaten before."""
+    y = FLOOR
+    arena(f"clear {BOT}", *(f"give {BOT} {what}" for what in ("oak_log", "golden_apple", "rotten_flesh", "bread 2")))
+    arena.sign(0, y, 10, "waypoint", BASE)
+    arena.sign(0, y, -3, "waypoint", "near")
+    time.sleep(3)
+    arena("difficulty easy", f"effect give {BOT} hunger 60 100 true")
+    try:
+        if is_going:
+            wait_until(lambda: food_of(arena) < 18)
+            before = commander.say(f"go {BASE}")
+        wait_until(lambda: logs_of(arena, BOT, "bread") < 2, 20, "the bot has eaten")
+        arena(f"effect clear {BOT} hunger")
+        if is_going:
+            answer(commander, before, f"go to {BASE} finished", 20)
+            arrives(arena, 0, y, 10)
+        wait_until(lambda: food_of(arena) >= 15, 10, "the bot is not hungry")
+    finally:
+        arena("difficulty peaceful")
+    assert logs_of(arena, BOT, "golden_apple") == logs_of(arena, BOT, "rotten_flesh") == 1
+
+
+def food_of(arena):
+    return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
+
+
 @pytest.mark.alone
 def test_time_of_the_day(bot, server, commander):
     """The server sends the clock when it changes and then only the game time."""
@@ -945,14 +974,13 @@ def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
 
 
 def test_never_gives_more_than_was_asked_for(bot, arena, commander):
-    """Also when somebody gives the bot another one in the middle of throwing. It may then say that it is not sure."""
+    """Also when somebody gives the bot another one in the middle of throwing."""
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 32")
     time.sleep(0.5)
     before = commander.say("bring 20 logs")
     wait_until(lambda: logs_of(arena, BOT) < 32)
     arena(f"give {BOT} oak_log")
-    ends = "bring 20 logs finished", "1 logs may be missing"
-    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    answer(commander, before, "bring 20 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
     assert logs_of(arena, BOT) == 13
 
@@ -1048,8 +1076,7 @@ def test_gets_logs_in_the_moment_of_throwing(bot, arena, commander, command, del
     before = commander.say("bring 1 logs")
     time.sleep(delay)
     arena(command.format(BOT))
-    ends = "bring 1 logs finished", "1 logs may be missing"
-    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    answer(commander, before, "bring 1 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) > 0, 5, "the commander has picked up something")
     time.sleep(0.5)
     assert logs_of(arena, COMMANDER) == 1

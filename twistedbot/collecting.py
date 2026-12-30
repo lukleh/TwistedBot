@@ -133,9 +133,17 @@ async def bring(job, what, count):
 
 
 def what_may_be_missing(job, wanted):
-    if not job.order.unconfirmed:
+    """The server can be unclear about what the bot has thrown, and then clear about where it is."""
+    if (missing := min(job.order.unconfirmed, number_not_found(job))) <= 0:
         return []
-    return [f"{job.order.unconfirmed} {wanted.name} may be missing, I am not sure that I have thrown them"]
+    return [f"{missing} {wanted.name} may be missing, I am not sure that I have thrown them"]
+
+
+def number_not_found(job):
+    """Of those that the bot has thrown, or may have."""
+    thrown = job.order.thrown
+    lying = sum(count for _, count in thrown.still_lying(job.world.entities))
+    return job.order.given - thrown.delivered() - lying - thrown.taken["bot"]
 
 
 # ---- trees
@@ -608,7 +616,7 @@ def what_did_not_arrive(job, wanted):
     said = [f"{count} {wanted.name} did not get to you, they lie at {coords}" for coords, count in lying.items()]
     if back := thrown.taken["bot"]:
         said.append(f"I have picked up {back} {wanted.name} again")
-    if (gone := order.given - order.unconfirmed - thrown.delivered() - lying.total() - back) > 0:
+    if (gone := number_not_found(job) - order.unconfirmed) > 0:
         said.append(f"{gone} {wanted.name} may not have got to you, I do not know where they are")
     return said
 
