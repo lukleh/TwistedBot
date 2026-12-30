@@ -8,11 +8,13 @@ import pytest
 from builder import fill, find_state, make_grid
 from fakes import LEAVES, LOGS, said, stack, tags, tree
 
-from twistedbot import blocks, collecting, digging, gamedata, packets, utils, wire
-from twistedbot.collecting import Wanted, cells_to_pick_up_from, find_trees
+from twistedbot import blocks, collecting, digging, gamedata, jobs, packets, utils, wire
+from twistedbot.collecting import Blocks, Wanted, cells_to_pick_up_from, find_trees
 from twistedbot.digging import best_tool, cells_to_dig_from, progress_per_tick
 from twistedbot.entities import Entity
-from twistedbot.jobs import Reason
+from twistedbot.grid import Block
+from twistedbot.jobs import Failed, Reason
+from twistedbot.moving import travel
 from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
 from twistedbot.utils import Vector
@@ -630,3 +632,124 @@ def test_digging_that_gets_too_slow(world, server):
     world.bot.status.effects = {"mining_fatigue": 9}
     play(world, server, digging.MAX_DIG_TICKS + 100, until=lambda: server.started is None)
     assert server.aborted
+
+
+# ---- choosing what to dig and from where
+
+@pytest.fixture
+def chosen(world, server):
+    """Blocks of a job that has just started."""
+    world.bot.jobs.order("bring", what="logs", count=1)
+    world.bot.jobs.choose()
+    world.bot.jobs.job.running.close()  # the tests run only parts of it
+    return Blocks(world.bot.jobs.job, Wanted(world, "logs"))
+
+
+def finish(world, server, action):
+    """Runs the action alone and returns its result and the number of ticks."""
+    for ticks in range(1000):
+        try:
+            action.send(None)
+        except StopIteration as e:
+            return e.value, ticks
+        server.tick()
+        world.game_ticks += 1
+    raise AssertionError("it has not ended")
+
+
+def test_place_that_was_no_good_is_not_tried_again(world, server, chosen):
+    far, cell = Vector(9, 1, 0), Vector(0, 1, 0)
+    with pytest.raises(Failed) as failure:
+        finish(world, server, chosen.dig_one_of({far: {cell}}))
+    assert failure.value.reason is Reason.MOVED and chosen.useless == {(cell, far)}
+    log_block = Vector(3, 1, 0)
+    fill(world.grid, log_block.tuple, log_block.tuple, "oak_log")
+    chosen.trees = {log_block}
+    assert cell in finish(world, server, chosen.cells_near([log_block]))[0][log_block]
+    chosen.useless.add((cell, log_block))
+    assert cell not in finish(world, server, chosen.cells_near([log_block]))[0][log_block]
+
+
+def test_digs_only_what_the_place_was_chosen_for(world, server, chosen):
+    first, second, cell = Vector(3, 1, 0), Vector(0, 1, 3), Vector(0, 1, 0)
+    for coords in (first, second):
+        fill(world.grid, coords.tuple, coords.tuple, "oak_log")
+    chosen.trees = {first, second}
+    finish(world, server, chosen.dig_one_of({first: {Vector(1, 1, 0)}, second: {cell}}))
+    assert logs_broken(server) == [second.tuple]
+
+
+def test_floor_of_leaves_is_not_in_the_way(world, server, chosen):
+    """From there the bot sees the log only through the leaves it stands on."""
+    grid, cell, target = world.grid, Vector(0, 5, 0), Vector(0, 2, 1)
+    fill(grid, (-1, 4, -1), (1, 4, 1), "oak_leaves", **LEAVES)
+    fill(grid, target.tuple, target.tuple, "oak_log")
+    chosen.trees = {target}
+    world.bot.bot_object.set_xyz(0.5, 5, 0.5)
+    assert digging.aim_at(grid, world.bot.bot_object.position_eyelevel, target, chosen.may_break)[0].coords.y == 4
+    assert chosen.aim_at(target) is None
+    assert cell not in cells_to_dig_from(grid, target, chosen.may_break)
+
+
+def test_what_may_be_broken(world, chosen):
+    grid = world.grid
+    fill(grid, (5, 1, 0), (7, 1, 0), "oak_log")
+    fill(grid, (5, 1, 5), (7, 1, 5), "oak_leaves", **LEAVES)
+    fill(grid, (9, 1, 5), (9, 1, 5), "oak_leaves", distance="1", persistent="true")
+    chosen.trees = {Vector(5, 1, 0), Vector(7, 1, 0)}
+    fill(grid, (7, 2, 0), (7, 2, 0), "lava")
+    fill(grid, (7, 1, 6), (7, 1, 6), "lava")
+
+    def may_break(*coords):
+        return chosen.may_break(Block(*coords, grid.get_state(*coords)))
+    assert [may_break(x, 1, 0) for x in (5, 6, 7)] == [True, False, False]
+    assert [may_break(x, 1, 5) for x in (5, 6, 7, 9)] == [True, True, False, False]
+
+
+def test_only_among_the_places_it_can_get_to(world, server):
+    grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log")])
+    one = Vector(3, 1, 0)
+    found = cells_to_dig_from(grid, Vector(5, 1, 0), lambda hit: False, among={one, Vector(20, 1, 0)})
+    assert [c for c in found if c is not None] == [one]
+
+
+def test_places_it_can_get_to_are_those_of_the_last_search(world, server, chosen):
+    fill(world.grid, (4, 1, -9), (4, 4, 9), "stone")
+    fill(world.grid, (-4, 1, -9), (-4, 4, 9), "stone")
+    fill(world.grid, (-4, 1, -9), (4, 4, -9), "stone")
+    fill(world.grid, (-4, 1, 9), (4, 4, 9), "stone")
+    reachable = {Vector(20, 1, 20)}
+    with pytest.raises(Failed):
+        finish(world, server, travel(chosen.job, Vector(8, 1, 0), reachable=reachable))
+    assert len(reachable) == 7 * 17 and Vector(0, 1, 0) in reachable
+
+
+def test_choosing_is_divided_among_ticks(world, server, chosen, monkeypatch):
+    monkeypatch.setattr(jobs, "SEARCH_TIME", 0)
+    chosen.job.start_tick()
+    sections = sum(len(chunk.sections) for chunk in world.grid.chunks.values())
+    _, without = finish(world, server, find_trees(chosen.job, chosen.wanted))
+    tree(world.grid, 5, 5)
+    found, ticks = finish(world, server, find_trees(chosen.job, chosen.wanted))
+    assert without == sections and ticks == sections + 5
+    chosen.trees = set().union(*found)
+    assert finish(world, server, chosen.cells_near(chosen.remaining()[:1]))[1] > 5
+
+
+def test_hands_over_in_tall_grass(world, server):
+    """Where the two cannot see each other from anywhere."""
+    fill(world.grid, (4, 1, -4), (12, 1, 4), "tall_grass", half="lower")
+    fill(world.grid, (4, 2, -4), (12, 2, 4), "tall_grass", half="upper")
+    world.commander.entity.position = Vector(8.5, 1, 0.5)
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
+    assert bring(world, server, 3).reason is None
+
+
+def test_hands_over_around_a_corner(world, server):
+    fill(world.grid, (-7, 1, -2), (-4, 4, 2), "stone")
+    fill(world.grid, (-5, 1, 0), (-5, 3, 1), "air")
+    fill(world.grid, (-4, 1, 1), (-4, 3, 1), "air")
+    world.commander.entity.position = Vector(-4.5, 1, 0.3)
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
+    assert bring(world, server, 3).reason is None
+    assert world.bot.bot_object.x < -4
