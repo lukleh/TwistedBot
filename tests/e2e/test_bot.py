@@ -962,9 +962,9 @@ def test_gets_logs_in_the_moment_of_throwing(bot, arena, commander, command, del
     arena(command.format(BOT))
     ends = "bring 1 logs finished", "1 logs may be missing"
     wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
-    time.sleep(1.5)
-    assert logs_of(arena, COMMANDER) <= 1
-    assert "finished" not in str(commander.chat[before:]) or logs_of(arena, COMMANDER) == 1
+    wait_until(lambda: logs_of(arena, COMMANDER) > 0, 5, "the commander has picked up something")
+    time.sleep(0.5)
+    assert logs_of(arena, COMMANDER) == 1
 
 
 @pytest.mark.parametrize("delay", [0, 0.05, 0.1, 0.15, 0.2])
@@ -979,11 +979,7 @@ def test_is_moved_in_the_moment_of_throwing(bot, arena, commander, delay):
     arena(f"tp {BOT} ~6.5 {y} 0.5 -90 0")
     bot.teleports += 1
     answer(commander, before, "bring 1 logs finished", 60)
-    time.sleep(1.5)
-    fallen = arena.rcon(f"execute positioned {MIDDLE + 10}.5 {y} 0.5 run data get entity "
-                        "@e[type=item,distance=..3,limit=1] Item.id")
-    if delay == 0:  # later the bot can have thrown it before the server has moved it
-        assert logs_of(arena, COMMANDER) == 1, fallen
+    wait_until(lambda: logs_of(arena, COMMANDER) == 1, 5, lambda: f"the bot was moved after {delay} s")
 
 
 def test_picks_up_while_it_hands_over(bot, arena, commander):
