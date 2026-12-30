@@ -756,7 +756,7 @@ def test_iron_door_does_not_open(bot, arena, commander):
 
 @pytest.mark.parametrize(("block", "tool", "drops"), [
     ("stone", "wooden_pickaxe", "cobblestone"), ("dirt", "wooden_shovel", "dirt"), ("torch", None, "torch"),
-    ("oak_leaves[persistent=true]", None, None), ("glass", None, None), ("stone", None, None),
+    ("oak_leaves[persistent=true]", None, "by chance"), ("glass", None, None), ("stone", None, None),
     ("chest", "wooden_axe", "chest")])
 def test_breaks(bot, arena, commander, block, tool, drops):
     y = FLOOR
@@ -765,7 +765,8 @@ def test_breaks(bot, arena, commander, block, tool, drops):
     assert "Test passed" in arena(f"execute if block ~5 {y} 5 air")
     fallen = arena.rcon(f"execute positioned {MIDDLE + 5}.5 {y} 5.5 run "
                         "data get entity @e[type=item,distance=..3,limit=1] Item.id")
-    assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
+    if drops != "by chance":  # leaves: a stick or a sapling now and then
+        assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
 
 
 # ---- life and death
