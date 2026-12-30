@@ -47,7 +47,7 @@ class Thrown:
     def on_grown(self, entity, by):
         """Which one became a part of which does not matter, only how many. More stacks can come together at once."""
         gone, self.gone, whole = self.gone, [], by
-        for other, count, ticks in gone:
+        for other, count, ticks in sorted(gone, key=lambda lost: -lost[1]):  # small ones fit in the next one too
             if by and count <= whole and is_same(entity, other) and entity.position.distance(other.position) < MAX_WAY:
                 joined = min(count, by)
                 self.lying[entity] = self.lying.get(entity, 0) + joined

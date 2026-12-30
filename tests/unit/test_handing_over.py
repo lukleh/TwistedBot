@@ -699,6 +699,26 @@ def test_more_stacks_that_grow_in_the_same_tick(world, order):
     assert thrown.delivered() == 15
 
 
+@pytest.mark.parametrize("seed", range(300))
+def test_any_stacks_that_come_together_in_one_tick(world, seed):
+    LateServer(world, {})
+    random_, thrown = random.Random(seed), world.entities.thrown
+    groups = [[random_.randint(1, 8) for _ in range(random_.randint(1, 4))] for _ in range(random_.randint(1, 4))]
+    joined = []
+    for number, group in enumerate(groups, 1):
+        for i, size in enumerate(group):
+            thrown.lying[lie(world, 10 * number + i, size, is_thrown=True)] = size
+        joined += [10 * number + i for i in range(1, len(group))]
+    random_.shuffle(joined)
+    world.updates.packet("remove_entities", {"eids": joined})
+    grown = [(number, sum(group)) for number, group in enumerate(groups, 1) if len(group) > 1]
+    random_.shuffle(grown)
+    for number, size in grown:
+        grow(world, 10 * number, size)
+    assert [count for _, count in thrown.still_lying(world.entities)] == [sum(group) for group in groups]
+    assert not thrown.gone
+
+
 @pytest.mark.parametrize("ticks", [0, 1, 20])
 def test_log_that_is_only_shown_for_a_tick(world, ticks):
     """Recorded on the official server: `give` shows it at the hand of the bot, where the thrown ones appear."""
