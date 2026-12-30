@@ -6,7 +6,7 @@ Only the content that the server sends says what has really moved, because hoppe
 import contextlib
 
 from . import logbot
-from .inventory import MAIN_SLOT, OFFHAND_SLOT
+from .inventory import CLICK, MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
 from .using import use_block
 
@@ -48,6 +48,9 @@ class Window:
         """The server closes it when the block is broken, or when somebody pushes the bot away."""
         if self.inventory.opened_window != self.number:
             raise Failed(Reason.MOVED, f"{self.title} was closed")
+
+    def click(self, slot, button, mode):
+        self.inventory.click_window(slot, button, mode)
 
     async def answers(self):
         def is_answered():
@@ -113,13 +116,13 @@ class Window:
         same."""
         if self.inventory.cursor_item is not None:
             raise Failed(Reason.REFUSED, f"I hold {self.inventory.cursor_item}")
-        self.inventory.click_window(source, LEFT)
+        self.click(source, LEFT, CLICK)
         if count == available:
-            self.inventory.click_window(target, LEFT)
+            self.click(target, LEFT, CLICK)
         else:
             for _ in range(count):
-                self.inventory.click_window(target, RIGHT)
-        self.inventory.click_window(source, LEFT)
+                self.click(target, RIGHT, CLICK)
+        self.click(source, LEFT, CLICK)
         await self.answers()
         if self.inventory.cursor_item is not None:
             raise Failed(Reason.REFUSED, f"{self.inventory.cursor_item} does not go to {self.title}")

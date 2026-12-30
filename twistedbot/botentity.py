@@ -1,4 +1,4 @@
-from . import collecting, logbot, packets, skills, using, utils, windows  # noqa: F401, they register what the bot can do
+from . import collecting, crafting, logbot, packets, skills, using, utils, windows  # noqa: F401, they register what the bot can do
 from .gridspace import SLIPPERY
 from .jobs import Jobs
 from .physics import BotObject, Physics
