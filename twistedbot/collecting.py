@@ -179,7 +179,7 @@ async def collect(job, wanted, count):
             await job.wait(PAUSE)
             continue
         if blocks.unreachable:
-            raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other trees with {wanted.name}")
+            raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
         raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}")
 
 

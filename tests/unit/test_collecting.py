@@ -566,7 +566,7 @@ def test_says_that_it_cannot_get_to_the_trees(world, server):
     fill(world.grid, (4, 8, 4), (4, 11, 4), "oak_log", axis="y")
     fill(world.grid, (3, 12, 3), (5, 12, 5), "oak_leaves", **LEAVES)
     outcome = bring(world, server, 1)
-    assert outcome.reason is Reason.NO_PATH and "cannot get to the other trees" in outcome.detail
+    assert outcome.reason is Reason.NO_PATH and "cannot get to the other logs that I see" in outcome.detail
 
 
 def test_restart_while_it_hands_over(world, server):

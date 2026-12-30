@@ -791,11 +791,19 @@ def test_brings_logs_with_an_axe(bot, arena, commander):
     assert "iron_axe" in arena.data(BOT, "SelectedItem")
 
 
-def test_says_when_there_are_not_enough_trees(bot, arena, commander):
-    grow(arena, (6, 5), kind="spruce")
-    answer(commander, commander.say("bring 60 spruce logs"), "see no more trees with spruce_log", 60)
+@pytest.mark.parametrize("kind,height,text,result", [
+    ("spruce", 4, "I have 4 and see no more trees with spruce_log", "not found"),
+    ("jungle", 14, "and cannot get to the other jungle_log that I see", "no path"),
+])
+def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, height, text, result):
+    """Of a tall tree the bot gets only the lower part. Each has its kind, the bot sees also the next places."""
+    top = FLOOR + height
+    arena(f"fill ~5 {top - 1} 4 ~7 {top} 6 {kind}_leaves[distance=1]",
+          f"fill ~6 {FLOOR} 5 ~6 {top - 1} 5 {kind}_log")
+    time.sleep(0.3)  # until the players get it
+    answer(commander, commander.say(f"bring 60 {kind} logs"), text, 75)
     with open(ATTEMPTS, encoding="utf-8") as attempts:
         last = json.loads(attempts.readlines()[-1])
-    assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": "spruce_log", "count": 60}, "not found")
+    assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
     assert last["ticks"] > 100
     answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")
