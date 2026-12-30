@@ -25,7 +25,7 @@ DROPS_DISTANCE = 16
 MAX_PICK_UP_TICKS = 60  # they cannot be picked up at once
 MAX_SILENCE = 25  # ticks in which the server says where something that falls is, at the latest
 MAX_CHASE_TICKS = 600  # for something that does not stop moving, such as in a stream
-MOVED = 0.2  # blocks; less makes no difference to where the bot has to be
+MOVED = 0.2  # blocks; what lies in water moves a little all the time
 HAND_OVER_DISTANCE = 4
 MAX_MISSES = 20  # times in a row that the commander has moved before the bot could throw
 AIM_TOLERANCE = 0.1  # blocks that the bot may slide after it has aimed
@@ -544,12 +544,15 @@ async def pick_up(job, entity):
     """
     grid, world = job.world.grid, job.world
     ends = world.game_ticks + MAX_CHASE_TICKS
-    place, waited, has_path, is_there = entity.position, 0, True, False
+    place, cells, waited, has_path, is_there = entity.position, None, 0, True, False
     while world.entities.get_entity(entity.eid) is entity:
         if entity.position.distance(place) > MOVED:
-            place, waited, has_path, is_there = entity.position, 0, True, False
-        cells = cells_to_pick_up_from(grid, place)
+            place, waited = entity.position, 0
+        if (now := cells_to_pick_up_from(grid, entity.position)) != cells:
+            cells, has_path, is_there = now, True, False
         can_wait_there = cells and has_path
+        if world.game_ticks > ends:
+            raise Failed(Reason.REFUSED, f"{entity.data['item']} does not stop moving")
         if can_wait_there and not (is_there and grid.standing_on(job.body.aabb) in cells):
             is_there = True  # in the middle of the cell, beside it can be too far
             try:
@@ -560,7 +563,7 @@ async def pick_up(job, entity):
                 has_path = False
         elif not can_wait_there and waited >= MAX_SILENCE:
             raise Failed(Reason.NO_PATH, f"cannot get to {entity.data['item']}")
-        elif waited >= MAX_PICK_UP_TICKS or world.game_ticks > ends:
+        elif waited >= MAX_PICK_UP_TICKS:
             raise Failed(Reason.REFUSED, f"cannot pick up {entity.data['item']}")
         else:
             await job.tick()
