@@ -1,6 +1,8 @@
 """Which job runs, how it waits and ends, and the skills that do not walk far."""
 
 import asyncio
+import signal
+from contextlib import contextmanager
 
 import pytest
 from builder import fill, make_grid
@@ -16,6 +18,20 @@ def skill_named(monkeypatch):
     """Skills made only for one test."""
     monkeypatch.setattr(jobs, "SKILLS", dict(SKILLS))
     return lambda name, **kwargs: skill(name, title=lambda world, **args: name, **kwargs)
+
+
+@contextmanager
+def deadline(seconds):
+    """Ends what would never end."""
+    def give_up(*_):
+        raise TimeoutError
+    previous = signal.signal(signal.SIGALRM, give_up)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def step(world, ticks=1):
@@ -299,6 +315,20 @@ def test_does_not_die_again_and_again(world, ticks_between, gives_up):
     assert (("follow", Reason.DIED) in outcomes(world)) == gives_up
 
 
+def test_death_is_counted_once_when_the_connection_is_lost(world):
+    """The server says again after each connection that the bot is dead."""
+    world.bot.jobs.order("follow")
+    step(world, 2)
+    asyncio.run(die(world))
+    for _ in range(3):
+        protocol = world.protocol
+        world.on_connection_lost()
+        world.protocol, world.logged_in = protocol, True
+        world.dimension_change("overworld", 0)
+        asyncio.run(die(world))
+    assert len(world.bot.jobs.command.deaths) == 1
+
+
 def test_death_without_a_command(world):
     step(world)
     for _ in range(5):
@@ -333,6 +363,22 @@ def test_walks_signs(world, travels, walk_type, way):
     world.bot.jobs.order("walk signs", group="tour", walk_type=walk_type)
     step(world, len(way))
     assert travels == way
+
+
+def test_signs_at_one_place(ready_world):
+    """They hang one above the other. The game must go on."""
+    world = ready_world
+    fill(world.grid, (-1, 1, 5), (1, 4, 5), "stone")
+    for y in (2, 3):
+        fill(world.grid, (0, y, 4), (0, y, 4), "oak_wall_sign", facing="north")
+        world.sign_waypoints.update_sign(Vector(0, y, 4), ["waypoint", str(y), "both", ""])
+    world.bot.bot_object.set_xyz(0.5, 1, 4.5)
+    world.bot.bot_object.on_ground = True
+    world.bot.jobs.order("walk signs", group="both", walk_type="rotate")
+    for _ in range(10):
+        with deadline(5):
+            step(world)
+    assert world.bot.jobs.job.ticks == 10
 
 
 def test_sign_with_changed_number(world, travels):

@@ -168,6 +168,8 @@ class Jobs:
         order = self.command
         if order is None or self.job is None or self.job.order is not order:
             return
+        if self.cancel_reason is not None:
+            return  # the job has not run since, so it is the same death after another connection
         now = self.world.game_ticks
         order.deaths = [tick for tick in order.deaths if now - tick < DEATHS_TICKS] + [now]
         if len(order.deaths) >= MAX_DEATHS:
