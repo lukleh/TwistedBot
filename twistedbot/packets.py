@@ -97,9 +97,9 @@ def game_event(r):
 
 
 def set_time(r):
-    """Ticks since the world began, and for some of the clocks (day and night) their time and speed."""
+    """Ticks since the world began, and for some of the clocks (day and night) ticks, a part of a tick and speed."""
     return {"game_time": r.i64(),
-            "clocks": dict(r.list(lambda: (r.varint(), (r.varlong(), r.f32(), r.f32())[0])))}
+            "clocks": dict(r.list(lambda: (r.varint(), (r.varlong(), r.f32(), r.f32()))))}
 
 
 def update_mob_effect(r):
@@ -198,6 +198,13 @@ def skip_biomes(r):
     read_longs(r, SECTION_SIZE, bits)
 
 
+def skip_light(r):
+    for _ in range(4):  # which sections have light from the sky or from blocks, and which have none
+        r.bytes(r.varint())
+    for _ in range(2):
+        r.list(lambda: r.bytes(r.varint()))
+
+
 def level_chunk_with_light(r):
     x, z = r.i32(), r.i32()
     for _ in range(r.varint()):  # heightmaps
@@ -219,7 +226,7 @@ def level_chunk_with_light(r):
         if lines is not None:
             signs.append((Vector(x * 16 + (xz >> 4), y, z * 16 + (xz & 15)), lines))
     r.list(block_entity)
-    r.rest()  # light
+    skip_light(r)
     return {"chunk": Chunk(x, z, None, sections), "signs": signs}
 
 
@@ -343,7 +350,8 @@ def add_entity_motion(r):
 
 def set_entity_data(r):
     """Only the fields that have changed."""
-    return {"eid": r.varint(), "data": entity_data.read(r)}
+    eid, data = r.varint(), entity_data.read(r)
+    return {"eid": eid, "data": data, "pose": data.get(entity_data.POSE)}
 
 
 def set_equipment(r):

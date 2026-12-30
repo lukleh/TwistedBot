@@ -444,7 +444,7 @@ def test_status(world):
     assert (status.health, status.food, status.saturation, status.level, status.level_progress, status.air,
             status.game_mode, status.effects) == (7.5, 18, 2.0, 3, 0.5, 120, "creative", {"haste": 1})
     world.protocol.registries["minecraft:world_clock"] = [("minecraft:the_end", None), ("minecraft:overworld", None)]
-    came(world, "set_time", game_time=99, clocks={0: 5, 1: 25000})
+    came(world, "set_time", game_time=99, clocks={0: (5, 0.0, 1.0), 1: (24999, 0.0, 1.0)})
     came(world, "set_time", game_time=100, clocks={})
     assert (world.game_time, world.day_time) == (100, 25000)
     world.chat.process_command_line("show status")
@@ -469,9 +469,10 @@ def test_status_after_a_new_login(world):
     world.bot.eid = 1
     came(world, "set_health", health=7.5, food=18, saturation=2.0)
     came(world, "update_mob_effect", eid=1, effect=0, strength=1, duration=100)
+    world.day_clock.set(5, 0.0, 1.0)
     came(world, "login", eid=2, dimension_type=0, dimension="minecraft:overworld", game_mode=3)
     status = world.bot.status
-    assert (status.health, status.effects, status.game_mode) == (None, {}, "spectator")
+    assert (status.health, status.effects, status.game_mode, world.day_time) == (None, {}, "spectator", None)
 
 
 def test_status_that_is_not_known(world):
@@ -747,6 +748,28 @@ def test_plugin_can_use_the_world_when_created(monkeypatch):
     monkeypatch.setattr("twistedbot.plugins.custom.plugs", [Reads])
     World("Boss", "bot")
     assert seen[0][0] == "bot"
+
+
+def test_plugin_gets_the_arguments_that_it_has(world):
+    """An event can get more of them later. The first two were written for older versions of the bot."""
+    seen = []
+
+    class Old(PluginEventHandlerBase):
+        def on_set_entity_data(self, eid, pose):
+            seen.append((eid, pose))
+
+        def on_open_screen(self, window_id):
+            seen.append(window_id)
+
+    class All(PluginEventHandlerBase):
+        def on_open_screen(self, **fields):
+            seen.append(sorted(fields))
+
+    for plugin in (Old, All):
+        world.eventregister.register_plugin(plugin)
+    world.updates.packet("set_entity_data", packets.set_entity_data(wire.Reader(bytes.fromhex("ac02000002061405ff"))))
+    world.eventregister.fire("on_open_screen", window_id=2, menu=3, title="")
+    assert seen == [(300, 5), 2, ["menu", "title", "window_id"]]
 
 
 def test_error_in_a_plugin_does_not_stop_the_others(world):

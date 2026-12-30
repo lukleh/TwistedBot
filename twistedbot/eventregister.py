@@ -1,8 +1,11 @@
 """Events and the plugins that handle them.
 
 There is an event for every packet of the play phase that packets.CLIENTBOUND can decode, on_ and the name of the
-packet, and a few more in OTHER_EVENTS. Handlers get the arguments by name.
+packet, and a few more in OTHER_EVENTS. Handlers get by name those arguments that they have, or all with **kwargs, so
+an event can get more of them later.
 """
+
+import inspect
 
 from . import logbot, packets
 from .plugins import core, custom
@@ -25,14 +28,16 @@ class EventHook:
 
     def fire(self, **kwargs):
         """An error in one plugin must not stop the others."""
-        for handler in self.handlers:
+        for handler, wanted in self.handlers:
             try:
-                handler(**kwargs)
+                handler(**(kwargs if wanted is None else {name: kwargs[name] for name in wanted & kwargs.keys()}))
             except Exception as e:
                 log.err(e, f"error in {getattr(handler, '__qualname__', handler)}")
 
     def subscribe(self, f):
-        self.handlers.append(f)
+        parameters = inspect.signature(f).parameters.values()
+        takes_all = any(p.kind is p.VAR_KEYWORD for p in parameters)
+        self.handlers.append((f, None if takes_all else {p.name for p in parameters}))
 
 
 class EventRegister:

@@ -163,10 +163,13 @@ def examples_of(lines):
 
 
 def parse_entities(lines, entities):
-    """Kinds of values, and names of the fields of each entity. DATA_HEALTH_ID is called health."""
-    kinds, fields = [], {name: [] for name in entities}
+    """Kinds of values, names of the fields of each entity, and particles. DATA_HEALTH_ID is called health."""
+    kinds, particles, fields = [], [], {name: [] for name in entities}
     for line in lines:
         kind, *rest = line.split(" ")
+        if kind == "P":
+            particles.append(rest[0])
+            continue
         if kind == "S":
             names, number, name = kinds, *rest
         else:
@@ -178,7 +181,7 @@ def parse_entities(lines, entities):
     for entity, names in fields.items():
         if not names or len(set(names)) != len(names):
             raise SystemExit(f"fields of {entity} are missing or not unique: {names}")
-    return {"entity_value_kinds": kinds, "entity_fields": list(fields.values())}
+    return {"particles_with_data": particles, "entity_value_kinds": kinds, "entity_fields": list(fields.values())}
 
 
 def build(version, work):

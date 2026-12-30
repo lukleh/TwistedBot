@@ -119,18 +119,19 @@ class Connection(asyncio.Protocol):
             self.game_packet(name, reader, handler)
         elif handler is not None:
             handler(reader)
+            check_all_read(reader)
 
     def game_packet(self, name, reader, handler):
         """Of a packet that fails the bot does not know what it has missed, so it connects again, but only once."""
         try:
             if handler is not None:
                 handler(reader)
+                check_all_read(reader)
                 return
             if name not in packets.CLIENTBOUND:
                 return
             fields = packets.CLIENTBOUND[name](reader)
-            if reader.remaining:
-                raise wire.WireError(f"{reader.remaining} bytes are left")
+            check_all_read(reader)
             if name == "login":
                 self.signed_messages = 0
                 self.playing_since = self.playing_since or time.monotonic()
@@ -161,6 +162,7 @@ class Connection(asyncio.Protocol):
         self.disconnected(json.loads(r.string()))
 
     def login_key(self, r):
+        r.rest()
         log.msg("The server is in online mode, which the bot does not support")
         self.leave(is_final=True)
 
@@ -182,6 +184,7 @@ class Connection(asyncio.Protocol):
 
     def login_custom_query(self, r):
         self.send("custom_query_answer", wire.varint(r.varint()) + wire.boolean(False))
+        r.rest()  # the question
 
     def login_cookie_request(self, r):
         self.common_cookie_request(r)
@@ -190,14 +193,18 @@ class Connection(asyncio.Protocol):
 
     def configuration_select_known_packs(self, r):
         """Knowing none makes the server send all the data."""
+        r.list(lambda: (r.string(), r.string(), r.string()))
         self.send("select_known_packs", wire.varint(0))
 
     def configuration_registry_data(self, r):
         registry = r.string()
         if registry in REGISTRIES:
             self.registries[registry] = r.list(lambda: (r.string(), r.optional(r.nbt)))
+        else:
+            r.rest()
 
     def configuration_code_of_conduct(self, r):
+        r.string()
         self.send("accept_code_of_conduct")
 
     def configuration_finish_configuration(self, r):
@@ -213,16 +220,17 @@ class Connection(asyncio.Protocol):
             self.tags[registry] = {r.string(): frozenset(r.list(r.varint)) for _ in range(r.varint())}
 
     def common_keep_alive(self, r):
-        self.send("keep_alive", r.rest())
+        self.send("keep_alive", r.bytes(8))
 
     def common_ping(self, r):
-        self.send("pong", r.rest())
+        self.send("pong", r.bytes(4))
 
     def common_cookie_request(self, r):
         self.send("cookie_response", wire.string(r.string()) + wire.boolean(False))
 
     def common_resource_pack_push(self, r):
         pack = r.uuid().bytes
+        r.string(), r.string(), r.bool(), r.optional(r.nbt)  # address, hash, whether it is required, message
         for answer in RESOURCE_PACK_ANSWERS:
             self.send("resource_pack", pack + wire.varint(answer))
 
@@ -241,6 +249,7 @@ class Connection(asyncio.Protocol):
         self.state = "configuration"
 
     def play_chunk_batch_finished(self, r):
+        r.varint()  # number of chunks
         self.send("chunk_batch_received", struct.pack(">f", CHUNKS_PER_TICK))
 
     def count_signed_message(self):
@@ -257,6 +266,12 @@ class Connection(asyncio.Protocol):
     def send_command(self, command):
         """Run a command of the server, given without the slash."""
         self.send("chat_command", wire.string(utils.printable(command)))
+
+
+def check_all_read(reader):
+    """Bytes that are left mean that the packet was understood wrongly."""
+    if reader.remaining:
+        raise wire.WireError(f"{reader.remaining} bytes are left")
 
 
 async def stay_connected(host, port, name, receiver):
