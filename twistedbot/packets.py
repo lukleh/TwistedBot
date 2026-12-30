@@ -481,6 +481,12 @@ def player_action(action, coords, face, sequence):
     return wire.varint(action) + wire.position(*coords.tuple) + struct.pack(">b", face) + wire.varint(sequence)
 
 
+def use_item_on(coords, face, point, sequence):
+    """A click with the main hand. The point is from the corner of the block. The server answers like to digging."""
+    return (wire.varint(0) + wire.position(*coords.tuple) + wire.varint(face)
+            + struct.pack(">fff??", *point.tuple, False, False) + wire.varint(sequence))
+
+
 def use_item(sequence, yaw, pitch):
     """With the main hand, for example to eat."""
     return wire.varint(0) + wire.varint(sequence) + struct.pack(">ff", yaw, pitch)
