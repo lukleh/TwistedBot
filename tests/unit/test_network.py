@@ -168,7 +168,7 @@ def test_bot_ends_when_not_welcome(programs, listener, reason):
 
 def test_bot_ends_in_online_mode(programs, listener):
     bot = start_bot(programs, listener)
-    accept(listener).send("key", wire.string("") + b"\x01\0" + b"\x01\0" + b"\x01")
+    accept(listener).send("key", bytes(8) + b"\0" + b"\2ab" + b"\1")
     assert bot.process.wait(10) == 1
     assert "online mode" in bot.log
 
@@ -221,7 +221,7 @@ def test_bot_ends_when_sent_to_another_server(programs, listener):
     bot = start_bot(programs, listener)
     server = accept(listener)
     configure(server)
-    server.send("transfer", wire.string("example.org") + wire.varint(25565))
+    server.send("transfer", wire.string("example.org") + wire.varint(25565) + b"\1\1a\1b")
     assert bot.process.wait(10) == 1
     assert "example.org:25565" in bot.log
 
@@ -495,7 +495,7 @@ def test_proxy_shows_status(through_proxy):
 def test_proxy_passes_encrypted_data(through_proxy):
     proxy, client, server = through_proxy()
     intention(client, server, "login", 2)
-    server.send("key", wire.string("") + b"\x01\0" + b"\x01\0" + b"\x01")
+    server.send("key", bytes(8) + b"\0" + b"\2ab" + b"\1")
     client.expect("key")
     noise = bytes(range(256)) * 40
     client.socket.sendall(noise)

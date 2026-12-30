@@ -35,9 +35,16 @@ class EventHook:
                 log.err(e, f"error in {getattr(handler, '__qualname__', handler)}")
 
     def subscribe(self, f):
+        self.handlers.append((f, arguments_of(f)))
+
+
+def arguments_of(f):
+    """Names of the arguments, None when it takes all of them or when it is not known, for example for dict.update."""
+    try:
         parameters = inspect.signature(f).parameters.values()
-        takes_all = any(p.kind is p.VAR_KEYWORD for p in parameters)
-        self.handlers.append((f, None if takes_all else {p.name for p in parameters}))
+    except (TypeError, ValueError):
+        return None
+    return None if any(p.kind is p.VAR_KEYWORD for p in parameters) else {p.name for p in parameters}
 
 
 class EventRegister:
