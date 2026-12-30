@@ -29,6 +29,8 @@ AIM_TOLERANCE = 0.1  # blocks that the bot may slide after it has aimed
 THROWN_BELOW_EYES = 0.3
 LANDS_NEAR = 1.3  # from the middle of the commander, to each side
 MAX_FLIGHT_TICKS = 60
+# Up to 0.02 to a side and 0.1 up or down, see LivingEntity.createItemStackToDrop. The ends are rare.
+PUSHES = [(0, 0, 0), *itertools.product((-0.014, 0.014), (-0.07, 0.07), (-0.014, 0.014))]
 TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
@@ -514,15 +516,21 @@ async def hand_over(job, wanted, count, meeting_place):
     """Throws them to the commander, a few at once, and goes to them again when they have moved."""
     misses = returns = 0
     drops = {}  # that the bot has thrown, and how many of each it has picked up again
+    used, bad = set(), set()  # places of the bot and the commander, see where_both_are
     while count > 0:
-        await meet(job, wanted, meeting_place)
-        thrown = await throw(job, wanted, count, drops)
+        await meet(job, wanted, meeting_place, bad)
+        place = where_both_are(job)
+        thrown = await throw(job, wanted, count, drops, bad)
+        if thrown:
+            used.add(place)
         count -= thrown
         if count == 0:
             await leave_to_commander(job, drops)
             await fetch(job, drops)
         if returned := take_back(job, drops):
             count += returned
+            bad |= used
+            used.clear()
             returns += 1
             if returns == MAX_RETURNS:
                 raise Failed(Reason.REFUSED, f"I have {wanted.held()} {wanted.name} and pick up again what I throw")
@@ -560,6 +568,12 @@ async def fetch(job, drops):
         raise Failed(Reason.NO_PATH, f"{', '.join(lost)} fell where I cannot get it")
 
 
+def where_both_are(job):
+    """When the bot gets back what it has thrown, it does not throw from here to there again."""
+    entity = job.world.commander.entity
+    return entity and (job.body.position.grid_shift(), entity.position.grid_shift())
+
+
 def take_back(job, drops):
     """What the bot has picked up of that which it has thrown, since the last time. The commander did not get it."""
     returned = 0
@@ -571,18 +585,18 @@ def take_back(job, drops):
     return returned
 
 
-def can_hand_over(job):
+def can_hand_over(job, bad):
     """Whether the commander is where the bot can throw something to them, now."""
     if not job.world.commander.in_game:
         return False
     grid, entity = job.world.grid, job.world.commander.entity
     position, coords = place_of(grid, entity)
     return (position.distance(job.body.position) <= HAND_OVER_DISTANCE
-            and (comes_to(grid, job.body.position_eyelevel, entity.position)
+            and (where_both_are(job) not in bad and comes_to(grid, job.body.position_eyelevel, entity.position)
                  or grid.standing_on(job.body.aabb) == coords))
 
 
-async def meet(job, wanted, meeting_place):
+async def meet(job, wanted, meeting_place, bad):
     """Goes where the bot can throw something to the commander, or waits for them. They can go away again at once."""
     commander, grid = job.world.commander, job.world.grid
     for attempt in range(MAX_FAILURES + 1):
@@ -594,9 +608,9 @@ async def meet(job, wanted, meeting_place):
             entity = commander.entity
             position, coords = place_of(grid, entity)
             is_near = position.distance(job.body.position) <= HAND_OVER_DISTANCE
-            if can_hand_over(job):
+            if can_hand_over(job, bad):
                 if position.distance(job.body.position) < TOO_NEAR:
-                    await step_back(job, entity)
+                    await step_back(job, entity, bad)
                 return
             if attempt == MAX_FAILURES:
                 raise Failed(Reason.NO_PATH, f"I have {wanted.held()} {wanted.name} but cannot get to {commander.name}")
@@ -631,7 +645,7 @@ async def go_back(job, place):
         await job.wait(PAUSE)
 
 
-async def step_back(job, entity):
+async def step_back(job, entity, bad):
     """Somewhere near from where the bot can throw. When there is no such place it stays."""
     grid = job.world.grid
     space, cells = GridSpace(grid), set()
@@ -642,6 +656,7 @@ async def step_back(job, entity):
             continue
         distance = Vector(state.center_x, state.platform_y, state.center_z).distance(entity.position)
         if (TOO_NEAR + 0.3 < distance < HAND_OVER_DISTANCE - 0.3
+                and (state.coords, entity.position.grid_shift()) not in bad
                 and comes_to(grid, eyes_in(state), entity.position)):
             cells.add(state.coords)
     try:
@@ -654,15 +669,23 @@ async def step_back(job, entity):
 
 def comes_to(grid, eyes, target):
     """Whether something thrown to them lands where they can pick it up, and not before a step or a wall, in a hole or
-    on the other side of an edge. It flies as in thrown_distance, and what it hits stops it on that axis."""
+    on the other side of an edge. The server gives each one a small push of its own, and all of them have to."""
     way = target - eyes
     distance = math.hypot(way.x, way.z)
     if distance == 0:
         return True
     pitch = throwing_pitch(eyes, target)
     speed = 0.3 * math.cos(math.radians(pitch)) / distance
-    x, y, z = eyes.offset(dy=-THROWN_BELOW_EYES).tuple
-    velocity = [way.x * speed, 0.1 - 0.3 * math.sin(math.radians(pitch)), way.z * speed]
+    rise = 0.1 - 0.3 * math.sin(math.radians(pitch))
+    hand = eyes.offset(dy=-THROWN_BELOW_EYES)
+    return all(is_at_feet(landing(grid, hand, (way.x * speed + dx, rise + dy, way.z * speed + dz)), target)
+               for dx, dy, dz in PUSHES)
+
+
+def landing(grid, start, velocity):
+    """It flies as in thrown_distance, and what it hits stops it on that axis."""
+    x, y, z = start.tuple
+    velocity = list(velocity)
     for _ in range(MAX_FLIGHT_TICKS):
         velocity[1] -= 0.04
         is_lying = False
@@ -683,7 +706,7 @@ def comes_to(grid, eyes, target):
         velocity = [velocity[0] * drag, velocity[1] * 0.98, velocity[2] * drag]
         if is_lying and max(abs(velocity[0]), abs(velocity[2])) < 0.01:
             break
-    return is_at_feet(Vector(x, y, z), target)
+    return Vector(x, y, z)
 
 
 def is_at_feet(position, player):
@@ -724,7 +747,7 @@ def thrown_distance(pitch, height):
     return distance + speed * 1.43  # it slides
 
 
-async def throw(job, wanted, count, drops):
+async def throw(job, wanted, count, drops, bad):
     """Throws some of them from one slot. Returns how many were thrown, or could have been.
 
     One by one: a whole stack could have grown on the server by what the bot has just picked up. What the server may
@@ -738,13 +761,13 @@ async def throw(job, wanted, count, drops):
         before = await ask_for_content(job)
         if inventory.cursor_item is not None:
             raise Failed(Reason.REFUSED, f"I hold {inventory.cursor_item} and have no room for it")
-    if not can_hand_over(job):
+    if not can_hand_over(job, bad):
         return 0
     target = commander_entity(job).position
     aim_throw(job, target)
     position, look = job.body.position, (job.body.yaw, job.body.pitch)
     await job.tick()  # the server has to know where the bot looks
-    if (inventory.cursor_item is not None or not can_hand_over(job)
+    if (inventory.cursor_item is not None or not can_hand_over(job, bad)
             or commander_entity(job).position.distance(target) > 1
             or job.body.position.distance(position) > AIM_TOLERANCE or (job.body.yaw, job.body.pitch) != look):
         return 0

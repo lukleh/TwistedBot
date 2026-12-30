@@ -4,6 +4,7 @@ The order inside a tick is that of ServerPlayer: first it sends the slots that h
 pick up, then it does what the client has sent. What is picked up goes first where the same item is in the bottom row.
 """
 
+import asyncio
 import random
 from collections import Counter
 from types import SimpleNamespace
@@ -12,10 +13,10 @@ import pytest
 from builder import fill, make_grid
 from fakes import stack, tags
 
-from twistedbot import gamedata, packets, utils, wire
+from twistedbot import collecting, gamedata, packets, utils, wire
 from twistedbot.collecting import comes_to, thrown_distance
 from twistedbot.entities import Entity
-from twistedbot.jobs import Reason
+from twistedbot.jobs import Failed, Reason
 from twistedbot.utils import Vector
 
 ORDER = [*range(36, 45), *range(9, 36)]
@@ -416,6 +417,18 @@ class Ground(LateServer):
             self.on_ground.append((entity, self.now + 40))
 
 
+class Everywhere:
+    """Instead of Ground.strays: every log is lost as long as the condition is true."""
+    def __init__(self, condition):
+        self.condition = condition
+
+    def __contains__(self, number):
+        return self.condition()
+
+    def __getitem__(self, number):
+        return Vector(3.3, 1, 0.5)
+
+
 @pytest.mark.parametrize("speed", [0, .1, .2])
 @pytest.mark.parametrize("walks_at", [10, 20, 30, 45])
 @pytest.mark.parametrize("latency", [1, 2, 3, 4])
@@ -453,8 +466,7 @@ EYES = Vector(0.5, 2.62, 0.5)
     ([((2, 1, -3), (9, 1, 3))], (3.5, 2, 0.5), True),  # one step up
     ([((2, 1, -3), (9, 1, 3)), ((3, 2, -3), (9, 2, 3))], (3.9, 3, 0.5), False),  # it falls down before the steps
     ([((2, 1, -3), (2, 3, 3))], (3.5, 1, 0.5), False),  # a wall
-    ([((2, 1, -3), (2, 1, 3))], (3.5, 1, 0.5), True),  # a low one, it flies over
-    ([((2, 1, -3), (2, 1, 3)), ((2, 3, -3), (2, 3, 3))], (3.5, 1, 0.5), True),  # through a window
+    ([((2, 1, -3), (2, 1, 3))], (3.5, 1, 0.5), False),  # some fly over a low one, others hit it
 ])
 def test_where_a_thrown_log_comes(boxes, target, lands):
     grid = make_grid([(*box, "stone") for box in boxes], radius=1)
@@ -463,16 +475,34 @@ def test_where_a_thrown_log_comes(boxes, target, lands):
 
 @pytest.mark.parametrize("depth", [1, 2, 5])
 def test_thrown_log_that_falls_from_an_edge(depth):
-    """The commander stands on a post, everything around them is lower."""
+    """The commander stands on a small platform, everything around it is lower. On a single post not all would stay."""
     grid = make_grid(radius=1)
     fill(grid, (2, -8, -4), (6, 0, 5), "air")
-    fill(grid, (3, 0, 0), (3, 0, 0), "stone")
     fill(grid, (2, -8, -4), (6, -depth, 5), "stone")
-    fill(grid, (3, -8, 0), (3, 0, 0), "stone")
-    lands = [comes_to(grid, EYES, Vector(3.5, 1, 0.5)), comes_to(grid, EYES, Vector(3.5, 1 - depth, 1.8))]
-    assert lands[0]
-    fill(grid, (3, 0, 0), (3, 0, 0), "air")
-    assert not comes_to(grid, EYES, Vector(3.5, 1, 0.5))
+    commander = Vector(3.5, 1, 0.5)
+    assert not comes_to(grid, EYES, commander)
+    fill(grid, (3, 0, 0), (3, 0, 0), "stone")
+    assert not comes_to(grid, EYES, commander)
+    fill(grid, (2, 0, -1), (4, 0, 1), "stone")
+    assert comes_to(grid, EYES, commander)
+
+
+@pytest.mark.parametrize("latency", [0, 2])
+def test_does_not_throw_again_from_where_logs_were_lost(world, latency):
+    """Whatever the reason is."""
+    server = Ground(world, {20: stack("oak_log", 9)}, latency, 10 ** 6, 0)
+    world.bot.bot_object.set_xyz(2.2, 1, 0.5)
+    body, throw, places = world.bot.bot_object, world.inventory.throw_one, []
+
+    def throw_one(slot):
+        places.append(body.position.grid_shift())
+        throw(slot)
+    world.inventory.throw_one = throw_one
+    first = body.position.grid_shift()
+    server.strays = Everywhere(lambda: body.position.grid_shift() == first)  # so near that it need not move for them
+    world.bot.jobs.order("bring", what="logs", count=9)
+    assert server.run().reason is None
+    assert places[0] == first and first not in places[9:] and server.got == 9
 
 
 def test_goes_up_to_the_commander_when_the_logs_would_fall_down(world):
@@ -532,3 +562,40 @@ def test_leaves_what_the_commander_has_no_room_for(world):
     world.bot.jobs.order("bring", what="logs", count=5)
     outcome = server.run()
     assert outcome.reason is None and server.thrown == {"oak_log": 5}
+
+
+# From a slope in a normal world, x 57-66, z 2172-2179; heights of the ground, where the feet are.
+SLOPE = [[65, 65, 69, 71, 73, 74, 74, 74, 74, 74], [65, 65, 67, 69, 70, 72, 73, 73, 74, 74],
+         [65, 65, 66, 68, 69, 70, 71, 72, 73, 73], [65, 65, 66, 67, 68, 69, 69, 70, 71, 72],
+         [65, 65, 65, 66, 67, 68, 68, 69, 69, 70], [65, 65, 66, 67, 67, 68, 68, 69, 70, 70],
+         [65, 66, 66, 67, 68, 68, 69, 69, 70, 70], [65, 66, 67, 67, 74, 74, 74, 69, 70, 70]]
+
+
+def slope(grid, x0=-4, z0=-4):
+    for z, row in enumerate(SLOPE):
+        for x, height in enumerate(row):
+            fill(grid, (x0 + x, 1, z0 + z), (x0 + x, height - 60, z0 + z), "stone")
+    return Vector(x0 - 57, -59, z0 - 2172)
+
+
+def test_corner_beside_the_commander_turns_a_log_away():
+    """Measured on the official server: all logs thrown from here hit the corner, slide past and fall two blocks."""
+    grid = make_grid(radius=1)
+    shift = slope(grid)
+    eyes, commander = Vector(62.82, 69.62, 2176.38) + shift, Vector(61.5, 69, 2174.5) + shift
+    assert not comes_to(grid, eyes, commander)
+
+
+def test_does_not_step_back_to_where_logs_were_lost(world, monkeypatch):
+    LateServer(world, {})
+    commander, offered = world.commander.entity, []
+
+    async def travel(job, cells):
+        offered.append(set(cells))
+        raise Failed(Reason.NO_PATH, "enough")
+    monkeypatch.setattr(collecting, "travel", travel)
+    job = SimpleNamespace(world=world, body=world.bot.bot_object, pause=lambda: asyncio.sleep(0))
+    asyncio.run(collecting.step_back(job, commander, set()))
+    bad = min(offered[0], key=lambda cell: cell.tuple)
+    asyncio.run(collecting.step_back(job, commander, {(bad, commander.position.grid_shift())}))
+    assert len(offered[0]) > 5 and offered[1] == offered[0] - {bad}
