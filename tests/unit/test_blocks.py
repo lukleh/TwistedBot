@@ -4,8 +4,7 @@ import pytest
 from builder import find_state, make_grid
 
 from twistedbot import blocks, gamedata, wire
-from twistedbot.chunk import Chunk, Section
-from twistedbot.grid import Grid
+from twistedbot.chunk import Section
 from twistedbot.packets import level_chunk_with_light
 from twistedbot.utils import Vector, vector_to_yaw_pitch, yaw_pitch_to_vector
 
@@ -60,27 +59,30 @@ def test_section_with_a_wrong_palette(data):
         Section.read(wire.Reader(data))
 
 
-@pytest.mark.parametrize("bits,palette,wrong", [(4, 2, 2), (5, 17, 17), (5, 17, 31), (16, 0, 37840), (16, 0, 65535)])
-def test_wrong_block_in_a_section(bits, palette, wrong):
-    """It would end the bot when it gets there. The others are good."""
+@pytest.mark.parametrize("index", [0, 1000, 4095])
+@pytest.mark.parametrize("bits,palette,wrong", [
+    (4, 2, 2), (4, 15, 15), (5, 17, 17), (5, 17, 31), (6, 40, 40), (7, 70, 127), (8, 200, 255),
+    (16, 0, 37840), (16, 0, 65535),
+])
+def test_section_with_a_wrong_block(bits, palette, wrong, index):
+    """It would end the bot when it gets there, or the bot would fall through it."""
     values = [1] * 4096
-    values[0], values[4095] = wrong, wrong
-    data = bytes([bits]) + (wire.varint(palette) + bytes(range(palette)) if palette else b"") + packed(bits, values)
-    section = Section.read(wire.Reader(data))
-    grid = Grid()
-    grid.load_chunk(Chunk(0, 0, 0, [section]))
-    for _ in range(2):  # still packed, and unpacked after a change
-        assert grid.get_state(0, 0, 0) is grid.get_state(15, 15, 15) is blocks.UNKNOWN
-        assert grid.get_state(1, 0, 0).id == 1
-        grid.change_block(5, 0, 0, 9)
-    assert grid.get_state(5, 0, 0).id == 9
+    head = bytes([bits]) + (wire.varint(palette) + b"\1" * palette if palette else b"")
+    assert Section.read(wire.Reader(head + packed(bits, values))).get(index) == 1
+    values[index] = wrong
+    with pytest.raises(wire.WireError):
+        Section.read(wire.Reader(head + packed(bits, values)))
 
 
-def test_bits_after_the_last_block_mean_nothing():
-    """Longs of 12 numbers with 5 bits have place for 4104 of them."""
-    data = b"\x05\x11" + bytes(range(17)) + packed(5, [i % 17 for i in range(4096)] + [31] * 8)
-    section = Section.read(wire.Reader(data))
-    assert [section.get(i) for i in range(4096)] == [i % 17 for i in range(4096)]
+@pytest.mark.parametrize("bits,size,free", [(5, 17, 8), (5, 9, 8), (6, 40, 4), (7, 70, 8)])
+def test_bits_after_the_last_block_mean_nothing(bits, size, free):
+    """Longs of 12 numbers with 5 bits have place for 4104 of them. Each long also has bits that belong to none."""
+    values = [i % size for i in range(4096)]
+    longs = struct.unpack(">" + "Q" * -(-4096 // (64 // bits)), packed(bits, values + [(1 << bits) - 1] * free))
+    rest = 64 // bits * bits
+    data = struct.pack(f">{len(longs)}Q", *(n | (1 << 64) - (1 << rest) for n in longs))
+    section = Section.read(wire.Reader(bytes([bits]) + wire.varint(size) + bytes(range(size)) + data))
+    assert [section.get(i) for i in range(4096)] == values
 
 
 def test_chunk_packet():
