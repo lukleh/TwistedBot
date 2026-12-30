@@ -134,8 +134,9 @@ class Bot(Process):
 
 @pytest.fixture(autouse=True)
 def turn(request):
-    """A test marked with `alone` changes the whole server, so it waits for the others and they wait for it."""
-    with open(os.path.join(tempfile.gettempdir(), "twistedbot_test_turn.lock"), "w") as lock:
+    """A test marked with `alone` changes the whole server, so it waits for the others on that server and they
+    wait for it."""
+    with open(os.path.join(tempfile.gettempdir(), f"twistedbot_test_turn_{PORT}.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX if request.node.get_closest_marker("alone") else fcntl.LOCK_SH)
         yield
 
@@ -153,8 +154,10 @@ def server():
 
 @pytest.fixture
 def arena(server):
+    """Empty also afterwards: the bots of the next places would see the trees and cut them."""
     server.clear()
-    return server
+    yield server
+    server.clear()
 
 
 @pytest.fixture
