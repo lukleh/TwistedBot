@@ -40,6 +40,7 @@ class LateServer:
         self.now, self.seen = 0, 0
         self.to_server, self.to_bot = [], []
         self.lying = {}  # tick when it can be picked up: name and count
+        self.gifts = {}  # tick: slot and name of one that comes there
         self.thrown = Counter()
         self.allows = lambda: True
 
@@ -52,6 +53,9 @@ class LateServer:
         self.send_changes()
         if self.now in self.lying:
             self.pick_up(*self.lying.pop(self.now))
+        if self.now in self.gifts:
+            slot, name = self.gifts.pop(self.now)
+            self.slots[slot] = stack(name, self.slots[slot].count + 1 if self.slots[slot] else 1)
         while self.to_server and self.to_server[0][0] <= self.now:
             self.click(wire.Reader(self.to_server.pop(0)[1]))
         while self.to_bot and self.to_bot[0][0] <= self.now:
@@ -109,6 +113,11 @@ class LateServer:
             self.send("container_set_content", window_id=0, state_id=self.state, slots=list(self.slots),
                       carried=self.cursor)
 
+    def clicks(self):
+        """That throw something."""
+        bodies = [wire.Reader(body) for name, body in self.world.protocol.sent if name == "container_click"]
+        return sum((r.varint(), r.varint(), r.i16(), r.i8(), r.varint())[-1] == 4 for r in bodies)
+
     def run(self, ticks=3000):
         for _ in range(ticks):
             self.tick()
@@ -143,6 +152,9 @@ def test_random(world, seed):
     server = LateServer(world, slots, r.randint(0, 6), seed)
     for _ in range(r.randint(0, 6)):
         server.lying[r.randint(1, 60)] = r.choice(["oak_log", "birch_log", "dirt"]), r.randint(1, 20)
+    for _ in range(r.randint(0, 2)):
+        free = [slot for slot in ORDER if slot not in slots]
+        server.gifts[r.randint(1, 40)] = r.choice(free), r.choice(["oak_log", "birch_log"])
     if r.random() < 0.3:
         server.allows = lambda: r.random() < 0.7
     have = sum(item.count for item in slots.values() if item.name != "dirt")
@@ -165,7 +177,51 @@ def test_random(world, seed):
     if outcome.reason is None:
         assert server.thrown.total() == count
     else:
-        assert outcome.reason is Reason.REFUSED and (restart_at or server.allows() is not None)
+        assert outcome.reason is Reason.REFUSED
+
+
+@pytest.mark.parametrize("latency", range(5))
+@pytest.mark.parametrize("ready", range(1, 25))
+@pytest.mark.parametrize("slot", [20, 21])
+def test_somebody_gives_it_more_while_it_throws(world, latency, ready, slot):
+    """The server does not say where that has come from, so it looks as if a throw was refused. None is repeated."""
+    server = LateServer(world, {20: stack("oak_log", 32)}, latency, seed=ready)
+    server.gifts[ready] = slot, "oak_log"
+    outcome = server.bring(20)
+    assert server.thrown == {"oak_log": 20}
+    assert outcome.reason is None or outcome.detail.startswith("1 logs may be missing")
+
+
+@pytest.mark.parametrize("latency", [0, 2])
+@pytest.mark.parametrize("ticks", range(1, 12))
+@pytest.mark.parametrize("change", ["leaves", "moves"])
+def test_commander_who_goes_before_it_throws(world, latency, ticks, change):
+    server = LateServer(world, {20: stack("oak_log", 8)}, latency)
+    commander = world.commander.entity
+    world.bot.jobs.order("bring", what="logs", count=8)
+    for _ in range(ticks):
+        server.tick()
+    sent = server.clicks()
+    if change == "leaves":
+        world.entities.remove([commander.eid])
+    else:
+        commander.position = Vector(-12.5, 1, 0.5)
+    for _ in range(10):
+        server.tick()
+    assert server.clicks() == sent
+
+
+def test_commander_who_never_stands_still(world):
+    server = LateServer(world, {20: stack("oak_log", 8)}, latency=2)
+    commander = world.commander.entity
+    old = server.tick
+
+    def tick():
+        commander.position = Vector(2.5 if commander.position.x < 0 else -1.5, 1, 0.5)
+        old()
+    server.tick = tick
+    outcome = server.bring(8)
+    assert outcome.reason is Reason.NO_PATH and not server.thrown
 
 
 def test_restart_with_clicks_on_the_way(world):

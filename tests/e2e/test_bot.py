@@ -1,3 +1,4 @@
+import itertools
 import json
 import re
 import time
@@ -851,6 +852,12 @@ def logs_of(server, name, kind="#minecraft:logs"):
     return int(re.search(r"Found (\d+)", answer)[1]) if "Found" in answer else 0
 
 
+def is_whole(server, block, first, last):
+    """Whether every block of the box is there."""
+    places = itertools.product(*(range(a, b + 1) for a, b in zip(first, last, strict=True)))
+    return all("Test passed" in server(f"execute if block ~{x} {y} {z} {block}") for x, y, z in places)
+
+
 def grow(server, *places, kind="oak"):
     for x, z in places:
         command = f"place feature minecraft:{kind} ~{x} {FLOOR} {z}"
@@ -867,7 +874,7 @@ def test_brings_logs(bot, arena, commander):
     before = commander.say("bring 10 logs")
     answer(commander, before, "bring 10 logs finished", 150)
     wait_until(lambda: logs_of(arena, COMMANDER) == 10, 10, lambda: logs_of(arena, COMMANDER))
-    assert "Test passed" in arena(f"execute if blocks ~3 {y} -3 ~3 {y + 2} 0 ~3 {y} -3 all")
+    assert is_whole(arena, "oak_log", (3, y, -3), (3, y + 2, 0))
     assert arena.health() == 20
 
 
@@ -879,8 +886,10 @@ def test_leaves_a_beam_at_a_tree_alone(bot, arena, commander):
           *(f"fill ~{x} {y} 5 ~{x} {y + 1} 5 birch_log" for x in (2, 7)))
     grow(arena, (9, 5), (-7, 7), kind="birch")
     answer(commander, commander.say("bring 3 birch logs"), "bring 3 birch log finished", 60)
-    for place in (f"~2 {y + 2} 5 ~8 {y + 2} 5", f"~2 {y} 5 ~2 {y + 1} 5", f"~7 {y} 5 ~7 {y + 1} 5"):
-        assert "Test passed" in arena(f"execute if blocks {place} {place.rsplit(' ', 3)[0]} all"), place
+    assert is_whole(arena, "birch_log[axis=x]", (2, y + 2, 5), (8, y + 2, 5))
+    assert all(is_whole(arena, "birch_log[axis=y]", (x, y, 5), (x, y + 1, 5)) for x in (2, 7))
+    arena(f"setblock ~3 {y + 2} 5 air")
+    assert not is_whole(arena, "birch_log[axis=x]", (2, y + 2, 5), (8, y + 2, 5))  # the check itself works
     wait_until(lambda: logs_of(arena, COMMANDER, "birch_log") == 3, 10)
 
 
@@ -891,7 +900,7 @@ def test_leaves_a_wall_at_a_tree_alone(bot, arena, commander):
           f"fill ~7 {y} 3 ~7 {y + 2} 7 birch_wood")
     grow(arena, (6, 5), (-7, 7), kind="birch")
     answer(commander, commander.say("bring 3 birch logs"), "bring 3 birch log finished", 60)
-    assert "Test passed" in arena(f"execute if blocks ~7 {y} 3 ~7 {y + 2} 7 ~7 {y} 3 all")
+    assert is_whole(arena, "birch_wood", (7, y, 3), (7, y + 2, 7))
     assert "Test passed" in arena(f"execute if block ~6 {y} 5 birch_log")
 
 
@@ -904,6 +913,31 @@ def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
     answer(commander, commander.say("bring 20 logs"), "bring 20 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
     assert logs_of(arena, BOT) == 10
+
+
+def test_never_gives_more_than_was_asked_for(bot, arena, commander):
+    """Also when somebody gives the bot another one in the middle of throwing. It may then say that it is not sure."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 32")
+    time.sleep(0.5)
+    before = commander.say("bring 20 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 32)
+    arena(f"give {BOT} oak_log")
+    ends = "bring 20 logs finished", "1 logs may be missing"
+    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, BOT) == 13
+
+
+def test_log_that_was_replaced_on_the_way(bot, arena, commander):
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
+          f"fill ~12 {y} 5 ~12 {y + 4} 5 oak_log")
+    time.sleep(0.3)
+    before = commander.say("bring 1 oak logs")
+    wait_until(lambda: arena.position(BOT)[0] > 3)
+    arena(f"fill ~12 {y} 5 ~12 {y + 4} 5 stripped_birch_log")
+    answer(commander, before, "I have 0", 90)
+    assert is_whole(arena, "stripped_birch_log", (12, y, 5), (12, y + 4, 5))
 
 
 def test_picks_up_while_it_hands_over(bot, arena, commander):

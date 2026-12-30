@@ -743,7 +743,7 @@ def test_does_not_dig_what_it_stands_on(world, server, chosen):
     """On logs above a hole, from which it can also reach the others."""
     fill(world.grid, (-3, -9, -3), (3, 0, 3), "air")
     fill(world.grid, (-1, 0, 0), (3, 0, 0), "oak_log", axis="x")
-    chosen.trees = {Vector(x, 0, 0) for x in range(-1, 4)}
+    chosen.trees = {Vector(x, 0, 0): "oak_log" for x in range(-1, 4)}
     finish(world, server, chosen.dig_next([Vector(0, 0, 0), Vector(1, 0, 0), Vector(-1, 0, 0)]))
     assert server.broken and server.broken[0][1] != (0, 0, 0)
     assert world.bot.bot_object.y >= 1
@@ -874,12 +874,14 @@ def finish(world, server, action):
 
 def test_place_that_was_no_good_is_not_tried_again(world, server, chosen):
     far, cell = Vector(9, 1, 0), Vector(0, 1, 0)
+    fill(world.grid, far.tuple, far.tuple, "oak_log")
+    chosen.trees = {far: "oak_log"}
     with pytest.raises(Failed) as failure:
         finish(world, server, chosen.dig_one_of({far: {cell}}))
     assert failure.value.reason is Reason.MOVED and chosen.useless == {(cell, far)}
     log_block = Vector(3, 1, 0)
     fill(world.grid, log_block.tuple, log_block.tuple, "oak_log")
-    chosen.trees = {log_block}
+    chosen.trees = {log_block: "oak_log"}
     assert cell in finish(world, server, chosen.cells_near([log_block]))[0][log_block]
     chosen.useless.add((cell, log_block))
     assert cell not in finish(world, server, chosen.cells_near([log_block]))[0][log_block]
@@ -889,7 +891,7 @@ def test_digs_only_what_the_place_was_chosen_for(world, server, chosen):
     first, second, cell = Vector(3, 1, 0), Vector(0, 1, 3), Vector(0, 1, 0)
     for coords in (first, second):
         fill(world.grid, coords.tuple, coords.tuple, "oak_log")
-    chosen.trees = {first, second}
+    chosen.trees = {first: "oak_log", second: "oak_log"}
     finish(world, server, chosen.dig_one_of({first: {Vector(1, 1, 0)}, second: {cell}}))
     assert logs_broken(server) == [second.tuple]
 
@@ -899,7 +901,7 @@ def test_floor_of_leaves_is_not_in_the_way(world, server, chosen):
     grid, cell, target = world.grid, Vector(0, 5, 0), Vector(0, 2, 1)
     fill(grid, (-1, 4, -1), (1, 4, 1), "oak_leaves", **LEAVES)
     fill(grid, target.tuple, target.tuple, "oak_log")
-    chosen.trees = {target}
+    chosen.trees = {target: "oak_log"}
     world.bot.bot_object.set_xyz(0.5, 5, 0.5)
     assert digging.aim_at(grid, world.bot.bot_object.position_eyelevel, target, chosen.may_break)[0].coords.y == 4
     assert chosen.aim_at(target) is None
@@ -911,7 +913,7 @@ def test_what_may_be_broken(world, chosen):
     fill(grid, (5, 1, 0), (7, 1, 0), "oak_log")
     fill(grid, (5, 1, 5), (7, 1, 5), "oak_leaves", **LEAVES)
     fill(grid, (9, 1, 5), (9, 1, 5), "oak_leaves", distance="1", persistent="true")
-    chosen.trees = {Vector(5, 1, 0), Vector(7, 1, 0)}
+    chosen.trees = {Vector(5, 1, 0): "oak_log", Vector(7, 1, 0): "oak_log"}
     fill(grid, (7, 2, 0), (7, 2, 0), "lava")
     fill(grid, (7, 1, 6), (7, 1, 6), "lava")
 
@@ -953,7 +955,7 @@ def test_choosing_is_divided_among_ticks(world, server, chosen, monkeypatch):
     tree(world.grid, 5, 5)
     found, ticks = finish(world, server, find_trees(chosen.job, chosen.wanted))
     assert without == sections and ticks == sections + 5
-    chosen.trees = set().union(*found)
+    chosen.trees = found[0]
     nearest, _ = finish(world, server, chosen.remaining())
     assert finish(world, server, chosen.cells_near(nearest[:1]))[1] > 5
 
@@ -1076,7 +1078,7 @@ def test_tree_with_a_bent_trunk(world, server):
 def test_logs_that_hide_each_other_when_there_is_no_room(world, server, chosen):
     fill(world.grid, (2, 1, 0), (4, 3, 0), "oak_log", axis="y")
     fill_inventory(world, stack("oak_log", 63))
-    chosen.trees = {Vector(x, y, 0) for x in (2, 3, 4) for y in (1, 2, 3)}
+    chosen.trees = {Vector(x, y, 0): "oak_log" for x in (2, 3, 4) for y in (1, 2, 3)}
     finish(world, server, chosen.dig_one_of({Vector(4, 2, 0): {Vector(0, 1, 0)}}))
     assert len(server.broken) == 1
 
@@ -1159,3 +1161,102 @@ def test_throws_also_where_it_cannot_step_back(world, server):
     world.commander.entity.position = Vector(0.5, 1, 0.5)
     world.inventory.set_slot(0, 20, stack("oak_log", 9))
     assert bring(world, server, 9).reason is None
+
+
+# ---- the world changes between the decision and the act
+
+def test_log_that_was_replaced_on_the_way(world, server):
+    tree(world.grid, 12, 0)
+    world.chat.process_command_line("bring 1 oak logs")
+    play(world, server, 1000, until=lambda: world.bot.bot_object.x > 3)
+    fill(world.grid, (12, 1, 0), (12, 5, 0), "stripped_birch_log", axis="y")
+    play(world, server, 3000)
+    assert logs_broken(server) == [] and world.bot.jobs.history[-1].reason is Reason.NOT_FOUND
+
+
+def test_goes_to_another_tree_when_one_was_replaced(world, server):
+    tree(world.grid, 12, 0)
+    tree(world.grid, -14, 0)
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 1000, until=lambda: world.bot.bot_object.x > 3)
+    fill(world.grid, (12, 1, 0), (12, 5, 0), "stripped_birch_log", axis="y")
+    play(world, server, 3000)
+    assert {x for x, _, _ in logs_broken(server)} == {-14} and world.bot.jobs.history[-1].reason is None
+
+
+def test_block_that_is_replaced_before_it_starts_to_dig(world, server, chosen):
+    fill(world.grid, (2, 1, 0), (2, 1, 0), "oak_log", axis="y")
+    dig = digging.dig(chosen.job, Vector(2, 1, 0), Vector(2.5, 1.5, 0.5))
+    dig.send(None)  # it looks at it
+    fill(world.grid, (2, 1, 0), (2, 1, 0), "chest")
+    with pytest.raises(Failed) as failure:
+        finish(world, server, dig)
+    assert failure.value.reason is Reason.MOVED and server.started is None
+
+
+@pytest.mark.parametrize("block", ["stripped_birch_log", "oak_planks"])
+def test_log_that_is_replaced_while_it_digs(world, server, block):
+    tree(world.grid, 4, 0)
+    world.chat.process_command_line("bring 1 oak logs")
+    play(world, server, 1000, until=lambda: server.started)
+    coords = server.started[0]
+    play(world, server, 5)
+    fill(world.grid, (4, 1, 0), (4, 5, 0), block)
+    play(world, server, 3)
+    assert server.aborted == [coords]
+    play(world, server, 3000)
+    assert server.broken == []
+
+
+@pytest.mark.parametrize("change", ["air", "unloaded"])
+def test_tree_that_changes_while_it_is_looked_at(world, server, chosen, monkeypatch, change):
+    tree(world.grid, 5, 0)
+    fill(world.grid, (6, 4, 0), (7, 4, 0), "oak_log", axis="x")
+    monkeypatch.setattr(jobs, "SEARCH_TIME", 0)
+    chosen.job.start_tick()
+    search = find_trees(chosen.job, chosen.wanted)
+    old = collecting.is_near_leaves
+
+    def is_near_leaves(*args):
+        result = old(*args)
+        if change == "air":
+            fill(world.grid, (6, 4, 0), (7, 4, 0), "air")
+        else:
+            world.grid.chunks.clear()
+        return result
+    monkeypatch.setattr(collecting, "is_near_leaves", is_near_leaves)
+    finish(world, server, search)
+
+
+def test_slot_that_fills_while_it_digs(world, server):
+    tree(world.grid, 4, 0)
+    fill_inventory(world, None)
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 1000, until=lambda: server.started)
+    play(world, server, 20)
+    world.inventory.set_slot(0, 20, stack("dirt"))
+    play(world, server, 1000)
+    assert server.broken == [] and server.aborted and world.bot.jobs.history[-1].reason is Reason.REFUSED
+
+
+def test_moved_onto_the_log_that_it_digs(world, server):
+    fill(world.grid, (4, 1, 0), (4, 2, 0), "oak_log", axis="y")
+    fill(world.grid, (4, 3, 0), (4, 3, 0), "oak_leaves", **LEAVES)
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 1000, until=lambda: server.started)
+    coords = Vector(*server.started[0])
+    fill(world.grid, (4, coords.y + 1, 0), (4, 5, 0), "air")
+    world.bot.bot_object.set_xyz(4.5, coords.y + 1, 0.5)
+    play(world, server, 3)
+    assert server.aborted == [coords.tuple] and server.broken == []
+
+
+@pytest.mark.parametrize("others", [(), ("birch_log",)])
+def test_logs_with_a_name_are_another_stack(world, server, others):
+    """What falls from a tree does not go to them."""
+    tree(world.grid, 5, 5)
+    named = stack("oak_log", 62)
+    named.changes = {"custom_name": "Beam"}
+    fill_inventory(world, named, *map(stack, others))
+    outcome = bring(world, server, 65)
+    assert outcome.reason is Reason.REFUSED and "no room" in outcome.detail and server.broken == []
