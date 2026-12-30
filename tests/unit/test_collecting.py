@@ -1203,6 +1203,36 @@ def test_tree_with_a_bent_trunk(world, server):
     assert finds(world) == [6]
 
 
+def step_down(world, x, depth):
+    """The ground is lower from the x on."""
+    fill(world.grid, (-32, 1, -32), (x - 1, depth, 31), "stone")
+
+
+@pytest.mark.parametrize("depth,stairs,is_possible", [(1, False, True), (2, False, False), (3, False, False),
+                                                      (2, True, True)])
+def test_goes_for_logs_only_where_it_can_get_back(world, server, depth, stairs, is_possible):
+    step_down(world, 4, depth)
+    if stairs:
+        fill(world.grid, (4, 1, 9), (4, 1, 9), "stone")
+    tree(world.grid, 10, 0)
+    world.bot.bot_object.set_xyz(0.5, 1 + depth, 0.5)
+    world.commander.entity.position = Vector(-3.5, 1 + depth, 0.5)
+    outcome = bring(world, server, 2)
+    if is_possible:
+        assert outcome.reason is None
+    else:
+        assert outcome.detail == "I have 0 and cannot get to the other logs that I see, or not back"
+        assert server.broken == [] and world.bot.bot_object.y == 1 + depth
+
+
+def test_comes_down_from_a_ledge_to_the_commander(world, server):
+    """There it can get back to them from the trees."""
+    fill(world.grid, (-1, 1, -1), (1, 3, 1), "stone")
+    tree(world.grid, 10, 0)
+    world.bot.bot_object.set_xyz(0.5, 4, 0.5)
+    assert bring(world, server, 2).reason is None
+
+
 # ---- and what else can go wrong
 
 def test_logs_that_hide_each_other_when_there_is_no_room(world, server, chosen):

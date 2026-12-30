@@ -12,7 +12,7 @@ from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to
 from .gridspace import GridSpace
 from .inventory import MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
-from .moving import Area, cell_below, place_of, travel
+from .moving import Area, cell_below, find_path, place_of, travel
 from .skills import PAUSE, commander_entity
 from .utils import Vector, vector_to_yaw_pitch
 
@@ -117,7 +117,7 @@ async def bring(job, what, count):
     if count > 0:
         meeting_place = cell_below(job.world.grid, place_of(job.world.grid, commander_entity(job))[0])
         try:
-            await collect(job, wanted, count)
+            await collect(job, wanted, count, meeting_place)
             await hand_over(job, wanted, count, meeting_place)
         except Failed as e:
             confirmed = job.order.given - job.order.unconfirmed
@@ -298,16 +298,17 @@ def is_trunk(blocks):
 
 # ---- collecting
 
-async def collect(job, wanted, count):
+async def collect(job, wanted, count, meeting_place):
     """Until the bot has so many of them, with those it had before."""
     blocks = Blocks(job, wanted)
     with job.world.grid.watching() as watched:
         watched.append(blocks.trees)
-        await collect_from(job, wanted, count, blocks)
+        await collect_from(job, wanted, count, blocks, meeting_place)
 
 
-async def collect_from(job, wanted, count, blocks):
+async def collect_from(job, wanted, count, blocks, meeting_place):
     lost = set()  # drops that the bot cannot pick up
+    has_come = False
     failures = lost_in_a_row = gained = 0
     held = wanted.held()
     while True:
@@ -358,8 +359,29 @@ async def collect_from(job, wanted, count, blocks):
         if blocks.trees.keys() - blocks.unreachable:
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
-            raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
+            if not has_come and await come_down(job, meeting_place):
+                has_come = True
+                lost.clear()
+                blocks.forget_area()
+                continue
+            raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see, "
+                                         "or not back")
         raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}")
+
+
+async def come_down(job, meeting_place):
+    """The bot does not go for logs where it cannot get back. When it stands on a ledge above the commander, there is no
+    way back from anywhere else, so it goes to them first. Returns whether that was so."""
+    start = job.world.grid.standing_on(job.body.aabb)
+    if start is None or await find_path(job, start, [meeting_place], both_ways=True) is not None:
+        return False
+    try:
+        await travel(job, meeting_place)
+    except Failed as e:
+        if e.reason is not Reason.NO_PATH:
+            raise
+        return False
+    return True
 
 
 class Blocks:
@@ -376,6 +398,12 @@ class Blocks:
         self.area = None  # where the bot can get to, known after a search without a result
         self.far_searches = 0
         self.avoid = set()
+
+    def forget_area(self):
+        """The bot is somewhere else, from where it can get to other places."""
+        self.area = None
+        self.far_searches = 0
+        self.unreachable.clear()
 
     def may_break(self, block):
         """A log of a tree when there is room for it, or a leaf in the way. Nothing that holds something."""
@@ -429,7 +457,8 @@ class Blocks:
             if cells:
                 area = Area()
                 try:
-                    await travel(self.job, set().union(*cells.values()), avoid=self.avoid, area=area)
+                    await travel(self.job, set().union(*cells.values()), avoid=self.avoid, area=area,
+                                 both_ways=True)
                 except Failed as e:
                     if e.reason is not Reason.NO_PATH:
                         raise
@@ -524,7 +553,7 @@ async def pick_up(job, entity):
         if can_wait_there and not (is_there and grid.standing_on(job.body.aabb) in cells):
             is_there = True  # in the middle of the cell, beside it can be too far
             try:
-                await travel(job, cells)
+                await travel(job, cells, both_ways=True)
             except Failed as e:
                 if e.reason is not Reason.NO_PATH:
                     raise

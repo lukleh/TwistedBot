@@ -66,19 +66,20 @@ def cell_at_sign(grid, sign):
     return sign.coords
 
 
-async def travel(job, coords, near=None, avoid=None, area=None):
+async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False):
     """Goes to the cell, or to the easiest one of more cells.
 
     Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
     is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
-    area gets the cells that the bot can get to.
+    area gets the cells that the bot can get to. Both_ways is for what the bot does on its own: it does not go where it
+    could not get back from.
     """
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area)
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area, both_ways)
     if path is None:
         avoid.clear()
         raise Failed(Reason.NO_PATH, "no path")
@@ -88,8 +89,8 @@ async def travel(job, coords, near=None, avoid=None, area=None):
     avoid.clear()
 
 
-async def find_path(job, start, goals, avoid, area=None):
-    astar = AStar(job.world.grid, start, goals, avoid)
+async def find_path(job, start, goals, avoid=(), area=None, both_ways=False):
+    astar = AStar(job.world.grid, start, goals, avoid, both_ways)
     for _ in astar:
         await job.pause()
     if astar.path is None and area is not None:
