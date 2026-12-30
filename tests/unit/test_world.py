@@ -438,7 +438,7 @@ def test_status(world):
     haste, speed = gamedata.EFFECTS.index("haste"), gamedata.EFFECTS.index("speed")
     came(world, "update_mob_effect", eid=1, effect=haste, strength=1, duration=100)
     came(world, "update_mob_effect", eid=1, effect=speed, strength=0, duration=100)
-    came(world, "update_mob_effect", eid=5, effect=0, strength=9, duration=100)  # somebody else
+    came(world, "update_mob_effect", eid=5, effect=4, strength=9, duration=100)  # somebody else
     came(world, "remove_mob_effect", eid=1, effect=speed)
     came(world, "remove_mob_effect", eid=1, effect=speed)  # once more
     assert (status.health, status.food, status.saturation, status.level, status.level_progress, status.air,
@@ -461,6 +461,17 @@ def test_status_after_a_respawn(world, keep_data, air):
     came(world, "respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=2, keep_attributes=True,
          keep_data=keep_data)
     assert (world.bot.status.air, world.bot.status.effects, world.bot.status.game_mode) == (air, {}, "adventure")
+
+
+def test_status_after_a_new_login(world):
+    """The server says everything again."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    world.bot.eid = 1
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    came(world, "update_mob_effect", eid=1, effect=0, strength=1, duration=100)
+    came(world, "login", eid=2, dimension_type=0, dimension="minecraft:overworld", game_mode=3)
+    status = world.bot.status
+    assert (status.health, status.effects, status.game_mode) == (None, {}, "spectator")
 
 
 def test_status_that_is_not_known(world):

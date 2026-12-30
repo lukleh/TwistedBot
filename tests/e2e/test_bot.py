@@ -451,8 +451,8 @@ def test_status_in_another_dimension(bot, arena, commander):
 
 
 def test_air_under_water(bot, arena, commander):
-    arena(f"fill ~-1 {FLOOR} -1 ~1 {FLOOR + 5} 1 glass", f"fill ~ {FLOOR} 0 ~ {FLOOR + 4} 0 water",
-          f"attribute {BOT} gravity base set 0", f"attribute {BOT} oxygen_bonus base set 0")
+    """There is a lid, because the bot swims up."""
+    arena(f"fill ~-1 {FLOOR} -1 ~1 {FLOOR + 3} 1 glass", f"fill ~ {FLOOR} 0 ~ {FLOOR + 2} 0 water")
     wait_until(lambda: int(arena.data(BOT, "Air").rstrip("s")) < 200)
     text = answer(commander, commander.say("show status"), "air ")
     assert abs(int(re.search(r"air (\d+)", text)[1]) - int(arena.data(BOT, "Air").rstrip("s"))) < 60

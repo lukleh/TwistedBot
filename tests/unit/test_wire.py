@@ -149,6 +149,29 @@ def test_set_entity_data():
         entity_data.named(gamedata.ENTITIES.index("cow"), {90: 1})
 
 
+def test_set_equipment():
+    """Another slot follows when the highest bit is set."""
+    dirt = gamedata.ITEM_IDS["dirt"]
+    p = read(packets.set_equipment, b"\x07" + b"\x80\x01" + wire.varint(dirt) + b"\0\0" + b"\x05\0")
+    assert (p["eid"], p["equipment"]["mainhand"].name, p["equipment"]["head"]) == (7, "dirt", None)
+    with pytest.raises(WireError):
+        read(packets.set_equipment, b"\x07\x08\0")
+
+
+def test_damage_event():
+    """Numbers of entities are sent plus one. An arrow (6) that player 299 has shot, and nobody."""
+    p = read(packets.damage_event, b"\x01\x02" + wire.varint(300) + wire.varint(7) + b"\0")
+    assert (p["eid"], p["attacker"], p["direct"]) == (1, 299, 6)
+    p = read(packets.damage_event, b"\x01\x02\0\0\0")
+    assert (p["attacker"], p["direct"]) == (None, None)
+
+
+@pytest.mark.parametrize("flags,attributes,data", [(0, False, False), (1, True, False), (2, False, True)])
+def test_respawn_flags(flags, attributes, data):
+    p = read(packets.respawn, b"\0" + wire.string("minecraft:overworld") + b"\0\0\0\0\0\0" + bytes([flags]))
+    assert (p["keep_attributes"], p["keep_data"]) == (attributes, data)
+
+
 def test_move_entity_steps():
     """On the ground, two steps; each is 10 ticks and a change in 1/4096 of a block."""
     step = b"\x0a" + struct.pack(">hhh", 4096, -8, 1)
