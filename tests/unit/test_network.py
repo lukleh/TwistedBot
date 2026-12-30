@@ -5,6 +5,7 @@ The packets sent here have the layout of the official server.
 
 import json
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -46,11 +47,14 @@ class Peer:
         self.socket.sendall(frame(self.state, other, name, body))
 
     def expect(self, name):
-        """Body of the next packet with the name."""
+        """Body of the next packet with the name. The names of those before it are in self.skipped."""
+        self.skipped = []
         while True:
             while (packet := self.decoder.next_packet()) is not None:
-                if gamedata.PACKET_NAMES[self.state][self.direction][packet[0]] == name:
+                came = gamedata.PACKET_NAMES[self.state][self.direction][packet[0]]
+                if came == name:
                     return packet[1].rest()
+                self.skipped.append(came)
             data = self.socket.recv(65536)
             assert data, f"closed instead of sending {name}"
             self.decoder.feed(data)
@@ -120,13 +124,29 @@ def configure(server):
     server.expect("client_information")
 
 
+def enter_game(server, ticks=True):
+    configure(server)
+    dimension = wire.varint(0) + wire.string("minecraft:overworld")
+    server.send("registry_data", wire.string("minecraft:dimension_type") + b"\x01" + wire.string("overworld")
+                + b"\x01" + b"\x0a" + b"\x03" + struct.pack(">H", 5) + b"min_y" + struct.pack(">i", -64) + b"\0")
+    server.send("finish_configuration")
+    server.expect("finish_configuration")
+    server.state = "play"
+    server.send("login", struct.pack(">i", 1) + b"\0" + b"\0" + b"\x01\x01\x01" + b"\0\0\0" + dimension
+                + b"\0\0\0\0\0\0")
+    if ticks:
+        server.expect("client_tick_end")
+
+
 def start_bot(programs, listener, *args, **kwargs):
     return programs(str(ROOT / "bot.py"), "--serverport", str(listener.getsockname()[1]), *args, **kwargs)
 
 
 # ---- bot
 
-@pytest.mark.parametrize("reason", ["not_whitelisted", "outdated_client", "incompatible", "banned.reason"])
+@pytest.mark.parametrize("reason", [
+    "not_whitelisted", "outdated_client", "incompatible", "banned.reason", "duplicate_login",
+])
 def test_bot_ends_when_not_welcome(programs, listener, reason):
     """Even when the server forgets to close the connection."""
     bot = start_bot(programs, listener)
@@ -169,6 +189,83 @@ def test_answers_during_configuration(programs, listener):
     assert server.expect("keep_alive") == bytes(8)
 
 
+def test_accepts_the_code_of_conduct(programs, listener):
+    start_bot(programs, listener)
+    server = accept(listener)
+    configure(server)
+    server.send("code_of_conduct", wire.string("be nice"))
+    assert server.expect("accept_code_of_conduct") == b""
+
+
+def test_bot_ends_when_sent_to_another_server(programs, listener):
+    bot = start_bot(programs, listener)
+    server = accept(listener)
+    configure(server)
+    server.send("transfer", wire.string("example.org") + wire.varint(25565))
+    assert bot.process.wait(10) == 1
+    assert "example.org:25565" in bot.log
+
+
+def test_goes_on_after_a_packet_it_cannot_decode(programs, listener):
+    bot = start_bot(programs, listener)
+    server = accept(listener)
+    enter_game(server)
+    server.send("set_health", b"\0")
+    server.send("system_chat", nbt_text("still here") + b"\0")
+    bot.wait_for("server: still here")
+    assert "cannot decode set_health" in bot.log
+    server.send("ping", b"\1\2\3\4")
+    assert server.expect("pong") == b"\1\2\3\4"
+
+
+def test_leaves_when_the_stream_is_broken(programs, listener):
+    """What follows cannot be found, so only a new connection helps."""
+    bot = start_bot(programs, listener)
+    server = accept(listener)
+    enter_game(server)
+    server.socket.sendall(b"\x02\xff\x7f")  # no packet has this number
+    start = time.monotonic()
+    assert server.is_closed()
+    assert time.monotonic() - start < 10  # not only because of the silence
+    accept(listener)
+    assert "cannot understand the server" in bot.log
+
+
+def test_watches_the_credits(programs, listener):
+    """Only type 4 of game_event is about them; 1 is the start of rain."""
+    start_bot(programs, listener)
+    server = accept(listener)
+    enter_game(server)
+    server.send("game_event", b"\x01" + struct.pack(">f", 0))
+    server.send("ping", b"\1\2\3\4")
+    server.expect("pong")
+    assert "client_command" not in server.skipped
+    server.send("game_event", b"\x04" + struct.pack(">f", 1))
+    assert server.expect("client_command") == b"\0"
+
+
+def test_error_in_the_game_is_a_failure(programs, listener):
+    """Whoever starts the bot can see that it has not ended on its own."""
+    code = """
+import twistedbot.botentity as b, twistedbot.cli as c
+def tick(self):
+    raise ValueError("mine")
+b.BotEntity.tick = tick
+c.main()"""
+    bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
+    server = accept(listener)
+    enter_game(server, ticks=False)
+    assert bot.process.wait(10) == 1
+    assert "ValueError: mine" in bot.log
+
+
+def test_interrupted_bot_has_not_failed(programs, listener):
+    bot = start_bot(programs, listener)
+    accept(listener)
+    bot.process.send_signal(signal.SIGTERM)
+    assert bot.process.wait(10) == 0
+
+
 def test_silent_server_is_left(programs, listener):
     code = "import twistedbot.factory as f, twistedbot.cli as c; f.SILENCE_TIMEOUT = 1; c.main()"
     bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
@@ -191,16 +288,7 @@ def test_waits_longer_after_repeated_kicks(programs, listener):
     for _ in range(5):
         server = accept(listener)
         times.append(time.monotonic())
-        configure(server)
-        dimension = wire.varint(0) + wire.string("minecraft:overworld")
-        server.send("registry_data", wire.string("minecraft:dimension_type") + b"\x01" + wire.string("overworld")
-                    + b"\x01" + b"\x0a" + b"\x03" + struct.pack(">H", 5) + b"min_y" + struct.pack(">i", -64) + b"\0")
-        server.send("finish_configuration")
-        server.expect("finish_configuration")
-        server.state = "play"
-        server.send("login", struct.pack(">i", 1) + b"\0" + b"\0" + b"\x01\x01\x01" + b"\0\0\0" + dimension
-                    + b"\0\0\0\0\0\0")
-        server.expect("client_tick_end")
+        enter_game(server)
         server.send("disconnect", nbt_text("no"))
         assert server.is_closed()
     assert times[4] - times[3] > 0.8

@@ -3,14 +3,14 @@
 import pytest
 from builder import find_state
 
-from twistedbot import config
+from twistedbot import config, packets, wire
 from twistedbot.behavior_tree import FollowPlayer, GoToSign, InventorySelectActive, Status, WalkSigns
 from twistedbot.components import ItemStack
 from twistedbot.entities import PLAYER, Entity, EntityPlayer
 from twistedbot.gamedata import ITEM_IDS
 from twistedbot.plugins.base import PluginChatBase, PluginEventHandlerBase
 from twistedbot.plugins.core.protocol_events import attribute_value
-from twistedbot.utils import Vector
+from twistedbot.utils import Vector, printable, yaw_pitch_to_vector
 from twistedbot.world import World
 
 
@@ -273,15 +273,17 @@ def test_wrong_commands(world, command, answer):
     assert answer in said(world)[0]
 
 
-def test_chat_rate(world):
-    """The server kicks when its counter reaches 200; it adds 20 for a message and takes 1 every tick."""
+@pytest.mark.parametrize("server_ticks,limit", [(1, 200), (0.5, 200), (1, 81)])
+def test_chat_rate(world, server_ticks, limit):
+    """The server kicks when its counter gets over 200; it adds 20 for a message and takes 1 every tick. Its ticks can
+    be slower than those of the bot, and server.properties can lower the limit."""
     world.chat.send_chat_message([f"m{i}" for i in range(30)])
     counter = seen = 0
-    for _ in range(1000):
+    for _ in range(1500):
         world.chat.tick()
-        counter = max(0, counter - 1) + 20 * (len(world.protocol.chat) - seen)
+        counter = max(0, counter - server_ticks) + 20 * (len(world.protocol.chat) - seen)
         seen = len(world.protocol.chat)
-        assert counter < 200
+        assert counter < limit
     assert world.protocol.chat == [f"m{i}" for i in range(30)]
 
 
@@ -301,11 +303,16 @@ def test_length_is_in_utf16(world):
     assert all(len(p.encode("utf-16-le")) <= 512 for p in parts)
 
 
-@pytest.mark.parametrize("text", ["x" * 256 + "/op stranger", "/op stranger"])
+@pytest.mark.parametrize("text", [
+    "x" * 256 + "/op stranger", "/op stranger", "\u00a7/op stranger", "\x01/op stranger", " \u00a0/op stranger",
+    "x" * 256 + "\u00a7/op stranger", "x" * 256 + " /op stranger",
+])
 def test_text_is_never_a_command(world, text):
-    """It can come from a sign that anybody has written."""
+    """It can come from a sign that anybody has written. The protocol leaves out some characters."""
     world.chat.send_chat_message(text)
-    assert not [p for p in said(world) if p.startswith("/")]
+    parts = [printable(p).lstrip() for p in said(world)]
+    assert "./op stranger" in parts
+    assert not [p for p in parts if p.startswith("/")]
 
 
 def test_only_the_last_cursor_is_said(world):
@@ -347,6 +354,19 @@ def test_inventory_numbers(world):
     assert 0 not in [i for i, _ in inventory.occupied_slots()]
     inventory.set_slot(3, 7, 10, stack("bread"))
     assert inventory.find_item("bread") is None
+
+
+@pytest.mark.parametrize("whisper", [False, True])
+def test_show_inventory(world, monkeypatch, whisper):
+    """In few messages, none of which breaks in the middle of an item."""
+    monkeypatch.setattr(config, "WHISPER", whisper)
+    for slot in range(1, 46):
+        world.inventory.set_slot(0, 1, slot, stack("waxed_weathered_cut_copper_stairs", 64))
+    world.chat.process_command_line("show inventory")
+    parts = said(world)
+    items = [item for part in parts for item in part.removeprefix("/tell Boss ").split(", ")]
+    assert items == [f"slot {slot} 64x waxed_weathered_cut_copper_stairs" for slot in range(1, 46)]
+    assert len(parts) == 9 and all(len(p) <= 256 for p in parts)
 
 
 def test_hold_and_drop(world):
@@ -422,11 +442,62 @@ def test_empty_slot_is_used_for_holding(world):
 
 
 def test_selected_slot_after_death(world):
-    """The server selects the first slot and does not say it."""
-    world.protocol.dimension_types = [{"min_y": -64}]
+    """The server selects the first one or keeps the old one, depending on a game rule, and does not say it."""
     world.inventory.active_slot = 5
-    world.eventregister.fire("on_respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=0)
-    assert world.inventory.active_slot == 0
+    respawn(world, 0)
+    assert world.inventory.active_slot == 5
+    assert world.protocol.sent == [("set_carried_item", b"\0\x05")]
+
+
+# ---- the bot
+
+def respawn(world, flags):
+    """The packet as the official server writes it, to the same dimension."""
+    world.protocol.dimension_types = [{"min_y": -64}]
+    body = (wire.varint(0) + wire.string("minecraft:overworld") + b"\0" + wire.varint(-1) + b"\0\0" + b"\0\0"
+            + bytes([flags]))
+    r = wire.Reader(body)
+    world.eventregister.fire("on_respawn", **packets.respawn(r))
+    assert r.remaining == 0
+
+
+@pytest.mark.parametrize("flags,speed", [(3, 0.03), (1, 0.03), (2, 0.1), (0, 0.1)])
+def test_attributes_in_another_dimension(world, flags, speed):
+    """Flag 1 says that they stay. After a death (0) the server sends them again."""
+    world.bot.bot_object.attributes["movement_speed"] = 0.03
+    respawn(world, flags)
+    assert world.bot.bot_object.attributes["movement_speed"] == pytest.approx(speed)
+
+
+MOTION = packets.REL_DX | packets.REL_DY | packets.REL_DZ
+
+
+@pytest.mark.parametrize("relative,yaw,pitch,velocity", [
+    (0, 90, 10, Vector(0, 0, 0)),
+    (packets.REL_YAW, 100, 10, Vector(0, 0, 0)),
+    (packets.REL_PITCH, 90, 30, Vector(0, 0, 0)),
+    (MOTION, 90, 10, Vector(0, 0, 1)),
+])
+def test_relative_teleport(world, relative, yaw, pitch, velocity):
+    b_obj = world.bot.bot_object
+    b_obj.set_xyz(1, 2, 3)
+    b_obj.yaw, b_obj.pitch, b_obj.velocities = 10.0, 20.0, Vector(0, 0, 1)
+    world.eventregister.fire("on_player_position", teleport_id=7, position=Vector(5, 6, 7), velocity=Vector(0, 0, 0),
+                             yaw=90.0, pitch=10.0, relative=relative | packets.REL_Y)
+    assert (b_obj.position, b_obj.velocities) == (Vector(5, 8, 7), velocity)
+    assert (b_obj.yaw, b_obj.pitch) == (yaw, pitch)
+    assert world.protocol.sent == [
+        ("accept_teleportation", packets.accept_teleportation(7, Vector(5, 8, 7), yaw, pitch))]
+
+
+@pytest.mark.parametrize("relative,yaw", [(0, 90), (packets.REL_YAW, 100)])
+def test_velocity_turns_with_the_bot(world, relative, yaw):
+    """What moved forward still moves forward, as through the portals of the Nether."""
+    b_obj = world.bot.bot_object
+    b_obj.yaw, b_obj.velocities = 10.0, yaw_pitch_to_vector(10, 0)
+    world.eventregister.fire("on_player_position", teleport_id=7, position=Vector(5, 6, 7), velocity=Vector(0, 0, 0),
+                             yaw=90.0, pitch=0.0, relative=relative | MOTION | packets.REL_ROTATE)
+    assert b_obj.velocities.tuple == pytest.approx(yaw_pitch_to_vector(yaw, 0).tuple)
 
 
 # ---- entities

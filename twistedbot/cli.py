@@ -75,7 +75,7 @@ def main():
     reactor.connectTCP(args.serverhost, args.serverport, factory)
     reactor.addSystemEventTrigger("before", "shutdown", world.on_shutdown)
     reactor.run()
-    sys.exit(1 if factory.gave_up else 0)
+    sys.exit(1 if factory.gave_up or logbot.failed else 0)
 
 
 if __name__ == "__main__":

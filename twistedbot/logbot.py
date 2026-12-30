@@ -6,8 +6,12 @@ from datetime import datetime
 from twisted.internet import error, reactor
 from twisted.python import log, util
 
+failed = False  # whether the program ends because of an error
+
 
 def exit_on_error(_stuff=None, _why=None):
+    global failed
+    failed = True
     log.err(_stuff=_stuff, _why=_why)
     try:
         reactor.stop()

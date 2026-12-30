@@ -23,6 +23,7 @@ packages = ["twistedbot"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]  # tests/e2e need a running server, see README
+markers = ["alone: no other test runs at the same time"]
 
 [tool.ruff]
 line-length = 120
