@@ -96,6 +96,15 @@ def test_goes_around_to_a_field(entrance):
     assert sum(path.graph.spoils_farmland(a, b) for a, b in itertools.pairwise(states)) == (entrance == "farmland")
 
 
+def test_field_on_a_long_way_without_another():
+    """The way is nearly as long as the search goes. What a fall on the field costs must not make it too long."""
+    way = [((-30, 0, 0), (30, 0, 0)), ((30, 0, 0), (30, 0, 4)), ((-30, 0, 4), (30, 0, 4)), ((-30, 0, 4), (-30, 0, 8)),
+           ((-30, 0, 8), (-18, 0, 8))]
+    grid = make_grid([*((*part, "stone") for part in way), ((-30, 1, 0), (-30, 1, 0), "stone"),
+                      ((-29, 0, 0), (-29, 0, 0), "farmland")], ground=None)
+    assert len(find(grid, start=(-30, 2, 0), goal=(-18, 1, 8))) == 137
+
+
 @pytest.mark.parametrize("harm", ["lava", "fire", "cobweb"])
 def test_harm_at_the_head(harm):
     # going down from a block

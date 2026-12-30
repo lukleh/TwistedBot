@@ -48,12 +48,22 @@ class AStar:
         self.path = None
         self.closed = set()
         self.was_cut_off = False
+        self.has_spoiled = False  # whether any step of the search falls on farmland
 
     def _estimate(self, coords):
         return min(heuristics(coords, goal) for goal in self.goals)
 
     def __iter__(self):
         t_start = time.monotonic()
+        yield from self._search(config.COST_FARMLAND)
+        if self.was_cut_off and self.path is None and self.has_spoiled:
+            self.closed, self.was_cut_off = set(), False
+            yield from self._search(0)  # a field must not make the way too long
+        result = "no path" if self.path is None else f"path {len(self.path)} steps long"
+        log.msg(f"{result} from {self.start} to {self._goals_text()}, "
+                f"{time.monotonic() - t_start:.2f} sec, {len(self.closed)} nodes")
+
+    def _search(self, cost_of_farmland):
         order = itertools.count()  # breaks ties, coordinates cannot be compared
         came_from = {self.start: None}
         costs = {self.start: 0}
@@ -74,7 +84,8 @@ class AStar:
                 coords = state.coords
                 cost = costs[current] + edge_cost(current, coords)
                 if self.graph.spoils_farmland(self.graph.get_state_coords(current), state):
-                    cost += config.COST_FARMLAND
+                    cost += cost_of_farmland
+                    self.has_spoiled = True
                 if cost > self.max_cost:
                     self.was_cut_off = True
                     continue
@@ -85,9 +96,6 @@ class AStar:
                 heapq.heappush(heap, (cost + self._estimate(coords), next(order), coords))
             if len(closed) % NODES_PER_ITERATION == 0:
                 yield
-        result = "no path" if self.path is None else f"path {len(self.path)} steps long"
-        log.msg(f"{result} from {self.start} to {self._goals_text()}, "
-                f"{time.monotonic() - t_start:.2f} sec, {len(closed)} nodes")
 
     def _goals_text(self):
         return next(iter(self.goals)) if len(self.goals) == 1 else f"one of {len(self.goals)} cells"
