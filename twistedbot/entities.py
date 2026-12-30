@@ -3,6 +3,7 @@ import math
 from . import config, gamedata, logbot
 from .axisbox import AABB
 from .packets import POSE_CROUCHING
+from .thrown import Thrown
 from .utils import Vector
 
 log = logbot.getlogger("ENTITIES")
@@ -20,9 +21,10 @@ RIDER_HEIGHT = {
 
 
 class Entity:
-    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0, velocity=ZERO):
+    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0, velocity=ZERO, extra=0):
         self.eid = eid
         self.velocity = velocity  # the last that the server has sent, in blocks per tick
+        self.extra = extra  # depends on the kind, for a painting or an item frame it is the side where it looks
         self.data = {}  # see gamedata.ENTITY_FIELDS; only what is not usual for the entity
         self.equipment = {}  # see packets.EQUIPMENT_SLOTS
         self.etype = etype
@@ -77,6 +79,7 @@ class Entities:
 
     def __init__(self):
         self.entities = {}
+        self.thrown = Thrown()  # by the bot, for the order that it does now
 
     def get_entity(self, eid):
         return self.entities.get(eid)
@@ -94,11 +97,13 @@ class Entities:
 
     def add(self, entity):
         self.entities[entity.eid] = entity
+        self.thrown.on_added(entity)
 
     def remove(self, eids):
         for eid in eids:
             self.set_passengers(eid, [])
-            self.entities.pop(eid, None)
+            if (entity := self.entities.pop(eid, None)) is not None:
+                self.thrown.on_removed(entity)
 
     def set_passengers(self, eid, passengers):
         """Who rides the entity now; the others have got off."""

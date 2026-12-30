@@ -3,12 +3,13 @@ import itertools
 import pytest
 from builder import fill, make_grid
 
+from twistedbot import config
 from twistedbot.pathfinding import AStar
 from twistedbot.utils import Vector
 
 
 def find(grid, start=(0, 1, 0), goal=(6, 1, 0)):
-    astar = AStar(grid, Vector(*start), Vector(*goal))
+    astar = AStar(grid, Vector(*start), [Vector(*goal)])
     for _ in astar:
         pass
     return None if astar.path is None else [c.tuple for c in astar.path]
@@ -107,7 +108,7 @@ def test_long_way_around_near_goal():
 def test_avoids_given_move():
     grid = make_grid()
     move = Vector(2, 1, 0), Vector(3, 1, 0)
-    astar = AStar(grid, Vector(0, 1, 0), Vector(6, 1, 0), {move})
+    astar = AStar(grid, Vector(0, 1, 0), [Vector(6, 1, 0)], {move})
     list(astar)
     assert move not in list(itertools.pairwise(astar.path))
     assert len(astar.path) == 7
@@ -151,3 +152,13 @@ def test_steps_follow_each_other():
     for a, b in itertools.pairwise(path):
         assert max(abs(a[0] - b[0]), abs(a[2] - b[2])) <= 1
     assert path[-1] == (6, 1, 0)
+
+
+@pytest.mark.parametrize("name,limit,was_cut_off", [
+    ("PATHFIND_MAX_NODES", 5, True), ("PATHFIND_MIN_LIMIT", 3, True), ("PATHFIND_MIN_LIMIT", 150, False)])
+def test_knows_whether_it_has_seen_all(monkeypatch, name, limit, was_cut_off):
+    monkeypatch.setattr(config, name, limit)
+    astar = AStar(corridor(((7, 1, 0), (7, 3, 0), "stone")), Vector(0, 1, 0), [Vector(0, 2, 0)])
+    for _ in astar:
+        pass
+    assert astar.path is None and astar.was_cut_off == was_cut_off

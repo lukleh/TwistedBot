@@ -1,6 +1,7 @@
 """What the bot carries. The server decides about the content; the bot only sends clicks and waits for the answer."""
 
 import struct
+from collections import Counter
 
 from . import logbot, packets, wire
 
@@ -16,7 +17,9 @@ SHARED_SLOTS = OFFHAND_SLOT - MAIN_SLOT  # in every other window too; changes co
 SLOTS_AFTER_SHARED = {"crafter_3x3": 1}  # in the others the shared ones are the last
 OUTSIDE = -999
 
-CLICK, SWAP, THROW = 0, 2, 4
+CLICK, SWAP, CLONE, THROW = 0, 2, 3, 4
+CLICK_ONE, CLICK_STACK = 0, 1  # how much is thrown
+NO_STATE = 1 << 15  # the server counts only up to this
 
 
 class Inventory:
@@ -29,7 +32,9 @@ class Inventory:
 
     def clear(self):
         self.slots = [None] * SLOTS
-        self.state_id = 0
+        self.picked_up = Counter()  # how many of each item, since the connection was made; never less than it was
+        self.unanswered = 0  # clicks
+        self.answer = None
         self.active_slot = 0
         self.cursor_item = None
         self.opened_window = None
@@ -48,18 +53,19 @@ class Inventory:
         self.opened_window = None
         self.cursor_item = None
 
-    def set_slots(self, window_id, state_id, slots, carried):
+    def set_slots(self, window_id, slots, carried):
         self.cursor_item = carried
         if window_id == PLAYER_WINDOW:
-            self.state_id = state_id
             self.slots = slots
+            self.unanswered = max(0, self.unanswered - 1)
+            if self.unanswered == 0:
+                self.answer = self.count_items()
         elif window_id == self.opened_window and (first := len(slots) - self.slots_after - SHARED_SLOTS) >= 0:
             self.first_shared = first
             self.slots[MAIN_SLOT:OFFHAND_SLOT] = slots[first:first + SHARED_SLOTS]
 
-    def set_slot(self, window_id, state_id, slot, itemstack):
+    def set_slot(self, window_id, slot, itemstack):
         if window_id == PLAYER_WINDOW:
-            self.state_id = state_id
             self.slots[slot] = itemstack
         elif (window_id == self.opened_window and self.first_shared is not None
               and 0 <= slot - self.first_shared < SHARED_SLOTS):
@@ -88,6 +94,15 @@ class Inventory:
     def occupied_slots(self):
         return [(i, item) for i, item in enumerate(self.slots) if item is not None and i != CRAFTED_SLOT]
 
+    def count_items(self):
+        """How many of each item there are, less those picked up."""
+        counts = Counter()
+        for item in [*self.slots[CRAFTED_SLOT + 1:], self.cursor_item]:
+            if item is not None:
+                counts[item.name] += item.count
+        counts.subtract(self.picked_up)
+        return counts
+
     @staticmethod
     def is_active(slot):
         """Whether it is in the bottom row, where the bot can hold it."""
@@ -101,9 +116,21 @@ class Inventory:
     # ---- clicks
 
     def _click(self, slot, button, mode):
+        """The server sends the whole content after every click made with another state than it has. So there is one
+        answer to each, and when all have come, the server has done them all."""
         self.close_window()
+        self.unanswered += 1
+        self.answer = None
         self.world.protocol.send("container_click", packets.container_click(
-            PLAYER_WINDOW, self.state_id, slot, button, mode))
+            PLAYER_WINDOW, NO_STATE, slot, button, mode))
+
+    def ask_for_content(self):
+        """With a click that does nothing else."""
+        self._click(OUTSIDE, 0, CLONE)
+
+    def put_away_cursor(self):
+        if None in self.slots[MAIN_SLOT:OFFHAND_SLOT]:
+            self._click(self.slots.index(None, MAIN_SLOT), 0, CLICK)
 
     def close_window(self):
         """The server ignores clicks to the inventory while another window is open."""
@@ -111,11 +138,15 @@ class Inventory:
             self.world.protocol.send("container_close", wire.varint(self.opened_window))
             self.window_closed()
 
+    def throw_one(self, slot):
+        """The server does nothing when there is something on the cursor."""
+        self._click(slot, CLICK_ONE, THROW)
+
     def drop_slot(self, slot):
         if self.cursor_item is not None:
             self._click(OUTSIDE, 0, CLICK)
             self.cursor_item = None
-        self._click(slot, 1, THROW)
+        self._click(slot, CLICK_STACK, THROW)
 
     def hold_slot(self, slot):
         if self.is_active(slot):

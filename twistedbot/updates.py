@@ -57,6 +57,7 @@ class Updates:
 
     def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes, keep_data):
         self.world.inventory.close_window()
+        self.world.inventory.unanswered = 0  # the server ignores the clicks of the dead
         old = self.world.bot.bot_object
         self.new_dimension(dimension_type, dimension)
         if keep_data:  # the next position of the bot can be relative to it
@@ -176,7 +177,7 @@ class Updates:
 
     def on_add_entity(self, eid, uuid, etype, position, velocity, yaw, pitch, head_yaw, extra):
         kwargs = {"eid": eid, "etype": etype, "position": position, "velocity": velocity,
-                  "yaw": yaw, "pitch": pitch, "head_yaw": head_yaw}
+                  "yaw": yaw, "pitch": pitch, "head_yaw": head_yaw, "extra": extra}
         if etype == PLAYER:
             self.world.entities.add(EntityPlayer(username=self.world.players.get(uuid, ""), **kwargs))
         else:
@@ -233,7 +234,10 @@ class Updates:
         if eid == self.world.bot.eid:
             self.world.bot.status.data.update(entity_data.named(PLAYER, data))
         elif entity is not None:
+            old = entity.data.get("item")
             entity.data.update(entity_data.named(entity.etype, data))
+            if old is not None and entity.name == "item" and (new := entity.data["item"]) and new.count > old.count:
+                self.world.entities.thrown.on_grown(entity, new.count - old.count)
 
     def on_set_equipment(self, eid, equipment):
         entity = self.world.entities.get_entity(eid)
@@ -245,16 +249,22 @@ class Updates:
         with too little space takes a part and the message has the whole count. When nothing is left it says so."""
         entity = self.world.entities.get_entity(eid)
         stack = entity and entity.data.get("item")
+        if entity is not None:
+            commander = self.world.commander.entity
+            self.world.entities.thrown.on_taken(entity, "bot" if taker == self.world.bot.eid else "commander"
+                                                if commander is not None and taker == commander.eid else "somebody")
+        if stack and taker == self.world.bot.eid:
+            self.world.inventory.picked_up[stack.name] += count
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 
     # ---- inventory
 
     def on_container_set_content(self, window_id, state_id, slots, carried):
-        self.world.inventory.set_slots(window_id, state_id, slots, carried)
+        self.world.inventory.set_slots(window_id, slots, carried)
 
     def on_container_set_slot(self, window_id, state_id, slot, itemstack):
-        self.world.inventory.set_slot(window_id, state_id, slot, itemstack)
+        self.world.inventory.set_slot(window_id, slot, itemstack)
 
     def on_set_player_inventory(self, index, itemstack):
         self.world.inventory.set_by_index(index, itemstack)

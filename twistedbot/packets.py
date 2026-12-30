@@ -473,6 +473,14 @@ def chat(message, timestamp, seen):
             + wire.varint(seen) + b"\x00\x00\x00" + b"\x01")
 
 
+DIG_START, DIG_ABORT, DIG_STOP = 0, 2, 3
+
+
+def player_action(action, coords, face, sequence):
+    """Digging. The server answers with block_changed_ack and the same sequence, after the change of the block."""
+    return wire.varint(action) + wire.position(*coords.tuple) + struct.pack(">b", face) + wire.varint(sequence)
+
+
 def container_click(window_id, state_id, slot, button, mode):
     """Says that nothing changed and nothing is held, so the server answers with everything that did."""
     return (wire.varint(window_id) + wire.varint(state_id) + struct.pack(">hb", slot, button) + wire.varint(mode)

@@ -1,8 +1,25 @@
+import itertools
+import json
 import re
 import time
 
 import pytest
-from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, WORKER, Bot, join, wait_until
+from conftest import (
+    ATTEMPTS,
+    BASE,
+    BOT,
+    COMMANDER,
+    FLOOR,
+    HOST,
+    MIDDLE,
+    PORT,
+    STRANGER,
+    TOUR,
+    WORKER,
+    Bot,
+    join,
+    wait_until,
+)
 from delay import SlowConnection
 from player import Player
 
@@ -825,3 +842,333 @@ def test_banned(arena):
         assert "disconnect.banned" in bot.log
     finally:
         arena(f"pardon {BOT}")
+
+
+# ---- trees
+
+def logs_of(server, name, kind="#minecraft:logs"):
+    """How many the player has. The command only counts them when it is to remove none."""
+    answer = server(f"clear {name} {kind} 0")
+    return int(re.search(r"Found (\d+)", answer)[1]) if "Found" in answer else 0
+
+
+def is_whole(server, block, first, last):
+    """Whether every block of the box is there."""
+    places = itertools.product(*(range(a, b + 1) for a, b in zip(first, last, strict=True)))
+    return all("Test passed" in server(f"execute if block ~{x} {y} {z} {block}") for x, y, z in places)
+
+
+def grow(server, *places, kind="oak"):
+    for x, z in places:
+        command = f"place feature minecraft:{kind} ~{x} {FLOOR} {z}"
+        wait_until(lambda command=command: "Placed" in server(command), 5, "a tree has grown")
+    time.sleep(0.3)  # until the players get it; a message in the chat can come sooner
+
+
+@pytest.mark.alone  # the bots of the others would take them
+def test_brings_logs(bot, arena, commander):
+    """From trees that have grown, and not from the wall of a house."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~3 {y} -3 ~3 {y + 2} 0 oak_log")
+    grow(arena, (8, 6), (-7, 7), (2, 13))
+    before = commander.say("bring 10 logs")
+    answer(commander, before, "bring 10 logs finished", 150)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 10, 10, lambda: logs_of(arena, COMMANDER))
+    assert is_whole(arena, "oak_log", (3, y, -3), (3, y + 2, 0))
+    assert arena.health() == 20
+
+
+def test_leaves_a_beam_at_a_tree_alone(bot, arena, commander):
+    """Its posts stand alone, as trunks do. The other tree is far enough."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"fill ~2 {y + 2} 5 ~8 {y + 2} 5 birch_log[axis=x]",
+          *(f"fill ~{x} {y} 5 ~{x} {y + 1} 5 birch_log" for x in (2, 7)))
+    grow(arena, (9, 5), (-7, 7), kind="birch")
+    answer(commander, commander.say("bring 3 birch logs"), "bring 3 birch log finished", 60)
+    assert is_whole(arena, "birch_log[axis=x]", (2, y + 2, 5), (8, y + 2, 5))
+    assert all(is_whole(arena, "birch_log[axis=y]", (x, y, 5), (x, y + 1, 5)) for x in (2, 7))
+    arena(f"setblock ~3 {y + 2} 5 air")
+    assert not is_whole(arena, "birch_log[axis=x]", (2, y + 2, 5), (8, y + 2, 5))  # the check itself works
+    wait_until(lambda: logs_of(arena, COMMANDER, "birch_log") == 3, 10)
+
+
+def test_leaves_a_wall_at_a_tree_alone(bot, arena, commander):
+    """Of wood with bark on all sides, which is in the tag of the logs too."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"fill ~7 {y} 3 ~7 {y + 2} 7 birch_wood")
+    grow(arena, (6, 5), (-7, 7), kind="birch")
+    answer(commander, commander.say("bring 3 birch logs"), "bring 3 birch log finished", 60)
+    assert is_whole(arena, "birch_wood", (7, y, 3), (7, y + 2, 7))
+    assert "Test passed" in arena(f"execute if block ~6 {y} 5 birch_log")
+
+
+@pytest.mark.parametrize("distance", [0, 0.5, 1])
+def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
+    """When the commander stands so near that it would get it sooner than they do."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 30",
+          f"tp {COMMANDER} ~0.5 {FLOOR} {0.5 - distance}")
+    time.sleep(0.5)
+    answer(commander, commander.say("bring 20 logs"), "bring 20 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, BOT) == 10
+
+
+def test_never_gives_more_than_was_asked_for(bot, arena, commander):
+    """Also when somebody gives the bot another one in the middle of throwing. It may then say that it is not sure."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 32")
+    time.sleep(0.5)
+    before = commander.say("bring 20 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 32)
+    arena(f"give {BOT} oak_log")
+    ends = "bring 20 logs finished", "1 logs may be missing"
+    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, BOT) == 13
+
+
+def test_log_that_was_replaced_on_the_way(bot, arena, commander):
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
+          f"fill ~12 {y} 5 ~12 {y + 4} 5 oak_log")
+    time.sleep(0.3)
+    before = commander.say("bring 1 oak logs")
+    wait_until(lambda: arena.position(BOT)[0] > 3)
+    arena(f"fill ~12 {y} 5 ~12 {y + 4} 5 stripped_birch_log")
+    answer(commander, before, "I have 0", 90)
+    assert is_whole(arena, "stripped_birch_log", (12, y, 5), (12, y + 4, 5))
+
+
+def test_wall_of_the_same_logs_instead_of_the_tree(bot, arena, commander):
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
+          f"fill ~12 {y} 5 ~12 {y + 4} 5 oak_log")
+    time.sleep(0.3)
+    before = commander.say("bring 1 oak logs")
+    wait_until(lambda: arena.position(BOT)[0] > 3)
+    arena(f"fill ~12 {y} 5 ~12 {y + 4} 5 air", f"fill ~12 {y} 1 ~12 {y + 4} 9 oak_log[axis=z]")
+    answer(commander, before, "I have 0", 90)
+    assert is_whole(arena, "oak_log[axis=z]", (12, y, 1), (12, y + 4, 9))
+
+
+@pytest.mark.parametrize("delay", [0, 0.05, 0.1, 0.15, 0.2, 0.3])
+@pytest.mark.parametrize("command", ["item replace entity {} player.cursor with oak_log 12", "give {} oak_log"])
+def test_gets_logs_in_the_moment_of_throwing(bot, arena, commander, command, delay):
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 20")
+    time.sleep(0.5)
+    before = commander.say("bring 1 logs")
+    time.sleep(delay)
+    arena(command.format(BOT))
+    ends = "bring 1 logs finished", "1 logs may be missing"
+    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) > 0, 5, "the commander has picked up something")
+    time.sleep(0.5)
+    assert logs_of(arena, COMMANDER) == 1
+
+
+@pytest.mark.parametrize("delay", [0, 0.05, 0.1, 0.15, 0.2])
+def test_is_moved_in_the_moment_of_throwing(bot, arena, commander, delay):
+    """To the other side of the commander, looking away from them. When the bot throws in the same moment, before it
+    can know that it was moved, the log lies behind it."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 20",
+          f"tp {COMMANDER} ~3.5 {y} 0.5")
+    time.sleep(0.5)
+    before = commander.say("bring 1 logs")
+    time.sleep(delay)
+    arena(f"tp {BOT} ~6.5 {y} 0.5 -90 0")
+    bot.teleports += 1
+    text = wait_until(lambda: next((m for name, m in commander.chat[before:] if name == BOT and (
+        "finished" in m or "did not get to you, they lie at" in m or "I have picked up" in m)), None), 60, "the end")
+    time.sleep(0.5)
+    has_it = "finished" in text
+    assert has_it or delay >= 0.15, f"the bot was moved after {delay} s"
+    assert logs_of(arena, COMMANDER) == has_it and logs_of(arena, BOT) == 19 + ("picked up" in text), text
+    assert logs_on_the_ground(arena) == ("lie at" in text), text
+
+
+@pytest.mark.alone
+def test_says_what_it_picks_up_on_the_way(bot, arena, commander):
+    """The commander walks away over what the bot has thrown to them, faster than they can pick it up."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64",
+          f"tp {COMMANDER} ~-3.5 {y} 0.5")
+    time.sleep(0.5)
+    before = commander.say("bring 32 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 64)
+    taken_back, held = 0, logs_of(arena, BOT)
+    for x in (-13, 12, -13):
+        arena(f"tp {COMMANDER} ~{x}.5 {y} 0.5")
+        end = time.monotonic() + 10
+        while abs(arena.position(BOT)[0] - x) > 6 and time.monotonic() < end:
+            time.sleep(0.02)
+            now = logs_of(arena, BOT)
+            taken_back, held = taken_back + max(0, now - held), now
+    text = answer(commander, before, "I have picked up", 90)
+    time.sleep(2.5)
+    back = int(re.search(r"picked up (\d+) logs again", text)[1])
+    lying = sum(int(count) for count in re.findall(r"(\d+) logs did not get to you, they lie at", text))
+    assert taken_back and back == logs_of(arena, BOT) - 32, (taken_back, text)
+    assert lying == logs_on_the_ground(arena) and logs_of(arena, COMMANDER) == 32 - back - lying, text
+
+
+def logs_on_the_ground(arena):
+    lying = arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 as @e[type=item,distance=..30] "
+                       "run data get entity @s Item.count")
+    return sum(int(count) for count in re.findall(r"entity data: (\d+)", lying))
+
+
+def test_throws_up_steps_with_a_hole_before_them(bot, arena, commander):
+    """What hits the steps falls into the hole, two blocks below the commander."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~-9 {y} -6 ~-3 {y} 6 stone", f"fill ~-9 {y + 1} -6 ~-4 {y + 1} 6 stone",
+          f"fill ~-2 {y - 1} -6 ~-2 {y - 1} -1 air", f"fill ~-2 {y - 1} 1 ~-2 {y - 1} 6 air",
+          f"tp {COMMANDER} ~-3.6 {y + 2} 2.5", f"item replace entity {BOT} inventory.7 with oak_log 20",
+          f"tp {BOT} ~-0.5 {y} 2.5")
+    bot.teleports += 1
+    time.sleep(0.5)
+    before = commander.say("bring 12 logs")
+    answer(commander, before, "bring 12 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 12, 8, lambda: logs_of(arena, COMMANDER))
+
+
+@pytest.mark.parametrize("others", [0, 1, 3])
+@pytest.mark.parametrize("is_near", [False, True])
+def test_says_where_a_log_lies_that_the_commander_did_not_get(bot, arena, commander, others, is_near):
+    """Two of the thrown ones come to lie somewhere else, perhaps on logs that were there before."""
+    y = FLOOR
+    x, z = MIDDLE + 5, 4
+    arena(f"clear {COMMANDER}", f"tp {COMMANDER} ~-2.5 {y} 0.5",
+          f"item replace entity {BOT} inventory.7 with oak_log 9")
+    if others:
+        arena.rcon(f'summon item {x} {y} {z} {{Item:{{id:"oak_log",count:{others}}},Tags:["moved"]}}')
+    time.sleep(0.5)
+    before = commander.say("bring 5 logs")
+    moved = 0
+    end = time.monotonic() + 20
+    while moved < 2 and time.monotonic() < end:
+        if "Teleported" in arena.rcon(f"execute positioned {MIDDLE} {y} 0 as @e[type=item,distance=..5,limit=1,"
+                                      f"tag=!moved] run tp @s {x} {y} {z}"):
+            moved += 1
+            arena.rcon(f"execute positioned {x} {y} {z} run tag @e[type=item,distance=..1] add moved")
+    assert moved == 2
+    wait_until(lambda: logs_of(arena, COMMANDER) == 3, 8, lambda: logs_of(arena, COMMANDER))
+    if is_near:  # the commander goes there and gets all
+        arena(f"tp {COMMANDER} {x} {y} {z}")
+        answer(commander, before, "bring 5 logs finished", 30)
+        wait_until(lambda: logs_of(arena, COMMANDER) == 5 + others, 8, lambda: logs_of(arena, COMMANDER))
+    else:
+        text = answer(commander, before, "did not get to you", 30)
+        assert f"2 logs did not get to you, they lie at <{x} {y} {z}>" in text
+        assert logs_of(arena, COMMANDER) == 3 and logs_on_the_ground(arena) == 2 + others
+    assert logs_of(arena, BOT) == 4
+
+
+@pytest.mark.alone
+def test_leaves_what_players_have_put_on_a_tree(bot, arena, commander):
+    y = FLOOR
+    grow(arena, (6, 5))
+    arena(f"clear {COMMANDER}", f"setblock ~7 {y + 1} 5 oak_wall_sign[facing=east]",
+          f"setblock ~5 {y} 5 wall_torch[facing=west]",
+          f"setblock ~6 {y + 2} 4 stone",  # there is not always a leaf, and the command fails when nothing changes
+          f"setblock ~6 {y + 2} 4 air",  # a frame falls down when there is a leaf in its place
+          f"summon item_frame ~6 {y + 2} 4 {{Facing:2,Item:{{id:oak_log}}}}")
+    time.sleep(0.5)
+    before = commander.say("bring 5 logs")
+    answer(commander, before, "bring 5 logs", 90)
+    answer(commander, before, "I have", 90)
+    assert is_whole(arena, "oak_wall_sign[facing=east]", (7, y + 1, 5), (7, y + 1, 5))
+    assert is_whole(arena, "wall_torch[facing=west]", (5, y, 5), (5, y, 5))
+    assert is_whole(arena, "oak_log", (6, y, 5), (6, y + 2, 5))
+    frame = f"@e[type=item_frame,x={MIDDLE + 6},y={y + 2},z=4,distance=..2]"
+    assert "Test passed" in arena.rcon(f"execute if entity {frame}")
+
+
+@pytest.mark.alone
+def test_does_not_cut_all_trees_when_it_gets_nothing(bot, arena, commander):
+    grow(arena, (8, 6), (-7, 7), (2, 13), (-8, -8))
+    arena(f"clear {COMMANDER}")
+    before = commander.say("bring 1 logs")
+    end = time.monotonic() + 100
+    while not any(name == BOT and "are gone" in m for name, m in commander.chat[before:]):
+        assert time.monotonic() < end, commander.chat[before:]
+        arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 run kill @e[type=item,distance=..40]")
+        time.sleep(0.02)
+    assert logs_of(arena, COMMANDER) == 0
+
+
+def test_picks_up_while_it_hands_over(bot, arena, commander):
+    """What lies there comes to the bot in the middle of throwing. The commander still gets as many as they wanted."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 30",
+          f"item replace entity {BOT} hotbar.3 with oak_log 20")
+    before = commander.say("bring 40 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 50)
+    x, _, z = arena.position(BOT)
+    for _ in range(4):
+        arena(f"summon item ~{x} {FLOOR} {z} {{Item:{{id:oak_log,count:3}},PickupDelay:2,Motion:[0.0,0.0,0.0]}}")
+    answer(commander, before, "bring 40 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 40, 10, lambda: logs_of(arena, COMMANDER))
+    wait_until(lambda: logs_of(arena, BOT) == 22, 10, lambda: logs_of(arena, BOT))
+
+
+def test_commander_who_leaves_while_it_throws(bot, arena, commander):
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64")
+    time.sleep(0.5)
+    before = commander.say("bring 50 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 64)
+    arena.rcon(f"tp {COMMANDER} {MIDDLE} 100 3000")
+    time.sleep(3)
+    held = logs_of(arena, BOT)
+    assert held > 14
+    arena(f"tp {COMMANDER} ~0.5 {FLOOR} -4.5")
+    # What it threw just before they left stays on the ground or comes back to it, and is not thrown again. How much
+    # that is depends on how fast they left.
+    text = wait_until(lambda: next((m for name, m in commander.chat[before:] if name == BOT and (
+        "finished" in m or "did not get" in m or "I have picked up" in m)), None), 60, "the end of the job")
+    back = sum(int(count) for count in re.findall(r"picked up (\d+) logs again", text))
+    lying = sum(int(count) for count in re.findall(r"(\d+) logs did not get to you", text))
+    wait_until(lambda: logs_of(arena, COMMANDER) == 50 - back - lying, 5, lambda: (logs_of(arena, COMMANDER), text))
+    assert logs_of(arena, BOT) == 14 + back and logs_on_the_ground(arena) == lying, text
+
+
+def test_hands_over_many(bot, arena, commander):
+    """The commander gets all of them without a step."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64",
+          f"item replace entity {BOT} inventory.9 with birch_log 64")
+    time.sleep(0.5)
+    answer(commander, commander.say("bring 100 logs"), "bring 100 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 100, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, BOT) == 28
+
+
+def test_brings_logs_with_an_axe(bot, arena, commander):
+    """The one kind that was asked for, a part of a stack, and faster than with a hand."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"item replace entity {BOT} inventory.7 with birch_log 5")
+    grow(arena, (6, 5), kind="birch")
+    grow(arena, (-5, 5))
+    time.sleep(0.5)
+    before = commander.say("bring 7 birch logs")
+    answer(commander, before, "bring 7 birch log finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER, "birch_log") == 7, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, COMMANDER, "oak_log") == 0
+    assert "iron_axe" in arena.data(BOT, "SelectedItem")
+
+
+@pytest.mark.parametrize("kind,height,text,result", [
+    ("spruce", 4, "I have 4 and see no more trees with spruce_log", "not found"),
+    ("jungle", 14, "and cannot get to the other jungle_log that I see", "no path"),
+])
+def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, height, text, result):
+    """Of a tall tree the bot gets only the lower part. Each has its kind, the bot sees also the next places."""
+    top = FLOOR + height
+    arena(f"fill ~5 {top - 1} 4 ~7 {top} 6 {kind}_leaves[distance=1]",
+          f"fill ~6 {FLOOR} 5 ~6 {top - 1} 5 {kind}_log")
+    time.sleep(0.3)  # until the players get it
+    answer(commander, commander.say(f"bring 60 {kind} logs"), text, 75)
+    with open(ATTEMPTS, encoding="utf-8") as attempts:
+        last = json.loads(attempts.readlines()[-1])
+    assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
+    assert last["ticks"] > 100
+    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")

@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 from . import config, gamedata, logbot, utils
 from .connection import stay_connected
@@ -63,6 +64,15 @@ def bot_name(name):
     return name
 
 
+def attempts_file(name):
+    path = Path(name).expanduser()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open("a", encoding="utf-8")
+    except OSError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=f"Bot for Minecraft {gamedata.VERSION} servers in offline mode.")
     parser.add_argument("--serverhost", default=config.SERVER_HOST, help="Minecraft server host")
@@ -73,6 +83,8 @@ def parse_args(argv=None):
     parser.add_argument("--commandername", default=config.COMMANDER, help="your username that you use in Minecraft")
     parser.add_argument("--whisper", action="store_true", help="answer only to you, not in the public chat")
     parser.add_argument("--log2file", action="store_true", help="save log data to file")
+    parser.add_argument("--attempts", type=attempts_file, default=config.ATTEMPTS, metavar="FILE",
+                        help="where to add the result of every command (default: %(default)s)")
     parser.add_argument("--debug", action="store_true", help="log every packet")
     return parser.parse_args(argv)
 
@@ -91,7 +103,7 @@ async def run(args):
 
     asyncio.get_running_loop().set_exception_handler(on_error)
     utils.stop_on_signals(stop)
-    world = World(commander_name=args.commandername, bot_name=args.botname)
+    world = World(commander_name=args.commandername, bot_name=args.botname, attempts=args.attempts)
     Console(world).start()
     clock = utils.spawn(world.run())
     connection = utils.spawn(stay_connected(args.serverhost, args.serverport, args.botname, world.updates))
@@ -101,6 +113,7 @@ async def run(args):
     for task in (clock, connection):
         task.cancel()
     await asyncio.wait([clock, connection])
+    world.bot.jobs.close("the bot has ended because of an error" if failed else "the bot has ended")
     return 1 if failed or not connection.cancelled() else 0
 
 

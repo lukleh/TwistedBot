@@ -1,7 +1,7 @@
 """Walking: finding a path and going along it."""
 
 import math
-import time
+from dataclasses import dataclass, field
 
 from . import config, fops, utils
 from .axisbox import AABB
@@ -11,8 +11,16 @@ from .pathfinding import AStar
 
 RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
-SEARCH_TIME = 0.03  # seconds in every tick, the rest is for the connection
+MAX_DEPTH = 64  # of the ground under those who fly
 MAX_STEP_TICKS = 100  # after that the bot is stuck
+
+
+@dataclass
+class Area:
+    """Cells that the bot can get to, by a search without a result."""
+
+    cells: set = field(default_factory=set)
+    is_whole: bool = True  # not when the search was too long
 
 
 def cell_under(grid, position):
@@ -31,6 +39,23 @@ def cell_under(grid, position):
     return coords if state.is_reachable and state.block.name.endswith("rail") else None
 
 
+def place_of(grid, entity):
+    """Position of a player, or of what they ride, and the cell to go to. The cell is None when they are in the air."""
+    if entity.vehicle is None:
+        return entity.position, grid.standing_on(entity.aabb)
+    return entity.vehicle.position, cell_under(grid, entity.vehicle.position)
+
+
+def cell_below(grid, position):
+    """Where one gets by falling from the position."""
+    gs, coords = GridSpace(grid), position.grid_shift()
+    for depth in range(MAX_DEPTH):
+        cell = coords.offset(dy=-depth)
+        if gs.get_state_coords(cell).is_reachable:
+            return cell
+    return coords
+
+
 def cell_at_sign(grid, sign):
     """Where to go to be at the sign: a sign on a wall hangs above the place where one can stand."""
     gs = GridSpace(grid)
@@ -41,31 +66,34 @@ def cell_at_sign(grid, sign):
     return sign.coords
 
 
-async def travel(job, coords, near=None, avoid=None):
-    """Goes to the cell. Near is the position of someone the bot goes to: it stops up to two steps before the end, but
-    close to them. Avoid is a set of pairs of cells between which the bot could not get, kept for the next attempt."""
+async def travel(job, coords, near=None, avoid=None, area=None):
+    """Goes to the cell, or to the easiest one of more cells.
+
+    Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
+    is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
+    area gets the cells that the bot can get to.
+    """
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    path = await find_path(job, start, coords, avoid)
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area)
     if path is None:
         avoid.clear()
-        raise Failed(Reason.NO_PATH, f"no path to {coords}")
+        raise Failed(Reason.NO_PATH, "no path")
     if start != grid.standing_on(job.body.aabb):
         raise Failed(Reason.MOVED, "the bot has moved during the search")
     await walk(job, path if near is None else shorten(path, near), avoid)
     avoid.clear()
 
 
-async def find_path(job, start, goal, avoid):
-    astar = AStar(job.world.grid, start, goal, avoid)
-    pause_at = time.perf_counter() + SEARCH_TIME
+async def find_path(job, start, goals, avoid, area=None):
+    astar = AStar(job.world.grid, start, goals, avoid)
     for _ in astar:
-        if time.perf_counter() > pause_at:
-            await job.tick()
-            pause_at = time.perf_counter() + SEARCH_TIME
+        await job.pause()
+    if astar.path is None and area is not None:
+        area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
 
 

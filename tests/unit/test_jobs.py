@@ -1,12 +1,14 @@
 """Which job runs, how it waits and ends, and the skills that do not walk far."""
 
 import asyncio
+import io
+import json
 import signal
 from contextlib import contextmanager
 
 import pytest
 from builder import fill, make_grid
-from fakes import said, sign, stack, swaps
+from fakes import said, sign, stack, swaps, tags, tree
 
 from twistedbot import jobs, skills
 from twistedbot.jobs import ARRIVAL_TICKS, SKILLS, Failed, Reason, skill
@@ -213,6 +215,7 @@ LONG_COMMANDS = {
     "go home": "go to home", "rotate tour": 'rotate signs in group "tour"',
     "circulate tour": 'circulate signs in group "tour"', "follow": "following Boss",
     "look at me": "look at player Boss", "show cursor": "show player Boss cursor",
+    "bring 10 logs": "bring 10 logs",
     "drop inventory": "drop inventory", "debug inventoryselect bread": "hold item bread",
 }
 SHORT_COMMANDS = {"help", "stop"}
@@ -226,7 +229,9 @@ def ready_world(world):
     for x, lines in enumerate([("home",), ("1", "tour"), ("2", "tour")], start=1):
         fill(world.grid, (x, 1, 0), (x, 1, 0), "oak_sign")
         world.sign_waypoints.update_sign(Vector(x, 1, 0), ["waypoint", *lines, "", ""][:4])
-    world.inventory.set_slot(0, 9, 20, stack("bread"))
+    world.inventory.set_slot(0, 20, stack("bread"))
+    world.protocol.tags = tags()
+    tree(world.grid, -9, 9)
     return world
 
 
@@ -336,6 +341,22 @@ def test_death_is_counted_once_when_the_connection_is_lost(world):
     assert len(world.bot.jobs.command.deaths) == 1
 
 
+def test_attempt_is_recorded_where_it_has_ended(world):
+    world.bot.jobs.attempts = io.StringIO()
+    commander = world.commander.entity
+    world.dimension_change("the_nether", 0)
+    world.entities.add(commander)
+    world.bot.jobs.order("follow")
+    step(world, ARRIVAL_TICKS + 2)
+    world.bot.bot_object.set_xyz(100, 50, 100)
+    step(world)
+    world.dimension_change("overworld", 0)
+    world.bot.bot_object.set_xyz(1, 2, 3)
+    step(world, ARRIVAL_TICKS + 2)
+    record = json.loads(world.bot.jobs.attempts.getvalue().splitlines()[0])
+    assert (record["dimension"], record["position"]) == ("the_nether", [100, 50, 100])
+
+
 def test_dies_again_before_the_command_goes_on(world):
     """The bot is killed where it comes back to life."""
     def comes_back():
@@ -354,6 +375,7 @@ def test_dies_again_before_the_command_goes_on(world):
         assert world.bot.jobs.job is None
     asyncio.run(die(world))
     assert world.bot.jobs.command is None and "I have died 3 times, no more following Boss" in said(world)
+    assert outcomes(world)[-1] == ("follow", Reason.DIED)
     comes_back()
     step(world, ARRIVAL_TICKS + 2)
     assert world.bot.jobs.job.title == "look at player Boss"
@@ -526,23 +548,23 @@ def test_follows_only_who_has_moved(ready_world, travels):
 def test_swaps_once_on_a_slow_connection(world):
     """The second swap would put the bread back."""
     inventory = world.inventory
-    inventory.set_slot(0, 7, 20, stack("bread"))
+    inventory.set_slot(0, 20, stack("bread"))
     world.bot.jobs.order("hold item", item_name="bread")
     step(world, 30)
     assert len(swaps(world)) == 1
-    inventory.set_slot(0, 8, 10, stack("dirt"))  # picked up meanwhile, not an answer
+    inventory.set_slot(0, 10, stack("dirt"))  # picked up meanwhile, not an answer
     step(world, 10)
-    inventory.set_slot(0, 9, 20, None)
+    inventory.set_slot(0, 20, None)
     step(world, 10)
     assert outcomes(world) == []
-    inventory.set_slot(0, 9, 36, stack("bread"))
+    inventory.set_slot(0, 36, stack("bread"))
     step(world, 5)
     assert outcomes(world) == [("hold item", None)] and len(swaps(world)) == 1
     assert "hold item bread finished" in said(world)
 
 
 def test_holds_an_item_from_the_bottom_row(world):
-    world.inventory.set_slot(0, 7, 40, stack("bread"))
+    world.inventory.set_slot(0, 40, stack("bread"))
     world.bot.jobs.order("hold item", item_name="bread")
     step(world)
     assert swaps(world) == [] and world.inventory.held_item.name == "bread"
@@ -550,7 +572,7 @@ def test_holds_an_item_from_the_bottom_row(world):
 
 
 def test_swap_without_an_answer(world):
-    world.inventory.set_slot(0, 7, 20, stack("bread"))
+    world.inventory.set_slot(0, 20, stack("bread"))
     world.bot.jobs.order("hold item", item_name="bread")
     step(world, 200)
     assert outcomes(world) == [("hold item", Reason.REFUSED)] and len(swaps(world)) == 1
@@ -564,17 +586,17 @@ def test_item_that_is_not_there(world):
 
 
 def test_drops_until_the_server_has_accepted_it(world):
-    world.inventory.set_slot(0, 7, 20, stack("bread"))
+    world.inventory.set_slot(0, 20, stack("bread"))
     world.bot.jobs.order("drop inventory")
     step(world, 8)
     assert len(swaps(world)) == 2 and outcomes(world) == []
-    world.inventory.set_slot(0, 8, 20, None)
+    world.inventory.set_slot(0, 20, None)
     step(world, 5)
     assert outcomes(world) == [("drop inventory", None)] and len(swaps(world)) == 2
 
 
 def test_drop_that_is_never_accepted(world):
-    world.inventory.set_slot(0, 7, 20, stack("bread"))
+    world.inventory.set_slot(0, 20, stack("bread"))
     world.bot.jobs.order("drop inventory")
     step(world, 300)
     assert outcomes(world) == [("drop inventory", Reason.REFUSED)] and "failed" in " ".join(said(world))
@@ -592,3 +614,28 @@ def test_cursor_is_said_once(ready_world):
     step(world, 5)
     assert [line.split(" at ")[0] for line in lines] == ["new goal behavior is show player Boss cursor", "cursor",
                                                         "cursor too far"]
+
+
+def test_stop_after_the_last_death(world):
+    world.bot.jobs.order("follow")
+    for _ in range(3):
+        step(world, 2)
+        world.bot.jobs.on_death()
+        world.bot.jobs.on_alive()
+    world.bot.jobs.stop()
+    step(world, 30)
+    assert [o.reason for o in world.bot.jobs.history if o.skill == "follow"] == [Reason.DIED]
+
+
+@pytest.mark.parametrize("ticks,is_restarted", [(0, False), (2, False), (2, True), (30, True)])
+def test_program_that_ends_records_the_command_once(world, ticks, is_restarted):
+    world.bot.jobs.order("follow")
+    step(world, min(ticks, 2))
+    if is_restarted:
+        world.bot.jobs.restart()
+        world.entities.remove([world.commander.entity.eid])
+        step(world, ticks - 2)
+    world.bot.jobs.close("the bot has ended")
+    follows = [o for o in world.bot.jobs.history if o.skill == "follow"]
+    assert [o.reason for o in follows] == [Reason.CANCELLED]
+    assert world.bot.jobs.job is None and world.bot.jobs.command is None

@@ -24,13 +24,16 @@ STUCK_SPEED = {"cobweb": (0.25, 0.05), "sweet_berry_bush": (0.8, 0.75), "powder_
 
 
 class BlockState:
-    def __init__(self, state_id, block, offset):
+    def __init__(self, state_id, block, block_id, offset):
         def of_state(key):
             value = block[key]
             return value[offset] if isinstance(value, list) else value
 
         self.id = state_id
         self.name = block["name"]
+        self.block_id = block_id  # in the registry of blocks, tags have these
+        self.hardness = block["hardness"]  # -1 for what cannot be broken
+        self.needs_tool = block["needs_tool"]  # to drop something
         self.properties = {}
         remaining = offset
         for name, values in reversed(block["properties"]):  # the last property changes the fastest
@@ -58,7 +61,7 @@ class BlockState:
 
 
 _block_of_state = [
-    block for i, block in enumerate(gamedata.BLOCKS)
+    (i, block) for i, block in enumerate(gamedata.BLOCKS)
     for _ in range(
         (gamedata.BLOCKS[i + 1]["first_state"] if i + 1 < len(gamedata.BLOCKS) else gamedata.STATE_COUNT)
         - block["first_state"]
@@ -73,8 +76,8 @@ def state(state_id):
     except KeyError:
         if not 0 <= state_id < gamedata.STATE_COUNT:
             raise ValueError(f"unknown block state {state_id}") from None
-        block = _block_of_state[state_id]
-        _states[state_id] = BlockState(state_id, block, state_id - block["first_state"])
+        block_id, block = _block_of_state[state_id]
+        _states[state_id] = BlockState(state_id, block, block_id, state_id - block["first_state"])
         return _states[state_id]
 
 
@@ -84,5 +87,7 @@ AIR = state(0)
 UNKNOWN = copy.copy(AIR)
 UNKNOWN.id = None
 UNKNOWN.name = "unknown"
+UNKNOWN.block_id = None
+UNKNOWN.hardness = -1
 UNKNOWN.is_air = False
 UNKNOWN.is_harmful = True
