@@ -24,7 +24,8 @@ PAUSE = 5  # ticks between two clicks, or after one that has not worked
 BLOCK_NAMES = {block["name"] for block in gamedata.BLOCKS}
 MERGING = {"snow", "scaffolding", "vine", "glow_lichen", "sculk_vein", "resin_clump"}  # with more of the same
 WITH_WINDOW = {"chest", "trapped_chest", "ender_chest", "barrel", "furnace", "blast_furnace", "smoker",
-               "crafting_table"}  # they take the click whatever the bot holds
+               "crafting_table", *(name for name in BLOCK_NAMES if name.endswith(("copper_chest", "shulker_box")))}
+# they take the click whatever the bot holds
 ONLY_BY_REDSTONE = {"iron_door", "iron_trapdoor"}
 INSIDE = 0.001  # of the block, so that the ray does not end just before it
 
