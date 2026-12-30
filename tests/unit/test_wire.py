@@ -1,10 +1,13 @@
+import importlib.util
+import json
 import struct
 import zlib
+from pathlib import Path
 
 import pytest
 
 from twistedbot import gamedata, packets, wire
-from twistedbot.components import item_stack
+from twistedbot.components import item_stack, typed_component
 from twistedbot.factory import offline_uuid
 from twistedbot.frames import FrameDecoder, encode
 from twistedbot.wire import Reader, WireError
@@ -172,6 +175,29 @@ def test_item_stack():
     assert (stack.name, stack.count) == ("stone", 5)
     assert item_stack(r) is None
     assert r.remaining == 0
+
+
+EXAMPLES = json.loads(Path(__file__).with_name("components.json").read_text())
+
+
+@pytest.mark.parametrize("name,data", [(name, data) for name, values in EXAMPLES.items() for data in values])
+def test_component(name, data):
+    """The shortest and the longest value among those that items have from the start; update.py writes them."""
+    kind, _ = read(typed_component, data)
+    assert gamedata.COMPONENTS[kind] == name
+
+
+@pytest.mark.parametrize("names,different", [
+    ([*gamedata.COMPONENTS, "new"], "new"),
+    (gamedata.COMPONENTS[1:], "custom_data"),
+    (["new", *gamedata.COMPONENTS[1:]], "custom_data, new"),
+], ids=["added", "removed", "renamed"])
+def test_components_of_another_version(monkeypatch, names, different):
+    """The import has to fail and say what is different."""
+    monkeypatch.setattr(gamedata, "COMPONENTS", names)
+    spec = importlib.util.find_spec("twistedbot.components")
+    with pytest.raises(ImportError, match=f": {different}$"):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
 def test_move_with_bad_number_is_not_sent():

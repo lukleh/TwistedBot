@@ -1,9 +1,10 @@
-"""Regenerate twistedbot/data/minecraft.json.gz from Mojang's official server jar.
+"""Regenerate twistedbot/data/minecraft.json.gz and the examples for the tests from Mojang's official server jar.
 
     uv run tools/minecraft_data/update.py 26.4.1
 
 Needs Docker, for the Java version the server requires. Everything comes from the official jar: Mojang's own
-data generator (which does not start a server) and Extract.java, which reads the block shapes.
+data generator (which does not start a server) and Extract.java, which reads the block shapes and
+examples of the data components.
 """
 
 import argparse
@@ -19,6 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUTPUT = HERE.parent.parent / "twistedbot" / "data" / "minecraft.json.gz"
+EXAMPLES = HERE.parent.parent / "tests" / "unit" / "components.json"
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 PREFIX = "minecraft:"
 
@@ -39,7 +41,7 @@ def strip(name):
 def run_generators(server_jar, java_version, out_dir):
     script = (
         "set -e; java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports; "
-        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java blocks.txt"
+        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java blocks.txt components.txt"
     )
     image = f"eclipse-temurin:{java_version}-jdk"
     container = docker("create", "-w", "/w", image, "sh", "-c", script)
@@ -49,6 +51,7 @@ def run_generators(server_jar, java_version, out_dir):
         docker("start", "-a", container)
         docker("cp", "-q", f"{container}:/w/generated/reports", str(out_dir / "reports"))
         docker("cp", "-q", f"{container}:/w/blocks.txt", str(out_dir / "blocks.txt"))
+        docker("cp", "-q", f"{container}:/w/components.txt", str(out_dir / "components.txt"))
         docker("cp", "-q", f"{container}:/w/versions", str(out_dir / "versions"))
     finally:
         docker("rm", "-f", container)
@@ -138,6 +141,15 @@ def parse_blocks(lines, report):
     return {"blocks": blocks, "shapes": shapes, "fluids": fluids, "state_count": next_id}
 
 
+def parse_components(lines):
+    """name -> its examples in hex, without duplicates"""
+    examples = {}
+    for name, data in sorted(line.split(" ") for line in lines):
+        if data not in examples.setdefault(name, []):
+            examples[name].append(data)
+    return examples
+
+
 def build(version, work):
     manifest = json.loads(fetch(MANIFEST))
     if version == "latest":
@@ -177,9 +189,12 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         data = build(args.version, Path(work))
+        examples = parse_components((Path(work) / "components.txt").read_text().splitlines())
     OUTPUT.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), mtime=0))
+    EXAMPLES.write_text(json.dumps(examples, indent=1) + "\n")
     print(f"{OUTPUT}: Minecraft {data['version']}, protocol {data['protocol']}, {len(data['blocks'])} blocks, "
           f"{data['state_count']} states, {len(data['shapes'])} shapes, {OUTPUT.stat().st_size} bytes")
+    print(f"{EXAMPLES}: examples of {len(examples)} from {len(data['components'])} components")
 
 
 if __name__ == "__main__":

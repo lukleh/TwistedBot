@@ -1,7 +1,4 @@
-"""Item stacks. Their data components have no length on the wire, so every kind has to be understood to skip it.
-
-COMPONENTS follows the order of the registry minecraft:data_component_type.
-"""
+"""Item stacks. Their data components have no length on the wire, so every kind has to be understood to skip it."""
 
 from . import gamedata
 from .wire import Reader, WireError
@@ -114,42 +111,137 @@ sign = rec(text, text, text, text, opt(rec(text, text, text, text)), v, boolean)
 number_or_name = either(i32, string)
 float_or_name = either(f32, string)
 
-COMPONENTS = [
-    nbt, v, v, v, unit, rec(boolean, boolean, f32), text, f32, v, text,  # 0 custom_data
-    string, lst(text), v, lst(rec(v, v)), lst(block_predicate), lst(block_predicate),  # 10 item_model
-    lst(rec(v, string, f64, v, v, display)),  # 16 attribute_modifiers
-    rec(lst(f32), lst(boolean), lst(string), lst(i32)), rec(boolean, boolean, lst(v)), v,  # 17 custom_model_data
-    unit, boolean, nbt, rec(v, f32, boolean),  # 20 creative_slot_lock
-    rec(f32, v, osound, boolean, lst(consume_effect)), template, rec(f32, opt(string)), holderset,  # 24 consumable
-    rec(lst(rec(holderset, opt(f32), opt(boolean))), f32, v, boolean), rec(v, f32),  # 28 tool
-    rec(f32, f32, f32, f32, f32, f32),  # 30 attack_range
-    v, rec(v, osound, opt(string), opt(string), opt(holderset),  # 31 enchantable, 32 equippable
-           boolean, boolean, boolean, boolean, boolean, osound),
-    holderset, unit, string, lst(consume_effect),  # 33 repairable
-    rec(f32, f32, lst(rec(f32, opt(holderset), f32, f32)), f32, f32, f32, opt(holderset), osound, osound),  # 37
-    rec(boolean, boolean, osound, osound),  # 38 piercing_weapon
-    rec(v, v, kinetic, kinetic, kinetic, f32, f32, osound, osound), rec(v, v), rec(v, v), v,  # 39 kinetic_weapon
-    v, v, nbt, lst(rec(v, v)), v, i32, v, nbt, v, lst(template), lst(template),  # 43 block_transformer
-    rec(opt(v), opt(i32), lst(effect), opt(string)), f32, lst(rec(v, v)),  # 54 potion_contents
-    lst(rec(string, opt(string))),  # 57 writable_book_content
-    rec(string, opt(string), string, v, lst(rec(text, opt(text))), boolean),  # 58 written_book_content
-    rec(trim_material, trim_pattern), nbt, rec(v, nbt), nbt, rec(v, nbt),  # 59 trim
-    holder(rec(sound, f32, f32, v, text)), trim_material, v,  # 64 instrument
-    holder(rec(sound, text, f32, v)), holderset, nbt,  # 67 jukebox_playable
-    rec(opt(rec(string, i64)), boolean), explosion, rec(v, lst(explosion)), profile, string,  # 70 lodestone_tracker
-    lst(rec(holder(rec(string, string)), v)), v,  # 75 banner_patterns
-    rec(opt(template), opt(template), opt(template), opt(template)), lst(opt(template)),  # 77 pot_decorations
-    lst(rec(string, string)), lst(rec(v, nbt, v, v)), template, nbt, nbt, sound,  # 79 block_state
-    number_or_name, rec(number_or_name, float_or_name), rec(number_or_name, float_or_name),  # 85 compostable
-    rec(holderset, f32),  # 88 mob_visibility
-    *[v] * 21,  # 89 villager/variant
-    holder(rec(v, v, string, opt(text), opt(text))),  # 110 painting/variant
-    *[v] * 8,  # 111 llama/variant
-    sign, sign, unit, v,  # 119 sign_text_front
-]
+DECODERS = {
+    "custom_data": nbt,
+    "max_stack_size": v,
+    "max_damage": v,
+    "damage": v,
+    "unbreakable": unit,
+    "use_effects": rec(boolean, boolean, f32),
+    "custom_name": text,
+    "minimum_attack_charge": f32,
+    "damage_type": v,
+    "item_name": text,
+    "item_model": string,
+    "lore": lst(text),
+    "rarity": v,
+    "enchantments": lst(rec(v, v)),
+    "can_place_on": lst(block_predicate),
+    "can_break": lst(block_predicate),
+    "attribute_modifiers": lst(rec(v, string, f64, v, v, display)),
+    "custom_model_data": rec(lst(f32), lst(boolean), lst(string), lst(i32)),
+    "tooltip_display": rec(boolean, boolean, lst(v)),
+    "repair_cost": v,
+    "creative_slot_lock": unit,
+    "enchantment_glint_override": boolean,
+    "intangible_projectile": nbt,
+    "food": rec(v, f32, boolean),
+    "consumable": rec(f32, v, osound, boolean, lst(consume_effect)),
+    "use_remainder": template,
+    "use_cooldown": rec(f32, opt(string)),
+    "damage_resistant": holderset,
+    "tool": rec(lst(rec(holderset, opt(f32), opt(boolean))), f32, v, boolean),
+    "weapon": rec(v, f32),
+    "attack_range": rec(f32, f32, f32, f32, f32, f32),
+    "enchantable": v,
+    "equippable": rec(v, osound, opt(string), opt(string), opt(holderset), boolean, boolean, boolean, boolean,
+                      boolean, osound),
+    "repairable": holderset,
+    "glider": unit,
+    "tooltip_style": string,
+    "death_protection": lst(consume_effect),
+    "blocks_attacks": rec(f32, f32, lst(rec(f32, opt(holderset), f32, f32)), f32, f32, f32, opt(holderset), osound,
+                          osound),
+    "piercing_weapon": rec(boolean, boolean, osound, osound),
+    "kinetic_weapon": rec(v, v, kinetic, kinetic, kinetic, f32, f32, osound, osound),
+    "attack_animation": rec(v, v),
+    "interact_animation": rec(v, v),
+    "additional_trade_cost": v,
+    "block_transformer": v,
+    "villager_food": v,
+    "dispense_behavior": nbt,
+    "stored_enchantments": lst(rec(v, v)),
+    "dye": v,
+    "dyed_color": i32,
+    "map_id": v,
+    "map_decorations": nbt,
+    "map_post_processing": v,
+    "charged_projectiles": lst(template),
+    "bundle_contents": lst(template),
+    "potion_contents": rec(opt(v), opt(i32), lst(effect), opt(string)),
+    "potion_duration_scale": f32,
+    "suspicious_stew_effects": lst(rec(v, v)),
+    "writable_book_content": lst(rec(string, opt(string))),
+    "written_book_content": rec(string, opt(string), string, v, lst(rec(text, opt(text))), boolean),
+    "trim": rec(trim_material, trim_pattern),
+    "debug_stick_state": nbt,
+    "entity_data": rec(v, nbt),
+    "bucket_entity_data": nbt,
+    "block_entity_data": rec(v, nbt),
+    "instrument": holder(rec(sound, f32, f32, v, text)),
+    "provides_trim_material": trim_material,
+    "ominous_bottle_amplifier": v,
+    "jukebox_playable": holder(rec(sound, text, f32, v)),
+    "provides_banner_patterns": holderset,
+    "recipes": nbt,
+    "lodestone_tracker": rec(opt(rec(string, i64)), boolean),
+    "firework_explosion": explosion,
+    "fireworks": rec(v, lst(explosion)),
+    "profile": profile,
+    "note_block_sound": string,
+    "banner_patterns": lst(rec(holder(rec(string, string)), v)),
+    "base_color": v,
+    "pot_decorations": rec(opt(template), opt(template), opt(template), opt(template)),
+    "container": lst(opt(template)),
+    "block_state": lst(rec(string, string)),
+    "bees": lst(rec(v, nbt, v, v)),
+    "sulfur_cube_content": template,
+    "lock": nbt,
+    "container_loot": nbt,
+    "break_sound": sound,
+    "compostable": number_or_name,
+    "cooking_fuel": rec(number_or_name, float_or_name),
+    "brewing_fuel": rec(number_or_name, float_or_name),
+    "mob_visibility": rec(holderset, f32),
+    "villager/variant": v,
+    "wolf/variant": v,
+    "wolf/sound_variant": v,
+    "wolf/collar": v,
+    "fox/variant": v,
+    "salmon/size": v,
+    "parrot/variant": v,
+    "tropical_fish/pattern": v,
+    "tropical_fish/base_color": v,
+    "tropical_fish/pattern_color": v,
+    "mooshroom/variant": v,
+    "rabbit/variant": v,
+    "pig/variant": v,
+    "pig/sound_variant": v,
+    "cow/variant": v,
+    "cow/sound_variant": v,
+    "chicken/variant": v,
+    "chicken/sound_variant": v,
+    "zombie_nautilus/variant": v,
+    "frog/variant": v,
+    "horse/variant": v,
+    "painting/variant": holder(rec(v, v, string, opt(text), opt(text))),
+    "llama/variant": v,
+    "axolotl/variant": v,
+    "cat/variant": v,
+    "cat/sound_variant": v,
+    "cat/collar": v,
+    "sheep/color": v,
+    "shulker/color": v,
+    "provides_pottery_pattern": v,
+    "sign_text_front": sign,
+    "sign_text_back": sign,
+    "waxed": unit,
+    "cushion/color": v,
+}
 
-if len(COMPONENTS) != len(gamedata.COMPONENTS):
-    raise ImportError("components.py does not match the version of Minecraft in the data file")
+if different := DECODERS.keys() ^ set(gamedata.COMPONENTS):
+    raise ImportError(f"components.py and the data file differ in components: {', '.join(sorted(different))}")
+COMPONENTS = [DECODERS[name] for name in gamedata.COMPONENTS]  # by the number on the wire
 
 
 class ItemStack:

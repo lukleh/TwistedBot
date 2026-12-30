@@ -93,4 +93,4 @@ Packet numbers, blocks, items and other registries are in twistedbot/data/minecr
 
 	uv run tools/minecraft_data/update.py 26.4.1
 
-The layout of packets, components of items and the physics are written by hand in packets.py, components.py, factory.py and physics.py, so check those against the new version too.
+The layout of packets, components of items and the physics are written by hand in packets.py, components.py, factory.py and physics.py, and the names of harmful blocks in blocks.py, so check those against the new version too. The unit tests find blocks and components that are missing or have another name, and components with a new layout when some item has them from the start.
