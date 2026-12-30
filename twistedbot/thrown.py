@@ -1,13 +1,14 @@
 """What becomes of the things that the bot has thrown to the commander.
 
 The server says who has picked up each thing. Those that lie together become one stack: one of them goes away, nobody
-has taken it, and right after that the other one grows. The server seldom says where something flies, so the place does
-not help to find the other one.
+has taken it, and right after that the other one grows. The server seldom says where something flies, so the other one
+is not always the nearest to the last known place, but it is not far from there.
 """
 
 from collections import Counter
 
 NEAR_HAND = 0.5  # blocks, where something thrown appears
+MAX_WAY = 8  # blocks that it can be away from its last known place
 
 
 class Thrown:
@@ -37,7 +38,7 @@ class Thrown:
 
     def on_grown(self, entity, by):
         for other, count in list(self.gone):
-            if count <= by and is_same(entity, other):
+            if count <= by and is_same(entity, other) and entity.position.distance(other.position) < MAX_WAY:
                 self.gone.remove((other, count))
                 self.lying[entity] = self.lying.get(entity, 0) + count
                 by -= count
