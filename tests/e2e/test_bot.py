@@ -1,5 +1,6 @@
 import itertools
 import json
+import math
 import re
 import time
 
@@ -528,6 +529,64 @@ def test_eats_when_it_is_hungry(bot, arena, commander, is_going):
 
 def food_of(arena):
     return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
+
+
+# ---- danger
+
+@pytest.fixture
+def night(arena):
+    """Mobs live only when the server is not peaceful, and the sun burns some of them."""
+    arena("difficulty normal", "time set midnight")
+    yield
+    arena("difficulty peaceful", "time set noon")
+
+
+def summon(arena, name, x, z):
+    arena(f"summon {name} ~{x} {FLOOR} {z} {{PersistenceRequired:1b,Tags:[mob]}}")
+
+
+def mobs_of(arena):
+    answer = arena("execute if entity @e[tag=mob]")
+    return int(answer.rsplit(" ", 1)[1]) if "Count" in answer else 0
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["zombie", "skeleton"])
+def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
+    arena(f"clear {BOT}", f"give {BOT} oak_log", f"give {BOT} iron_sword")
+    summon(arena, name, 6.5, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 25, "the mob is dead")
+    assert arena.health() >= 10
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["zombie", "creeper"])
+def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
+    """The mob follows it for all that time."""
+    arena(f"clear {BOT}")
+    summon(arena, name, 6.5, 0.5)
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        assert arena.health() == 20
+        time.sleep(0.5)
+    assert mobs_of(arena) == 1
+    assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) > 5
+
+
+@pytest.mark.alone
+def test_goes_on_with_the_order_after_a_fight(bot, arena, commander, night):
+    """A zombie comes while it chops the first tree, another while it carries the logs."""
+    arena(f"clear {COMMANDER}", f"clear {BOT}", f"give {BOT} iron_axe", f"give {BOT} iron_sword")
+    grow(arena, (6, 5), (-7, 7), kind="birch")
+    before = commander.say("bring 6 birch logs")
+    wait_until(lambda: logs_of(arena, BOT) >= 1, 20, "the bot has a log")
+    summon(arena, "zombie", 0.5, 9.5)
+    wait_until(lambda: mobs_of(arena) == 0, 25, "the first zombie is dead")
+    wait_until(lambda: logs_of(arena, BOT) >= 5, 40, "the bot has more logs")
+    summon(arena, "zombie", 3.5, -4.5)
+    answer(commander, before, "bring 6 birch log finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 6, 10, lambda: logs_of(arena, COMMANDER))
+    answer(commander, before, "first I defend myself", 1)
 
 
 @pytest.mark.alone

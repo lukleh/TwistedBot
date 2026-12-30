@@ -26,6 +26,7 @@ MOB_ATTACK = 20  # ticks between two hits of a mob
 FIST = 1, 4  # damage, and hits in a second
 ATTACK_DAMAGE, ATTACK_SPEED = 3, 5  # numbers of the attributes
 RESERVE = 6  # the health with which the bot wants to come out of a fight
+TOO_NEAR = 3  # blocks from a mob, not to run past it
 SAFE_STEPS = 6  # of a way before it looks around again
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
@@ -112,7 +113,7 @@ def weapon(items):
         if speed > 0 and strength(damage, speed) > strength(*best[1:]):
             best = item.name, damage, speed
     name, damage, speed = best
-    return name, damage, math.ceil(20 / speed)
+    return name, damage, math.ceil(round(20 / speed, 3))
 
 
 def strength(damage, speed):
@@ -234,6 +235,11 @@ async def way_out(job, start, enemies):
         middle = coords.offset(0.5, 0, 0.5)
         return sum(max(0, 1 - middle.distance(place) / mob.safe) for place, mob in places)
 
+    def leads_past(current, coords):
+        """Whether the step goes nearer to a mob that is already near."""
+        here, there = current.offset(0.5, 0, 0.5), coords.offset(0.5, 0, 0.5)
+        return any(there.distance(place) < min(TOO_NEAR, here.distance(place)) for place, _ in places)
+
     came_from, costs = {start: None}, {start: 0}
     heap, closed = [(0, next(order), start)], set()
     best, least = start, fear(start)
@@ -247,6 +253,8 @@ async def way_out(job, start, enemies):
             best, least = current, worst
         for state in space.neighbours_of(current):
             coords = state.coords
+            if leads_past(current, coords):
+                continue
             total = cost + edge_cost(current, coords) + 10 * max(0, fear(coords) - fear(current))
             if total < costs.get(coords, math.inf):
                 costs[coords], came_from[coords] = total, current
