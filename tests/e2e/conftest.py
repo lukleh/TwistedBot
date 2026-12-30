@@ -28,6 +28,8 @@ BOT, COMMANDER, STRANGER = (f"{name}_{WORKER}" for name in ("e2e_bot", "e2e_comm
 BASE, TOUR = f"base{WORKER}", f"tour{WORKER}"
 MIDDLE = 64 * WORKER  # x of the middle; the commands in the tests count from it with ~
 
+ATTEMPTS = os.path.join(tempfile.gettempdir(), f"twistedbot_test_attempts_{WORKER}.jsonl")
+
 FLOOR = -60  # y of the feet on the ground of a flat world
 
 
@@ -126,7 +128,8 @@ class Bot(Process):
     def __init__(self, *args, port=PORT, name=BOT):
         self.name = name
         self.teleports = 0  # how many times the server is expected to say where the bot is
-        super().__init__("bot.py", "--serverport", str(port), "--botname", name, "--commandername", COMMANDER, *args)
+        super().__init__("bot.py", "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
+                         "--attempts", ATTEMPTS, *args)
 
 
 @pytest.fixture(autouse=True)

@@ -1,8 +1,24 @@
+import json
 import re
 import time
 
 import pytest
-from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, WORKER, Bot, join, wait_until
+from conftest import (
+    ATTEMPTS,
+    BASE,
+    BOT,
+    COMMANDER,
+    FLOOR,
+    HOST,
+    MIDDLE,
+    PORT,
+    STRANGER,
+    TOUR,
+    WORKER,
+    Bot,
+    join,
+    wait_until,
+)
 from delay import SlowConnection
 from player import Player
 
@@ -731,3 +747,54 @@ def test_banned(arena):
         assert "disconnect.banned" in bot.log
     finally:
         arena(f"pardon {BOT}")
+
+
+# ---- trees
+
+def logs_of(server, name, kind="#minecraft:logs"):
+    """How many the player has. The command only counts them when it is to remove none."""
+    answer = server(f"clear {name} {kind} 0")
+    return int(re.search(r"Found (\d+)", answer)[1]) if "Found" in answer else 0
+
+
+def grow(server, *places, kind="oak"):
+    for x, z in places:
+        command = f"place feature minecraft:{kind} ~{x} {FLOOR} {z}"
+        wait_until(lambda command=command: "Placed" in server(command), 5, "a tree has grown")
+
+
+@pytest.mark.alone  # the bots of the others would take them
+def test_brings_logs(bot, arena, commander):
+    """From trees that have grown, and not from the wall of a house."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~3 {y} -3 ~3 {y + 2} 0 oak_log")
+    grow(arena, (8, 6), (-7, 7), (2, 13))
+    before = commander.say("bring 10 logs")
+    answer(commander, before, "bring 10 logs finished", 150)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 10, 10, lambda: logs_of(arena, COMMANDER))
+    assert "Test passed" in arena(f"execute if blocks ~3 {y} -3 ~3 {y + 2} 0 ~3 {y} -3 all")
+    assert arena.health() == 20
+
+
+def test_brings_logs_with_an_axe(bot, arena, commander):
+    """The one kind that was asked for, a part of a stack, and faster than with a hand."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"item replace entity {BOT} inventory.7 with birch_log 5")
+    grow(arena, (6, 5), kind="birch")
+    grow(arena, (-5, 5))
+    time.sleep(0.5)
+    before = commander.say("bring 7 birch logs")
+    answer(commander, before, "bring 7 birch log finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER, "birch_log") == 7, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, COMMANDER, "oak_log") == 0
+    assert "iron_axe" in arena.data(BOT, "SelectedItem")
+
+
+def test_says_when_there_are_not_enough_trees(bot, arena, commander):
+    grow(arena, (6, 5), kind="spruce")
+    answer(commander, commander.say("bring 60 spruce logs"), "see no more trees with spruce_log", 60)
+    with open(ATTEMPTS, encoding="utf-8") as attempts:
+        last = json.loads(attempts.readlines()[-1])
+    assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": "spruce_log", "count": 60}, "not found")
+    assert last["ticks"] > 100
+    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")

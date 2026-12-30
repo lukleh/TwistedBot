@@ -42,30 +42,44 @@ def cell_at_sign(grid, sign):
 
 
 async def travel(job, coords, near=None, avoid=None):
-    """Goes to the cell. Near is the position of someone the bot goes to: it stops up to two steps before the end, but
-    close to them. Avoid is a set of pairs of cells between which the bot could not get, kept for the next attempt."""
+    """Goes to the cell, or to the easiest one of more cells.
+
+    Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
+    is a set of pairs of cells between which the bot could not get, kept for the next attempt.
+    """
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    path = await find_path(job, start, coords, avoid)
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid)
     if path is None:
         avoid.clear()
-        raise Failed(Reason.NO_PATH, f"no path to {coords}")
+        raise Failed(Reason.NO_PATH, "no path")
     if start != grid.standing_on(job.body.aabb):
         raise Failed(Reason.MOVED, "the bot has moved during the search")
     await walk(job, path if near is None else shorten(path, near), avoid)
     avoid.clear()
 
 
-async def find_path(job, start, goal, avoid):
-    astar = AStar(job.world.grid, start, goal, avoid)
-    pause_at = time.perf_counter() + SEARCH_TIME
+class Slices:
+    """Divides a long computation among ticks: await pause() often enough."""
+
+    def __init__(self, job):
+        self.job = job
+        self.pause_at = time.perf_counter() + SEARCH_TIME
+
+    async def pause(self):
+        if time.perf_counter() > self.pause_at:
+            await self.job.tick()
+            self.pause_at = time.perf_counter() + SEARCH_TIME
+
+
+async def find_path(job, start, goals, avoid):
+    astar = AStar(job.world.grid, start, goals, avoid)
+    slices = Slices(job)
     for _ in astar:
-        if time.perf_counter() > pause_at:
-            await job.tick()
-            pause_at = time.perf_counter() + SEARCH_TIME
+        await slices.pause()
     return astar.path
 
 

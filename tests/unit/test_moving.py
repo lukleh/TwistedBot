@@ -62,7 +62,7 @@ class Walker:
     def go(self, goal):
         """At the first attempt."""
         avoid = set()
-        path = self.run(find_path(self.job, self.world.grid.standing_on(self.body.aabb), utils.Vector(*goal), avoid))
+        path = self.run(find_path(self.job, self.world.grid.standing_on(self.body.aabb), [utils.Vector(*goal)], avoid))
         assert path is not None, "no path"
         self.run(walk(self.job, path, avoid))
         self.idle(60)
@@ -267,7 +267,7 @@ def test_goes_diagonally_under_harm_above_the_jump():
     fill(grid, (0, 0, 0), (10, 0, 10), "stone")
     fill(grid, (5, 1, 5), (5, 1, 5), "soul_sand")
     fill(grid, (5, 5, 4), (5, 5, 4), "lava")
-    astar = AStar(grid, utils.Vector(4, 1, 4), utils.Vector(5, 1, 5))
+    astar = AStar(grid, utils.Vector(4, 1, 4), [utils.Vector(5, 1, 5)])
     list(astar)
     assert len(astar.path) == 2
 

@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from builder import fill, make_grid
-from fakes import said, sign, stack, swaps
+from fakes import said, sign, stack, swaps, tags, tree
 
 from twistedbot import jobs, skills
 from twistedbot.jobs import ARRIVAL_TICKS, SKILLS, Failed, Reason, skill
@@ -195,6 +195,7 @@ LONG_COMMANDS = {
     "go home": "go to home", "rotate tour": 'rotate signs in group "tour"',
     "circulate tour": 'circulate signs in group "tour"', "follow": "following Boss",
     "look at me": "look at player Boss", "show cursor": "show player Boss cursor",
+    "bring 10 logs": "bring 10 logs",
     "drop inventory": "drop inventory", "debug inventoryselect bread": "hold item bread",
 }
 SHORT_COMMANDS = {"help", "stop"}
@@ -209,6 +210,8 @@ def ready_world(world):
         fill(world.grid, (x, 1, 0), (x, 1, 0), "oak_sign")
         world.sign_waypoints.update_sign(Vector(x, 1, 0), ["waypoint", *lines, "", ""][:4])
     world.inventory.set_slot(0, 9, 20, stack("bread"))
+    world.protocol.tags = tags()
+    tree(world.grid, -9, 9)
     return world
 
 

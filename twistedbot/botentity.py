@@ -1,4 +1,4 @@
-from . import logbot, packets, skills, utils  # noqa: F401
+from . import collecting, logbot, packets, skills, utils  # noqa: F401, they register what the bot can do
 from .gridspace import SLIPPERY
 from .jobs import Jobs
 from .physics import BotObject, Physics
@@ -10,7 +10,7 @@ RESPAWN_DELAY = 2.0
 
 
 class BotEntity:
-    def __init__(self, world, name):
+    def __init__(self, world, name, attempts=None):
         self.world = world
         self.name = name
         self.bot_object = BotObject()
@@ -20,8 +20,9 @@ class BotEntity:
         self.location_received = False
         self.last_input = None
         self.is_loaded = False
-        self.jobs = Jobs(world)
+        self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
+        self.sequence = 0  # of the last click on a block
 
     @property
     def physics(self):

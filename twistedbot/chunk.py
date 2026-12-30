@@ -59,6 +59,12 @@ class Section:
             return value if value < gamedata.STATE_COUNT else UNREADABLE
         return self.palette[value] if value < len(self.palette) else UNREADABLE
 
+    def find(self, state_ids):
+        """Indexes of the blocks with these states. Quick when there are none."""
+        if self.palette is not None and state_ids.isdisjoint(self.palette):
+            return []
+        return [i for i in range(SECTION_SIZE) if self.get(i) in state_ids]
+
     def set(self, index, state_id):
         if self.unpacked is None:
             self.unpacked = array.array("H", [self.get(i) for i in range(SECTION_SIZE)])

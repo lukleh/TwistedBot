@@ -22,11 +22,13 @@ In `server.properties` set `online-mode=false`. New servers also have `white-lis
 - Solid block awareness
 - Avoiding lava, fire, web, cactus and other harmful blocks
 - Reasonable handling of vines, ladders and water
-- No active interaction with the world. That is no digging, placing blocks, open/close doors, etc.
+- Cuts trees and brings you the logs. No other active interaction with the world: no placing of blocks, opening of doors, etc.
 - Use signs to set up points to rotate  -> details below
 - Configure using command line arguments or modifying twistedbot/config.py
 - In the idle state bot just stares at you, turning his head and body.
 - After a death or a lost connection the bot comes back and continues, with following as soon as it sees you again. It ends when connecting again would not help: after a ban or a kick without a reason, when it is not on the whitelist, or when the server has another version or is in online mode. After a kick with a reason it comes back, because that is also how servers announce a restart.
+- 'bring 10 logs' (or 'bring 5 birch logs') sends the bot to cut trees, pick up the logs and throw them to you. It uses the best tool it has. It takes only trees that have grown, not logs that are a part of a building, unless they touch a tree. Logs it already has count too.
+- The result of every command is added to `~/.local/state/twistedbot/attempts.jsonl`, see `--attempts`. Later the bot is to learn from it.
 - Known limits: the bot does not run away from lava or fire that comes to it, does not count its breath in long flooded tunnels, does not climb scaffolding, and waits when the commander flies.
 
 #### Usage

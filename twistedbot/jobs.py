@@ -12,6 +12,8 @@ it was asked for raises Failed, any other exception is an error of the bot.
 
 import enum
 import inspect
+import json
+import time
 import types
 from collections import deque
 from dataclasses import dataclass, field
@@ -134,8 +136,10 @@ class Job:
 class Jobs:
     """Decides which job runs. A command goes before what the bot does on its own."""
 
-    def __init__(self, world):
+    def __init__(self, world, attempts=None):
+        """Attempts is a file for the result of every command, one JSON object on a line."""
         self.world = world
+        self.attempts = attempts
         self.command = None  # the order that has not ended yet
         self.job = None
         self.cancel_reason = None
@@ -220,7 +224,19 @@ class Jobs:
     def end(self, reason=None, detail=""):
         job, self.job = self.job, None
         self.history.append(Outcome(job.title, job.order.skill.name, job.order.args, reason, detail, job.ticks))
+        if self.attempts is not None and job.order.is_command:
+            self.attempts.write(json.dumps(self.record(self.history[-1])) + "\n")
+            self.attempts.flush()
         log.msg(f"{'done' if reason is None else reason.value}: {job.title} after {job.ticks} ticks. {detail}")
         if job.order is self.command and reason not in (Reason.CANCELLED, Reason.DIED):
             self.command = None
             job.say(detail or f"{job.title} finished")
+
+    def record(self, outcome):
+        """What the bot can learn from later: what it has tried, where, how long it took and how it ended."""
+        return {
+            "time": round(time.time()), "skill": outcome.skill, "args": outcome.args,
+            "result": "done" if outcome.reason is None else outcome.reason.value, "detail": outcome.detail,
+            "ticks": outcome.ticks, "dimension": self.world.dimension.name,
+            "position": [round(c, 1) for c in self.world.bot.bot_object.position.tuple],
+        }

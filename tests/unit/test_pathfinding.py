@@ -8,7 +8,7 @@ from twistedbot.utils import Vector
 
 
 def find(grid, start=(0, 1, 0), goal=(6, 1, 0)):
-    astar = AStar(grid, Vector(*start), Vector(*goal))
+    astar = AStar(grid, Vector(*start), [Vector(*goal)])
     for _ in astar:
         pass
     return None if astar.path is None else [c.tuple for c in astar.path]
@@ -107,7 +107,7 @@ def test_long_way_around_near_goal():
 def test_avoids_given_move():
     grid = make_grid()
     move = Vector(2, 1, 0), Vector(3, 1, 0)
-    astar = AStar(grid, Vector(0, 1, 0), Vector(6, 1, 0), {move})
+    astar = AStar(grid, Vector(0, 1, 0), [Vector(6, 1, 0)], {move})
     list(astar)
     assert move not in list(itertools.pairwise(astar.path))
     assert len(astar.path) == 7

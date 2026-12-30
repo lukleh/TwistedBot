@@ -1,0 +1,403 @@
+"""Digging, trees, picking up and handing over, with a server that does what the official one does with the clicks."""
+
+import json
+import math
+import struct
+
+import pytest
+from builder import fill, find_state, make_grid
+from fakes import LOGS, said, stack, tags, tree
+
+from twistedbot import blocks, collecting, digging, gamedata, packets, utils, wire
+from twistedbot.collecting import Wanted, cells_to_pick_up_from, find_trees
+from twistedbot.digging import best_tool, cells_to_dig_from, progress_per_tick
+from twistedbot.entities import Entity
+from twistedbot.jobs import Reason
+from twistedbot.physics import Physics
+from twistedbot.utils import Vector
+
+
+class DiggingServer:
+    """Breaks blocks, drops logs, lets the bot pick them up. By ServerPlayerGameMode of the official server."""
+
+    def __init__(self, world):
+        self.world = world
+        self.protocol = world.protocol
+        self.protocol.tags = tags()
+        self.started = None
+        self.tick_number = 0
+        self.allows = True
+        self.broken, self.aborted, self.wrong = [], [], []
+        self.eid = 1000
+        self.seen = 0
+
+    def tick(self):
+        self.tick_number += 1
+        packets_, self.seen = self.protocol.sent[self.seen:], len(self.protocol.sent)
+        for name, body in packets_:
+            if name == "player_action":
+                self.action(wire.Reader(body))
+            elif name == "container_click":
+                self.click(wire.Reader(body))
+        self.pick_up()
+
+    def action(self, r):
+        kind, coords = r.varint(), r.position()
+        state = self.world.grid.get_state(*coords)
+        if kind == packets.DIG_START:
+            assert self.started is None
+            self.started = coords, self.tick_number
+        elif kind == packets.DIG_ABORT:
+            self.aborted.append(coords)
+            self.started = None
+        elif kind == packets.DIG_STOP:
+            assert self.started[0] == coords
+            progress = progress_per_tick(self.world, state, self.world.inventory.held_item)
+            ticks = self.tick_number - self.started[1] + 1
+            self.started = None
+            if ticks * progress < 0.7:
+                self.wrong.append(coords)
+            elif self.allows:
+                self.break_block(coords, state)
+
+    def break_block(self, coords, state):
+        self.broken.append((state.name, coords))
+        self.world.updates.packet("block_update", {"changes": [(*coords, 0)]})
+        if state.name in LOGS:
+            self.drop(state.name, Vector(coords[0] + 0.5, 1.0, coords[2] + 0.5))
+
+    def drop(self, name, position):
+        self.eid += 1
+        item = Entity(self.eid, gamedata.ENTITIES.index("item"), position)
+        item.data["item"] = stack(name)
+        item.lands = self.tick_number + 10
+        self.world.entities.add(item)
+
+    def pick_up(self):
+        body = self.world.bot.bot_object
+        for entity in self.world.entities.near(body.position, 3):
+            near = max(abs(entity.position.x - body.x), abs(entity.position.z - body.z)) < 1.425
+            if "item" in entity.data and near and self.tick_number > entity.lands and self.allows:
+                self.world.entities.remove([entity.eid])
+                self.give(entity.data["item"])
+
+    def give(self, item):
+        inventory = self.world.inventory
+        same = [i for i in range(9, 45) if inventory.slots[i] and inventory.slots[i].name == item.name]
+        slot = same[0] if same else inventory.slots.index(None, 9)
+        count = inventory.slots[slot].count if same else 0
+        inventory.set_slot(0, 1, slot, stack(item.name, count + item.count))
+
+    def click(self, r):
+        r.varint(), r.varint()
+        slot, button, mode = r.i16(), r.i8(), r.varint()
+        inventory = self.world.inventory
+        item = inventory.slots[slot]
+        if mode == 4 and item is not None:
+            left = 0 if button == 1 else item.count - 1
+            inventory.set_slot(0, 1, slot, stack(item.name, left) if left else None)
+        elif mode == 2:
+            hotbar = 36 + button
+            inventory.slots[slot], inventory.slots[hotbar] = inventory.slots[hotbar], inventory.slots[slot]
+
+
+@pytest.fixture
+def server(world):
+    world.dimension.grid = world.sign_waypoints.grid = make_grid(radius=2)
+    world.bot.bot_object.set_xyz(0.5, 1, 0.5)
+    world.bot.bot_object.on_ground = True
+    world.commander.entity.position = Vector(-3.5, 1, 0.5)
+    return DiggingServer(world)
+
+
+def play(world, server, ticks, until=lambda: False):
+    """The same order as in BotEntity.tick."""
+    body = world.bot.bot_object
+    for _ in range(ticks):
+        world.bot.is_holding_position = True
+        world.bot.jobs.step()
+        if world.bot.is_holding_position:
+            world.bot.hold_position(body)
+        Physics(world.grid).tick(body)
+        body.direction, body.is_jumping, body.is_sneaking = utils.Vector2D(0, 0), False, False
+        server.tick()
+        world.game_ticks += 1
+        if world.bot.jobs.command is None or until():
+            return
+
+
+def count(world, name):
+    grid = world.grid
+    return sum(grid.get_state(x, y, z).name == name for x in range(-32, 32) for y in range(12) for z in range(-32, 32))
+
+
+# ---- how long it takes. The numbers are from the wiki page Breaking, in seconds for the right tool and the others.
+
+@pytest.mark.parametrize("block,item,seconds", [
+    ("oak_log", None, 3), ("oak_log", "wooden_axe", 1.5), ("oak_log", "iron_axe", 0.5), ("oak_log", "iron_pickaxe", 3),
+    ("stone", None, 7.5), ("stone", "wooden_pickaxe", 1.15), ("stone", "iron_pickaxe", 0.4),
+    ("iron_ore", "wooden_pickaxe", 7.5), ("iron_ore", "iron_pickaxe", 0.75), ("obsidian", None, 250),
+    ("oak_leaves", None, 0.3),
+])
+def test_time(world, server, block, item, seconds):
+    state = blocks.state(find_state(block))
+    progress = progress_per_tick(world, state, item and stack(item))
+    assert math.ceil(1 / progress - 1e-9) == round(seconds * 20)
+
+
+def test_what_changes_the_time(world, server):
+    log, axe, body = blocks.state(find_state("oak_log")), stack("iron_axe"), world.bot.bot_object
+    usual = progress_per_tick(world, log, axe)
+    assert usual == pytest.approx(6 / 2 / 30)
+    body.attributes["mining_efficiency"] = 26
+    assert progress_per_tick(world, log, axe) == pytest.approx(32 / 2 / 30)
+    assert progress_per_tick(world, log, None) == pytest.approx(1 / 2 / 30)  # not with a hand
+    body.attributes["mining_efficiency"] = 0
+    world.bot.status.effects = {"haste": 1}
+    assert progress_per_tick(world, log, axe) == pytest.approx(usual * 1.4)
+    world.bot.status.effects = {"mining_fatigue": 0}
+    assert progress_per_tick(world, log, axe) == pytest.approx(usual * 0.3)
+    world.bot.status.effects = {}
+    body.attributes["block_break_speed"] = 2
+    assert progress_per_tick(world, log, axe) == pytest.approx(usual * 2)
+    body.attributes["block_break_speed"] = 1
+    body.on_ground = False
+    assert progress_per_tick(world, log, axe) == pytest.approx(usual / 5)
+    body.on_ground = True
+    fill(world.grid, (0, 2, 0), (0, 2, 0), "water")
+    assert progress_per_tick(world, log, axe) == pytest.approx(usual / 5)
+
+
+def test_what_cannot_be_broken(world, server):
+    assert progress_per_tick(world, blocks.state(find_state("bedrock")), stack("iron_pickaxe")) == 0
+    assert progress_per_tick(world, blocks.state(find_state("short_grass")), None) >= 1
+
+
+def test_best_tool(world, server):
+    log = blocks.state(find_state("oak_log"))
+    assert best_tool(world, log) is None
+    for slot, name in ((9, "bread"), (12, "wooden_axe"), (20, "iron_axe"), (40, "iron_pickaxe")):
+        world.inventory.set_slot(0, 1, slot, stack(name))
+    assert best_tool(world, log) == "iron_axe"
+    assert best_tool(world, blocks.state(find_state("stone"))) == "iron_pickaxe"
+    assert best_tool(world, blocks.state(find_state("short_grass"))) is None
+
+
+# ---- where from
+
+def test_cells_to_dig_from(server):
+    def heights(y):
+        grid = make_grid([((5, y, 0), (5, y, 0), "oak_log")])
+        cells = list(cells_to_dig_from(grid, Vector(5, y, 0), lambda state: False))
+        assert all(cell.y == 1 for cell in cells)
+        return len(cells)
+    assert heights(1) > 40
+    assert heights(6) > 0  # its lower side is 3.4 above the eyes
+    assert heights(8) == 0
+
+
+def test_does_not_dig_through_walls(server):
+    grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log"), ((4, 1, -9), (4, 4, 9), "stone")])
+    cells = list(cells_to_dig_from(grid, Vector(5, 1, 0), lambda state: False))
+    assert cells and all(cell.x > 4 for cell in cells)
+
+
+def test_does_not_stand_on_what_it_digs(server):
+    grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log")])
+    assert not [c for c in cells_to_dig_from(grid, Vector(5, 1, 0), lambda state: False) if (c.x, c.z) == (5, 0)]
+
+
+# ---- trees
+
+def finds(world):
+    jobs = world.bot.jobs
+    jobs.order("bring", what="logs", count=1)
+    jobs.choose()
+    search = find_trees(jobs.job, Wanted(world, "logs"))
+    jobs.job.running.close()
+    while True:
+        try:
+            search.send(None)
+        except StopIteration as e:
+            return sorted(len(tree) for tree in e.value)
+
+
+def test_finds_only_trees_that_have_grown(world, server):
+    grid = world.grid
+    tree(grid, 5, 5)
+    tree(grid, -9, 7, height=7, kind="birch")
+    fill(grid, (-20, 1, -20), (-15, 3, -20), "oak_log", axis="y")  # a wall
+    fill(grid, (10, 1, -10), (10, 4, -10), "oak_log", axis="y")  # with leaves that somebody has placed
+    fill(grid, (10, 5, -10), (10, 5, -10), "oak_leaves", distance="1", persistent="true")
+    assert finds(world) == [5, 7]
+
+
+# ---- the whole way
+
+def test_brings_logs(world, server):
+    tree(world.grid, 5, 5)
+    tree(world.grid, -9, 7)
+    tree(world.grid, 9, -7, kind="birch")
+    world.chat.process_command_line("bring 7 logs")
+    play(world, server, 4000)
+    assert "bring 7 logs finished" in said(world)
+    assert not server.wrong and not server.aborted
+    assert Wanted(world, "logs").held() == 0 or sum(n in LOGS for n, _ in server.broken) > 7
+    assert sum(name in LOGS for name, _ in server.broken) == 7
+    clicks = [wire.Reader(body) for name, body in world.protocol.sent if name == "container_click"]
+    assert len(clicks) in (1, 2)  # whole stacks
+
+
+def test_one_kind_and_a_part_of_a_stack(world, server):
+    tree(world.grid, 5, 5)
+    tree(world.grid, -9, 7, kind="birch")
+    world.inventory.set_slot(0, 1, 20, stack("birch_log", 6))
+    world.inventory.set_slot(0, 1, 21, stack("oak_log", 9))
+    world.chat.process_command_line("bring 4 birch logs")
+    play(world, server, 2000)
+    assert server.broken == [] and Wanted(world, "birch_log").held() == 2 and Wanted(world, "oak_log").held() == 9
+    world.chat.process_command_line("bring 4 birch logs")
+    play(world, server, 2000)
+    assert {name for name, _ in server.broken} <= {"birch_log", "birch_leaves"}
+    assert Wanted(world, "birch_log").held() == 0 and Wanted(world, "oak_log").held() == 9
+
+
+def test_not_enough_trees(world, server):
+    tree(world.grid, 5, 5)
+    fill(world.grid, (-9, 1, -9), (-9, 4, -9), "oak_log", axis="y")
+    world.chat.process_command_line("bring 30 logs")
+    play(world, server, 4000)
+    assert world.bot.jobs.history[-1].reason is Reason.NOT_FOUND
+    assert "I have 5 and see no more trees with logs" in said(world)
+    assert count(world, "oak_log") == 4
+
+
+def test_server_that_does_not_allow_it(world, server):
+    """As in the protected area around the spawn."""
+    tree(world.grid, 5, 5)
+    server.allows = False
+    world.chat.process_command_line("bring 3 logs")
+    play(world, server, 4000)
+    assert world.bot.jobs.history[-1].reason is Reason.REFUSED
+    assert count(world, "oak_log") == 5
+
+
+def test_stop_in_the_middle_of_digging(world, server):
+    tree(world.grid, 2, 2)
+    world.chat.process_command_line("bring 3 logs")
+    play(world, server, 500, until=lambda: server.started is not None)
+    world.chat.process_command_line("stop")
+    play(world, server, 1)
+    assert len(server.aborted) == 1 and server.started is None
+
+
+def test_abort_is_not_sent_to_another_connection(world, server):
+    tree(world.grid, 2, 2)
+    world.chat.process_command_line("bring 3 logs")
+    play(world, server, 500, until=lambda: server.started is not None)
+    old, new = world.protocol, type(world.protocol)()
+    world.protocol = new
+    world.bot.jobs.restart()
+    world.bot.jobs.step()
+    assert new.sent == [] and packets.DIG_ABORT not in [body[0] for name, body in old.sent if name == "player_action"]
+
+
+def test_uses_an_axe(world, server):
+    tree(world.grid, 5, 5)
+    world.inventory.set_slot(0, 1, 20, stack("iron_axe"))
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 1000)
+    assert "bring 1 logs finished" in said(world) and world.inventory.held_item.name == "iron_axe"
+
+
+def test_throw_that_is_not_accepted(world, server):
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
+    server.click = lambda r: None
+    world.chat.process_command_line("bring 3 logs")
+    play(world, server, 1000)
+    assert world.bot.jobs.history[-1].reason is Reason.REFUSED
+
+
+def test_drop_that_cannot_be_reached(world, server):
+    """It lies on a high column, so the bot takes another one."""
+    fill(world.grid, (4, 1, 4), (4, 6, 4), "stone")
+    server.drop("oak_log", Vector(4.5, 7, 4.5))
+    tree(world.grid, -6, 5)
+    world.chat.process_command_line("bring 2 logs")
+    play(world, server, 3000)
+    assert "bring 2 logs finished" in said(world) and len([n for n, _ in server.broken if n in LOGS]) == 2
+
+
+def test_commander_who_has_left(world, server):
+    commander = world.commander.entity
+    tree(world.grid, 12, 12)
+    world.chat.process_command_line("bring 2 logs")
+    play(world, server, 3000, until=lambda: len(server.broken) == 1)
+    world.entities.remove([commander.eid])
+    play(world, server, 1500, until=lambda: world.bot.bot_object.x < 0)
+    play(world, server, 100)
+    assert world.bot.jobs.command is not None and Wanted(world, "logs").held() == 2  # it waits where they were
+    world.entities.add(commander)
+    play(world, server, 200)
+    assert Wanted(world, "logs").held() == 0 and world.bot.jobs.history[-1].reason is None
+
+
+@pytest.mark.parametrize("position,near", [
+    ((5.5, 1.0, 5.5), True), ((5.9, 2.9, 5.5), True), ((5.5, 3.9, 5.5), False)])
+def test_cells_to_pick_up_from(position, near):
+    cells = cells_to_pick_up_from(make_grid(), Vector(*position))
+    assert (Vector(5, 1, 5) in cells) == near and Vector(8, 1, 5) not in cells
+
+
+def test_drop_at_the_far_side_of_a_block():
+    cells = cells_to_pick_up_from(make_grid(), Vector(5.1, 1, 5.5))
+    assert Vector(4, 1, 5) in cells and Vector(6, 1, 5) not in cells
+
+
+@pytest.mark.parametrize("command,answer", [
+    ("bring", "how many"), ("bring logs", "how many"), ("bring 0 logs", "how many"), ("bring 641 logs", "how many"),
+    ("bring -3 logs", "how many"), ("bring ² logs", "how many"), ("bring 3 diamonds", "only bring logs"),
+    ("bring 3 nice logs", "only bring logs"),
+])
+def test_wrong_orders(world, command, answer):
+    world.chat.process_command_line(command)
+    assert world.bot.jobs.command is None and answer in " ".join(said(world))
+
+
+def test_attempts_are_recorded(world, server, tmp_path):
+    path = tmp_path / "attempts.jsonl"
+    with path.open("a") as file:
+        world.bot.jobs.attempts = file
+        world.chat.process_command_line("bring 3 birch logs")
+        play(world, server, 200)
+        for _ in range(5):  # what the bot does on its own is not there
+            world.bot.jobs.step()
+        world.chat.process_command_line("drop inventory")
+        play(world, server, 10)
+        lines = [json.loads(line) for line in path.read_text().splitlines()]  # at once, not at the end
+    assert [(r["skill"], r["result"]) for r in lines] == [("bring", "not found"), ("drop inventory", "done")]
+    assert lines[0]["args"] == {"what": "birch_log", "count": 3} and lines[0]["dimension"] == "overworld"
+    assert lines[0]["position"] == [0.5, 1, 0.5] and lines[0]["ticks"] >= 0
+
+
+def test_player_action():
+    """Layout of ServerboundPlayerActionPacket: action, position, side, sequence."""
+    body = packets.player_action(packets.DIG_STOP, Vector(3, -60, -7), digging.UP, 300)
+    r = wire.Reader(body)
+    assert (r.varint(), r.position(), r.i8(), r.varint(), r.remaining) == (3, (3, -60, -7), 1, 300, 0)
+    assert struct.unpack(">b", body[9:10]) == (1,)
+
+
+def test_block_that_only_changes_is_not_broken(world, server):
+    """The leaves beside a broken log get another state."""
+    tree(world.grid, 2, 2)
+    server.allows = False
+    collecting_ids = Wanted(world, "logs").state_ids()
+    assert find_state("oak_log", axis="x") in collecting_ids and find_state("oak_leaves") not in collecting_ids
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 500, until=lambda: server.started is not None)
+    coords = server.started[0]
+    x = find_state("oak_log", axis="x")
+    world.updates.packet("block_update", {"changes": [(*coords, x)]})
+    play(world, server, collecting.MAX_ANSWER_TICKS + 100, until=lambda: server.started is None)
+    assert server.broken == [] and world.bot.jobs.command is not None

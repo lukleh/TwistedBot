@@ -6,6 +6,8 @@ WHISPER = False  # answer with /tell instead of public chat
 COMMANDER = "lukleh"
 USERNAME = "twistedbot"
 
+ATTEMPTS = "~/.local/state/twistedbot/attempts.jsonl"  # what the bot has tried and how it ended
+
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 25565
 PROXY_PORT = 25566
