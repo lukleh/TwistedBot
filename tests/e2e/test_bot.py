@@ -942,6 +942,15 @@ def test_never_gives_more_than_was_asked_for(bot, arena, commander):
     assert logs_of(arena, BOT) == 13
 
 
+@pytest.mark.parametrize("speed", [0.3, 0.45])
+def test_picks_up_a_log_that_still_flies(bot, arena, commander, speed):
+    """The server says where it is only when it appears and when it lands, up to four blocks away."""
+    arena(f"clear {COMMANDER}")
+    arena(f"summon item ~5 {FLOOR + 0.5} 2 {{Item:{{id:oak_log}},PickupDelay:10,Motion:[{speed}d,0.35d,0.1d]}}")
+    answer(commander, commander.say("bring 1 logs"), "bring 1 logs finished", 30)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
+
+
 def test_log_that_was_replaced_on_the_way(bot, arena, commander):
     y = FLOOR
     arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",

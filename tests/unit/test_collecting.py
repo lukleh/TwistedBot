@@ -1,10 +1,12 @@
 """Digging, trees, picking up and handing over, with a server that does what the official one does with the clicks."""
 
+import gzip
 import itertools
 import json
 import math
 import struct
 from collections import Counter
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +14,7 @@ from builder import fill, find_state, make_grid
 from fakes import LEAVES, LOGS, said, stack, tags, tree
 
 from twistedbot import blocks, collecting, config, digging, gamedata, jobs, moving, packets, utils, wire
+from twistedbot.axisbox import AABB
 from twistedbot.collecting import Blocks, Wanted, cells_to_pick_up_from, find_trees
 from twistedbot.digging import best_tool, cells_to_dig_from, progress_per_tick
 from twistedbot.entities import Entity
@@ -884,6 +887,77 @@ def finish(world, server, action):
         server.tick()
         world.game_ticks += 1
     raise AssertionError("it has not ended")
+
+
+# 57 logs that fell on the official server: when it said where the log is, and the true place in each tick.
+FALLING = json.loads(gzip.decompress((Path(__file__).parent / "falling_logs.json.gz").read_bytes()))
+
+
+def ground_of(scene, grid):
+    """What the logs fell on."""
+    if scene == "slope":
+        for x in range(-16, 10):
+            fill(grid, (x, 1, -16), (x, min(8, 10 - x), 16), "stone")
+    if scene == "leaves":
+        fill(grid, (0, 3, -2), (4, 3, 2), "oak_leaves", persistent="true")
+        fill(grid, (1, 4, -1), (3, 4, 1), "oak_leaves", persistent="true")
+
+
+def pick_up_falling(world, chosen, log, delay):
+    """Starts so many ticks after the log has appeared. The true place decides when the bot gets it."""
+    ground_of(log["scene"], world.grid)
+    body = world.bot.bot_object
+    body.set_xyz(-1.5, 9 if log["scene"] == "slope" else 1, 0.5)
+    reports = {tick: Vector(*place) for tick, *place in log["reports"]}
+    item = Entity(1, gamedata.ENTITIES.index("item"), reports[0])
+    item.data["item"] = stack("oak_log")
+    world.entities.add(item)
+    chosen.job.running = collecting.pick_up(chosen.job, item)
+    for tick in range(300):
+        item.position = reports.get(tick, item.position)
+        world.bot.is_holding_position = True
+        if tick >= delay:
+            chosen.job.start_tick()
+            try:
+                chosen.job.running.send(None)
+            except StopIteration:
+                return True
+            except Failed as e:
+                assert e.reason is Reason.NO_PATH
+                return False
+        if world.bot.is_holding_position:
+            world.bot.hold_position(body)
+        Physics(world.grid).tick(body)
+        body.direction, body.is_jumping, body.is_sneaking = utils.Vector2D(0, 0), False, False
+        place = Vector(*log["places"][min(tick, 60)])
+        reach = body.aabb.expand(1, 0.5, 1)
+        if tick >= 10 and reach.collides(AABB(place.x - 0.125, place.y, place.z - 0.125,
+                                              place.x + 0.125, place.y + 0.25, place.z + 0.125)):
+            world.entities.remove([1])
+        world.game_ticks += 1
+    raise AssertionError("it has not ended")
+
+
+@pytest.mark.parametrize("delay", [0, 8, 25])
+@pytest.mark.parametrize("number", range(len(FALLING)))
+def test_goes_to_where_a_log_falls(world, server, chosen, number, delay):
+    """Those that stay on leaves are too high."""
+    log = FALLING[number]
+    assert pick_up_falling(world, chosen, log, delay) == (log["scene"] != "leaves")
+
+
+def test_does_not_follow_for_ever_what_moves(world, server, chosen):
+    """Such as in a stream that goes around."""
+    item = Entity(1, gamedata.ENTITIES.index("item"), Vector(8, 5, 0))
+    item.data["item"] = stack("oak_log")
+    world.entities.add(item)
+    action = collecting.pick_up(chosen.job, item)
+    with pytest.raises(Failed) as failure:
+        for tick in range(2000):
+            item.position = Vector(8 + tick % 2, 5, 0)
+            action.send(None)
+            world.game_ticks += 1
+    assert failure.value.reason is Reason.REFUSED
 
 
 def test_place_that_was_no_good_is_not_tried_again(world, server, chosen):
