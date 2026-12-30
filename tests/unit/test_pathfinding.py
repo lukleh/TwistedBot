@@ -97,7 +97,7 @@ def test_goes_around_to_a_field(entrance):
 
 
 def falls_on_a_long_way(*changes):
-    """How often the bot falls on a field. The way is nearly as long as the search goes, and starts on a higher block."""
+    """How often the bot falls on a field. The way starts a block higher and is nearly as long as the search goes."""
     way = [((-30, 0, 0), (30, 0, 0)), ((30, 0, 0), (30, 0, 4)), ((-30, 0, 4), (30, 0, 4)), ((-30, 0, 4), (-30, 0, 8)),
            ((-30, 0, 8), (-18, 0, 8))]
     grid = make_grid([*((*part, "stone") for part in way), ((-30, 1, 0), (-30, 1, 0), "stone"),
