@@ -1,29 +1,200 @@
 # What the bot can do
 
-Everything in Minecraft 26.4.1 that a player can do or meet. Made by `tools/minecraft_data/checklist.py` from the official server; do not edit it here.
+What a player can do or meet in Minecraft 26.4.1. Made by `tools/minecraft_data/checklist.py`; do not edit it here.
+
+The sections from *Breaking blocks, by the tool* on are generated from the official server. The sections before are written by hand in `tools/minecraft_data/checklist.json`, because the server has no list of such things. They can miss something. So can the generated ones, when a thing is in none of the lists they are made from. Add what you find.
 
 Done means that a test on the official server shows it. Things that work alike share a line. A line with *first* is needed to live alone for three days.
 
 | | done | to do | left out |
 |---|---:|---:|---:|
-| Breaking blocks, by the tool | 1 | 8 | 1 |
+| Own body and inventory | 4 | 15 | 0 |
+| Moving | 5 | 20 | 0 |
+| Fighting | 0 | 30 | 0 |
+| What happens by itself | 1 | 32 | 0 |
+| Living from the world | 0 | 22 | 0 |
+| Redstone and machines | 0 | 7 | 0 |
+| Other dimensions | 0 | 5 | 0 |
+| Breaking blocks, by the tool | 1 | 11 | 1 |
 | Placing blocks, by how they turn and join | 0 | 96 | 9 |
 | Using a block | 0 | 45 | 7 |
 | Using an item on a block | 0 | 44 | 2 |
 | Using an item | 0 | 25 | 2 |
-| What else items do, by their data | 1 | 48 | 7 |
+| What else items do, by their data | 0 | 49 | 7 |
 | Using an entity | 0 | 51 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
 | Windows | 0 | 26 | 0 |
 | Recipes, by type | 0 | 22 | 0 |
-| Blocks that act on who touches them | 2 | 34 | 0 |
+| Blocks that act on who touches them | 1 | 35 | 0 |
 | Blocks that react to a hit or a projectile | 0 | 14 | 0 |
 | Blocks that give a redstone signal | 0 | 17 | 0 |
 | Effects | 0 | 39 | 2 |
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 9 | 41 | 19 |
-| **All** | **13** | **610** | **53** |
+| What a client can tell the server | 8 | 42 | 19 |
+| **All** | **20** | **747** | **53** |
+
+## Own body and inventory
+
+- [ ] own window: move, split and join stacks *first*
+- [ ] own window: craft in its 2x2 grid *first*
+- [ ] own window: put on armour and take it off
+- [ ] own window: the slot of the off hand
+- [x] picking up items from the ground
+- [x] throwing items to another player
+- [ ] items on the ground disappear after a while
+- [ ] health: comes back when not hungry *first*
+- [ ] hunger: work makes hungry, eat in time, cannot sprint when hungry *first*
+- [x] breath: stay up when idle in deep water
+- [ ] breath: come up in time when diving *first*
+- [ ] burning: get out of the fire, water puts it out *first*
+- [ ] freezing in powder snow, leather armour protects
+- [ ] experience: collect it, levels pay for enchanting and the anvil
+- [ ] sleeping: in the dark, not with monsters near, skips the night *first*
+- [ ] sleeping in a straw bed: it is gone afterwards and does not set the respawn point
+- [ ] respawn point: set by a bed or a respawn anchor, lost with it
+- [x] going on after a death
+- [ ] fetching own things after a death
+
+## Moving
+
+- [x] walking over steps, stairs and slabs
+- [x] climbing a ladder
+- [ ] climbing vines and scaffolding
+- [x] crossing deep water
+- [ ] swimming under water
+- [ ] crawling through a gap one block high
+- [ ] sprinting, also with jumps *first*
+- [ ] sneaking: not falling from an edge *first*
+- [ ] falling: from what height it hurts, what breaks the fall *first*
+- [x] ice: not sliding too far
+- [ ] soul sand, honey and slime: slow, sticky, bouncing
+- [x] pushed by a current and by an explosion
+- [ ] building a way: a bridge over a gap, a pillar under oneself *first*
+- [ ] digging a way: stairs down and up, not into lava or a cave *first*
+- [ ] gliding with elytra, faster with rockets
+- [ ] riptide: flying with a trident in water or rain
+- [ ] riding a boat
+- [ ] riding a minecart, building rails
+- [ ] riding a horse, donkey, mule or camel
+- [ ] riding a pig or strider with a stick
+- [ ] riding a happy ghast
+- [ ] riding a nautilus under water
+- [ ] border of the world and falling out of the world
+- [ ] finding the way home *first*
+- [ ] finding places: biomes, villages, structures and their chests
+
+## Fighting
+
+- [ ] charge of a blow: wait until it is full *first*
+- [ ] critical hit while falling, sweep of a sword, knockback of a sprint
+- [ ] short protection after each hit
+- [ ] shield: blocks from the front, an axe disables it
+- [ ] armour: how much it takes away, wears out
+- [ ] bow and crossbow: draw, aim higher at a distance, collect the arrows
+- [ ] spear: stab and charge
+- [ ] mace: stronger from a height
+- [ ] trident: throw it and get it back
+- [ ] monsters that walk up: zombie, spider *first*
+- [ ] monsters that shoot: skeleton, take cover *first*
+- [ ] creeper: get away before it explodes *first*
+- [ ] enderman: do not look at it *first*
+- [ ] witch, slime, silverfish, phantom, drowned
+- [ ] animals that can hurt: wolf, bee, goat, polar bear, llama
+- [ ] pillagers: patrols, outposts, raids on a village
+- [ ] vindicator, evoker and ravager
+- [ ] guardians of an ocean monument
+- [ ] warden: hears and smells, stay quiet
+- [ ] breeze and creaking
+- [ ] piglins: wear gold, do not open their chests
+- [ ] zombified piglins: all get angry together
+- [ ] blaze, ghast, hoglin, magma cube, wither skeleton
+- [ ] endermite and shulker
+- [ ] wither: build it and kill it
+- [ ] ender dragon: crystals first, then the dragon
+- [ ] spawner: stop it with light or break it
+- [ ] trial spawner and vault: fight for keys, open with them
+- [ ] wolves and golems that fight for the player
+- [ ] other players
+
+## What happens by itself
+
+- [x] day and night: know the time
+- [ ] shelter: wait there for the day *first*
+- [ ] monsters appear in the dark: light places up *first*
+- [ ] undead monsters burn in the sun *first*
+- [ ] monsters appear away from players and disappear far from them
+- [ ] phantoms come to who does not sleep
+- [ ] animals: where they live *first*
+- [ ] rain, snow and thunder: puts out fire, lays snow, lightning
+- [ ] sand, gravel, concrete powder and anvils fall *first*
+- [ ] blocks that need a support drop without it, such as torches and plants
+- [ ] water and lava flow: how far, how fast *first*
+- [ ] water source: two make a third one
+- [ ] bucket: take and pour water, lava and powder snow
+- [ ] lava and water: obsidian, cobblestone, stone, basalt
+- [ ] sponge soaks up water
+- [ ] concrete powder gets hard in water
+- [ ] water freezes, ice and snow melt
+- [ ] farmland: wet near water, dries out, trampled by a fall
+- [ ] crops: need light, grow in stages, harvest when ripe, plant again
+- [ ] melon and pumpkin grow beside their stem
+- [ ] saplings grow to trees with light and room, some only as four
+- [ ] leaves decay without a log and drop saplings
+- [ ] plants that grow on: sugar cane, cactus, bamboo, kelp, vines
+- [ ] mushrooms, nether wart, chorus plants, cocoa and berries
+- [ ] grass spreads and dies in the dark
+- [ ] fire spreads, lava lights it
+- [ ] copper turns green: wax it, scrape it
+- [ ] dripstone, icicles and amethyst grow
+- [ ] coral dies out of water
+- [ ] sculk: hears steps, spreads where mobs die, calls the warden
+- [ ] explosions: TNT and creepers break blocks, obsidian and water hold
+- [ ] beds explode in the Nether and the End, respawn anchors elsewhere
+- [ ] mobs change blocks: endermen take them, zombies break doors
+
+## Living from the world
+
+- [ ] food: find it, from animals and plants *first*
+- [ ] wood, stone and coal: find them *first*
+- [ ] ores: at which height, in caves and by digging
+- [ ] speed of breaking: tool, effects, slower under water and in the air
+- [ ] fishing: wait for the bite
+- [ ] breeding: which food, wait, young ones grow up
+- [ ] taming: wolf, cat, parrot, horse, and what they do then
+- [ ] leading and keeping animals: food in hand, lead, fence
+- [ ] wool, milk, eggs, honey and what else animals give again
+- [ ] eggs that hatch: turtle, sniffer, frogspawn, dried ghast
+- [ ] villagers: jobs, levels, prices, new stock
+- [ ] villagers: beds, breeding, gossip, danger at night
+- [ ] zombie villager: cure it
+- [ ] piglins: barter with gold
+- [ ] allay and copper golem: carry items
+- [ ] golems: build them
+- [ ] enchanting: bookshelves around the table, lapis
+- [ ] anvil: repair, join and rename, gets more expensive
+- [ ] brewing: from water bottles to splash potions
+- [ ] beacon: pyramid under it; conduit: frame around it
+- [ ] archaeology: brush suspicious sand and gravel
+- [ ] maps, compass and lodestone
+
+## Redstone and machines
+
+- [ ] signal: how far it goes, which blocks pass it on
+- [ ] repeater, comparator, torch: delay, compare, turn over
+- [ ] what it works: doors, lamps, rails, note blocks, TNT
+- [ ] pistons: push and pull, what they cannot move
+- [ ] observer, daylight detector, target, sculk sensor
+- [ ] hoppers move items, also from and to furnaces
+- [ ] dispenser, dropper and crafter: do things by themselves
+
+## Other dimensions
+
+- [ ] Nether portal: build and light it, go through
+- [ ] Nether portal: eight blocks here are one there, which portals join
+- [ ] Nether: lava instead of water, no water from a bucket
+- [ ] End portal: find the stronghold with eyes of ender, fill the frame
+- [ ] End: gateways, outer islands, cities and ships
 
 ## Breaking blocks, by the tool
 
@@ -34,7 +205,10 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] cannot be broken: barrier, bedrock, chain_command_block, command_block and 11 more (left out: cannot be broken without creative mode)
 - [ ] hoe: acacia_leaves, azalea_leaves, birch_leaves, calibrated_sculk_sensor and 29 more *first*
 - [ ] pickaxe: activator_rail, amethyst_cluster, bell, black_shulker_box and 80 more *first*
-- [ ] pickaxe, drops nothing without it: amethyst_block, ancient_debris, andesite, andesite_slab and 460 more *first*
+- [ ] pickaxe of diamond or better, drops nothing without it: ancient_debris, crying_obsidian, netherite_block, obsidian and 1 more
+- [ ] pickaxe of iron or better, drops nothing without it: deepslate_diamond_ore, deepslate_emerald_ore, deepslate_gold_ore, deepslate_redstone_ore and 8 more
+- [ ] pickaxe of stone or better, drops nothing without it: chiseled_copper, copper_block, copper_bulb, copper_chest and 86 more
+- [ ] pickaxe, drops nothing without it: amethyst_block, andesite, andesite_slab, andesite_stairs and 353 more *first*
 - [ ] shovel: black_concrete_powder, blue_concrete_powder, brown_concrete_powder, clay and 30 more *first*
 - [ ] shovel, drops nothing without it: snow, snow_block, snow_brick_slab, snow_brick_stairs and 2 more
 
@@ -50,9 +224,9 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
 - [ ] beehive: bee_nest, beehive
 - [ ] bell
-- [ ] big dripleaf: big_dripleaf
+- [ ] big dripleaf
 - [ ] block: acacia_planks, acacia_pressure_plate, acacia_sapling, allium and 396 more *first*
-- [ ] calibrated sculk sensor: calibrated_sculk_sensor
+- [ ] calibrated sculk sensor
 - [ ] campfire: campfire, soul_campfire
 - [ ] candle: black_candle, blue_candle, brown_candle, candle and 13 more
 - [ ] carved pumpkin: carved_pumpkin, jack_o_lantern
@@ -60,7 +234,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] chain: copper_chain, exposed_copper_chain, iron_chain, oxidized_copper_chain and 5 more
 - [ ] chest: chest, trapped_chest *first*
 - [ ] chiseled book shelf: chiseled_bookshelf
-- [ ] chorus plant: chorus_plant
+- [ ] chorus plant
 - [ ] cocoa: cocoa_beans
 - [ ] command: chain_command_block, command_block, repeating_command_block (left out: only an operator or creative mode)
 - [ ] concrete powder: black_concrete_powder, blue_concrete_powder, brown_concrete_powder, cyan_concrete_powder and 12 more
@@ -69,17 +243,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] copper golem statue: copper_golem_statue, exposed_copper_golem_statue, oxidized_copper_golem_statue, waxed_copper_golem_statue and 4 more
 - [ ] coral: brain_coral_block, bubble_coral_block, fire_coral_block, horn_coral_block and 1 more
 - [ ] crafter
-- [ ] creaking heart: creaking_heart
+- [ ] creaking heart
 - [ ] crystal cluster: amethyst_cluster, ice_crystal, large_amethyst_bud, medium_amethyst_bud and 1 more
-- [ ] decorated pot: decorated_pot
+- [ ] decorated pot
 - [ ] diode: comparator
 - [ ] dispenser: dispenser, dropper
 - [ ] door: acacia_door, bamboo_door, birch_door, cherry_door and 18 more *first*
 - [ ] double plant: large_fern, lilac, peony, pitcher_plant and 3 more
-- [ ] dried ghast: dried_ghast
-- [ ] end portal frame: end_portal_frame (left out: only an operator or creative mode)
-- [ ] end rod: end_rod
-- [ ] ender chest: ender_chest
+- [ ] dried ghast
+- [ ] end portal frame (left out: only an operator or creative mode)
+- [ ] end rod
+- [ ] ender chest
 - [ ] face attached horizontal directional: acacia_button, bamboo_button, birch_button, cherry_button and 13 more
 - [ ] farmland (left out: only an operator or creative mode)
 - [ ] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
@@ -88,8 +262,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] furnace: blast_furnace, furnace, smoker *first*
 - [ ] glazed terracotta: black_glazed_terracotta, blue_glazed_terracotta, brown_glazed_terracotta, cyan_glazed_terracotta and 12 more
 - [ ] growing plant head: glow_berries, twisting_vines, weeping_vines
-- [ ] hanging roots: hanging_roots
-- [ ] heavy core: heavy_core
+- [ ] hanging roots
+- [ ] heavy core
 - [ ] hopper
 - [ ] huge mushroom: brown_mushroom_block, mushroom_stem, red_mushroom_block
 - [ ] icicle
@@ -100,13 +274,13 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] kelp
 - [ ] ladder
 - [ ] lantern: copper_lantern, exposed_copper_lantern, lantern, oxidized_copper_lantern and 6 more
-- [ ] leaf litter: leaf_litter
+- [ ] leaf litter
 - [ ] leaves: acacia_leaves, azalea_leaves, birch_leaves, cherry_leaves and 10 more
 - [ ] lectern
 - [ ] lightning rod: exposed_lightning_rod, lightning_rod, oxidized_lightning_rod, waxed_exposed_lightning_rod and 4 more
 - [ ] loom
-- [ ] mangrove propagule: mangrove_propagule
-- [ ] mangrove roots: mangrove_roots
+- [ ] mangrove propagule
+- [ ] mangrove roots
 - [ ] mossy carpet: pale_moss_carpet
 - [ ] multiface: glow_lichen, resin_clump, sculk_vein
 - [ ] note: note_block
@@ -114,22 +288,22 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] path: dirt_path (left out: only an operator or creative mode)
 - [ ] piston base: piston, sticky_piston
 - [ ] pitcher crop: pitcher_pod
-- [ ] potent sulfur: potent_sulfur
-- [ ] redstone lamp: redstone_lamp
+- [ ] potent sulfur
+- [ ] redstone lamp
 - [ ] redstone wire: redstone
 - [ ] repeater
 - [ ] rotated pillar: acacia_log, acacia_wood, bamboo_block, basalt and 58 more *first*
 - [ ] scaffolding
-- [ ] sculk sensor: sculk_sensor
-- [ ] sculk shrieker: sculk_shrieker
-- [ ] sea pickle: sea_pickle
+- [ ] sculk sensor
+- [ ] sculk shrieker
+- [ ] sea pickle
 - [ ] seagrass
 - [ ] shelf: acacia_shelf, bamboo_shelf, birch_shelf, cherry_shelf and 9 more
-- [ ] shelf mushroom: shelf_mushroom
+- [ ] shelf mushroom
 - [ ] shulker box: black_shulker_box, blue_shulker_box, brown_shulker_box, cyan_shulker_box and 13 more
 - [ ] skull: creeper_head, dragon_head, piglin_head, player_head and 3 more
 - [ ] slab: acacia_slab, andesite_slab, bamboo_mosaic_slab, bamboo_slab and 102 more
-- [ ] small dripleaf: small_dripleaf
+- [ ] small dripleaf
 - [ ] snow layer: snow
 - [ ] snowy: grass_block, mycelium, podzol
 - [ ] speleothem: pointed_dripstone, sulfur_spike
@@ -140,7 +314,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] trap door: acacia_trapdoor, bamboo_trapdoor, birch_trapdoor, cherry_trapdoor and 18 more
 - [ ] trip wire: string
 - [ ] trip wire hook: tripwire_hook
-- [ ] turtle egg: turtle_egg
+- [ ] turtle egg
 - [ ] vault (left out: only an operator or creative mode)
 - [ ] vine
 - [ ] wall: andesite_wall, blackstone_wall, brick_wall, calcite_wall and 33 more
@@ -153,27 +327,27 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] beacon
 - [ ] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
 - [ ] bell
-- [ ] brewing stand: brewing_stand
+- [ ] brewing stand
 - [ ] button: acacia_button, bamboo_button, birch_button, cherry_button and 11 more
 - [ ] cake
 - [ ] candle cake: black_candle_cake, blue_candle_cake, brown_candle_cake, candle_cake and 13 more
-- [ ] cartography table: cartography_table
-- [ ] cave vines: cave_vines
-- [ ] cave vines plant: cave_vines_plant
+- [ ] cartography table
+- [ ] cave vines
+- [ ] cave vines plant
 - [ ] chest: chest, copper_chest, exposed_copper_chest, oxidized_copper_chest and 6 more *first*
 - [ ] chiseled book shelf: chiseled_bookshelf
 - [ ] command: chain_command_block, command_block, repeating_command_block (left out: only an operator or creative mode)
 - [ ] comparator
 - [ ] composter
 - [ ] crafter
-- [ ] crafting table: crafting_table *first*
-- [ ] daylight detector: daylight_detector
-- [ ] decorated pot: decorated_pot
+- [ ] crafting table *first*
+- [ ] daylight detector
+- [ ] decorated pot
 - [ ] dispenser: dispenser, dropper
 - [ ] door: acacia_door, bamboo_door, birch_door, cherry_door and 18 more *first*
-- [ ] dragon egg: dragon_egg
-- [ ] enchanting table: enchanting_table
-- [ ] ender chest: ender_chest
+- [ ] dragon egg
+- [ ] enchanting table
+- [ ] ender chest
 - [ ] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
 - [ ] fence gate: acacia_fence_gate, bamboo_fence_gate, birch_fence_gate, cherry_fence_gate and 9 more
 - [ ] flower pot: flower_pot, potted_acacia_sapling, potted_allium, potted_azalea_bush and 36 more
@@ -186,26 +360,26 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] lever
 - [ ] light (left out: only an operator or creative mode)
 - [ ] loom
-- [ ] moving piston: moving_piston (left out: a piston moves it, nothing to use)
+- [ ] moving piston (left out: a piston moves it, nothing to use)
 - [ ] note: note_block
-- [ ] redstone wire: redstone_wire
+- [ ] redstone wire
 - [ ] repeater
-- [ ] respawn anchor: respawn_anchor
+- [ ] respawn anchor
 - [ ] shulker box: black_shulker_box, blue_shulker_box, brown_shulker_box, cyan_shulker_box and 13 more
 - [ ] sign: acacia_hanging_sign, acacia_sign, acacia_wall_hanging_sign, acacia_wall_sign and 48 more
-- [ ] smithing table: smithing_table
+- [ ] smithing table
 - [ ] stonecutter
 - [ ] structure: structure_block (left out: only an operator or creative mode)
-- [ ] sweet berry bush: sweet_berry_bush
+- [ ] sweet berry bush
 - [ ] test: test_block (left out: only an operator or creative mode)
 - [ ] test instance: test_instance_block (left out: only an operator or creative mode)
 - [ ] trap door: acacia_trapdoor, bamboo_trapdoor, birch_trapdoor, cherry_trapdoor and 18 more
 
 ## Using an item on a block
 
-- [ ] armor stand: armor_stand
+- [ ] armor stand
 - [ ] beehive: bee_nest, beehive
-- [ ] bone meal: bone_meal *first*
+- [ ] bone meal *first*
 - [ ] brush
 - [ ] cake
 - [ ] campfire: campfire, soul_campfire
@@ -218,13 +392,13 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] composter
 - [ ] copper golem statue: waxed_copper_golem_statue, waxed_exposed_copper_golem_statue, waxed_oxidized_copper_golem_statue, waxed_weathered_copper_golem_statue
 - [ ] cushion: black_cushion, blue_cushion, brown_cushion, cyan_cushion and 12 more
-- [ ] debug stick: debug_stick (left out: only an operator or creative mode)
-- [ ] decorated pot: decorated_pot
-- [ ] end crystal: end_crystal
-- [ ] ender eye: ender_eye
-- [ ] fire charge: fire_charge
-- [ ] firework rocket: firework_rocket
-- [ ] flint and steel: flint_and_steel
+- [ ] debug stick (left out: only an operator or creative mode)
+- [ ] decorated pot
+- [ ] end crystal
+- [ ] ender eye
+- [ ] fire charge
+- [ ] firework rocket
+- [ ] flint and steel
 - [ ] flower pot: flower_pot, potted_acacia_sapling, potted_allium, potted_azalea_bush and 36 more
 - [ ] hanging entity: glow_item_frame, item_frame, painting
 - [ ] honeycomb
@@ -238,13 +412,13 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] potion: lingering_potion, potion, splash_potion
 - [ ] pumpkin
 - [ ] red stone ore: deepslate_redstone_ore, redstone_ore
-- [ ] respawn anchor: respawn_anchor
+- [ ] respawn anchor
 - [ ] shears
 - [ ] shelf: acacia_shelf, bamboo_shelf, birch_shelf, cherry_shelf and 9 more
 - [ ] sign: acacia_sign, acacia_wall_sign, bamboo_sign, bamboo_wall_sign and 22 more
 - [ ] solid bucket: powder_snow_bucket
 - [ ] spawn egg: allay_spawn_egg, armadillo_spawn_egg, axolotl_spawn_egg, bat_spawn_egg and 85 more (left out: only an operator or creative mode)
-- [ ] sweet berry bush: sweet_berry_bush
+- [ ] sweet berry bush
 - [ ] tnt
 - [ ] vault
 - [ ] wall hanging sign: acacia_wall_hanging_sign, bamboo_wall_hanging_sign, birch_wall_hanging_sign, cherry_wall_hanging_sign and 9 more
@@ -260,25 +434,25 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] crossbow
 - [ ] egg: blue_egg, brown_egg, egg
 - [ ] empty map: map
-- [ ] ender eye: ender_eye
+- [ ] ender eye
 - [ ] enderpearl: ender_pearl
-- [ ] experience bottle: experience_bottle
-- [ ] firework rocket: firework_rocket
-- [ ] fishing rod: fishing_rod
+- [ ] experience bottle
+- [ ] firework rocket
+- [ ] fishing rod
 - [ ] food on astick: carrot_on_a_stick, warped_fungus_on_a_stick
-- [ ] ice ball: ice_ball
+- [ ] ice ball
 - [ ] instrument: goat_horn
-- [ ] knowledge book: knowledge_book (left out: only an operator or creative mode)
-- [ ] lingering potion: lingering_potion
+- [ ] knowledge book (left out: only an operator or creative mode)
+- [ ] lingering potion
 - [ ] place on fluid block: frogspawn, lily_pad
 - [ ] snowball
 - [ ] spawn egg: allay_spawn_egg, armadillo_spawn_egg, axolotl_spawn_egg, bat_spawn_egg and 85 more (left out: only an operator or creative mode)
-- [ ] splash potion: splash_potion
+- [ ] splash potion
 - [ ] spyglass
 - [ ] trident
-- [ ] wind charge: wind_charge
-- [ ] writable book: writable_book
-- [ ] written book: written_book
+- [ ] wind charge
+- [ ] writable book
+- [ ] written book
 
 ## What else items do, by their data
 
@@ -295,7 +469,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] chicken/variant: blue_egg, brown_egg, egg
 - [ ] compostable: acacia_leaves, acacia_sapling, allium, apple and 118 more
 - [ ] consumable: apple, baked_potato, beef, beetroot and 39 more *first*
-- [x] container: acacia_shelf, bamboo_shelf, barrel, birch_shelf and 41 more
+- [ ] container: acacia_shelf, bamboo_shelf, barrel, birch_shelf and 41 more
 - [ ] cooking fuel: acacia_boat, acacia_button, acacia_chest_boat, acacia_door and 343 more *first*
 - [ ] cushion/color: black_cushion, blue_cushion, brown_cushion, cyan_cushion and 12 more (left out: only how it looks)
 - [ ] damage: bow, brush, carrot_on_a_stick, chainmail_boots and 80 more *first*
@@ -345,28 +519,28 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] allay
 - [ ] animal: chicken, fox, frog, polar_bear and 2 more
 - [ ] armadillo
-- [ ] armor stand: armor_stand
+- [ ] armor stand
 - [ ] axolotl
 - [ ] bee
 - [ ] boat: acacia_boat, bamboo_raft, birch_boat, cherry_boat and 7 more
 - [ ] bogged
 - [ ] camel: camel, camel_husk
-- [ ] camel husk: camel_husk
+- [ ] camel husk
 - [ ] cat
 - [ ] chest boat: acacia_chest_boat, bamboo_chest_raft, birch_chest_boat, cherry_chest_boat and 7 more
 - [ ] chested horse: donkey, llama, mule, trader_llama
-- [ ] copper golem: copper_golem
+- [ ] copper golem
 - [ ] cow
 - [ ] creeper
 - [ ] cushion
 - [ ] dolphin
 - [ ] fish: cod, pufferfish, salmon, tropical_fish
 - [ ] goat
-- [ ] happy ghast: happy_ghast
+- [ ] happy ghast
 - [ ] hoglin
 - [ ] horse
 - [ ] interaction (left out: only an operator or creative mode)
-- [ ] iron golem: iron_golem
+- [ ] iron golem
 - [ ] item frame: glow_item_frame, item_frame
 - [ ] leash fence knot: leash_knot
 - [ ] minecart
@@ -375,7 +549,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] minecart container: hopper_minecart
 - [ ] minecart furnace: furnace_minecart
 - [ ] mushroom cow: mooshroom
-- [ ] name tag: name_tag
+- [ ] name tag
 - [ ] nautilus: nautilus, zombie_nautilus
 - [ ] ocelot
 - [ ] panda
@@ -383,17 +557,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] pig
 - [ ] piglin
 - [ ] sheep
-- [ ] skeleton horse: skeleton_horse
+- [ ] skeleton horse
 - [ ] sniffer
-- [ ] snow golem: snow_golem
+- [ ] snow golem
 - [ ] strider
-- [ ] sulfur cube: sulfur_cube
+- [ ] sulfur cube
 - [ ] tadpole
 - [ ] villager
-- [ ] wandering trader: wandering_trader
+- [ ] wandering trader
 - [ ] wolf
-- [ ] zombie horse: zombie_horse
-- [ ] zombie villager: zombie_villager
+- [ ] zombie horse
+- [ ] zombie villager
 
 ## Living with entities: hit, avoid, follow
 
@@ -464,52 +638,52 @@ Done means that a test on the official server shows it. Things that work alike s
 
 - [ ] base fire: fire, soul_fire
 - [ ] base pressure plate: acacia_pressure_plate, bamboo_pressure_plate, birch_pressure_plate, cherry_pressure_plate and 13 more
-- [ ] big dripleaf: big_dripleaf
-- [ ] brittle ice: brittle_ice
-- [ ] bubble column: bubble_column
+- [ ] big dripleaf
+- [ ] brittle ice
+- [ ] bubble column
 - [ ] button: acacia_button, bamboo_button, birch_button, cherry_button and 11 more
 - [ ] cactus
 - [ ] campfire: campfire, soul_campfire
 - [ ] crop: beetroots, carrots, potatoes, torchflower_crop and 1 more
-- [ ] detector rail: detector_rail
-- [ ] end gateway: end_gateway
-- [x] end portal: end_portal
+- [ ] detector rail
+- [ ] end gateway
+- [x] end portal
 - [ ] eyeblossom: closed_eyeblossom, open_eyeblossom
-- [x] farmland
+- [ ] farmland
 - [ ] frogspawn
 - [ ] hay: hay_block
 - [ ] honey: honey_block
 - [ ] hopper
 - [ ] icicle
-- [ ] lava cauldron: lava_cauldron
+- [ ] lava cauldron
 - [ ] layered cauldron: powder_snow_cauldron, water_cauldron
-- [ ] lily pad: lily_pad
+- [ ] lily pad
 - [ ] magma: magma_block
-- [ ] nether portal: nether_portal
-- [ ] pitcher crop: pitcher_crop
-- [ ] pointed dripstone: pointed_dripstone
-- [ ] powder snow: powder_snow
+- [ ] nether portal
+- [ ] pitcher crop
+- [ ] pointed dripstone
+- [ ] powder snow
 - [ ] red stone ore: deepslate_redstone_ore, redstone_ore
 - [ ] sculk sensor: calibrated_sculk_sensor, sculk_sensor
-- [ ] sculk shrieker: sculk_shrieker
+- [ ] sculk shrieker
 - [ ] slime: slime_block
-- [ ] sweet berry bush: sweet_berry_bush
+- [ ] sweet berry bush
 - [ ] trip wire: tripwire
-- [ ] turtle egg: turtle_egg
+- [ ] turtle egg
 - [ ] web: cobweb
-- [ ] wither rose: wither_rose
+- [ ] wither rose
 
 ## Blocks that react to a hit or a projectile
 
 - [ ] amethyst: amethyst_block, budding_amethyst
 - [ ] amethyst cluster: amethyst_cluster, large_amethyst_bud, medium_amethyst_bud, small_amethyst_bud
 - [ ] bell
-- [ ] big dripleaf: big_dripleaf
+- [ ] big dripleaf
 - [ ] campfire: campfire, soul_campfire
 - [ ] candle: black_candle, black_candle_cake, blue_candle, blue_candle_cake and 30 more
-- [ ] chorus flower: chorus_flower
-- [ ] decorated pot: decorated_pot
-- [ ] dragon egg: dragon_egg
+- [ ] chorus flower
+- [ ] decorated pot
+- [ ] dragon egg
 - [ ] note: note_block
 - [ ] red stone ore: deepslate_redstone_ore, redstone_ore
 - [ ] speleothem: icicle, pointed_dripstone, sulfur_spike
@@ -520,8 +694,8 @@ Done means that a test on the official server shows it. Things that work alike s
 
 - [ ] base pressure plate: acacia_pressure_plate, bamboo_pressure_plate, birch_pressure_plate, cherry_pressure_plate and 13 more
 - [ ] button: acacia_button, bamboo_button, birch_button, cherry_button and 11 more
-- [ ] daylight detector: daylight_detector
-- [ ] detector rail: detector_rail
+- [ ] daylight detector
+- [ ] detector rail
 - [ ] diode: comparator, repeater
 - [ ] jukebox
 - [ ] lectern
@@ -530,10 +704,10 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] observer
 - [ ] powered: redstone_block
 - [ ] redstone torch: redstone_torch, redstone_wall_torch
-- [ ] redstone wire: redstone_wire
+- [ ] redstone wire
 - [ ] sculk sensor: calibrated_sculk_sensor, sculk_sensor
 - [ ] target
-- [ ] trapped chest: trapped_chest
+- [ ] trapped chest
 - [ ] trip wire hook: tripwire_hook
 
 ## Effects
@@ -726,7 +900,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] player abilities
 - [x] player action
 - [ ] player command *first*
-- [x] player input
+- [ ] player input *first*
 - [ ] player loaded
 - [ ] pong
 - [ ] punch
