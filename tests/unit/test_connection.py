@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import struct
 import time
 
 import pytest
@@ -157,8 +158,8 @@ CONTROL = {  # state -> whole packets, by the official StreamCodecs of 26.4.1
 }
 COMMON = {
     "update_tags": TAG + b"\x07",
-    "keep_alive": bytes(8),
-    "ping": bytes(4),
+    "keep_alive": b"abcdefgh",
+    "ping": b"abcd",
     "cookie_request": wire.string("a:b"),
     "resource_pack_push": bytes(16) + wire.string("http://a") + b"\0\1" + b"\1\x08\0\1a",
     "transfer": wire.string("example.org") + wire.varint(25565) + b"\1\1a\1b",
@@ -166,6 +167,45 @@ COMMON = {
 }
 CONTROL_CASES = [(state, name, body) for state, bodies in CONTROL.items()
                  for name, body in {**bodies, **({} if state == "login" else COMMON)}.items()]
+
+
+ANSWERS = {  # what the official client sends back
+    "custom_query": [("custom_query_answer", b"\7\0")],
+    "cookie_request": [("cookie_response", wire.string("a:b") + b"\0")],
+    "select_known_packs": [("select_known_packs", b"\0")],
+    "code_of_conduct": [("accept_code_of_conduct", b"")],
+    "finish_configuration": [("finish_configuration", b"")],
+    "start_configuration": [("configuration_acknowledged", b"")],
+    "chunk_batch_finished": [("chunk_batch_received", struct.pack(">f", 9.0))],
+    "keep_alive": [("keep_alive", b"abcdefgh")],
+    "ping": [("pong", b"abcd")],
+    "resource_pack_push": [("resource_pack", bytes(16) + bytes([answer])) for answer in (3, 4, 0)],
+}
+
+
+@pytest.mark.parametrize("state,name,body", [case for case in CONTROL_CASES if case[1] != "login_finished"])
+def test_answer(state, name, body):
+    @in_loop
+    def test():
+        session = session_in(state)
+        packet = wire.varint(gamedata.PACKET_IDS[state]["clientbound"][name]) + body
+        session.connection.data_received(wire.varint(len(packet)) + packet)
+        assert session.sent() == ANSWERS.get(name, [])
+    test()
+
+
+@pytest.mark.parametrize("options,compressed", [(b"\0", False), (b"\2", True)])
+def test_compression_only_when_the_server_says_so(options, compressed):
+    @in_loop
+    def test():
+        session = session_in("login")
+        session.send("setup_compression", b"\5")
+        body = CONTROL["login"]["login_finished"][:-1] + options
+        packet = wire.varint(gamedata.PACKET_IDS["login"]["clientbound"]["login_finished"]) + body
+        session.connection.data_received(wire.varint(len(packet)) + packet)
+        assert (session.connection.threshold, session.connection.decoder.compressed) == (
+            5 if compressed else None, compressed)
+    test()
 
 
 def session_in(state, broken=()):
@@ -232,10 +272,10 @@ def test_reason_that_is_not_json():
 @in_loop
 def test_data_that_are_not_needed_have_to_be_right_too():
     session = session_in("configuration")
-    enchantments = wire.string("minecraft:enchantment") + b"\1" + wire.string("minecraft:sharpness") + b"\0"
-    session.send("registry_data", enchantments)
+    biomes = wire.string("minecraft:worldgen/biome") + b"\1" + wire.string("minecraft:plains") + b"\0"
+    session.send("registry_data", biomes)
     assert not session.transport.closing and not session.connection.registries
-    session.send("registry_data", enchantments + b"\xff")
+    session.send("registry_data", biomes + b"\xff")
     assert session.transport.closing
 
 

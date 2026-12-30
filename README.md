@@ -55,7 +55,7 @@ Use signs as a waypoints. When you want the sign to be part of waypoints that bo
 - line 4: Name, if number on line 2 and groupname on line 3, then has same function as name in line 2.
 
 #### Plugins
-Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core.
+Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core. A handler is a method with the name of the event and gets one object, for example `def on_set_health(self, event)` with `event.health`.
 
 ## Proxy
 - Shows network traffic between client and server, useful for debugging and figuring out how Minecraft works.
@@ -105,4 +105,4 @@ Packet numbers, blocks, items and other registries are in twistedbot/data/minecr
 
 	uv run tools/minecraft_data/update.py 26.4.1
 
-The layout of packets, components of items and the physics are written by hand in packets.py, components.py, connection.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks and components that are missing or have another name, and components with a new layout when some item has them from the start.
+The layout of packets, components of items and the physics are written by hand in packets.py, control.py, components.py, entity_data.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks, components, particles and values of entities that are missing or have another name, and components with a new layout when some item has them from the start.
