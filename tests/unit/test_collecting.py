@@ -1063,6 +1063,24 @@ def test_building_that_touches_a_tree(world, server, build):
     assert {(x, z) for x, _, z in logs_broken(server)} == {(-8, 8)}
 
 
+@pytest.mark.parametrize("log,axis", [("birch_log", "x"), ("birch_log", "y"), ("oak_log", "x"), ("oak_log", "z")])
+@pytest.mark.parametrize("height", [2, 7])
+def test_wall_under_the_leaves_of_another_tree(world, server, log, axis, height):
+    """All trees of the official server have upright trunks and leaves of their own."""
+    fill(world.grid, (4, 1, 0), (5, height, 0), log, axis=axis)
+    fill(world.grid, (5, height + 1, 0), (9, height + 2, 2), "oak_leaves", **LEAVES)
+    assert finds(world) == []
+
+
+@pytest.mark.parametrize("log,leaves", [("jungle_log", "oak_leaves"), ("oak_log", "azalea_leaves"),
+                                        ("oak_log", "flowering_azalea_leaves")])
+def test_trees_with_leaves_of_another_name(world, server, log, leaves):
+    """A bush in the jungle, and an azalea."""
+    fill(world.grid, (4, 2, 4), (6, 4, 6), leaves, **LEAVES)
+    fill(world.grid, (5, 1, 5), (5, 3, 5), log, axis="y")
+    assert finds(world) == [3]
+
+
 def test_wall_that_goes_on_where_the_bot_does_not_see(world, server):
     """Only two blocks of it are in the chunks that the bot has. When the others come, it is a wall."""
     tree(world.grid, 14, 8)

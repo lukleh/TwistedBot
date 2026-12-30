@@ -36,6 +36,8 @@ THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
 MAX_TREE = 1000  # logs that are together
 MAX_FROM_LEAVES = {"y": 3, "x": 2, "z": 2}  # by the axis of a log that is not straight above the ground
+# of bushes in the jungle and of azaleas
+OTHER_LEAVES = {"jungle_log": ("oak_leaves",), "oak_log": ("azalea_leaves", "flowering_azalea_leaves")}
 FAR = 8  # the next tree
 WAIT_FOR_COMMANDER = 1200
 
@@ -168,6 +170,12 @@ def is_grown_leaf(state):
     return state.name.endswith("_leaves") and state.properties["persistent"] == "false"
 
 
+def is_leaf_of(log_state, state):
+    """Whether a tree with such logs has grown it. The leaves of another tree can hang over a wall."""
+    names = log_state.name.replace("_log", "_leaves"), *OTHER_LEAVES.get(log_state.name, ())
+    return state.name in names and is_grown_leaf(state)
+
+
 async def is_tree(job, log_block, log_ids, tree):
     """Fills the tree with the logs of any kind joined with this one. Returns whether they are a tree that has grown.
 
@@ -195,7 +203,7 @@ async def is_tree(job, log_block, log_ids, tree):
                     size += 1
                     waiting.append(near)
             elif step == (0, 1, 0):
-                has_leaves = has_leaves or is_grown_leaf(state)
+                has_leaves = has_leaves or is_leaf_of(tree[coords], state)
             elif step == (0, -1, 0) and state.collision and not state.name.endswith("_leaves"):
                 on_ground.add(coords)
         if len(tree) > MAX_TREE:
@@ -208,7 +216,7 @@ async def is_tree(job, log_block, log_ids, tree):
     if not is_whole or not has_leaves or len(kinds) > 1 or not is_plain_log(kinds.pop()):
         return False
     trunks = list(groups_of(on_ground))
-    if len(trunks) != 1 or not is_trunk(trunks[0]):
+    if len(trunks) != 1 or not is_trunk(trunks[0]) or not all(is_upright(seen[coords]) for coords in on_ground):
         return False
     for coords in seen.keys() - columns_on(on_ground, seen):
         if not is_near_leaves(grid, coords, seen[coords]):
@@ -239,11 +247,16 @@ def is_plain_log(name):
     return name.endswith("_log") and not name.startswith("stripped_")
 
 
+def is_upright(log_state):
+    """As all logs of a trunk are."""
+    return log_state.properties["axis"] == "y"
+
+
 def columns_on(blocks, tree):
-    """The blocks and all of the tree that is straight above them."""
+    """The blocks and all upright ones of the tree that are straight above them."""
     columns = set()
     for coords in blocks:
-        while coords in tree:
+        while coords in tree and is_upright(tree[coords]):
             columns.add(coords)
             coords = coords.offset(dy=1)
     return columns
@@ -253,7 +266,7 @@ def is_near_leaves(grid, coords, log_state):
     """Bent trunks are made of standing logs, beams of lying ones."""
     distance = MAX_FROM_LEAVES[log_state.properties["axis"]]
     around = range(-distance, distance + 1)
-    return any(is_grown_leaf(grid.get_state(*coords.offset(dx, dy, dz).tuple))
+    return any(is_leaf_of(log_state, grid.get_state(*coords.offset(dx, dy, dz).tuple))
                for dy in around for dx in around for dz in around)
 
 
