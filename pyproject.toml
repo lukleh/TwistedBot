@@ -5,7 +5,7 @@ description = "Bot and proxy for Minecraft Java Edition"
 readme = "README.md"
 requires-python = ">=3.14"
 license-files = ["LICENCE"]
-dependencies = ["twisted>=26.10"]
+dependencies = []
 
 [project.scripts]
 twistedbot = "twistedbot.cli:main"

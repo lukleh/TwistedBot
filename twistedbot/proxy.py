@@ -5,12 +5,10 @@ does not break the connection.
 """
 
 import argparse
+import asyncio
+import functools
 import importlib
 import sys
-
-from twisted.internet import reactor
-from twisted.internet.error import CannotListenError
-from twisted.internet.protocol import ClientFactory, Factory, Protocol
 
 from . import config, gamedata, logbot, packets, utils, wire
 from .frames import FrameDecoder
@@ -19,6 +17,7 @@ log = logbot.getlogger("PROXY")
 
 INTENTIONS = {1: "status", 2: "login", 3: "login"}
 COMPRESSION = 2
+READ_SIZE = 65536
 
 
 class Session:
@@ -90,81 +89,58 @@ class Side:
         self.decoder = FrameDecoder()
 
 
-class ServerConnection(Protocol):
-    def __init__(self, client):
-        self.client = client
-
-    def connectionMade(self):
-        self.client.server_connected(self)
-
-    def dataReceived(self, data):
-        self.client.transport.write(data)
-        self.client.session.received("SERVER", data)
-
-    def connectionLost(self, reason):
-        log.msg(f"Lost connection from server: {reason.getErrorMessage()}")
-        self.client.transport.unregisterProducer()  # otherwise the client is not closed while it reads slowly
-        self.client.transport.loseConnection()
+async def pass_on(session, source, reader, target, writer):
+    """Returns whose connection has ended, and why."""
+    side = source
+    try:
+        while data := await reader.read(READ_SIZE):
+            writer.write(data)
+            session.received(source, data)
+            side = target
+            await writer.drain()  # a slow side makes the other one wait instead of filling the memory
+            side = source
+    except OSError as e:
+        return side, e
+    return side, "closed"
 
 
-class ServerFactory(ClientFactory):
-    noisy = False
-
-    def __init__(self, client):
-        self.client = client
-
-    def buildProtocol(self, addr):
-        return ServerConnection(self.client)
-
-    def clientConnectionFailed(self, connector, reason):
-        log.msg(f"Server connection failed: {reason.getErrorMessage()}")
-        self.client.transport.loseConnection()
-
-
-class ClientConnection(Protocol):
-    """A client of the proxy, with a connection to the server of its own."""
-
-    def __init__(self, factory):
-        self.factory = factory
-        self.session = Session(factory.processor)
-        self.server = None
-        self.connector = None
-
-    def connectionMade(self):
-        log.msg("Received connection from client")
-        self.transport.pauseProducing()  # until there is someone to pass the data to
-        self.connector = reactor.connectTCP(self.factory.host, self.factory.port, ServerFactory(self))
-
-    def server_connected(self, server):
+async def serve_client(args, client_reader, client_writer):
+    """A client of the proxy gets a connection to the server of its own."""
+    log.msg("Received connection from client")
+    writers, tasks = [client_writer], []
+    try:
+        try:
+            server_reader, server_writer = await asyncio.open_connection(args.serverhost, args.serverport)
+        except OSError as e:
+            log.msg(f"Server connection failed: {e}")
+            return
         log.msg("Made connection to server")
-        self.server = server
-        # A slow side makes the other one wait instead of filling the memory.
-        self.transport.registerProducer(server.transport, True)
-        server.transport.registerProducer(self.transport, True)
-        self.transport.resumeProducing()
-
-    def dataReceived(self, data):
-        self.server.transport.write(data)
-        self.session.received("CLIENT", data)
-
-    def connectionLost(self, reason):
-        log.msg(f"Lost connection from client: {reason.getErrorMessage()}")
-        if self.server is not None:
-            self.server.transport.unregisterProducer()
-        self.connector.disconnect()
+        writers.append(server_writer)
+        session = Session(args.processor)
+        tasks = [asyncio.create_task(pass_on(session, "CLIENT", client_reader, "SERVER", server_writer)),
+                 asyncio.create_task(pass_on(session, "SERVER", server_reader, "CLIENT", client_writer))]
+        ended, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        side, reason = ended.pop().result()
+        log.msg(f"Lost connection from {side.lower()}: {reason}")
+    finally:
+        for task in tasks:
+            task.cancel()
+        for writer in writers:
+            writer.close()  # after what is still to be sent
 
 
-class ProxyFactory(Factory):
-    def __init__(self, host, port, processor):
-        self.host = host
-        self.port = port
-        self.processor = processor
-
-    def buildProtocol(self, addr):
-        return ClientConnection(self)
-
-    def startFactory(self):
-        log.msg("Proxy ready")
+async def run(args):
+    stop = asyncio.Event()
+    utils.stop_on_signals(stop)
+    asyncio.get_running_loop().set_exception_handler(
+        lambda loop, context: log.err(context.get("exception"), context["message"]))
+    try:
+        server = await asyncio.start_server(functools.partial(serve_client, args), args.proxyhost, args.proxyport)
+    except OSError as e:
+        sys.exit(str(e))
+    log.msg("Proxy ready")
+    await stop.wait()
+    server.close()
 
 
 def packet_name(text):
@@ -204,19 +180,14 @@ def parse_args(argv=None):
 
 
 def main():
+    logbot.start()
     args = parse_args()
-    processor = args.processor
-    processor.ignore_packets = args.ignore_packets
-    processor.filter_packets = args.filter_packets
+    args.processor.ignore_packets = args.ignore_packets
+    args.processor.filter_packets = args.filter_packets
     if args.log2file:
-        logbot.start_proxy_filelog()
-    try:
-        reactor.listenTCP(args.proxyport, ProxyFactory(args.serverhost, args.serverport, processor),
-                          interface=args.proxyhost)
-    except CannotListenError as e:
-        sys.exit(str(e))
-    reactor.addSystemEventTrigger("after", "shutdown", processor.finish)
-    reactor.run()
+        logbot.start_filelog("proxy_log")
+    asyncio.run(run(args))
+    args.processor.finish()
 
 
 if __name__ == "__main__":

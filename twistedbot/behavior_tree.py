@@ -1,7 +1,6 @@
+import asyncio
+import inspect
 import math
-
-from twisted.internet.defer import inlineCallbacks
-from twisted.internet.task import TaskFinished, TaskStopped, cooperate
 
 from . import config, fops, logbot, utils
 from .axisbox import AABB
@@ -68,14 +67,13 @@ class BehaviorTree:
         if not self.bqueue or self.recheck_goal:
             self.select_goal()
         if not self.running:
-            self.run()
+            self.running = True
+            self.task = utils.spawn(self.run())
 
-    @inlineCallbacks
-    def run(self):
-        self.running = True
+    async def run(self):
         try:
             while True:
-                yield utils.reactor_break()
+                await asyncio.sleep(0)
                 if not self.world.logged_in or not self.bot.is_ready:  # changed while waiting
                     break
                 self.check_new_command()
@@ -86,13 +84,13 @@ class BehaviorTree:
                 if b.sleep_until > self.world.game_ticks:
                     break
                 if b.status == Status.running:
-                    yield b.tick()
+                    waiting = b.tick()  # an action is done at once
+                    if inspect.isawaitable(waiting):
+                        await waiting
                 if b.cancelled or b.status == Status.running:
                     break
                 if b.status != Status.suspended:
                     self.child_to_parent()
-        except Exception:
-            logbot.exit_on_error()
         finally:
             self.running = False
 
@@ -171,7 +169,7 @@ class BTbase:
     def bot_object(self):
         return self.bot.bot_object
 
-    def setup(self):
+    async def setup(self):
         pass
 
     def is_valid(self):
@@ -215,8 +213,7 @@ class BTGoal(BTbase):
     def sleep_ticks(self, tplus):
         self.sleep_until = self.world.game_ticks + tplus
 
-    @inlineCallbacks
-    def tick(self):
+    async def tick(self):
         if self.goal_reached:
             self.world.chat.send_chat_message(f"{self.name} finished")
             self.status = Status.success
@@ -232,7 +229,7 @@ class BTGoal(BTbase):
             self.sleep_ticks(20)
             return
         self.in_setup = b
-        yield b.setup()
+        await b.setup()
         self.in_setup = None
         if self.cancelled:
             return
@@ -277,13 +274,12 @@ class BTSequencer(BTbase):
     def choices(self):
         raise NotImplementedError()
 
-    @inlineCallbacks
-    def tick(self):
+    async def tick(self):
         b = next(self.choices_queue, None)
         if b is None:
             self.status = Status.success
             return
-        yield b.setup()
+        await b.setup()
         if self.cancelled:
             return
         if b.is_valid():
@@ -465,7 +461,6 @@ class TravelTo(BTSequencer):
     def __init__(self, world, coords=None, near=None, avoid=None):
         super().__init__(world)
         self.avoid = set() if avoid is None else avoid
-        self.search = None
         self.no_path = False
         self.travel_coords = coords
         self.near = near
@@ -475,17 +470,15 @@ class TravelTo(BTSequencer):
     def is_valid(self):
         return self.path is not None
 
-    @inlineCallbacks
-    def setup(self):
+    async def setup(self):
         start = self.world.grid.standing_on(self.bot_object.aabb)
         if start is None:  # in the air
             return
         astar = AStar(self.world.grid, start, self.travel_coords, self.avoid)
-        self.search = cooperate(iter(astar))
-        try:
-            yield self.search.whenDone()
-        except TaskStopped:
-            return
+        for _ in astar:
+            await asyncio.sleep(0)
+            if self.cancelled:
+                return
         if astar.path is None:
             self.no_path = True
             self.avoid.clear()
@@ -500,14 +493,6 @@ class TravelTo(BTSequencer):
                 break
             path = path[:-1]
         return path
-
-    def cancel(self):
-        super().cancel()
-        if self.search is not None:
-            try:
-                self.search.stop()
-            except TaskFinished:
-                pass
 
     def choices(self):
         # The first step only gets the bot to the middle of the block it stands on.

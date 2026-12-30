@@ -3,6 +3,7 @@
 The packets sent here have the layout of the official server.
 """
 
+import asyncio
 import json
 import os
 import signal
@@ -16,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from twistedbot import gamedata, proxy, proxy_processors, wire
+from twistedbot import factory, gamedata, proxy, proxy_processors, wire
 from twistedbot.frames import FrameDecoder
+from twistedbot.world import World
 
 ROOT = Path(__file__).parents[2]
 HOST = "127.0.0.1"
@@ -169,6 +171,16 @@ def test_bot_returns_after_other_reasons(programs, listener):
     accept(listener).expect("hello")
 
 
+def test_reads_nothing_after_a_kick(programs, listener):
+    bot = start_bot(programs, listener)
+    server = accept(listener)
+    server.socket.sendall(frame("login", "clientbound", "login_disconnect", wire.string(json.dumps({"text": "bye"})))
+                          + b"\x02\xff\x7f")  # no packet has this number
+    accept(listener)
+    assert "bye" in bot.log
+    assert "cannot understand the server" not in bot.log
+
+
 def test_answers_during_configuration(programs, listener):
     start_bot(programs, listener)
     server = accept(listener)
@@ -244,14 +256,16 @@ def test_watches_the_credits(programs, listener):
     assert server.expect("client_command") == b"\0"
 
 
-def test_error_in_the_game_is_a_failure(programs, listener):
+@pytest.mark.parametrize("place", ["botentity.BotEntity.tick", "behavior_tree.BehaviorTree.check_new_command"])
+def test_error_in_the_game_is_a_failure(programs, listener, place):
     """Whoever starts the bot can see that it has not ended on its own."""
-    code = """
-import twistedbot.botentity as b, twistedbot.cli as c
-def tick(self):
+    code = f"""
+import twistedbot.botentity, twistedbot.cli
+def broken(self):
     raise ValueError("mine")
-b.BotEntity.tick = tick
-c.main()"""
+twistedbot.botentity.BotEntity.is_ready = True
+twistedbot.{place} = broken
+twistedbot.cli.main()"""
     bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
     server = accept(listener)
     enter_game(server, ticks=False)
@@ -305,6 +319,55 @@ def test_console_survives_a_long_line(programs, listener):
     assert "possible command >x" not in bot.log
 
 
+def test_console_reads_what_comes_in_pieces(programs, listener):
+    bot = start_bot(programs, listener)
+    accept(listener)
+    bot.wait_for("connected to")
+    for piece in ("non", "sense\nfool", "ish\n"):
+        bot.process.stdin.write(piece)
+        bot.process.stdin.flush()
+        time.sleep(0.1)
+    bot.wait_for("possible command >foolish<")
+    assert "possible command >nonsense<" in bot.log
+
+
+def test_goes_on_without_a_console(programs, listener):
+    bot = start_bot(programs, listener)
+    accept(listener)
+    bot.process.stdin.close()
+    bot.wait_for("terminal chat has ended")
+    accept(listener).expect("hello")
+    assert "Traceback" not in bot.log
+    assert bot.log.count("terminal chat has ended") == 1
+
+
+def test_leaves_the_terminal_as_it_was(listener):
+    """The output often goes to the same terminal, and there every write has to succeed."""
+    ours, theirs = os.openpty()
+    try:
+        bot = subprocess.Popen([sys.executable, "bot.py", "--serverport", str(listener.getsockname()[1])], cwd=ROOT,
+                               stdin=theirs, stdout=subprocess.DEVNULL)
+        try:
+            accept(listener).expect("hello")
+            assert os.get_blocking(theirs)
+        finally:
+            bot.terminate()
+            assert bot.wait(10) == 0
+    finally:
+        os.close(ours)
+        os.close(theirs)
+
+
+def test_does_not_wait_forever_for_a_connection(monkeypatch):
+    """Some firewalls do not answer at all."""
+    async def connect():
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "create_connection", lambda *args: asyncio.sleep(60))
+        await asyncio.wait_for(factory.MineCraftFactory(World("localhost", 1, "Boss", "bot")).connect(), 5)
+    monkeypatch.setattr(factory, "CONNECT_TIMEOUT", 0.05)
+    asyncio.run(connect())
+
+
 @pytest.mark.parametrize("port", ["0", "-5", "99999", "abc"])
 @pytest.mark.parametrize("script,option", [
     ("bot.py", "--serverport"), ("proxy.py", "--serverport"), ("proxy.py", "--proxyport"),
@@ -339,6 +402,7 @@ def test_character_unknown_to_the_terminal(programs, listener):
     bot = start_bot(programs, listener, env={**os.environ, "PYTHONIOENCODING": "ascii"})
     accept(listener).send("login_disconnect", wire.string(json.dumps({"text": "bye 你"})))
     bot.wait_for(r"bye \u4f60")
+    assert "Traceback" not in bot.log
 
 
 # ---- proxy
@@ -427,6 +491,25 @@ def test_proxy_closes_the_slow_side(through_proxy, broken):
     slow.socket.sendall(b"\x01\x00")
     proxy.wait_for(f"Lost connection from {broken}")
     assert slow.is_closed()
+
+
+def test_proxy_without_a_server(programs):
+    """The client is not cut off, although it has sent something that nobody has read."""
+    with socket.socket() as nobody, socket.socket() as unused:
+        nobody.bind((HOST, 0))
+        unused.bind((HOST, 0))
+        port = unused.getsockname()[1]
+        unused.close()
+        proxy = programs(str(ROOT / "proxy.py"), "--proxyport", str(port),
+                         "--serverport", str(nobody.getsockname()[1]))
+        proxy.wait_for("Proxy ready")
+        with socket.create_connection((HOST, port), timeout=15) as client:
+            client.sendall(b"\x01\x00")
+            assert client.recv(1) == b""
+        assert "Server connection failed" in proxy.log
+        proxy.process.send_signal(signal.SIGINT)
+        assert proxy.process.wait(10) == 0
+    assert "STATISTICS" in proxy.log and "Traceback" not in proxy.log
 
 
 def test_proxy_start_mistakes(programs, listener):
