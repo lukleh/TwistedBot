@@ -55,6 +55,7 @@ class LateServer:
     def tick(self):
         self.now += 1
         self.world.bot.jobs.step()
+        self.world.entities.thrown.on_tick()
         self.world.game_ticks += 1
         sent, self.seen = self.world.protocol.sent[self.seen:], len(self.world.protocol.sent)
         self.to_server += [(self.arrival(self.to_server), body) for name, body in sent if name == "container_click"]
@@ -668,14 +669,34 @@ def test_what_goes_away_while_something_else_grows(world):
 
 
 def test_commander_with_room_for_a_part(world):
-    server = LateServer(world, {})
-    entities, commander = world.entities, world.commander.entity
-    entity = lie(world, 70, 8, is_thrown=True)
-    entities.thrown.lying[entity] = 8
-    world.updates.packet("take_item_entity", {"eid": 70, "taker": commander.eid, "count": 8})  # so says the server
-    world.updates.packet("set_entity_data", {"eid": 70, "data": {ITEM_FIELD: stack("oak_log", 5)}})
-    assert entities.thrown.delivered() == 3 and server.got == 0
-    assert entities.thrown.still_lying(entities) == [(entity.position, 5)]
+    """Recorded on the official server: nothing comes when a player takes 4 of 10, and later one packet for the 6."""
+    LateServer(world, {})
+    entity = lie(world, 70, 10, is_thrown=True)
+    thrown = world.entities.thrown
+    thrown.lying[entity] = 10
+    assert thrown.still_lying(world.entities) == [(entity.position, 10)]
+    world.updates.packet("take_item_entity", {"eid": 70, "taker": world.commander.entity.eid, "count": 6})
+    world.updates.packet("remove_entities", {"eids": [70]})
+    assert thrown.delivered() == 10 and not thrown.still_lying(world.entities)
+
+
+@pytest.mark.parametrize("ticks", [0, 1, 20])
+def test_log_that_is_only_shown_for_a_tick(world, ticks):
+    """Recorded on the official server: `give` shows it at the hand of the bot, where the thrown ones appear."""
+    LateServer(world, {})
+    thrown = world.entities.thrown
+    first, second = lie(world, 1, 1, is_thrown=True), lie(world, 2, 4, is_thrown=True)
+    thrown.lying[second] = 4
+    lie(world, 3, 1, is_thrown=True)
+    world.updates.packet("remove_entities", {"eids": [3]})
+    for _ in range(ticks):
+        thrown.on_tick()
+    world.updates.packet("remove_entities", {"eids": [2]})
+    grow(world, 1, 5)
+    assert thrown.still_lying(world.entities) == [(first.position, 5)]
+    for _ in range(4):
+        thrown.on_tick()
+    assert not thrown.gone
 
 
 # From a slope in a normal world, x 57-66, z 2172-2179; heights of the ground, where the feet are.
