@@ -73,6 +73,8 @@ class AStar:
             for state in self.graph.neighbours_of(current):
                 coords = state.coords
                 cost = costs[current] + edge_cost(current, coords)
+                if self.graph.spoils_farmland(self.graph.get_state_coords(current), state):
+                    cost += config.COST_FARMLAND
                 if cost > self.max_cost:
                     self.was_cut_off = True
                     continue

@@ -82,6 +82,20 @@ def test_step_up_from_ground_that_is_lower(ground, block, possible):
     assert bool(find(grid, start=start, goal=goal)) == possible
 
 
+@pytest.mark.parametrize("entrance", ["stone", "farmland"])
+def test_goes_around_to_a_field(entrance):
+    """Down a block the bot would spoil it. When there is no other way, it goes down."""
+    grid = make_grid([((1, 0, -8), (9, 0, 8), "farmland"), ((-4, 1, -8), (0, 1, 8), "stone"),
+                      ((1, 0, 6), (1, 0, 6), entrance), ((-4, 1, -9), (10, 4, -9), "stone"),
+                      ((-4, 1, 9), (10, 4, 9), "stone"), ((10, 1, -9), (10, 4, 9), "stone"),
+                      ((-5, 1, -9), (-5, 4, 9), "stone")], radius=2)
+    path = AStar(grid, Vector(-1, 2, 0), [Vector(4, 0, 0)])
+    for _ in path:
+        pass
+    states = [path.graph.get_state_coords(coords) for coords in path.path]
+    assert sum(path.graph.spoils_farmland(a, b) for a, b in itertools.pairwise(states)) == (entrance == "farmland")
+
+
 @pytest.mark.parametrize("harm", ["lava", "fire", "cobweb"])
 def test_harm_at_the_head(harm):
     # going down from a block
