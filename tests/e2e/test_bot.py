@@ -573,6 +573,7 @@ def test_sleeps_at_night_until_an_order_comes(bot, arena, commander, is_own):
         time.sleep(3)
         assert is_asleep(arena)
         go(arena, commander, 0, y, 9)
+        arena("time set noon")  # otherwise it goes to bed again
         assert not is_asleep(arena)
         assert "pos: [I;" in arena(f"data get entity {BOT} respawn")
     finally:
