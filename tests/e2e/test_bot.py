@@ -871,6 +871,35 @@ def test_brings_logs(bot, arena, commander):
     assert arena.health() == 20
 
 
+def test_leaves_a_beam_at_a_tree_alone(bot, arena, commander):
+    """Its posts stand alone, as trunks do. The other tree is far enough."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"fill ~2 {y + 2} 5 ~8 {y + 2} 5 birch_log[axis=x]",
+          *(f"fill ~{x} {y} 5 ~{x} {y + 1} 5 birch_log" for x in (2, 7)))
+    grow(arena, (9, 5), (-7, 7), kind="birch")
+    answer(commander, commander.say("bring 3 birch logs"), "bring 3 birch log finished", 60)
+    for place in (f"~2 {y + 2} 5 ~8 {y + 2} 5", f"~2 {y} 5 ~2 {y + 1} 5", f"~7 {y} 5 ~7 {y + 1} 5"):
+        assert "Test passed" in arena(f"execute if blocks {place} {place.rsplit(' ', 3)[0]} all"), place
+    wait_until(lambda: logs_of(arena, COMMANDER, "birch_log") == 3, 10)
+
+
+def test_commander_who_leaves_while_it_throws(bot, arena, commander):
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64")
+    time.sleep(0.5)
+    before = commander.say("bring 50 logs")
+    wait_until(lambda: logs_of(arena, BOT) < 64)
+    arena.rcon(f"tp {COMMANDER} {MIDDLE} 100 3000")
+    time.sleep(3)
+    held = logs_of(arena, BOT)
+    assert held > 14
+    arena(f"tp {COMMANDER} ~0.5 {FLOOR} -4.5")
+    answer(commander, before, "bring 50 logs finished", 60)
+    # What it threw just before they left is on the ground. It may pick that up, but does not throw it again.
+    wait_until(lambda: logs_of(arena, COMMANDER) + logs_of(arena, BOT) == 64)
+    assert 20 <= logs_of(arena, COMMANDER) <= 50
+
+
 def test_brings_logs_with_an_axe(bot, arena, commander):
     """The one kind that was asked for, a part of a stack, and faster than with a hand."""
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",

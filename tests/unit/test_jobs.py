@@ -375,6 +375,7 @@ def test_dies_again_before_the_command_goes_on(world):
         assert world.bot.jobs.job is None
     asyncio.run(die(world))
     assert world.bot.jobs.command is None and "I have died 3 times, no more following Boss" in said(world)
+    assert outcomes(world)[-1] == ("follow", Reason.DIED)
     comes_back()
     step(world, ARRIVAL_TICKS + 2)
     assert world.bot.jobs.job.title == "look at player Boss"

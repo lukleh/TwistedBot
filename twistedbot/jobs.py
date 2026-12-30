@@ -57,17 +57,18 @@ class Skill:
     run: object
     title: object
     needs_commander: bool  # nothing to do when they are not around
+    patience: int | None  # ticks to wait for them when it starts again, None for ever
 
 
 SKILLS = {}
 
 
-def skill(name, title, needs_commander=False):
+def skill(name, title, needs_commander=False, patience=None):
     """Registers a skill. Title gets the world and the arguments, and says what the bot is doing."""
     def register(run):
         if name in SKILLS:
             raise ValueError(f"there already is a skill {name}")
-        SKILLS[name] = Skill(name, run, title, needs_commander)
+        SKILLS[name] = Skill(name, run, title, needs_commander, patience)
         return run
     return register
 
@@ -79,6 +80,8 @@ class Order:
     title: str
     is_command: bool
     is_resuming: bool = False  # it was given before the bot has died, reconnected...
+    has_started: bool = False
+    waited: int = 0  # ticks for the commander
     deaths: list = field(default_factory=list)
     given: int = 0  # so many has the commander already got, for when it starts again
 
@@ -164,7 +167,9 @@ class Jobs:
     # ---- from outside, at any time; it takes effect in the next tick
 
     def order(self, name, /, **args):
-        self.command = self.make_order(name, args, is_command=True)
+        order = self.make_order(name, args, is_command=True)
+        self.forget_command()
+        self.command = order
 
     def make_order(self, name, args, is_command):
         """An error here is of the one who asks, not of the skill."""
@@ -172,8 +177,14 @@ class Jobs:
         inspect.signature(skill.run).bind(None, **args)
         return Order(skill, args, skill.title(self.world, **args), is_command)
 
-    def stop(self):
+    def forget_command(self):
+        """A job that runs is recorded when it ends. A command that has not started has no job."""
+        if self.command is not None and not self.command.has_started:
+            self.record(self.command, Reason.CANCELLED)
         self.command = None
+
+    def stop(self):
+        self.forget_command()
         self.cancel_reason = Reason.CANCELLED
 
     def restart(self):
@@ -194,6 +205,8 @@ class Jobs:
         now = self.world.game_ticks
         order.deaths = [tick for tick in order.deaths if now - tick < DEATHS_TICKS] + [now]
         if len(order.deaths) >= MAX_DEATHS:
+            if self.job is None or self.job.order is not order:
+                self.record(order, Reason.DIED)
             self.command = None
             self.cancel_reason = Reason.DIED
             self.world.chat.send_chat_message(f"I have died {MAX_DEATHS} times, no more {order.title}")
@@ -234,6 +247,10 @@ class Jobs:
             if not (order.is_resuming and order.skill.needs_commander and not self.world.commander.in_game):
                 self.start(order)
                 return
+            order.waited += 1
+            if order.skill.patience is not None and order.waited > order.skill.patience:
+                self.command = None
+                self.record(order, Reason.NOT_FOUND, f"{order.title}: cannot see {self.world.commander.name}")
         if self.job is None or not self.job.order.is_command:
             name = "look at player" if self.world.commander.in_game else "nothing"
             if self.job is None or self.job.order.skill.name != name:
@@ -241,6 +258,7 @@ class Jobs:
 
     def start(self, order):
         self.cancel(Reason.CANCELLED)
+        order.has_started, order.waited = True, 0
         self.job = Job(self.world, order)
         log.msg(f"start: {self.job.title}")
         self.job.say(f"new goal behavior is {self.job.title}")
@@ -252,20 +270,23 @@ class Jobs:
 
     def end(self, reason=None, detail=""):
         job, self.job = self.job, None
-        self.history.append(Outcome(job.title, job.order.skill.name, job.order.args, reason, detail, job.ticks))
-        if self.attempts is not None and job.order.is_command:
-            self.attempts.write(json.dumps(self.record(self.history[-1], *job.place)) + "\n")
-            self.attempts.flush()
-        log.msg(f"{'done' if reason is None else reason.value}: {job.title} after {job.ticks} ticks. {detail}")
+        self.record(job.order, reason, detail, job.ticks, job.place)
         if job.order is self.command and reason not in (Reason.CANCELLED, Reason.DIED):
             self.command = None
             job.say(detail or f"{job.title} finished")
 
-    def record(self, outcome, dimension, position):
+    def record(self, order, reason=None, detail="", ticks=0, place=None):
         """What the bot can learn from later: what it has tried, where, how long it took and how it ended."""
-        return {
+        outcome = Outcome(order.title, order.skill.name, order.args, reason, detail, ticks)
+        self.history.append(outcome)
+        log.msg(f"{'done' if reason is None else reason.value}: {order.title} after {ticks} ticks. {detail}")
+        if self.attempts is None or not order.is_command:
+            return
+        dimension, position = place or (self.world.dimension.name, self.world.bot.bot_object.position)
+        self.attempts.write(json.dumps({
             "time": round(time.time()), "skill": outcome.skill, "args": outcome.args,
             "result": "done" if outcome.reason is None else outcome.reason.value, "detail": outcome.detail,
             "ticks": outcome.ticks, "dimension": dimension,
             "position": [round(c, 1) for c in position.tuple],
-        }
+        }) + "\n")
+        self.attempts.flush()

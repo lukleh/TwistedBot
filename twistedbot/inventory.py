@@ -1,6 +1,7 @@
 """What the bot carries. The server decides about the content; the bot only sends clicks and waits for the answer."""
 
 import struct
+from collections import Counter
 
 from . import logbot, packets, wire
 
@@ -30,6 +31,7 @@ class Inventory:
 
     def clear(self):
         self.slots = [None] * SLOTS
+        self.picked_up = Counter()  # how many of each item, since the connection was made; never less than it was
         self.state_id = 0
         self.active_slot = 0
         self.cursor_item = None

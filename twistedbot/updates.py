@@ -245,6 +245,8 @@ class Updates:
         with too little space takes a part and the message has the whole count. When nothing is left it says so."""
         entity = self.world.entities.get_entity(eid)
         stack = entity and entity.data.get("item")
+        if stack and taker == self.world.bot.eid:
+            self.world.inventory.picked_up[stack.name] += count
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 

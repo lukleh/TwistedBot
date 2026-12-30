@@ -1,11 +1,12 @@
 """Getting blocks for the commander: finding trees, cutting them down, picking up what falls and handing it over."""
 
+from collections import Counter, deque
 from dataclasses import dataclass
 
 from . import gamedata, logbot
-from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to_block
+from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to_block, stand_still
 from .gridspace import GridSpace
-from .inventory import CLICK_ONE, CLICK_STACK, MAIN_SLOT, OFFHAND_SLOT
+from .inventory import CLICK_ONE, MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
 from .moving import cell_below, place_of, travel
 from .skills import PAUSE, commander_entity, look_at
@@ -18,8 +19,10 @@ MAX_FAILURES = 5  # in a row
 DROPS_DISTANCE = 16
 MAX_PICK_UP_TICKS = 60  # they cannot be picked up at once
 HAND_OVER_DISTANCE = 4
+THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
 MAX_TREE = 1000  # logs that are together
+MAX_FROM_LEAVES = 2  # of a log with no other one under it; one of 189 trees of the official server had one farther
 FAR = 8  # the next tree
 WAIT_FOR_COMMANDER = 1200
 
@@ -61,11 +64,22 @@ class Wanted:
         return any(item is None or self.is_item(item) and item.count < item.get("max_stack_size", 64)
                    for item in slots)
 
+    def has_room_for(self, name, lying):
+        """Whether one more block of the kind can be broken, when the bot still has to pick up those lying."""
+        slots = self.world.inventory.slots[MAIN_SLOT:OFFHAND_SLOT]
+        room = Counter()  # in the stacks that are not full
+        for item in slots:
+            if item is not None:
+                room[item.name] += item.get("max_stack_size", 64) - item.count
+        empty = slots.count(None) - sum(lying[other] > room[other] for other in lying if other != name)
+        return room[name] + 64 * max(0, empty) > lying[name]
+
     def held(self):
         return sum(item.count for _, item in self.world.inventory.occupied_slots() if self.is_item(item))
 
 
-@skill("bring", title=lambda world, what, count: f"bring {count} {what.replace('_', ' ')}", needs_commander=True)
+@skill("bring", title=lambda world, what, count: f"bring {count} {what.replace('_', ' ')}", needs_commander=True,
+       patience=WAIT_FOR_COMMANDER)
 async def bring(job, what, count):
     wanted = Wanted(job.world, what)
     count -= job.order.given
@@ -104,11 +118,11 @@ def is_grown_leaf(state):
 async def tree_with(job, log_block):
     """The logs of any kind joined with this one, and whether they are only trees.
 
-    There is no way to be sure. A tree has leaves above it that nobody has placed, and each trunk stands on at most two
-    by two blocks. When a house touches a tree, both are left alone.
+    There is no way to be sure. Each trunk stands on at most two by two blocks and has leaves of its own above it that
+    nobody has placed, and no log hangs far from them. When a house touches a tree, both are left alone.
     """
     grid = job.world.grid
-    tree, waiting, has_leaves, on_ground = {log_block}, [log_block], False, set()
+    tree, waiting, under_leaves, on_ground = {log_block}, [log_block], set(), set()
     while waiting:
         coords = waiting.pop()
         for step in AROUND:
@@ -119,13 +133,47 @@ async def tree_with(job, log_block):
                     tree.add(near)
                     waiting.append(near)
             elif step == (0, 1, 0):
-                has_leaves = has_leaves or is_grown_leaf(state)
+                if is_grown_leaf(state):
+                    under_leaves.add(coords)
             elif step == (0, -1, 0) and state.collision and not state.name.endswith("_leaves"):
                 on_ground.add(coords)
         if len(tree) > MAX_TREE:
             return tree, False
         await job.pause()
-    return tree, has_leaves and all(is_trunk(group) for group in groups_of(on_ground))
+    trunks = list(groups_of(on_ground))
+    if not under_leaves or not all(is_trunk(trunk) for trunk in trunks):
+        return tree, False
+    for coords in tree - on_ground:
+        if is_hanging(tree, coords):
+            if not is_near_leaves(grid, coords):
+                return tree, False
+            await job.pause()
+    return tree, have_own_leaves(tree, trunks, under_leaves)
+
+
+def is_hanging(tree, coords):
+    return not any(coords.offset(dx, -1, dz) in tree for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+
+
+def is_near_leaves(grid, coords):
+    around = range(-MAX_FROM_LEAVES, MAX_FROM_LEAVES + 1)
+    return any(is_grown_leaf(grid.get_state(*coords.offset(dx, dy, dz).tuple))
+               for dy in around for dx in around for dz in around)
+
+
+def have_own_leaves(tree, trunks, under_leaves):
+    """Each log belongs to the nearest trunk along the logs. A post at the end of a beam has no leaves above its
+    part."""
+    trunk_of = {coords: i for i, trunk in enumerate(trunks) for coords in trunk}
+    waiting = deque(trunk_of)
+    while waiting:
+        coords = waiting.popleft()
+        for step in AROUND:
+            near = coords.offset(*step)
+            if near in tree and near not in trunk_of:
+                trunk_of[near] = trunk_of[coords]
+                waiting.append(near)
+    return {trunk_of[coords] for coords in under_leaves if coords in trunk_of} == set(range(len(trunks)))
 
 
 def groups_of(blocks):
@@ -155,7 +203,11 @@ async def collect(job, wanted, count):
         if not wanted.has_room():
             raise Failed(Reason.REFUSED, f"I have {held} and no room for more {wanted.name}")
         drops = [e for e in job.world.entities.near(job.body.position, DROPS_DISTANCE)
-                 if e.eid not in lost and "item" in e.data and e.data["item"] and wanted.is_item(e.data["item"])]
+                 if e.eid not in lost and "item" in e.data and e.data["item"] and wanted.is_item(e.data["item"])
+                 and wanted.has_room_for(e.data["item"].name, Counter())]
+        blocks.lying = Counter()
+        for e in drops:
+            blocks.lying[e.data["item"].name] += e.data["item"].count
         is_enough = held + sum(e.data["item"].count for e in drops) >= count
         try:
             # what lies here would be too far from another tree
@@ -178,6 +230,8 @@ async def collect(job, wanted, count):
             log.msg(e.detail)
             await job.wait(PAUSE)
             continue
+        if blocks.trees - blocks.unreachable:
+            raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
         raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}")
@@ -190,6 +244,7 @@ class Blocks:
         self.job = job
         self.wanted = wanted
         self.trees = set()  # all logs of the trees
+        self.lying = Counter()  # what the bot is going to pick up
         self.unreachable = set()
         self.useless = set()  # pairs of a cell and a block that has turned out not to be reached from there
         self.reachable = set()  # cells, known after a search without a result; another one would take as long
@@ -197,7 +252,8 @@ class Blocks:
 
     def may_break(self, block):
         """What is in the way. Not a log of a house, and nothing that holds lava."""
-        return (block.coords in self.trees or is_grown_leaf(block.state)) and not self.holds_lava(block.coords)
+        is_ours = block.coords in self.trees and self.wanted.has_room_for(block.state.name, self.lying)
+        return (is_ours or is_grown_leaf(block.state)) and not self.holds_lava(block.coords)
 
     def holds_lava(self, coords):
         return any(self.job.world.grid.get_state(*coords.offset(*side).tuple).is_lava for side in SIDES)
@@ -205,7 +261,10 @@ class Blocks:
     def remaining(self):
         grid, eyes = self.job.world.grid, self.job.body.position_eyelevel
         self.trees = {c for c in self.trees if self.wanted.is_block(grid.get_state(*c.tuple))}
-        return sorted(self.trees - self.unreachable, key=lambda c: (c.offset(0.5, 0.5, 0.5) - eyes).size)
+        kinds = {c: grid.get_state(*c.tuple).name for c in self.trees - self.unreachable}
+        fitting = {kind for kind in set(kinds.values()) if self.wanted.has_room_for(kind, self.lying)}
+        return sorted((c for c, kind in kinds.items() if kind in fitting),
+                      key=lambda c: (c.offset(0.5, 0.5, 0.5) - eyes).size)
 
     def are_far(self):
         nearest = self.remaining()
@@ -254,6 +313,7 @@ class Blocks:
 
     async def dig_one_of(self, cells):
         """One of the blocks that can be dug from the cell where the bot is, with what is before it."""
+        await stand_still(self.job)
         cell = self.job.world.grid.standing_on(self.job.body.aabb)
         blocks = [coords for coords, places in cells.items() if cell in places]
         for coords in blocks:
@@ -267,7 +327,7 @@ class Blocks:
             if aim is None:
                 break
             hit, point = aim
-            await dig(self.job, hit.coords, point)
+            await dig(self.job, hit.coords, point, lambda hit=hit: not self.holds_lava(hit.coords))
             if hit.coords == coords:
                 return
         self.useless.add((cell, coords))
@@ -314,7 +374,15 @@ def cells_to_pick_up_from(grid, position):
 # ---- handing over
 
 async def hand_over(job, wanted, count, meeting_place):
-    """Throws them to the commander. Done when the server has taken them from the inventory."""
+    """Throws them to the commander, a few at once, and goes to them again when they have moved."""
+    while count > 0:
+        await meet(job, wanted, count, meeting_place)
+        await look_at(job, commander_entity(job))
+        count -= await throw(job, wanted, count)
+
+
+async def meet(job, wanted, count, meeting_place):
+    """Goes where the bot can throw something to the commander, or waits for them."""
     commander, grid = job.world.commander, job.world.grid
     for attempt in range(MAX_FAILURES + 1):
         try:
@@ -327,7 +395,7 @@ async def hand_over(job, wanted, count, meeting_place):
             is_near = position.distance(job.body.position) <= HAND_OVER_DISTANCE
             if is_near and (can_see(grid, job.body.position_eyelevel, entity.position_eyelevel)
                             or grid.standing_on(job.body.aabb) == coords):
-                break
+                return
             if attempt == MAX_FAILURES:
                 raise Failed(Reason.NO_PATH, f"I have {count} {wanted.name} but cannot get to {commander.name}")
             if coords is None:
@@ -338,8 +406,6 @@ async def hand_over(job, wanted, count, meeting_place):
                 raise
             log.msg(e.detail)
             await job.wait(PAUSE)
-    await look_at(job, commander_entity(job))
-    await throw(job, wanted, count)
 
 
 def can_see(grid, eyes, point):
@@ -347,25 +413,23 @@ def can_see(grid, eyes, point):
 
 
 async def throw(job, wanted, count):
-    """What was thrown is counted at once. If the connection ends now, the commander gets less rather than more."""
-    inventory = job.world.inventory
-    before = {}
-    for slot, item in inventory.occupied_slots():
-        if not wanted.is_item(item):
-            continue
-        before[slot] = item
-        clicks, button, size = (1, CLICK_STACK, item.count) if item.count <= count else (count, CLICK_ONE, 1)
-        for _ in range(clicks):
-            inventory.drop_slot(slot, button)
-            job.order.given += size
-            count -= size
-            await job.tick()
-        if count == 0:
-            break
+    """Throws some of them from one slot and returns how many, when the server has done it.
 
-    def is_thrown(slot, item):
-        """Not by the sum, the bot may have picked up another one."""
-        now = inventory.slots[slot]
-        return now is None or now.name != item.name or now.count < item.count
-    await job.until(lambda: all(is_thrown(slot, item) for slot, item in before.items()), MAX_ANSWER_TICKS,
-                    Reason.REFUSED, "the server did not let me throw it")
+    One by one: a whole stack could have grown on the server by what the bot has just picked up. They are counted at
+    once. If the connection ends now, the commander gets less rather than more.
+    """
+    inventory = job.world.inventory
+    slot, item = next(((slot, item) for slot, item in inventory.occupied_slots() if wanted.is_item(item)), (None, None))
+    if item is None:
+        raise Failed(Reason.MISSING, f"{count} {wanted.name} are missing, I do not have them any more")
+    count = min(count, item.count, THROWN_AT_ONCE)
+    before = inventory.picked_up[item.name]
+    job.order.given += count
+    for _ in range(count):
+        inventory.drop_slot(slot, CLICK_ONE)
+
+    def is_thrown():
+        now, picked_up = inventory.slots[slot], inventory.picked_up[item.name] - before
+        return now is None or now.name != item.name or now.count <= item.count - count + picked_up
+    await job.until(is_thrown, MAX_ANSWER_TICKS, Reason.REFUSED, "the server did not let me throw it")
+    return count
