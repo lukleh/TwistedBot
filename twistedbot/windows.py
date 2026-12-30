@@ -82,11 +82,13 @@ class Window:
         comes as a whole, because it cannot be put back."""
         gives = sources[0] in self.shared_slots()
         start = self.held(name)
+        targets = [slot for slot in targets if slot not in self.results]  # with the same in hand, a click takes it
 
         def moved():
             return (start - self.held(name)) * (1 if gives else -1)
         for _ in range(MAX_ROUNDS):
-            left = count - moved()
+            before = moved()
+            left = count - before
             if left <= 0:
                 break
             content = self.content()
@@ -102,7 +104,7 @@ class Window:
                 await self.answers()
             else:
                 await self.carry(source, target, min(left, item.count), item.count)
-            if self.content()[source] is not None and self.content()[source].count >= item.count:
+            if moved() <= before:
                 break  # the server does not want it there
         return max(0, moved())
 
@@ -131,8 +133,10 @@ class Window:
         else:
             for _ in range(count):
                 self.click(target, RIGHT, CLICK)
-        self.click(source, LEFT, CLICK)
         await self.answers()
+        if self.inventory.cursor_item is not None:  # with an empty hand it would take what has come there meanwhile
+            self.click(source, LEFT, CLICK)
+            await self.answers()
         while (item := self.inventory.cursor_item) is not None:  # somebody else has put something there
             place = self.place_for(item, self.content(), self.shared_slots())
             if place is None:

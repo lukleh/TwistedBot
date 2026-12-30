@@ -76,7 +76,9 @@ class WindowServer(UsingServer):
         self.is_open = False
         if self.cursor is not None:
             if None in self.shared:
-                self.shared[self.shared.index(None)] = self.cursor
+                i = self.shared.index(None)
+                self.shared[i] = self.cursor
+                self.send("set_player_inventory", index=i + 9 if i < 27 else i - 27, itemstack=self.cursor)
             else:
                 self.on_ground.append(self.cursor)
             self.cursor = None
@@ -105,8 +107,9 @@ class WindowServer(UsingServer):
             return
         if held is None:
             place[at], self.cursor = None, item
-        elif is_result:
-            pass
+        elif is_result:  # Slot.tryRemove: all of it, to the same that is held
+            if item is not None and item.name == held.name and item.count + held.count <= 64:
+                place[at], self.cursor = None, stack(held.name, item.count + held.count)
         elif item is None or item.name == held.name:
             room = 64 - (item.count if item else 0)
             n = min(room, 1 if button else held.count)
@@ -303,6 +306,32 @@ def test_takes_a_part_of_a_result(world, server):  # noqa: F811
     server = WindowServer(world, "furnace", own={2: stack("iron_ingot", 9)}, size=3)
     do(world, server, "take", item_name="iron_ingot", count=5, coords=PLACE)
     assert result(world).reason is None and server.count("iron_ingot") == 69 and server.own[2] is None
+
+
+@pytest.mark.parametrize("held", [5, 20])
+def test_puts_what_also_is_a_result(world, server, held):  # noqa: F811
+    """A click on the result with the same in hand takes it out."""
+    give(world, (20, stack("iron_ingot", held)))
+    server = WindowServer(world, "furnace", own={2: stack("iron_ingot", 3)}, size=3)
+    do(world, server, "put", item_name="iron_ingot", count=5, coords=PLACE)
+    assert result(world).reason is None and server.count("iron_ingot") == held - 5
+    assert server.own[2].count == 3 and server.own[0].count == 5
+
+
+def test_takes_more_than_there_was(world, server):  # noqa: F811
+    """A hopper fills the slot again after each stack."""
+    give(world)
+    server = WindowServer(world, own={0: stack("cobblestone", 64)})
+    old = server.window_click
+
+    def window_click(r):
+        old(r)
+        if server.own[0] is None and server.cursor is None:
+            server.own[0] = stack("cobblestone", 64)
+            server.send_content()
+    server.window_click = window_click
+    do(world, server, "take", item_name="cobblestone", count=100, coords=PLACE)
+    assert result(world).reason is None and server.count("cobblestone") == 100
 
 
 def test_smelts_beside_a_stack_that_is_nearly_full(world, server):  # noqa: F811
