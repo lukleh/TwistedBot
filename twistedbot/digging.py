@@ -18,6 +18,10 @@ MAX_DIG_TICKS = 1200  # what takes longer is not worth it
 MAX_IN_THE_WAY = 6
 MAX_LANDING_TICKS = 20
 
+# Points of a block to aim at: the middle, and near the middle of each side.
+AIMS = [(0.5, 0.5, 0.5), (0.5, 0.05, 0.5), (0.5, 0.95, 0.5), (0.5, 0.5, 0.05), (0.5, 0.5, 0.95), (0.05, 0.5, 0.5),
+        (0.95, 0.5, 0.5)]
+
 DOWN, UP, NORTH, SOUTH, WEST, EAST = range(6)
 
 
@@ -86,20 +90,27 @@ def eyes_in(state):
     return utils.Vector(state.center_x, state.platform_y + config.PLAYER_EYELEVEL, state.center_z)
 
 
-def first_hit(grid, eyes, coords):
-    """The block that the bot hits when it looks at the middle of the other one."""
-    return grid.raycast_to_block(eyes, coords.offset(0.5, 0.5, 0.5) - eyes, max_distance=1)
+def aim_at(grid, eyes, coords, may_break):
+    """Where to look to hit the block, or what the bot may break before it: the block that is hit and the point.
 
-
-def can_hit(grid, eyes, coords, is_in_the_way_allowed):
-    """Whether it is near enough, and there is only what the bot may break before it."""
+    None when it is too far, or there is something else in the way.
+    """
     if distance_to_block(eyes, coords) > REACH:
-        return False
-    hit = first_hit(grid, eyes, coords)
-    return hit is not None and (hit.coords == coords or is_in_the_way_allowed(hit.state))
+        return None
+    in_the_way = None
+    for aim in AIMS:
+        point = coords.offset(*aim)
+        hit = grid.raycast_to_block(eyes, point - eyes, max_distance=1)
+        if hit is None:
+            continue
+        if hit.coords == coords:
+            return hit, point
+        if in_the_way is None and may_break(hit.state):
+            in_the_way = hit, point
+    return in_the_way
 
 
-def cells_to_dig_from(grid, coords, is_in_the_way_allowed):
+def cells_to_dig_from(grid, coords, may_break):
     """Cells to stand in. Not the one above the block, the bot would fall down."""
     space = GridSpace(grid)
     radius = math.ceil(REACH)
@@ -112,7 +123,7 @@ def cells_to_dig_from(grid, coords, is_in_the_way_allowed):
                 if distance_to_block(cell.offset(0.5, config.PLAYER_EYELEVEL, 0.5), coords) > REACH + 1:
                     continue
                 state = space.get_state_coords(cell)
-                if state.can_stand and can_hit(grid, eyes_in(state), coords, is_in_the_way_allowed):
+                if state.can_stand and aim_at(grid, eyes_in(state), coords, may_break):
                     yield cell
 
 
@@ -129,8 +140,11 @@ def face_of(eyes, coords):
     return EAST if dx > 0 else WEST
 
 
-async def dig(job, coords):
-    """Breaks the block with the best tool the bot has. Done when the server says that the block is not there."""
+async def dig(job, coords, point):
+    """Looks at the point and breaks the block with the best tool the bot has.
+
+    Done when the server says that the block is not there.
+    """
     world, grid = job.world, job.world.grid
     await job.until(lambda: job.body.on_ground, MAX_LANDING_TICKS, Reason.MOVED, "nothing to stand on")
     state = grid.get_state(*coords.tuple)
@@ -142,7 +156,7 @@ async def dig(job, coords):
         raise Failed(Reason.MISSING, f"cannot break {state.name}")
     if distance_to_block(job.body.position_eyelevel, coords) > REACH:
         raise Failed(Reason.MOVED, f"too far from {state.name} at {coords}")
-    job.bot.turn_to_point(job.body, coords.offset(0.5, 0.5, 0.5))
+    job.bot.turn_to_point(job.body, point)
     await job.tick()  # the server has to know where the bot looks
     protocol, face = world.protocol, face_of(job.body.position_eyelevel, coords)
 

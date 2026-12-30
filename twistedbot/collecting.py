@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from . import gamedata, logbot
-from .digging import MAX_IN_THE_WAY, can_hit, cells_to_dig_from, dig, first_hit
+from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig
 from .gridspace import GridSpace
 from .inventory import CLICK_ONE, CLICK_STACK
 from .jobs import Failed, Reason, skill
@@ -192,15 +192,16 @@ class Blocks:
     async def dig_one_of(self, blocks):
         grid = self.job.world.grid
         for coords in blocks:
-            if can_hit(grid, self.job.body.position_eyelevel, coords, self.may_break):
+            if aim_at(grid, self.job.body.position_eyelevel, coords, self.may_break):
                 break
         else:
             raise Failed(Reason.MOVED, "cannot reach the block from here")
         for _ in range(MAX_IN_THE_WAY + 1):
-            hit = first_hit(grid, self.job.body.position_eyelevel, coords)
-            if hit is None or not self.may_break(hit.state):
+            aim = aim_at(grid, self.job.body.position_eyelevel, coords, self.may_break)
+            if aim is None:
                 break
-            await dig(self.job, hit.coords)
+            hit, point = aim
+            await dig(self.job, hit.coords, point)
             if hit.coords == coords:
                 return
         raise Failed(Reason.BLOCKED, f"something is before the block at {coords}")

@@ -46,6 +46,9 @@ class DiggingServer:
         state = self.world.grid.get_state(*coords)
         if kind == packets.DIG_START:
             assert self.started is None
+            body = self.world.bot.bot_object
+            look = utils.yaw_pitch_to_vector(body.yaw, body.pitch)
+            assert self.world.grid.raycast_to_block(body.position_eyelevel, look).coords.tuple == coords
             self.started = coords, self.tick_number
         elif kind == packets.DIG_ABORT:
             self.aborted.append(coords)
@@ -200,6 +203,17 @@ def test_does_not_dig_through_walls(server):
     grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log"), ((4, 1, -9), (4, 4, 9), "stone")])
     cells = list(cells_to_dig_from(grid, Vector(5, 1, 0), lambda state: False))
     assert cells and all(cell.x > 4 for cell in cells)
+
+
+def test_aims_at_the_part_that_can_be_seen(server):
+    """The middle is hidden, the upper half is not."""
+    grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log"), ((4, 1, 0), (4, 1, 0), "oak_slab", {"type": "bottom"})])
+    eyes = Vector(2.5, 1.2, 0.5)
+    hit, point = digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda state: False)
+    assert hit.coords == Vector(5, 1, 0) and point.y > 1.9
+    fill(grid, (4, 1, -9), (4, 3, 9), "oak_leaves")
+    assert digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda state: False) is None
+    assert digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda state: "leaves" in state.name)[0].coords.x == 4
 
 
 def test_does_not_stand_on_what_it_digs(server):
