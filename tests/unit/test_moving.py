@@ -39,6 +39,7 @@ class Walker:
         job = SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick,
                               pause_at=time.perf_counter() + jobs.SEARCH_TIME)
         job.pause = partial(Job.pause, job)
+        job.look_after_itself = partial(Job.look_after_itself, job)
         return job
 
     def tick(self):

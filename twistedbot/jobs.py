@@ -62,6 +62,8 @@ class Skill:
 
 
 SKILLS = {}
+NEEDS = []
+PATIENCE = 200  # ticks after a need that could not be met
 
 
 def skill(name, title, needs_commander=False, patience=None):
@@ -72,6 +74,13 @@ def skill(name, title, needs_commander=False, patience=None):
         SKILLS[name] = Skill(name, run, title, needs_commander, patience)
         return run
     return register
+
+
+def need(check):
+    """Registers what the bot looks after itself for, whatever it is doing: before every way and while it has nothing to
+    do. The function gets the world and returns what to do now, an async function that gets the job, or None."""
+    NEEDS.append(check)
+    return check
 
 
 @dataclass(eq=False)
@@ -132,6 +141,16 @@ class Job:
     async def tick(self):
         """Until the next tick. The keys pressed before it have moved the bot."""
         await next_tick()
+
+    async def look_after_itself(self):
+        """What cannot be done now is tried again later. It does not end the job."""
+        for check in NEEDS:
+            if self.bot.unmet.get(check, 0) <= self.world.game_ticks and (act := check(self.world)) is not None:
+                try:
+                    await act(self)
+                except Failed as e:
+                    log.msg(e.detail)
+                    self.bot.unmet[check] = self.world.game_ticks + PATIENCE
 
     async def wait(self, ticks):
         for _ in range(ticks):

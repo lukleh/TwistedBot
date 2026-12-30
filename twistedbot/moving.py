@@ -73,6 +73,7 @@ async def travel(job, coords, near=None, avoid=None, area=None):
     is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
     area gets the cells that the bot can get to.
     """
+    await job.look_after_itself()
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)

@@ -1,4 +1,4 @@
-from . import collecting, logbot, packets, skills, utils  # noqa: F401, they register what the bot can do
+from . import collecting, eating, logbot, packets, skills, utils  # noqa: F401, they register what the bot can do
 from .gridspace import SLIPPERY
 from .jobs import Jobs
 from .physics import BotObject, Physics
@@ -22,6 +22,7 @@ class BotEntity:
         self.is_loaded = False
         self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
+        self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
 
     @property
