@@ -1,7 +1,7 @@
 import struct
 
 import pytest
-from builder import find_state, make_grid
+from builder import NO_LIGHT, find_state, make_grid
 
 from twistedbot import blocks, gamedata, wire
 from twistedbot.chunk import Section
@@ -90,7 +90,7 @@ def test_chunk_packet():
     many_biomes = b"\0\0\0\0" + b"\0" + wire.varint(1) + b"\x02" + wire.varint(3) + b"\x01\x02\x03" + b"\0" * 1024
     sections = single + many_biomes
     data = (struct.pack(">ii", -1, 2) + b"\x01" + b"\x01" + b"\x01" + b"\0" * 8
-            + wire.varint(len(sections)) + sections + b"\0" + b"light")
+            + wire.varint(len(sections)) + sections + b"\0" + NO_LIGHT)
     chunk = level_chunk_with_light(wire.Reader(data))["chunk"]
     chunk.min_y = -64
     assert (chunk.x, chunk.z, len(chunk.sections)) == (-1, 2, 2)

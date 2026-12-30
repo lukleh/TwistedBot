@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from builder import NO_LIGHT
 
 from twistedbot import connection, gamedata, proxy, proxy_processors, wire
 from twistedbot.frames import FrameDecoder
@@ -135,7 +136,7 @@ def enter_game(server, ticks=True):
     server.expect("finish_configuration")
     server.state = "play"
     server.send("login", struct.pack(">i", 1) + b"\0" + b"\0" + b"\x01\x01\x01" + b"\0\0\0" + dimension
-                + b"\0\0\0\0\0\0")
+                + b"\0\0\0\0\0\0" + b"\0\0")
     if ticks:
         server.expect("client_tick_end")
 
@@ -144,7 +145,7 @@ def chunk_with(number):
     """A chunk with one section and two kinds of blocks, 0 and 1. The last block is the number."""
     longs = struct.pack(">256Q", *[0x1111111111111111] * 255, number << 60 | 0x111111111111111)
     section = b"\0\1\0\0" + b"\x04\x02\x00\x01" + longs + b"\0\0"
-    return struct.pack(">ii", 0, 0) + b"\0" + wire.varint(len(section)) + section + b"\0" + b"light"
+    return struct.pack(">ii", 0, 0) + b"\0" + wire.varint(len(section)) + section + b"\0" + NO_LIGHT
 
 
 def start_bot(programs, listener, *args, **kwargs):
@@ -167,7 +168,7 @@ def test_bot_ends_when_not_welcome(programs, listener, reason):
 
 def test_bot_ends_in_online_mode(programs, listener):
     bot = start_bot(programs, listener)
-    accept(listener).send("key", wire.string("") + b"\x01\0" + b"\x01\0" + b"\x01")
+    accept(listener).send("key", bytes(8) + b"\0" + b"\2ab" + b"\1")
     assert bot.process.wait(10) == 1
     assert "online mode" in bot.log
 
@@ -220,7 +221,7 @@ def test_bot_ends_when_sent_to_another_server(programs, listener):
     bot = start_bot(programs, listener)
     server = accept(listener)
     configure(server)
-    server.send("transfer", wire.string("example.org") + wire.varint(25565))
+    server.send("transfer", wire.string("example.org") + wire.varint(25565) + b"\1\1a\1b")
     assert bot.process.wait(10) == 1
     assert "example.org:25565" in bot.log
 
@@ -494,7 +495,7 @@ def test_proxy_shows_status(through_proxy):
 def test_proxy_passes_encrypted_data(through_proxy):
     proxy, client, server = through_proxy()
     intention(client, server, "login", 2)
-    server.send("key", wire.string("") + b"\x01\0" + b"\x01\0" + b"\x01")
+    server.send("key", bytes(8) + b"\0" + b"\2ab" + b"\1")
     client.expect("key")
     noise = bytes(range(256)) * 40
     client.socket.sendall(noise)

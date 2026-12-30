@@ -1,5 +1,8 @@
 """Item stacks. Their data components have no length on the wire, so every kind has to be understood to skip it."""
 
+import copy
+import functools
+
 from . import gamedata
 from .wire import Reader, WireError
 
@@ -64,7 +67,10 @@ def patch(r):
         kind = r.varint()
         out[kind] = component(r, kind)
     for _ in range(removed):
-        out[r.varint()] = None
+        kind = r.varint()
+        if not 0 <= kind < len(COMPONENTS):
+            raise WireError(f"unknown data component {kind}")
+        out[kind] = None
     return out
 
 
@@ -81,7 +87,8 @@ def typed_component(r):
 
 def template(r):
     """Item stack inside of a component; unlike elsewhere the item is before the count."""
-    return r.varint(), r.varint(), patch(r)
+    item_id, count = r.varint(), r.varint()
+    return changed_stack(r, item_id, count)
 
 
 def effect_details(r):
@@ -184,7 +191,7 @@ DECODERS = {
     "jukebox_playable": holder(rec(sound, text, f32, v)),
     "provides_banner_patterns": holderset,
     "recipes": nbt,
-    "lodestone_tracker": rec(opt(rec(string, i64)), boolean),
+    "lodestone_tracker": rec(opt(rec(string, Reader.position)), boolean),
     "firework_explosion": explosion,
     "fireworks": rec(v, lst(explosion)),
     "profile": profile,
@@ -244,10 +251,30 @@ if different := DECODERS.keys() ^ set(gamedata.COMPONENTS):
 COMPONENTS = [DECODERS[name] for name in gamedata.COMPONENTS]  # by the number on the wire
 
 
+@functools.cache
+def usual_components(item_id):
+    """What the item has from the start: name -> value."""
+    out = {}
+    for index in gamedata.ITEM_COMPONENTS[item_id]:
+        kind, value = typed_component(Reader(bytes.fromhex(gamedata.COMPONENT_VALUES[index])))
+        out[gamedata.COMPONENTS[kind]] = value
+    return out
+
+
 class ItemStack:
-    def __init__(self, item_id, count):
+    """Changes are the components in which it differs from others of its kind, None for those it does not have."""
+
+    def __init__(self, item_id, count, changes=None):
+        self.item_id = item_id
         self.name = gamedata.ITEMS[item_id]
         self.count = count
+        self.changes = changes or {}
+
+    def get(self, component, default=None):
+        """Value of a data component, for example damage or max_stack_size. See DECODERS for the form."""
+        value = self.changes[component] if component in self.changes \
+            else copy.deepcopy(usual_components(self.item_id).get(component))  # the usual ones belong to all stacks
+        return default if value is None else value
 
     def __repr__(self):
         return f"{self.count}x {self.name}"
@@ -258,6 +285,8 @@ def item_stack(r):
     count = r.varint()
     if count <= 0:
         return None
-    stack = ItemStack(r.varint(), count)
-    patch(r)
-    return stack
+    return changed_stack(r, r.varint(), count)
+
+
+def changed_stack(r, item_id, count):
+    return ItemStack(item_id, count, {gamedata.COMPONENTS[kind]: value for kind, value in patch(r).items()})

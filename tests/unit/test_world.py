@@ -1,11 +1,12 @@
 """Signs, chat, inventory and events, with a protocol that only remembers what the bot sends."""
 
 import asyncio
+import struct
 
 import pytest
 from builder import find_state
 
-from twistedbot import config, packets, wire
+from twistedbot import config, gamedata, packets, wire
 from twistedbot.behavior_tree import FollowPlayer, GoToSign, InventorySelectActive, Status, WalkSigns
 from twistedbot.components import ItemStack
 from twistedbot.entities import PLAYER, Entity, EntityPlayer
@@ -427,10 +428,87 @@ def test_swap_without_an_answer(world):
     assert said(world) == ["hold item bread failed, the server did not accept it"]
 
 
+def test_status(world):
+    world.bot.eid = 1
+    status = world.bot.status
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    came(world, "set_experience", progress=0.5, level=3, total=30)
+    came(world, "game_event", kind=3, value=1.0)
+    came(world, "game_event", kind=7, value=0.0)  # rain
+    came(world, "set_entity_data", eid=1, data={1: 120})
+    haste, speed = gamedata.EFFECTS.index("haste"), gamedata.EFFECTS.index("speed")
+    came(world, "update_mob_effect", eid=1, effect=haste, strength=1, duration=100)
+    came(world, "update_mob_effect", eid=1, effect=speed, strength=0, duration=100)
+    came(world, "update_mob_effect", eid=5, effect=4, strength=9, duration=100)  # somebody else
+    came(world, "remove_mob_effect", eid=1, effect=speed)
+    came(world, "remove_mob_effect", eid=1, effect=speed)  # once more
+    assert (status.health, status.food, status.saturation, status.level, status.level_progress, status.air,
+            status.game_mode, status.effects) == (7.5, 18, 2.0, 3, 0.5, 120, "creative", {"haste": 1})
+    world.protocol.registries["minecraft:world_clock"] = [("minecraft:the_end", None), ("minecraft:overworld", None)]
+    came(world, "set_time", game_time=99, clocks={0: (5, 0.0, 1.0), 1: (24999, 0.0, 1.0)})
+    came(world, "set_time", game_time=100, clocks={})
+    assert (world.game_time, world.day_time) == (100, 25000)
+    world.chat.process_command_line("show status")
+    assert said(world) == ["creative, health 7.5, food 18, air 120, level 3, haste 2, day 1, time 1000"]
+
+
+@pytest.mark.parametrize("keep_data,air", [(True, 120), (False, 300)])
+def test_status_after_a_respawn(world, keep_data, air):
+    """The server sends the effects again, the fields of the entity only when they were not kept."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    world.bot.eid = 1
+    came(world, "set_entity_data", eid=1, data={1: 120})
+    came(world, "update_mob_effect", eid=1, effect=0, strength=1, duration=100)
+    came(world, "respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=2, keep_attributes=True,
+         keep_data=keep_data)
+    assert (world.bot.status.air, world.bot.status.effects, world.bot.status.game_mode) == (air, {}, "adventure")
+
+
+def test_status_after_a_new_login(world):
+    """The server says everything again."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    world.bot.eid = 1
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    came(world, "update_mob_effect", eid=1, effect=0, strength=1, duration=100)
+    world.day_clock.set(5, 0.0, 1.0)
+    came(world, "login", eid=2, dimension_type=0, dimension="minecraft:overworld", game_mode=3)
+    status = world.bot.status
+    assert (status.health, status.effects, status.game_mode, world.day_time) == (None, {}, "spectator", None)
+
+
+def test_status_that_is_not_known(world):
+    world.chat.process_command_line("show status")
+    assert said(world) == ["I do not know yet"]
+
+
+def test_nearby(world):
+    def add(eid, name, x):
+        came(world, "add_entity", eid=eid, uuid=eid, etype=gamedata.ENTITIES.index(name), position=Vector(x, 64.5, 0),
+             velocity=Vector(0, 1, 0), yaw=0, pitch=0, head_yaw=0, extra=0)
+    world.bot.bot_object.set_xyz(0, 64, 0)  # the commander is farther
+    world.chat.process_command_line("show nearby")
+    assert said(world) == ["there is nothing"]
+    add(7, "zombie", 9)
+    add(8, "item", 3)
+    add(9, "cow", 17)
+    came(world, "set_entity_data", eid=8, data={8: stack("dirt", 5)})
+    came(world, "set_entity_data", eid=7, data={9: 20.0})
+    came(world, "set_entity_data", eid=7, data={16: True})
+    came(world, "set_equipment", eid=7, equipment={"mainhand": stack("bow"), "head": stack("stone")})
+    came(world, "set_equipment", eid=7, equipment={"head": None})
+    assert world.entities.get_entity(7).equipment["head"] is None
+    assert world.entities.get_entity(7).velocity.y == 1
+    came(world, "set_entity_motion", eid=7, velocity=Vector(1, 0, 0))
+    assert world.entities.get_entity(7).velocity.tuple == (1, 0, 0)
+    world.protocol.chat.clear()
+    world.chat.process_command_line("show nearby")
+    assert said(world) == ["item 5x dirt at <3 64 0>, zombie health 20 baby holding 1x bow at <9 64 0>"]
+
+
 def test_changes_in_another_window(world):
     """While a chest is open, changes of the inventory come only with the numbers of its window."""
     inventory = world.inventory
-    came(world, "open_screen", window_id=4)
+    came(world, "open_screen", window_id=4, menu=2, title="Chest")
     came(world, "container_set_content", window_id=4, state_id=1, slots=[stack("apple")] * 27 + [None] * 36,
          carried=None)
     assert inventory.occupied_slots() == []
@@ -438,6 +516,46 @@ def test_changes_in_another_window(world):
     came(world, "container_set_slot", window_id=4, state_id=1, slot=27, itemstack=stack("bread"))
     came(world, "container_set_slot", window_id=4, state_id=1, slot=62, itemstack=stack("stone"))
     assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (44, "stone")]
+
+
+def test_crafter(world):
+    """Nine slots, those of the player and then one more, by the official CrafterMenu."""
+    inventory, bread = world.inventory, stack("bread")
+    came(world, "open_screen", window_id=4, menu=gamedata.MENUS.index("crafter_3x3"), title="")
+    came(world, "container_set_content", window_id=4, state_id=1, carried=None,
+         slots=[stack("apple")] * 9 + [bread] + [None] * 34 + [stack("dirt")] + [stack("apple")])
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (44, "dirt")]
+    for slot in (8, 45):
+        came(world, "container_set_slot", window_id=4, state_id=1, slot=slot, itemstack=stack("apple"))
+    came(world, "container_set_slot", window_id=4, state_id=1, slot=36, itemstack=stack("stone"))
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (36, "stone"), (44, "dirt")]
+    came(world, "container_close", window_id=4)
+    came(world, "open_screen", window_id=5, menu=gamedata.MENUS.index("generic_9x1"), title="")
+    came(world, "container_set_content", window_id=5, state_id=1, carried=None,
+         slots=[None] * 9 + [bread] + [None] * 35)
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread")]
+
+
+@pytest.mark.parametrize("how", ["server", "respawn"])
+def test_window_is_closed(world, how):
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    came(world, "open_screen", window_id=4, menu=2, title="Chest")
+    came(world, "set_cursor_item", itemstack=stack("dirt"))
+    if how == "server":
+        came(world, "container_close", window_id=4)
+    else:
+        came(world, "respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=0, keep_attributes=False,
+             keep_data=False)
+        assert ("container_close", b"\4") in world.protocol.sent
+    assert (world.inventory.opened_window, world.inventory.cursor_item) == (None, None)
+
+
+def test_many_nearby(world):
+    for eid in range(100, 130):
+        world.entities.add(Entity(eid=eid, etype=gamedata.ENTITIES.index("cow"), position=Vector(1, 0, 0)))
+    world.chat.process_command_line("show nearby")
+    text = ", ".join(said(world))
+    assert text.count("cow at") == 19 and text.endswith("and 11 more")  # the commander is the nearest
 
 
 def test_empty_slot_is_used_for_holding(world):
@@ -525,14 +643,79 @@ def test_rider_is_where_the_vehicle_is(world):
     assert world.commander.entity.vehicle is None
 
 
+@pytest.mark.parametrize("keep_data,after", [
+    (True, (135, 20, Vector(0.1, 0, 0.2))), (False, (0, 0, Vector(0, 0, 0)))])
+def test_portal(world, keep_data, after):
+    """The server sends the position on the other side relative to how the bot looked and moved."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    b_obj = world.bot.bot_object
+    b_obj.yaw, b_obj.pitch, b_obj.velocities = 135, 20, Vector(0.1, 0, 0.2)
+    came(world, "respawn", dimension_type=0, dimension="minecraft:the_nether", game_mode=0, keep_attributes=True,
+         keep_data=keep_data)
+    came(world, "player_position", teleport_id=1, position=Vector(1, 2, 3), velocity=Vector(0, 0, 0),
+         yaw=0.0, pitch=0.0, relative=MOTION | packets.REL_YAW | packets.REL_PITCH | packets.REL_ROTATE)
+    b_obj = world.bot.bot_object
+    assert (b_obj.yaw, b_obj.pitch, b_obj.velocities) == after
+
+
+@pytest.mark.parametrize("taken,left", [(60, 4), (64, 64)])
+def test_part_of_an_item_is_picked_up(world, taken, left):
+    """The server says 64 also when a player took only a part of them. Then nobody knows how many are left."""
+    came(world, "add_entity", eid=50, uuid=1, etype=gamedata.ENTITIES.index("item"), position=Vector(0, 0, 0),
+         velocity=Vector(0, 0, 0), yaw=0, pitch=0, head_yaw=0, extra=0)
+    field = gamedata.ENTITY_FIELDS[gamedata.ENTITIES.index("item")].index("item")
+    came(world, "set_entity_data", eid=50, data={field: ItemStack(gamedata.ITEM_IDS["wheat"], 64)})
+    came(world, "take_item_entity", eid=50, taker=7, count=taken)
+    assert world.entities.get_entity(50).data["item"].count == left
+    came(world, "take_item_entity", eid=51, taker=7, count=1)  # nobody knows it
+
+
+@pytest.mark.parametrize("from_eyes,point,yaw,pitch", [
+    (True, (10, 65.62, 20), 0, 0), (True, (0, 65.62, 10), 90, 0), (False, (10, 74, 20), 0, -45)])
+def test_look_at(world, from_eyes, point, yaw, pitch):
+    b_obj = world.bot.bot_object
+    b_obj.set_xyz(10, 64, 10)
+    body = bytes([from_eyes]) + struct.pack(">3d", *point) + b"\1\7\1"
+    world.updates.packet("player_look_at", packets.player_look_at(wire.Reader(body)))
+    assert (round(b_obj.yaw, 4), round(b_obj.pitch, 4)) == (yaw, pitch)
+
+
+def test_empty_frame(world):
+    from twistedbot.plugins.core.chat_show import describe_entity
+    frame = Entity(eid=1, etype=gamedata.ENTITIES.index("item_frame"), position=Vector(1, 64, 1))
+    frame.data["item"] = None
+    assert describe_entity(frame) == "item_frame at <1 64 1>"
+
+
+def test_velocity_of_an_entity(world):
+    """Also after a teleport. The turn by 90 degrees makes south (z) from east (x), like for the bot."""
+    world.entities.add(Entity(eid=8, etype=0, position=Vector(1, 2, 3), yaw=0.0))
+    entity = world.entities.get_entity(8)
+
+    def teleport(relative, yaw=0.0):
+        body = wire.varint(8) + struct.pack(">6d2fi?", 10, 64, 5, 0, 0.5, 0, yaw, 0.0, relative, True)
+        world.updates.packet("teleport_entity", packets.teleport_entity(wire.Reader(body)))
+    came(world, "set_entity_motion", eid=8, velocity=Vector(1, 0, 0))
+    came(world, "add_entity_motion", eid=8, velocity=Vector(1, 0, 0))
+    assert entity.velocity == Vector(2, 0, 0)
+    teleport(MOTION)
+    assert (entity.position, entity.velocity) == (Vector(10, 64, 5), Vector(2, 0.5, 0))
+    teleport(MOTION | packets.REL_ROTATE, yaw=90.0)
+    assert (round(entity.velocity.x, 6), entity.velocity.y, round(entity.velocity.z, 6)) == (0, 1, 2)
+    came(world, "entity_position_sync", eid=8, position=Vector(0, 0, 0), yaw=0.0, pitch=0.0, head_yaw=0.0)
+    assert round(entity.velocity.z, 6) == 2
+    teleport(0)
+    assert entity.velocity == Vector(0, 0.5, 0)
+
+
 # ---- events
 
 def test_plugins_hear_about_it_when_the_world_has_changed(world):
     seen = []
 
     class Reads(PluginEventHandlerBase):
-        def on_set_held_slot(self, active_slot):
-            seen.append((active_slot, self.world.inventory.active_slot))
+        def on_set_held_slot(self, event):
+            seen.append((event.active_slot, self.world.inventory.active_slot))
             raise RuntimeError("broken")
 
     world.eventregister.register_plugin(Reads)
@@ -544,7 +727,7 @@ def test_nothing_is_done_outside_the_game(world):
     heard = []
 
     class Listens(PluginEventHandlerBase):
-        def on_connection_lost(self):
+        def on_connection_lost(self, event):
             heard.append(world.protocol)
 
     world.eventregister.register_plugin(Listens)
@@ -560,7 +743,7 @@ def test_death(world):
     heard = []
 
     class Listens(PluginEventHandlerBase):
-        def on_death(self):
+        def on_death(self, event):
             heard.append("death")
 
     async def die():
@@ -595,7 +778,8 @@ def test_behaviour_that_cannot_be_cancelled(world, cause):
 
 def test_error_in_an_update_is_not_hidden(world):
     with pytest.raises(KeyError):
-        came(world, "respawn", dimension_type=0, dimension="minecraft:the_end", game_mode=0, keep_attributes=True)
+        came(world, "respawn", dimension_type=0, dimension="minecraft:the_end", game_mode=0, keep_attributes=True,
+             keep_data=True)
 
 
 @pytest.mark.parametrize("sender,chat_type,heard", [
@@ -608,7 +792,7 @@ def test_who_can_command(world, sender, chat_type, heard):
         ("minecraft:say_command", None), ("minecraft:msg_command_incoming", None), ("minecraft:chat", None)]
     world.players.update({"boss": "Boss", "mine": "Boss", "other": "Other"})
     told = []
-    world.eventregister.events["on_chat"].subscribe(lambda sender, message: told.append(sender))
+    world.eventregister.events["on_chat"].subscribe(lambda event: told.append(event.sender))
     came(world, "player_chat", sender=sender, message="nonsense", signed=False, chat_type=chat_type)
     assert told == ([world.players[sender]] if heard or sender == "other" else [])
     assert said(world) == (["Unknown command: nonsense"] if heard else [])
@@ -650,7 +834,7 @@ def test_plugin_with_broken_aliases_is_skipped(world, wrong):
         def command(self, verb, args):
             pass
 
-        def on_system_chat(self, message, overlay):
+        def on_system_chat(self, event):
             raise AssertionError("half registered")
 
     handlers = len(world.eventregister.events["on_system_chat"].handlers)
@@ -672,23 +856,87 @@ def test_plugin_can_use_the_world_when_created(monkeypatch):
     assert seen[0][0] == "bot"
 
 
+def test_values_of_an_event_are_its_own(world):
+    kept = []
+
+    class Keeps(PluginEventHandlerBase):
+        def on_container_set_content(self, event):
+            kept.append(event.slots)
+
+        def on_set_entity_motion(self, event):
+            event.velocity.normalize()
+
+    world.eventregister.register_plugin(Keeps)
+    world.bot.eid = 1
+    came(world, "container_set_content", window_id=0, state_id=1, slots=[None] * 46, carried=None)
+    came(world, "container_set_slot", window_id=0, state_id=1, slot=36, itemstack=stack("dirt"))
+    assert kept[0][36] is None
+    came(world, "set_entity_motion", eid=1, velocity=Vector(3, 0, 0))
+    assert world.bot.bot_object.velocities == Vector(3, 0, 0)
+
+
+def test_async_handler_is_refused(world, caplog):
+    class Async(PluginEventHandlerBase):
+        async def on_death(self, event):
+            pass
+
+    before = len(world.eventregister.events["on_death"].handlers)
+    world.eventregister.register_plugin(Async)
+    assert len(world.eventregister.events["on_death"].handlers) == before
+    assert "cannot be async" in caplog.text
+
+
+def test_event(world):
+    """Everything that is known, with names. What one plugin does to its event is not seen by the next one."""
+    seen = []
+
+    class Changes(PluginEventHandlerBase):
+        def on_set_health(self, event):
+            seen.append((event.health, event.food, event.saturation))
+            event.health = 99
+
+    class Later(Changes):
+        pass
+
+    for plugin in (Changes, Later):
+        world.eventregister.register_plugin(plugin)
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    assert seen == [(7.5, 18, 2.0)] * 2
+
+
+@pytest.mark.parametrize("kind", ["type hint", "built in", "old"])
+def test_start_does_not_depend_on_how_a_handler_is_written(world, kind):
+    class Listens(PluginEventHandlerBase):
+        if kind == "type hint":
+            def on_death(self, event: OnlyForTheTypeChecker):  # noqa: F821
+                pass
+        elif kind == "built in":
+            on_death = [].append
+        else:
+            def on_death(self, one, two):
+                pass
+
+    world.eventregister.register_plugin(Listens)
+    world.eventregister.fire("on_death")
+
+
 def test_error_in_a_plugin_does_not_stop_the_others(world):
     calls = []
 
     class Broken(PluginEventHandlerBase):
-        def on_system_chat(self, message, overlay):
+        def on_system_chat(self, event):
             raise RuntimeError("broken")
 
     class Child(Broken):
-        def on_system_chat(self, message, overlay):
-            calls.append(message)
+        def on_system_chat(self, event):
+            calls.append(event.message)
 
     class Inherits(Child):
         pass
 
     class Static(PluginEventHandlerBase):
         @staticmethod
-        def on_system_chat(message, overlay):
+        def on_system_chat(event):
             raise RuntimeError("broken")
 
     for plugin in (Broken, Static, Child, Inherits):

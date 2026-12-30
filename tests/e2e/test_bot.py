@@ -422,6 +422,133 @@ def test_show_cursor_of_a_player_who_turns_and_sneaks(bot, arena, commander):
     answer(commander, before, f"cursor at gold block at <{MIDDLE} -59 -4>")
 
 
+# ---- what the bot knows
+
+def test_status(bot, arena, commander):
+    arena(f"effect give {BOT} haste 100 1", f"effect give {BOT} speed 100", f"effect clear {BOT} speed",
+          f"xp set {BOT} 7 levels", f"damage {BOT} 3 generic")
+    time.sleep(0.5)
+    health = arena.health()
+    assert health < 20
+    before = commander.say("show status")
+    text = answer(commander, before, f"survival, health {health:g}, food 20, air 300, level 7, haste 2, day ")
+    assert "speed" not in text
+    arena(f"gamemode creative {BOT}")
+    time.sleep(0.5)
+    answer(commander, commander.say("show status"), "creative, health")
+
+
+def look(server):
+    return [float(n) for n in re.findall(r"(-?[\d.E-]+)f", server.data(BOT, "Rotation"))]
+
+
+def commander_goes_away(server):
+    """Otherwise the bot turns to them."""
+    server.rcon(f"tp {COMMANDER} {MIDDLE} 100 3000")
+    time.sleep(1)
+
+
+def test_looks_where_the_server_says(bot, arena):
+    commander_goes_away(arena)
+    arena.rcon(f"execute as {BOT} at @s run tp @s ~ ~ ~ facing {MIDDLE - 8.5} {FLOOR + 9} 0.5")
+    bot.teleports += 1
+    time.sleep(1)
+    yaw, pitch = look(arena)
+    assert (round(yaw), round(pitch)) == (90, -45)  # from the feet
+
+
+def test_portal_keeps_the_direction(bot, arena):
+    """The server sends the place on the other side relative to how the bot looks."""
+    commander_goes_away(arena)
+    arena.rcon(f"tp {BOT} {MIDDLE}.5 {FLOOR} 0.5 135 20")
+    bot.teleports += 1
+    time.sleep(0.5)
+    before = bot.count("dimension the_end")
+    arena(f"setblock ~ {FLOOR} 0 end_portal")
+    wait_until(lambda: bot.count("dimension the_end") > before)
+    bot.teleports += 1
+    time.sleep(1)
+    assert round(look(arena)[1]) == 20
+
+
+def test_transfer(server):
+    """The bot does not follow, and coming back would end the same way."""
+    bot = Bot(name="transferred")
+    try:
+        wait_until(lambda: "transferred" in server.players(), what=f"the bot joined:\n{bot.log}")
+        server.rcon("transfer example.org 25565 transferred")
+        assert bot.process.wait(10) == 1
+        assert "to another server, example.org:25565" in bot.log
+        assert "cannot process" not in bot.log
+    finally:
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_time_of_the_day(bot, server, commander):
+    """The server sends the clock when it changes and then only the game time."""
+    def times():
+        text = answer(commander, commander.say("show status"), ", time ")
+        day, time_of_day = re.search(r"day (\d+), time (\d+)", text).groups()
+        return int(day) * 24000 + int(time_of_day), int(
+            re.search(r"at (\d+)", server.rcon("time of minecraft:overworld query time"))[1])
+    try:
+        server("time set 47900", "gamerule advance_time true", "time rate 4")
+        time.sleep(4)
+        bots, servers = times()
+        assert servers > 48100
+        assert abs(bots - servers) < 4 * 40  # the bot hears it once in 20 ticks, and the question takes a while
+        server("gamerule advance_time false")
+        time.sleep(3)
+        bots, servers = times()
+        assert bots == servers
+    finally:
+        server("time rate 1", "gamerule advance_time false", "time set noon")
+
+
+@pytest.mark.parametrize("particle", ["block", "dust_pillar", "block_crumble", "dust", "entity_effect"])
+def test_particles_of_a_cloud(bot, arena, commander, particle):
+    """What the server says about it must not end the connection."""
+    options = {"dust": ",color:[1.0,0.0,0.0],scale:1.0", "entity_effect": ",color:255"}.get(
+        particle, ',block_state:"minecraft:stone"')
+    arena(f"summon area_effect_cloud ~5.5 {FLOOR} 0.5 {{Duration:100,custom_particle:{{type:{particle}{options}}}}}")
+    time.sleep(1)
+    assert "area_effect_cloud" in answer(commander, commander.say("show nearby"), "area_effect_cloud")
+    assert "cannot process" not in bot.log
+
+
+def test_status_in_another_dimension(bot, arena, commander):
+    """The server sends the effects again."""
+    arena(f"effect give {BOT} haste 100 1")
+    before = bot.count("dimension the_end")
+    arena.rcon(f"execute in the_end run tp {BOT} 100.5 49 0.5")
+    wait_until(lambda: bot.count("dimension the_end") > before)
+    time.sleep(1)
+    bot.teleports += 1
+    bot.write("show status")
+    bot.wait_for("haste 2")
+
+
+def test_air_under_water(bot, arena, commander):
+    """There is a lid, because the bot swims up."""
+    arena(f"fill ~-1 {FLOOR} -1 ~1 {FLOOR + 3} 1 glass", f"fill ~ {FLOOR} 0 ~ {FLOOR + 2} 0 water")
+    wait_until(lambda: int(arena.data(BOT, "Air").rstrip("s")) < 200)
+    text = answer(commander, commander.say("show status"), "air ")
+    assert abs(int(re.search(r"air (\d+)", text)[1]) - int(arena.data(BOT, "Air").rstrip("s"))) < 60
+
+
+def test_nearby(bot, arena, commander):
+    arena(f"summon item ~3.5 {FLOOR} 0.5 {{Item:{{id:diamond,count:5}},PickupDelay:32767}}",
+          f"summon pig ~5.5 {FLOOR} 0.5 {{NoAI:1b,Age:-24000,Health:7f,"
+          f"equipment:{{mainhand:{{id:iron_sword}},head:{{id:iron_helmet}}}}}}",
+          f"summon cow ~30.5 {FLOOR} 0.5 {{NoAI:1b}}")
+    time.sleep(1)
+    text = answer(commander, commander.say("show nearby"), "item 5x diamond")
+    assert f"item 5x diamond at <{MIDDLE + 3} {FLOOR} 0>" in text
+    assert f"pig health 7 baby holding 1x iron_sword at <{MIDDLE + 5} {FLOOR} 0>" in text
+    assert "cow" not in text
+
+
 # ---- inventory
 
 ITEMS = [

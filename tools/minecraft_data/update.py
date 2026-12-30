@@ -3,8 +3,8 @@
     uv run tools/minecraft_data/update.py 26.4.1
 
 Needs Docker, for the Java version the server requires. Everything comes from the official jar: Mojang's own
-data generator (which does not start a server) and Extract.java, which reads the block shapes and
-examples of the data components.
+data generator (which does not start a server) and Extract.java, which reads the block shapes, the data
+components of the items and the fields of the entities.
 """
 
 import argparse
@@ -41,7 +41,8 @@ def strip(name):
 def run_generators(server_jar, java_version, out_dir):
     script = (
         "set -e; java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports; "
-        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java blocks.txt components.txt"
+        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java "
+        "blocks.txt components.txt entities.txt"
     )
     image = f"eclipse-temurin:{java_version}-jdk"
     container = docker("create", "-w", "/w", image, "sh", "-c", script)
@@ -50,8 +51,8 @@ def run_generators(server_jar, java_version, out_dir):
         docker("cp", "-q", str(HERE / "Extract.java"), f"{container}:/w/Extract.java")
         docker("start", "-a", container)
         docker("cp", "-q", f"{container}:/w/generated/reports", str(out_dir / "reports"))
-        docker("cp", "-q", f"{container}:/w/blocks.txt", str(out_dir / "blocks.txt"))
-        docker("cp", "-q", f"{container}:/w/components.txt", str(out_dir / "components.txt"))
+        for name in ("blocks.txt", "components.txt", "entities.txt"):
+            docker("cp", "-q", f"{container}:/w/{name}", str(out_dir / name))
         docker("cp", "-q", f"{container}:/w/versions", str(out_dir / "versions"))
     finally:
         docker("rm", "-f", container)
@@ -120,10 +121,11 @@ def parse_blocks(lines, report):
     for line in lines:
         kind, *fields = line.split(" ")
         if kind == "B":
-            name, friction, speed, jump = fields
+            name, friction, speed, jump, hardness, needs_tool = fields
             blocks.append({
                 "name": name, "first_state": next_id, "properties": properties_of(report, name),
                 "friction": number(friction), "speed_factor": number(speed), "jump_factor": number(jump),
+                "hardness": number(hardness), "needs_tool": needs_tool == "true",
                 "collision": [], "outline": [], "fluid": [],
             })
         else:
@@ -141,13 +143,45 @@ def parse_blocks(lines, report):
     return {"blocks": blocks, "shapes": shapes, "fluids": fluids, "state_count": next_id}
 
 
-def parse_components(lines):
-    """name -> its examples in hex, without duplicates"""
-    examples = {}
-    for name, data in sorted(line.split(" ") for line in lines):
-        if data not in examples.setdefault(name, []):
-            examples[name].append(data)
-    return examples
+def parse_components(lines, items):
+    """The components that items have from the start: a table with them in hex, and for each item its lines there."""
+    values, of_item = Table(), {name: [] for name in items}
+    for line in sorted(lines):  # Java gives them in another order each time
+        item, _, data = line.split(" ")
+        of_item[item].append(values.add(data))
+    return {"component_values": values, "item_components": list(of_item.values())}
+
+
+def examples_of(lines):
+    """component -> the shortest and the longest of its values in hex"""
+    values = {}
+    for line in lines:
+        _, name, data = line.split(" ")
+        values.setdefault(name, set()).add(data)
+    return {name: sorted({min(v, key=lambda d: (len(d), d)), max(v, key=lambda d: (len(d), d))})
+            for name, v in sorted(values.items())}
+
+
+def parse_entities(lines, entities):
+    """Kinds of values, names of the fields of each entity, and particles. DATA_HEALTH_ID is called health."""
+    kinds, particles, fields = [], [], {name: [] for name in entities}
+    for line in lines:
+        kind, *rest = line.split(" ")
+        if kind == "P":
+            particles.append(rest[0])
+            continue
+        if kind == "S":
+            names, number, name = kinds, *rest
+        else:
+            names, number, name = fields[rest[0]], *rest[1:]
+        if int(number) != len(names):
+            raise SystemExit(f"{line} is out of order, expected {len(names)}")
+        name = name.lower()
+        names.append(name if kind == "S" else name.removeprefix("data_").removesuffix("_id"))
+    for entity, names in fields.items():
+        if not names or len(set(names)) != len(names):
+            raise SystemExit(f"fields of {entity} are missing or not unique: {names}")
+    return {"particles_with_data": particles, "entity_value_kinds": kinds, "entity_fields": list(fields.values())}
 
 
 def build(version, work):
@@ -166,6 +200,8 @@ def build(version, work):
         info = json.loads(jar.read("version.json"))
         climbable = sorted(tag(jar, "climbable"))
         signs = sorted(tag(jar, "all_signs"))
+    lines = {n: (work / f"{n}.txt").read_text().splitlines() for n in ("blocks", "components", "entities")}
+    items, entities = registry(reports["registries"], "item"), registry(reports["registries"], "entity_type")
     return {
         "version": info["id"],
         "protocol": info["protocol_version"],
@@ -173,13 +209,18 @@ def build(version, work):
             state: {side: {strip(n): p["protocol_id"] for n, p in packets.items()} for side, packets in sides.items()}
             for state, sides in reports["packets"].items()
         },
-        "items": registry(reports["registries"], "item"),
-        "entities": registry(reports["registries"], "entity_type"),
+        "items": items,
+        "entities": entities,
         "components": registry(reports["registries"], "data_component_type"),
         "attributes": registry(reports["registries"], "attribute"),
+        "effects": registry(reports["registries"], "mob_effect"),
+        "menus": registry(reports["registries"], "menu"),
+        "particles": registry(reports["registries"], "particle_type"),
         "climbable": climbable,
         "signs": signs,
-        **parse_blocks((work / "blocks.txt").read_text().splitlines(), reports["blocks"]),
+        **parse_blocks(lines["blocks"], reports["blocks"]),
+        **parse_components(lines["components"], items),
+        **parse_entities(lines["entities"], entities),
     }
 
 
@@ -189,8 +230,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         data = build(args.version, Path(work))
-        examples = parse_components((Path(work) / "components.txt").read_text().splitlines())
-    OUTPUT.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), mtime=0))
+        examples = examples_of((Path(work) / "components.txt").read_text().splitlines())
+    OUTPUT.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=9, mtime=0))
     EXAMPLES.write_text(json.dumps(examples, indent=1) + "\n")
     print(f"{OUTPUT}: Minecraft {data['version']}, protocol {data['protocol']}, {len(data['blocks'])} blocks, "
           f"{data['state_count']} states, {len(data['shapes'])} shapes, {OUTPUT.stat().st_size} bytes")

@@ -4,6 +4,8 @@ from twistedbot import blocks, gamedata
 from twistedbot.chunk import Chunk, Section
 from twistedbot.grid import Grid
 
+NO_LIGHT = bytes(6)  # at the end of a chunk
+
 
 def make_grid(changes=(), ground="stone", radius=2):
     grid = Grid()

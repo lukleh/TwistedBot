@@ -4,6 +4,7 @@ import time
 from . import config, logbot
 from .botentity import BotEntity
 from .chat import Chat
+from .dayclock import DayClock
 from .entities import Entities
 from .eventregister import EventRegister
 from .grid import Grid
@@ -41,10 +42,17 @@ class World:
         self.players = {}  # uuid -> name
         self.bot = BotEntity(self, bot_name)
         self.game_ticks = 0
+        self.game_time = None  # ticks since the world began, by the last message of the server
+        self.day_clock = DayClock()
         self.logged_in = False
         self.protocol = None  # the connection
         self.updates = Updates(self)
         self.eventregister.setup()  # plugins can use what is above
+
+    @property
+    def day_time(self):
+        """Ticks since the first morning, a day has 24000. None when the server has not said it."""
+        return self.day_clock.ticks
 
     @property
     def grid(self):

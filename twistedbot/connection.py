@@ -9,13 +9,12 @@ It knows nothing about the bot. What the server says about the game goes decoded
 
 import asyncio
 import hashlib
-import json
 import random
 import struct
 import time
 import uuid
 
-from . import config, gamedata, logbot, packets, utils, wire
+from . import config, control, gamedata, logbot, packets, utils, wire
 from .frames import FrameDecoder, encode
 
 log = logbot.getlogger("PROTOCOL")
@@ -27,7 +26,9 @@ STABLE_AFTER = 30  # seconds in the game, after which the next reconnection does
 WIN_GAME = 4  # among the types of game_event
 COMPRESSION = 2  # among the options of login_finished
 CHUNKS_PER_TICK = 9.0
-REGISTRIES = {"minecraft:dimension_type", "minecraft:chat_type"}  # the others are not needed yet
+# The others are not needed yet. The numbers of their entries depend on the server, the name is the first of an entry.
+REGISTRIES = {f"minecraft:{name}" for name in (
+    "dimension_type", "chat_type", "world_clock", "damage_type", "enchantment")}
 UNREPORTED_MESSAGES = 64  # signed messages received, after which the server wants to know about them
 # answers to a resource pack: accepted, downloaded, loaded
 RESOURCE_PACK_ANSWERS = (3, 4, 0)
@@ -64,6 +65,7 @@ class Connection(asyncio.Protocol):
         self.threshold = None  # not None when the compression is on
         self.uuid = None
         self.registries = {}  # name -> [(name of the entry, its data)]
+        self.tags = {}  # registry -> name of the tag -> numbers of what is in it
         self.signed_messages = 0
 
     # ---- connection
@@ -110,35 +112,38 @@ class Connection(asyncio.Protocol):
             raise wire.WireError(f"unknown packet {packet_id} in {self.state}")
         if config.DEBUG:
             log.msg(f"received {name}, {reader.remaining} bytes")
-        handler = getattr(self, f"{self.state}_{name}", None)
-        if handler is None and self.state != "login":
-            handler = getattr(self, f"common_{name}", None)
         if self.state == "play":
-            self.game_packet(name, reader, handler)
-        elif handler is not None:
-            handler(reader)
+            self.game_packet(name, reader)
+        elif name in control.READERS:
+            self.handle(name, read(control.READERS[name], reader))
 
-    def game_packet(self, name, reader, handler):
+    def handle(self, name, fields):
+        """A packet of control.READERS, for example ping by on_ping."""
+        getattr(self, f"on_{name}")(**fields)
+
+    def game_packet(self, name, reader):
         """Of a packet that fails the bot does not know what it has missed, so it connects again, but only once."""
         try:
-            if handler is not None:
-                handler(reader)
-                return
-            if name not in packets.CLIENTBOUND:
-                return
-            fields = packets.CLIENTBOUND[name](reader)
-            if name == "login":
-                self.signed_messages = 0
-                self.playing_since = self.playing_since or time.monotonic()
-            elif name == "player_chat" and fields["signed"]:
-                self.count_signed_message()
-            self.receiver.packet(name, fields)
+            if name in control.READERS:
+                self.handle(name, read(control.READERS[name], reader))
+            elif name in packets.CLIENTBOUND:
+                self.pass_on(name, read(packets.CLIENTBOUND[name], reader))
         except Exception as e:
             log.err(e, f"cannot process {name}")
             if name not in self.broken:  # otherwise it would go on forever
                 log.msg("What the bot knows about the world is wrong now, connecting again")
                 self.broken.add(name)
                 self.transport.close()
+
+    def pass_on(self, name, fields):
+        if name == "login":
+            self.signed_messages = 0
+            self.playing_since = self.playing_since or time.monotonic()
+        elif name == "player_chat" and fields["signed"]:
+            self.count_signed_message()
+        elif name == "game_event" and fields["kind"] == WIN_GAME:
+            self.send("client_command", b"\x00")  # the server waits until the player has seen the credits
+        self.receiver.packet(name, fields)
 
     def disconnected(self, component):
         reason = component.get("translate") if isinstance(component, dict) else None
@@ -151,21 +156,18 @@ class Connection(asyncio.Protocol):
 
     # ---- login
 
-    def login_login_disconnect(self, r):
-        self.disconnected(json.loads(r.string()))
+    def on_login_disconnect(self, reason):
+        self.disconnected(reason)
 
-    def login_key(self, r):
+    def on_key(self):
         log.msg("The server is in online mode, which the bot does not support")
         self.leave(is_final=True)
 
-    def login_setup_compression(self, r):
-        self.offered_threshold = r.varint()
+    def on_setup_compression(self, threshold):
+        self.offered_threshold = threshold
 
-    def login_login_finished(self, r):
-        self.uuid = r.uuid()
-        packets.game_profile(r)
-        r.uuid()  # session
-        options = r.u8()
+    def on_login_finished(self, uuid, options):
+        self.uuid = uuid
         self.send("login_acknowledged")
         if options & COMPRESSION:
             self.threshold = self.offered_threshold
@@ -174,66 +176,59 @@ class Connection(asyncio.Protocol):
         self.send("client_information", packets.client_information(config.LOCALE, config.VIEW_DISTANCE))
         self.send("custom_payload", wire.string("minecraft:brand") + wire.string("twistedbot"))
 
-    def login_custom_query(self, r):
-        self.send("custom_query_answer", wire.varint(r.varint()) + wire.boolean(False))
-
-    def login_cookie_request(self, r):
-        self.common_cookie_request(r)
+    def on_custom_query(self, query):
+        self.send("custom_query_answer", wire.varint(query) + wire.boolean(False))
 
     # ---- configuration
 
-    def configuration_select_known_packs(self, r):
+    def on_select_known_packs(self):
         """Knowing none makes the server send all the data."""
         self.send("select_known_packs", wire.varint(0))
 
-    def configuration_registry_data(self, r):
-        registry = r.string()
+    def on_registry_data(self, registry, entries):
         if registry in REGISTRIES:
-            self.registries[registry] = r.list(lambda: (r.string(), r.optional(r.nbt)))
+            self.registries[registry] = entries
 
-    def configuration_code_of_conduct(self, r):
+    def on_code_of_conduct(self):
         self.send("accept_code_of_conduct")
 
-    def configuration_finish_configuration(self, r):
+    def on_finish_configuration(self):
         self.send("finish_configuration")
         self.state = "play"
 
-    # ---- configuration and play
+    # ---- also in the game
 
-    def common_keep_alive(self, r):
-        self.send("keep_alive", r.rest())
+    def on_update_tags(self, tags):
+        self.tags.update(tags)
 
-    def common_ping(self, r):
-        self.send("pong", r.rest())
+    def on_keep_alive(self, number):
+        self.send("keep_alive", number)
 
-    def common_cookie_request(self, r):
-        self.send("cookie_response", wire.string(r.string()) + wire.boolean(False))
+    def on_ping(self, number):
+        self.send("pong", number)
 
-    def common_resource_pack_push(self, r):
-        pack = r.uuid().bytes
+    def on_cookie_request(self, cookie):
+        self.send("cookie_response", wire.string(cookie) + wire.boolean(False))
+
+    def on_resource_pack_push(self, pack):
         for answer in RESOURCE_PACK_ANSWERS:
-            self.send("resource_pack", pack + wire.varint(answer))
+            self.send("resource_pack", pack.bytes + wire.varint(answer))
 
-    def common_transfer(self, r):
-        log.msg(f"The server sends me to another server, {r.string()}:{r.varint()}, which the bot does not support")
+    def on_transfer(self, host, port):
+        log.msg(f"The server sends me to another server, {host}:{port}, which the bot does not support")
         self.leave(is_final=True)
 
-    def common_disconnect(self, r):
-        self.disconnected(r.nbt())
+    def on_disconnect(self, reason):
+        self.disconnected(reason)
 
-    # ---- play
+    # ---- only in the game
 
-    def play_start_configuration(self, r):
+    def on_start_configuration(self):
         self.receiver.game_left()
         self.send("configuration_acknowledged")
         self.state = "configuration"
 
-    def play_game_event(self, r):
-        """After the first way out of the End the server waits until the player has seen the credits."""
-        if r.u8() == WIN_GAME:
-            self.send("client_command", b"\x00")
-
-    def play_chunk_batch_finished(self, r):
+    def on_chunk_batch_finished(self):
         self.send("chunk_batch_received", struct.pack(">f", CHUNKS_PER_TICK))
 
     def count_signed_message(self):
@@ -250,6 +245,14 @@ class Connection(asyncio.Protocol):
     def send_command(self, command):
         """Run a command of the server, given without the slash."""
         self.send("chat_command", wire.string(utils.printable(command)))
+
+
+def read(decode, reader):
+    """Bytes that are left mean that the packet was understood wrongly."""
+    fields = decode(reader)
+    if reader.remaining:
+        raise wire.WireError(f"{reader.remaining} bytes are left")
+    return fields
 
 
 async def stay_connected(host, port, name, receiver):

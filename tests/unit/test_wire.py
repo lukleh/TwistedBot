@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from twistedbot import gamedata, packets, wire
-from twistedbot.components import item_stack, typed_component
+from twistedbot import entity_data, gamedata, packets, wire
+from twistedbot.components import ItemStack, item_stack, typed_component
 from twistedbot.connection import offline_uuid
 from twistedbot.frames import FrameDecoder, encode
 from twistedbot.wire import Reader, WireError
@@ -133,15 +133,65 @@ def test_bad_frames(compressed, data):
 
 def test_add_entity():
     data = ("ac02" + "00" * 16 + "4a" + struct.pack(">ddd", 1.5, 64, -2.5).hex() + "00" + "20" + "40" + "80" + "00")
-    p = read(lambda r: (packets.add_entity(r), r.varint())[0], data)
+    p = read(packets.add_entity, data)
     assert (p["eid"], p["position"].tuple) == (300, (1.5, 64, -2.5))
     assert gamedata.ENTITIES[p["etype"]] == "item"
     assert (p["pitch"], p["yaw"], abs(p["head_yaw"])) == (45, 90, 180)
 
 
-def test_set_entity_data_pose():
-    assert packets.set_entity_data(Reader(bytes.fromhex("ac02000002061405ff"))) == {"eid": 300, "pose": 5}
-    assert packets.set_entity_data(Reader(bytes.fromhex("ac02000002ff"))) == {"eid": 300, "pose": None}
+def test_set_entity_data():
+    assert read(packets.set_entity_data, "ac02000002061405ff") == {"eid": 300, "data": {0: 2, 6: 5}}
+    assert read(packets.set_entity_data, "ac02ff") == {"eid": 300, "data": {}}
+    assert entity_data.named(gamedata.ENTITIES.index("cow"), {0: 2, 9: 10.0}) == {"shared_flags": 2, "health": 10.0}
+    with pytest.raises(WireError):
+        read(packets.set_entity_data, "ac020063" + "02ff")  # no such kind
+    with pytest.raises(WireError):
+        entity_data.named(gamedata.ENTITIES.index("cow"), {90: 1})
+
+
+@pytest.mark.parametrize("data,name", [
+    ("010a100101ff", "block"), ("010a107901ff", "dust_pillar"), ("010a107d01ff", "block_crumble")])
+def test_particles_of_a_block(data, name):
+    """The cloud of a potion with particles of stone, written by the official server."""
+    assert read(packets.set_entity_data, data)["data"] == {10: (name, 1)}
+
+
+def test_values_inside_of_components():
+    """A shulker box with a diamond pickaxe that has damage 7, and a compass to a lodestone."""
+    components = gamedata.COMPONENTS.index
+    pickaxe = (wire.varint(gamedata.ITEM_IDS["diamond_pickaxe"]) + b"\1" + b"\1\0"
+               + wire.varint(components("damage")) + b"\7")
+    box = item_stack(wire.Reader(b"\1" + wire.varint(gamedata.ITEM_IDS["shulker_box"]) + b"\1\0"
+                                 + wire.varint(components("container")) + b"\2\0\1" + pickaxe))
+    nothing, inside = box.get("container")
+    assert (nothing, inside.name, inside.count, inside.get("damage")) == (None, "diamond_pickaxe", 1, 7)
+    compass = item_stack(wire.Reader(b"\1" + wire.varint(gamedata.ITEM_IDS["compass"]) + b"\1\0"
+                                     + wire.varint(components("lodestone_tracker")) + b"\1" + wire.string("a:b")
+                                     + wire.position(100, 64, -200) + b"\1"))
+    assert compass.get("lodestone_tracker") == (("a:b", (100, 64, -200)), True)
+
+
+def test_set_equipment():
+    """Another slot follows when the highest bit is set."""
+    dirt = gamedata.ITEM_IDS["dirt"]
+    p = read(packets.set_equipment, b"\x07" + b"\x80\x01" + wire.varint(dirt) + b"\0\0" + b"\x05\0")
+    assert (p["eid"], p["equipment"]["mainhand"].name, p["equipment"]["head"]) == (7, "dirt", None)
+    with pytest.raises(WireError):
+        read(packets.set_equipment, b"\x07\x08\0")
+
+
+def test_damage_event():
+    """Numbers of entities are sent plus one. An arrow (6) that player 299 has shot, and nobody."""
+    p = read(packets.damage_event, b"\x01\x02" + wire.varint(300) + wire.varint(7) + b"\0")
+    assert (p["eid"], p["attacker"], p["direct"]) == (1, 299, 6)
+    p = read(packets.damage_event, b"\x01\x02\0\0\0")
+    assert (p["attacker"], p["direct"]) == (None, None)
+
+
+@pytest.mark.parametrize("flags,attributes,data", [(0, False, False), (1, True, False), (2, False, True)])
+def test_respawn_flags(flags, attributes, data):
+    p = read(packets.respawn, b"\0" + wire.string("minecraft:overworld") + b"\0\0\0\0\0\0" + bytes([flags]))
+    assert (p["keep_attributes"], p["keep_data"]) == (attributes, data)
 
 
 def test_move_entity_steps():
@@ -181,8 +231,53 @@ def test_item_stack():
     r = Reader(data)
     stack = item_stack(r)
     assert (stack.name, stack.count) == ("stone", 5)
+    assert stack.get("custom_name") == "x"
+    assert stack.get("lore", "none") == "none"  # taken away
+    assert stack.get("max_stack_size") == 64  # like every stone
     assert item_stack(r) is None
     assert r.remaining == 0
+
+
+REAL = json.loads(Path(__file__).with_name("packets.json").read_text())
+
+
+@pytest.mark.parametrize("name,data", [(name, data) for name, bodies in REAL.items() for data in bodies])
+def test_real_packet(name, data):
+    """Bodies that the official server has sent. Everything in them has to be understood."""
+    read(packets.CLIENTBOUND[name], data)
+    with pytest.raises(WireError):
+        read(packets.CLIENTBOUND[name], data[:-2])
+
+
+def test_real_values():
+    """The same as what the server was told to do when they were recorded."""
+    def values(name):
+        return [read(packets.CLIENTBOUND[name], data) for data in REAL[name]]
+    assert [(gamedata.EFFECTS[p["effect"]], p["strength"], p["duration"]) for p in values("update_mob_effect")] \
+        == [("hunger", 200, 60)]
+    assert "bow" in [p["equipment"]["mainhand"].name for p in values("set_equipment")]
+    assert gamedata.MENUS[values("open_screen")[0]["menu"]] == "crafting"
+
+
+def test_components_of_every_item():
+    for item_id, name in enumerate(gamedata.ITEMS):
+        stack = ItemStack(item_id, 1)
+        assert stack.get("max_stack_size") in (1, 16, 64), name
+    axe = ItemStack(gamedata.ITEM_IDS["iron_axe"], 1, {"damage": 10})
+    assert (axe.get("max_damage"), axe.get("damage"), axe.get("food")) == (250, 10, None)
+    axe.get("tool")[0].clear()  # what a plugin does to one of them is not seen by the others
+    rules, *_ = axe.get("tool")
+    assert ("minecraft:mineable/axe", 6.0, True) in rules
+
+
+def test_facts_about_blocks():
+    """From the Minecraft Wiki."""
+    facts = {b["name"]: (b["hardness"], b["needs_tool"]) for b in gamedata.BLOCKS}
+    assert facts["stone"] == (1.5, True)
+    assert facts["obsidian"] == (50, True)
+    assert facts["oak_log"] == (2, False)
+    assert facts["dirt"] == (0.5, False)
+    assert facts["bedrock"][0] == -1
 
 
 EXAMPLES = json.loads(Path(__file__).with_name("components.json").read_text())
