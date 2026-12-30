@@ -120,6 +120,8 @@ class Updates:
         if health <= 0:
             self.world.bot.on_death()
             self.world.eventregister.fire("on_death")
+        else:
+            self.world.bot.jobs.on_alive()
 
     def on_update_attributes(self, eid, attributes):
         if eid == self.world.bot.eid:

@@ -10,6 +10,7 @@ asyncio, so nothing happens between the ticks, and a job that was replaced has r
 it was asked for raises Failed, any other exception is an error of the bot.
 """
 
+import asyncio
 import enum
 import inspect
 import json
@@ -157,6 +158,7 @@ class Jobs:
         self.job = None
         self.cancel_reason = None
         self.sleep_until = 0
+        self.is_death_counted = False  # the server says again after every connection that the bot is dead
         self.history = deque(maxlen=HISTORY)
 
     # ---- from outside, at any time; it takes effect in the next tick
@@ -182,21 +184,32 @@ class Jobs:
         self.sleep_until = self.world.game_ticks + ARRIVAL_TICKS
 
     def on_death(self):
+        """Also when the command waits for its next start: the bot can be killed where it comes back to life."""
         order = self.command
-        if order is None or self.job is None or self.job.order is not order:
+        if self.is_death_counted:
             return
-        if self.cancel_reason is not None:
-            return  # the job has not run since, so it is the same death after another connection
+        self.is_death_counted = True
+        if order is None:
+            return
         now = self.world.game_ticks
         order.deaths = [tick for tick in order.deaths if now - tick < DEATHS_TICKS] + [now]
         if len(order.deaths) >= MAX_DEATHS:
             self.command = None
             self.cancel_reason = Reason.DIED
-            self.job.say(f"I have died {MAX_DEATHS} times, no more {order.title}")
+            self.world.chat.send_chat_message(f"I have died {MAX_DEATHS} times, no more {order.title}")
+
+    def on_alive(self):
+        self.is_death_counted = False
 
     # ---- in every tick
 
     def step(self):
+        try:
+            self.run_job()
+        except asyncio.CancelledError as e:  # of a skill; it would end the clock of the game as if it was asked to end
+            raise RuntimeError(f"a skill was cancelled from outside: {e!r}") from e
+
+    def run_job(self):
         if self.cancel_reason is not None:
             self.cancel(self.cancel_reason)
             self.cancel_reason = None
