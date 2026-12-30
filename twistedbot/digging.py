@@ -157,6 +157,13 @@ async def stand_still(job):
         await job.tick()
 
 
+def looks_at(grid, body, coords):
+    """Whether the block is the first one where the bot looks. The official client digs no other."""
+    look = utils.yaw_pitch_to_vector(body.yaw, body.pitch)
+    hit = grid.raycast_to_block(body.position_eyelevel, look, max_distance=REACH + 0.001)
+    return hit is not None and hit.coords == coords
+
+
 async def dig(job, coords, point, may_go_on=lambda: True):
     """Looks at the point and breaks the block with the best tool the bot has.
 
@@ -191,6 +198,8 @@ async def dig(job, coords, point, may_go_on=lambda: True):
             raise Failed(Reason.BLOCKED, f"I must not break {state.name} at {coords} any more")
         if distance_to_block(job.body.position_eyelevel, coords) > REACH:
             raise Failed(Reason.MOVED, f"too far from {state.name} at {coords}")
+        if not looks_at(grid, job.body, coords):
+            raise Failed(Reason.MOVED, f"I do not see {state.name} at {coords} any more")
 
     if is_broken():
         raise Failed(Reason.MOVED, f"{state.name} at {coords} is not there any more")

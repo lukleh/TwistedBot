@@ -954,6 +954,22 @@ def test_log_that_was_replaced_on_the_way(bot, arena, commander):
     assert is_whole(arena, "stripped_birch_log", (12, y, 5), (12, y + 4, 5))
 
 
+def test_wall_that_comes_before_the_log_while_it_digs(bot, arena, commander):
+    """Without an axe a log takes three seconds."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~3 {y + 3} -1 ~5 {y + 5} 1 oak_leaves[distance=1]",
+          f"fill ~4 {y} 0 ~4 {y + 4} 0 oak_log")
+    time.sleep(0.3)
+    logs = [f"execute if block ~4 {y + h} 0 oak_log" for h in range(5)]
+    commander.say("bring 1 logs")
+    time.sleep(1.3)
+    left = sum("Test passed" in arena(log) for log in logs)
+    arena(f"fill ~2 {y} -3 ~2 {y + 6} 3 stone")
+    time.sleep(3)
+    assert left == 5 and sum("Test passed" in arena(log) for log in logs) == 5
+    assert is_whole(arena, "stone", (2, y, -3), (2, y + 6, 3))
+
+
 def test_wall_of_the_same_logs_instead_of_the_tree(bot, arena, commander):
     y = FLOOR
     arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
