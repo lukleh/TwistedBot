@@ -11,6 +11,7 @@ FAR = 0.5 + config.PLAYER_RADIUS
 
 THIN = 0.25  # width of the post of a fence
 MAX_FALL = 3
+SAFE_FOR_FARMLAND = 0.5  # blocks to fall; from higher it can turn into dirt, and the crop is lost
 SLIPPERY = 0.6  # friction of ordinary blocks; the bot slides on those that have more
 
 
@@ -150,6 +151,12 @@ class GridSpace:
                 max(from_state.x, to_state.x) + FAR, level + config.PLAYER_HEIGHT,
                 max(from_state.z, to_state.z) + FAR))
         )
+
+    @staticmethod
+    def spoils_farmland(from_state, to_state):
+        """Walking on it does no harm, and neither does a jump up to it."""
+        fall = from_state.platform_y - to_state.platform_y
+        return to_state.block.name == "farmland" and fops.gt(fall, SAFE_FOR_FARMLAND)
 
     def _can_go_vertically(self, from_state, to_state):
         if to_state.y > from_state.y:

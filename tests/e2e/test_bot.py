@@ -232,6 +232,21 @@ def test_go_up_from_farmland(bot, arena, commander):
     go(arena, commander, 0, y + 1, 9)
 
 
+def test_does_not_spoil_a_field(bot, arena, commander):
+    """The straight way is two blocks down onto it, where every jump would leave dirt. There is a way around."""
+    y = FLOOR
+    bot.teleports += 2
+    arena(f"tp {BOT} ~0.5 {y} -5.5")  # so that nothing is built where it stands
+    time.sleep(0.5)
+    arena(f"fill ~-8 {y} -3 ~8 {y + 1} 2 stone",
+          f"fill ~-8 {y - 1} 3 ~7 {y - 1} 9 farmland[moisture=7]", f"fill ~8 {y - 1} 3 ~8 {y - 1} 9 stone",
+          f"fill ~-9 {y} -3 ~-9 {y + 4} 10 stone", f"fill ~9 {y} -3 ~9 {y + 4} 10 stone")
+    arena(f"tp {BOT} ~0.5 {y + 2} 0.5")
+    arena.sign(0, y, 10, "waypoint", BASE)
+    go(arena, commander, 0, y, 10)
+    assert is_whole(arena, "farmland", (-8, y - 1, 3), (7, y - 1, 9))
+
+
 def test_go_through_water(bot, arena, commander):
     """A pool two blocks deep across the whole way."""
     y = FLOOR
@@ -501,6 +516,35 @@ def test_transfer(server):
         bot.stop()
 
 
+@pytest.mark.alone  # hunger does not grow when the server is peaceful
+@pytest.mark.parametrize("is_going", [False, True])
+def test_eats_when_it_is_hungry(bot, arena, commander, is_going):
+    """It does so on its way, and gets there. Nothing is eaten before."""
+    y = FLOOR
+    arena(f"clear {BOT}", *(f"give {BOT} {what}" for what in ("oak_log", "golden_apple", "rotten_flesh", "bread 2")))
+    arena.sign(0, y, 10, "waypoint", BASE)
+    arena.sign(0, y, -3, "waypoint", "near")
+    time.sleep(3)
+    arena("difficulty easy", f"effect give {BOT} hunger 60 100 true")
+    try:
+        if is_going:
+            wait_until(lambda: food_of(arena) < 18)
+            before = commander.say(f"go {BASE}")
+        wait_until(lambda: logs_of(arena, BOT, "bread") < 2, 20, "the bot has eaten")
+        arena(f"effect clear {BOT} hunger")
+        if is_going:
+            answer(commander, before, f"go to {BASE} finished", 20)
+            arrives(arena, 0, y, 10)
+        wait_until(lambda: food_of(arena) >= 15, 10, "the bot is not hungry")
+    finally:
+        arena("difficulty peaceful")
+    assert logs_of(arena, BOT, "golden_apple") == logs_of(arena, BOT, "rotten_flesh") == 1
+
+
+def food_of(arena):
+    return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
+
+
 @pytest.mark.alone
 def test_time_of_the_day(bot, server, commander):
     """The server sends the clock when it changes and then only the game time."""
@@ -708,6 +752,14 @@ def test_puts_to_a_chest_and_takes(bot, arena, commander):
     assert held(arena, "stick") == 8 and held(arena, "cobblestone") == 93
 
 
+def test_chest_with_a_full_inventory(bot, arena, commander):
+    """It has no free hand, and no room for what it holds."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"give {BOT} cobblestone {36 * 64}")
+    ask(commander, f"debug put 70 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 36 * 64 - 70
+
+
 def test_large_chest(bot, arena, commander):
     """The first half is full, so everything goes to the other one."""
     y = FLOOR
@@ -788,6 +840,28 @@ def test_opens_and_closes(bot, arena, commander, kind):
         assert "Test passed" in arena(f"execute if block ~5 {y} 5 oak_{name}[open={state}]")
 
 
+def test_does_not_change_another_block(bot, arena, commander):
+    """Snow of more layers is not replaced, and a slab on a slab makes one block of them."""
+    y = FLOOR
+    arena(f"setblock ~4 {y} 4 snow[layers=3]", f"setblock ~4 {y} -4 oak_slab[type=bottom]",
+          f"give {BOT} cobblestone", f"give {BOT} oak_slab")
+    ask(commander, f"debug place cobblestone {MIDDLE + 4} {y} 4", "there is snow")
+    ask(commander, f"debug place oak_slab {MIDDLE + 4} {y + 1} -4", "no place from which")
+    for block in (f"~4 {y} 4 snow[layers=3]", f"~4 {y + 1} 4 air", f"~4 {y} -4 oak_slab[type=bottom]"):
+        assert "Test passed" in arena(f"execute if block {block}")
+    assert arena.data(BOT, "Inventory").count("count: 1") == 2
+
+
+def test_does_not_place_what_it_holds_when_it_uses_a_block(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 iron_door[half=lower]", f"setblock ~5 {y + 1} 5 iron_door[half=upper]",
+          f"setblock ~5 {y} -5 stone", *[f"item replace entity {BOT} hotbar.{i} with cobblestone" for i in range(9)])
+    ask(commander, f"debug open {MIDDLE + 5} {y} 5", "does not open")
+    ask(commander, f"debug use {MIDDLE + 5} {y} -5")
+    assert arena.data(BOT, "Inventory").count("cobblestone") == 9
+    ask(commander, f"debug break {MIDDLE + 5} {y} -5")
+
+
 def test_iron_door_does_not_open(bot, arena, commander):
     y = FLOOR
     arena(f"setblock ~5 {y} 5 iron_door[half=lower]", f"setblock ~5 {y + 1} 5 iron_door[half=upper]")
@@ -796,7 +870,7 @@ def test_iron_door_does_not_open(bot, arena, commander):
 
 @pytest.mark.parametrize(("block", "tool", "drops"), [
     ("stone", "wooden_pickaxe", "cobblestone"), ("dirt", "wooden_shovel", "dirt"), ("torch", None, "torch"),
-    ("oak_leaves[persistent=true]", None, None), ("glass", None, None), ("stone", None, None),
+    ("oak_leaves[persistent=true]", None, "by chance"), ("glass", None, None), ("stone", None, None),
     ("chest", "wooden_axe", "chest")])
 def test_breaks(bot, arena, commander, block, tool, drops):
     y = FLOOR
@@ -805,7 +879,8 @@ def test_breaks(bot, arena, commander, block, tool, drops):
     assert "Test passed" in arena(f"execute if block ~5 {y} 5 air")
     fallen = arena.rcon(f"execute positioned {MIDDLE + 5}.5 {y} 5.5 run "
                         "data get entity @e[type=item,distance=..3,limit=1] Item.id")
-    assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
+    if drops != "by chance":  # leaves: a stick or a sapling now and then
+        assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
 
 
 # ---- life and death
@@ -1106,14 +1181,13 @@ def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
 
 
 def test_never_gives_more_than_was_asked_for(bot, arena, commander):
-    """Also when somebody gives the bot another one in the middle of throwing. It may then say that it is not sure."""
+    """Also when somebody gives the bot another one in the middle of throwing."""
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 32")
     time.sleep(0.5)
     before = commander.say("bring 20 logs")
     wait_until(lambda: logs_of(arena, BOT) < 32)
     arena(f"give {BOT} oak_log")
-    ends = "bring 20 logs finished", "1 logs may be missing"
-    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    answer(commander, before, "bring 20 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
     assert logs_of(arena, BOT) == 13
 
@@ -1185,8 +1259,7 @@ def test_gets_logs_in_the_moment_of_throwing(bot, arena, commander, command, del
     before = commander.say("bring 1 logs")
     time.sleep(delay)
     arena(command.format(BOT))
-    ends = "bring 1 logs finished", "1 logs may be missing"
-    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    answer(commander, before, "bring 1 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) > 0, 5, "the commander has picked up something")
     time.sleep(0.5)
     assert logs_of(arena, COMMANDER) == 1

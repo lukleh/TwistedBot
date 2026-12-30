@@ -1,6 +1,7 @@
 """Placing, opening and using, with a server that places blocks as the official one does."""
 
 import io
+import itertools
 import json
 
 import pytest
@@ -22,7 +23,7 @@ class UsingServer:
         self.world, self.protocol = world, world.protocol
         self.protocol.tags = tags()
         self.protocol.tags["minecraft:block"]["minecraft:replaceable"] = {
-            blocks.state(find_state(name)).block_id for name in ("air", "water", "short_grass")}
+            blocks.state(find_state(name)).block_id for name in ("air", "water", "short_grass", "snow")}
         self.seen, self.is_sneaking = 0, False
         self.clicks, self.used = [], []
         self.answers = self.allows = True
@@ -49,14 +50,19 @@ class UsingServer:
         assert all(-1e-6 <= c <= 1 + 1e-6 for c in point.tuple)
         self.clicks.append((coords, face))
         state = grid.get_state(*coords.tuple)
-        if "open" in state.properties and not self.is_sneaking:
+        held = self.world.inventory.held_item
+        if "open" in state.properties and not self.is_sneaking and state.name != "iron_door":
             self.used.append(coords)
-            if state.name != "iron_door":
-                is_open = "false" if state.properties["open"] == "true" else "true"
-                self.put(coords, state.name, **state.properties | {"open": is_open})
-        elif self.world.inventory.held_item is not None and self.allows:
-            cell = coords if state.name == "short_grass" else coords + Vector(*NORMALS[face])
-            if self.world.is_in_tag("block", grid.get_state(*cell.tuple).block_id, "replaceable"):
+            is_open = "false" if state.properties["open"] == "true" else "true"
+            self.put(coords, state.name, **state.properties | {"open": is_open})
+        elif held is not None and held.name in using.BLOCK_NAMES and self.allows:
+            is_instead = state.name == "short_grass" or state.properties.get("layers") == "1"
+            cell = coords if is_instead else coords + Vector(*NORMALS[face])
+            if state.name == held.name == "oak_slab" and (state.properties["type"], face) == ("bottom", 1):
+                self.put(coords, "oak_slab", type="double")
+            elif state.name == held.name == "snow" and face == 1:
+                self.put(coords, "snow", layers=str(int(state.properties["layers"]) + 1))
+            elif self.world.is_in_tag("block", grid.get_state(*cell.tuple).block_id, "replaceable"):
                 self.put(cell, self.world.inventory.held_item.name)
         if self.answers:
             came(self.world, "block_changed_ack", sequence=sequence)
@@ -120,6 +126,93 @@ def test_places_instead_of_grass(world, server):
     fill(world.grid, (4, 1, 0), (4, 1, 0), "short_grass")
     assert do(world, server, "place", item_name="cobblestone", coords=Vector(4, 1, 0)).reason is None
     assert name_at(world, 4, 1, 0) == "cobblestone" and server.clicks[0][0] == Vector(4, 1, 0)
+
+
+def everything(world):
+    cells = itertools.product(range(-1, 8), range(6), range(-3, 4))
+    return {cell: (world.grid.get_state(*cell).name, dict(world.grid.get_state(*cell).properties)) for cell in cells}
+
+
+@pytest.mark.parametrize(("layers", "item", "reason"), [
+    ("1", "cobblestone", None), ("3", "cobblestone", Reason.BLOCKED), ("1", "snow", Reason.BLOCKED),
+    ("3", "snow", Reason.BLOCKED)])
+def test_places_only_instead_of_the_thinnest_snow(world, server, layers, item, reason):
+    """On more of it the server places above it, and snow on snow makes it higher."""
+    world.inventory.slots[36] = stack(item, 5)
+    fill(world.grid, (4, 1, 0), (4, 1, 0), "snow", layers=layers)
+    before = everything(world)
+    assert do(world, server, "place", item_name=item, coords=Vector(4, 1, 0)).reason is reason
+    if reason is None:
+        assert name_at(world, 4, 1, 0) == item
+    else:
+        assert everything(world) == before and server.clicks == []
+
+
+@pytest.mark.parametrize(("item", "properties"), [("oak_slab", {"type": "bottom"}), ("snow", {"layers": "3"})])
+@pytest.mark.parametrize("has_wall", [True, False])
+def test_does_not_make_the_block_below_bigger(world, server, item, properties, has_wall):
+    """It clicks on a wall beside it, or says that there is nothing to place it on."""
+    world.inventory.slots[36] = stack(item, 5)
+    fill(world.grid, (4, 1, 0), (4, 1, 0), item, **properties)
+    if has_wall:
+        fill(world.grid, (5, 1, 0), (5, 3, 0), "stone")
+    before = everything(world)
+    outcome = do(world, server, "place", item_name=item, coords=Vector(4, 2, 0))
+    if has_wall:
+        assert outcome.reason is None and name_at(world, 4, 2, 0) == item
+        assert world.grid.get_state(4, 1, 0).properties.items() >= properties.items()
+    else:
+        assert outcome.reason is Reason.NO_PATH and everything(world) == before
+
+
+@pytest.mark.parametrize("fills,reason", [((), None), (range(36, 45), None), (range(9, 45), Reason.REFUSED)])
+def test_uses_a_block_with_a_free_hand(world, server, fills, reason):
+    """Otherwise it would place what it holds there, when the block does nothing with the click."""
+    for slot in fills:
+        world.inventory.slots[slot] = stack("cobblestone", 64)
+
+    def during():
+        """The server moves what it holds into the free slot."""
+        for name, _ in world.protocol.sent:
+            if name == "container_click" and world.inventory.held_item is not None:
+                world.inventory.slots[9] = world.inventory.held_item
+                world.inventory.slots[36 + world.inventory.active_slot] = None
+    fill(world.grid, (4, 1, 0), (4, 1, 0), "stone")
+    before = everything(world)
+    assert do(world, server, "use block", coords=Vector(4, 1, 0), during=during).reason is reason
+    assert everything(world) == before and len(server.clicks) == (reason is None)
+
+
+def test_iron_door_is_not_clicked(world, server):
+    """The click would place what the bot holds."""
+    fill(world.grid, (4, 1, 0), (4, 1, 0), "iron_door", open="false")
+    before = everything(world)
+    outcome = do(world, server, "open", coords=Vector(4, 1, 0))
+    assert outcome.reason is Reason.REFUSED and server.clicks == [] and everything(world) == before
+
+
+def test_opens_with_a_full_inventory(world, server):
+    for slot in range(9, 45):
+        world.inventory.slots[slot] = stack("cobblestone", 64)
+    fill(world.grid, (4, 1, 0), (4, 1, 0), "oak_door", open="false")
+    assert do(world, server, "open", coords=Vector(4, 1, 0)).reason is None
+    assert world.grid.get_state(4, 1, 0).properties["open"] == "true"
+
+
+@pytest.mark.parametrize("ticks", range(1, 8))
+def test_somebody_else_opens_it_first(world, server, ticks):
+    """A click would close it again."""
+    fill(world.grid, (4, 1, 0), (4, 1, 0), "oak_door", open="false")
+    now = []
+
+    def during():
+        now.append(1)
+        if len(now) == ticks and not server.clicks:
+            fill(world.grid, (4, 1, 0), (4, 1, 0), "oak_door", open="true")
+    outcome = do(world, server, "open", coords=Vector(4, 1, 0), during=during)
+    is_open = world.grid.get_state(4, 1, 0).properties["open"] == "true"
+    assert is_open == (outcome.reason is None)
+    assert is_open or ticks == 2  # the bot had just clicked
 
 
 def test_does_not_open_what_it_places_on(world, server):

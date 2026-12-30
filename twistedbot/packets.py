@@ -487,6 +487,11 @@ def use_item_on(coords, face, point, sequence):
             + struct.pack(">fff??", *point.tuple, False, False) + wire.varint(sequence))
 
 
+def use_item(sequence, yaw, pitch):
+    """With the main hand, for example to eat."""
+    return wire.varint(0) + wire.varint(sequence) + struct.pack(">ff", yaw, pitch)
+
+
 def container_click(window_id, state_id, slot, button, mode):
     """Says that nothing changed and nothing is held, so the server answers with everything that did."""
     return (wire.varint(window_id) + wire.varint(state_id) + struct.pack(">hb", slot, button) + wire.varint(mode)

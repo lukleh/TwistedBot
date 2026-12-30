@@ -77,11 +77,6 @@
  "place: farmland": {
   "left_out": "only an operator or creative mode"
  },
- "place: fence": {
-  "tests": [
-   "test_places"
-  ]
- },
  "place: furnace": {
   "first": true,
   "tests": [
@@ -99,16 +94,6 @@
  },
  "place: rotated pillar": {
   "first": true,
-  "tests": [
-   "test_places"
-  ]
- },
- "place: slab": {
-  "tests": [
-   "test_places"
-  ]
- },
- "place: stair": {
   "tests": [
    "test_places"
   ]
@@ -143,11 +128,6 @@
    "test_opens_and_closes"
   ]
  },
- "use block: fence gate": {
-  "tests": [
-   "test_opens_and_closes"
-  ]
- },
  "use block: furnace": {
   "first": true,
   "tests": [
@@ -173,11 +153,6 @@
  "use block: test instance": {
   "left_out": "only an operator or creative mode"
  },
- "use block: trap door": {
-  "tests": [
-   "test_opens_and_closes"
-  ]
- },
  "use item on block: bone meal": {
   "first": true
  },
@@ -198,11 +173,6 @@
  },
  "item with: consumable": {
   "first": true
- },
- "item with: container": {
-  "tests": [
-   "test_drop_inventory"
-  ]
  },
  "item with: cooking_fuel": {
   "first": true,
@@ -309,11 +279,6 @@
    "test_portal_keeps_the_direction"
   ]
  },
- "touch: farmland": {
-  "tests": [
-   "test_go_up_from_farmland"
-  ]
- },
  "effect: hunger": {
   "first": true
  },
@@ -370,7 +335,7 @@
  },
  "send: accept_teleportation": {
   "tests": [
-   "test_looks_where_the_server_says"
+   "test_changes_dimension"
   ]
  },
  "send: attack": {
@@ -443,9 +408,7 @@
   "first": true
  },
  "send: player_input": {
-  "tests": [
-   "test_pushed_by_explosion_and_current"
-  ]
+  "first": true
  },
  "send: set_carried_item": {
   "tests": [
@@ -489,6 +452,265 @@
   "first": true,
   "tests": [
    "test_places"
+  ]
+ },
+ "body: own window: move, split and join stacks": {
+  "first": true
+ },
+ "body: own window: craft in its 2x2 grid": {
+  "first": true
+ },
+ "body: own window: put on armour and take it off": {},
+ "body: own window: the slot of the off hand": {},
+ "body: picking up items from the ground": {
+  "tests": [
+   "test_picks_up_a_log_that_still_flies"
+  ]
+ },
+ "body: throwing items to another player": {
+  "tests": [
+   "test_hands_over_many"
+  ]
+ },
+ "body: items on the ground disappear after a while": {},
+ "body: health: comes back when not hungry": {
+  "first": true
+ },
+ "body: hunger: work makes hungry, eat in time, cannot sprint when hungry": {
+  "first": true
+ },
+ "body: breath: stay up when idle in deep water": {
+  "tests": [
+   "test_floats_in_water"
+  ]
+ },
+ "body: breath: come up in time when diving": {
+  "first": true
+ },
+ "body: burning: get out of the fire, water puts it out": {
+  "first": true
+ },
+ "body: freezing in powder snow, leather armour protects": {},
+ "body: experience: collect it, levels pay for enchanting and the anvil": {},
+ "body: sleeping: in the dark, not with monsters near, skips the night": {
+  "first": true
+ },
+ "body: sleeping in a straw bed: it is gone afterwards and does not set the respawn point": {},
+ "body: respawn point: set by a bed or a respawn anchor, lost with it": {},
+ "body: going on after a death": {
+  "tests": [
+   "test_respawns_and_continues"
+  ]
+ },
+ "body: fetching own things after a death": {},
+ "move: walking over steps, stairs and slabs": {
+  "tests": [
+   "test_go_over_obstacles"
+  ]
+ },
+ "move: climbing a ladder": {
+  "tests": [
+   "test_go_up_and_down_a_ladder"
+  ]
+ },
+ "move: climbing vines and scaffolding": {},
+ "move: crossing deep water": {
+  "tests": [
+   "test_go_through_water"
+  ]
+ },
+ "move: swimming under water": {},
+ "move: crawling through a gap one block high": {},
+ "move: sprinting, also with jumps": {
+  "first": true
+ },
+ "move: sneaking: not falling from an edge": {
+  "first": true
+ },
+ "move: falling: from what height it hurts, what breaks the fall": {
+  "first": true
+ },
+ "move: ice: not sliding too far": {
+  "tests": [
+   "test_go_on_ice_above_lava",
+   "test_go_down_from_ice"
+  ]
+ },
+ "move: soul sand, honey and slime: slow, sticky, bouncing": {},
+ "move: pushed by a current and by an explosion": {
+  "tests": [
+   "test_pushed_by_explosion_and_current"
+  ]
+ },
+ "move: building a way: a bridge over a gap, a pillar under oneself": {
+  "first": true
+ },
+ "move: digging a way: stairs down and up, not into lava or a cave": {
+  "first": true
+ },
+ "move: gliding with elytra, faster with rockets": {},
+ "move: riptide: flying with a trident in water or rain": {},
+ "move: riding a boat": {},
+ "move: riding a minecart, building rails": {},
+ "move: riding a horse, donkey, mule or camel": {},
+ "move: riding a pig or strider with a stick": {},
+ "move: riding a happy ghast": {},
+ "move: riding a nautilus under water": {},
+ "move: border of the world and falling out of the world": {},
+ "move: finding the way home": {
+  "first": true
+ },
+ "move: finding places: biomes, villages, structures and their chests": {},
+ "fight: charge of a blow: wait until it is full": {
+  "first": true
+ },
+ "fight: critical hit while falling, sweep of a sword, knockback of a sprint": {},
+ "fight: short protection after each hit": {},
+ "fight: shield: blocks from the front, an axe disables it": {},
+ "fight: armour: how much it takes away, wears out": {},
+ "fight: bow and crossbow: draw, aim higher at a distance, collect the arrows": {},
+ "fight: spear: stab and charge": {},
+ "fight: mace: stronger from a height": {},
+ "fight: trident: throw it and get it back": {},
+ "fight: monsters that walk up: zombie, spider": {
+  "first": true
+ },
+ "fight: monsters that shoot: skeleton, take cover": {
+  "first": true
+ },
+ "fight: creeper: get away before it explodes": {
+  "first": true
+ },
+ "fight: enderman: do not look at it": {
+  "first": true
+ },
+ "fight: witch, slime, silverfish, phantom, drowned": {},
+ "fight: animals that can hurt: wolf, bee, goat, polar bear, llama": {},
+ "fight: pillagers: patrols, outposts, raids on a village": {},
+ "fight: vindicator, evoker and ravager": {},
+ "fight: guardians of an ocean monument": {},
+ "fight: warden: hears and smells, stay quiet": {},
+ "fight: breeze and creaking": {},
+ "fight: piglins: wear gold, do not open their chests": {},
+ "fight: zombified piglins: all get angry together": {},
+ "fight: blaze, ghast, hoglin, magma cube, wither skeleton": {},
+ "fight: endermite and shulker": {},
+ "fight: wither: build it and kill it": {},
+ "fight: ender dragon: crystals first, then the dragon": {},
+ "fight: spawner: stop it with light or break it": {},
+ "fight: trial spawner and vault: fight for keys, open with them": {},
+ "fight: wolves and golems that fight for the player": {},
+ "fight: other players": {},
+ "world: day and night: know the time": {
+  "tests": [
+   "test_time_of_the_day"
+  ]
+ },
+ "world: shelter: wait there for the day": {
+  "first": true
+ },
+ "world: monsters appear in the dark: light places up": {
+  "first": true
+ },
+ "world: undead monsters burn in the sun": {
+  "first": true
+ },
+ "world: monsters appear away from players and disappear far from them": {},
+ "world: phantoms come to who does not sleep": {},
+ "world: animals: where they live": {
+  "first": true
+ },
+ "world: rain, snow and thunder: puts out fire, lays snow, lightning": {},
+ "world: sand, gravel, concrete powder and anvils fall": {
+  "first": true
+ },
+ "world: blocks that need a support drop without it, such as torches and plants": {},
+ "world: water and lava flow: how far, how fast": {
+  "first": true
+ },
+ "world: water source: two make a third one": {},
+ "world: bucket: take and pour water, lava and powder snow": {},
+ "world: lava and water: obsidian, cobblestone, stone, basalt": {},
+ "world: sponge soaks up water": {},
+ "world: concrete powder gets hard in water": {},
+ "world: water freezes, ice and snow melt": {},
+ "world: farmland: wet near water, dries out, trampled by a fall": {},
+ "world: crops: need light, grow in stages, harvest when ripe, plant again": {},
+ "world: melon and pumpkin grow beside their stem": {},
+ "world: saplings grow to trees with light and room, some only as four": {},
+ "world: leaves decay without a log and drop saplings": {},
+ "world: plants that grow on: sugar cane, cactus, bamboo, kelp, vines": {},
+ "world: mushrooms, nether wart, chorus plants, cocoa and berries": {},
+ "world: grass spreads and dies in the dark": {},
+ "world: fire spreads, lava lights it": {},
+ "world: copper turns green: wax it, scrape it": {},
+ "world: dripstone, icicles and amethyst grow": {},
+ "world: coral dies out of water": {},
+ "world: sculk: hears steps, spreads where mobs die, calls the warden": {},
+ "world: explosions: TNT and creepers break blocks, obsidian and water hold": {},
+ "world: beds explode in the Nether and the End, respawn anchors elsewhere": {},
+ "world: mobs change blocks: endermen take them, zombies break doors": {},
+ "live: food: find it, from animals and plants": {
+  "first": true
+ },
+ "live: wood, stone and coal: find them": {
+  "first": true
+ },
+ "live: ores: at which height, in caves and by digging": {},
+ "live: speed of breaking: tool, effects, slower under water and in the air": {},
+ "live: fishing: wait for the bite": {},
+ "live: breeding: which food, wait, young ones grow up": {},
+ "live: taming: wolf, cat, parrot, horse, and what they do then": {},
+ "live: leading and keeping animals: food in hand, lead, fence": {},
+ "live: wool, milk, eggs, honey and what else animals give again": {},
+ "live: eggs that hatch: turtle, sniffer, frogspawn, dried ghast": {},
+ "live: villagers: jobs, levels, prices, new stock": {},
+ "live: villagers: beds, breeding, gossip, danger at night": {},
+ "live: zombie villager: cure it": {},
+ "live: piglins: barter with gold": {},
+ "live: allay and copper golem: carry items": {},
+ "live: golems: build them": {},
+ "live: enchanting: bookshelves around the table, lapis": {},
+ "live: anvil: repair, join and rename, gets more expensive": {},
+ "live: brewing: from water bottles to splash potions": {},
+ "live: beacon: pyramid under it; conduit: frame around it": {},
+ "live: archaeology: brush suspicious sand and gravel": {},
+ "live: maps, compass and lodestone": {},
+ "redstone: signal: how far it goes, which blocks pass it on": {},
+ "redstone: repeater, comparator, torch: delay, compare, turn over": {},
+ "redstone: what it works: doors, lamps, rails, note blocks, TNT": {},
+ "redstone: pistons: push and pull, what they cannot move": {},
+ "redstone: observer, daylight detector, target, sculk sensor": {},
+ "redstone: hoppers move items, also from and to furnaces": {},
+ "redstone: dispenser, dropper and crafter: do things by themselves": {},
+ "dimension: Nether portal: build and light it, go through": {},
+ "dimension: Nether portal: eight blocks here are one there, which portals join": {},
+ "dimension: Nether: lava instead of water, no water from a bucket": {},
+ "dimension: End portal: find the stronghold with eyes of ender, fill the frame": {},
+ "dimension: End: gateways, outer islands, cities and ships": {},
+ "place: fence": {
+  "tests": [
+   "test_places"
+  ]
+ },
+ "place: slab": {
+  "tests": [
+   "test_places"
+  ]
+ },
+ "place: stair": {
+  "tests": [
+   "test_places"
+  ]
+ },
+ "use block: fence gate": {
+  "tests": [
+   "test_opens_and_closes"
+  ]
+ },
+ "use block: trap door": {
+  "tests": [
+   "test_opens_and_closes"
   ]
  }
 }
