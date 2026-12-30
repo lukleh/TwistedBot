@@ -9,11 +9,11 @@ from collections import Counter
 from types import SimpleNamespace
 
 import pytest
-from builder import make_grid
+from builder import fill, make_grid
 from fakes import stack, tags
 
 from twistedbot import gamedata, packets, utils, wire
-from twistedbot.collecting import thrown_distance
+from twistedbot.collecting import comes_to, thrown_distance
 from twistedbot.entities import Entity
 from twistedbot.jobs import Reason
 from twistedbot.utils import Vector
@@ -437,3 +437,67 @@ def test_does_not_throw_again_what_others_have_given(world):
     server = LateServer(world, {20: stack("oak_log", 40)})
     server.lying = {tick: ("oak_log", 1) for tick in range(5, 40, 5)}
     assert server.bring(32).reason is None and server.thrown == {"oak_log": 32}
+
+
+# ---- where it lands
+
+EYES = Vector(0.5, 2.62, 0.5)
+
+
+@pytest.mark.parametrize("boxes,target,lands", [
+    ([], (3.5, 1, 0.5), True),
+    ([], (2.6, 1, 3.1), True),
+    ([((2, 1, -3), (9, 1, 3))], (3.5, 2, 0.5), True),  # one step up
+    ([((2, 1, -3), (9, 1, 3)), ((3, 2, -3), (9, 2, 3))], (3.9, 3, 0.5), False),  # it falls down before the steps
+    ([((2, 1, -3), (2, 3, 3))], (3.5, 1, 0.5), False),  # a wall
+    ([((2, 1, -3), (2, 1, 3))], (3.5, 1, 0.5), True),  # a low one, it flies over
+    ([((2, 1, -3), (2, 1, 3)), ((2, 3, -3), (2, 3, 3))], (3.5, 1, 0.5), True),  # through a window
+])
+def test_where_a_thrown_log_comes(boxes, target, lands):
+    grid = make_grid([(*box, "stone") for box in boxes], radius=1)
+    assert comes_to(grid, EYES, Vector(*target)) == lands
+
+
+@pytest.mark.parametrize("depth", [1, 2, 5])
+def test_thrown_log_that_falls_from_an_edge(depth):
+    """The commander stands on a post, everything around them is lower."""
+    grid = make_grid(radius=1)
+    fill(grid, (2, -8, -4), (6, 0, 5), "air")
+    fill(grid, (3, 0, 0), (3, 0, 0), "stone")
+    fill(grid, (2, -8, -4), (6, -depth, 5), "stone")
+    fill(grid, (3, -8, 0), (3, 0, 0), "stone")
+    lands = [comes_to(grid, EYES, Vector(3.5, 1, 0.5)), comes_to(grid, EYES, Vector(3.5, 1 - depth, 1.8))]
+    assert lands[0]
+    fill(grid, (3, 0, 0), (3, 0, 0), "air")
+    assert not comes_to(grid, EYES, Vector(3.5, 1, 0.5))
+
+
+def test_goes_up_to_the_commander_when_the_logs_would_fall_down(world):
+    """As in a real forest: the commander stands two steps higher, with a hole before the steps."""
+    server = LateServer(world, {20: stack("oak_log", 20)})
+    grid, body = world.grid, world.bot.bot_object
+    fill(grid, (-9, 1, -6), (-2, 1, 6), "stone")
+    fill(grid, (-9, 2, -6), (-3, 2, 6), "stone")
+    fill(grid, (-1, 0, -6), (-1, 0, -1), "air")
+    fill(grid, (-1, 0, 1), (-1, 0, 6), "air")
+    commander = world.commander.entity
+    commander.position = Vector(-2.9, 3, 0.5)
+    world.bot.location_received = True
+    step, world.bot.jobs.step = world.bot.jobs.step, lambda: None
+    places, throw = [], world.inventory.throw_one
+
+    def throw_one(slot):
+        places.append(comes_to(grid, body.position_eyelevel, commander.position))
+        throw(slot)
+    world.inventory.throw_one = throw_one
+    old = server.tick
+
+    def tick():
+        world.bot.jobs.step = step
+        world.bot.tick()
+        world.bot.jobs.step = lambda: None
+        old()
+    server.tick = tick
+    assert not comes_to(grid, body.position_eyelevel, commander.position)
+    assert server.bring(9).reason is None
+    assert server.thrown == {"oak_log": 9} and all(places) and body.y > 1.5

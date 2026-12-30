@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from . import gamedata, logbot
+from .axisbox import AABB
 from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to_block, eyes_in, stand_still
 from .gridspace import GridSpace
 from .inventory import MAIN_SLOT, OFFHAND_SLOT
@@ -26,6 +27,9 @@ HAND_OVER_DISTANCE = 4
 MAX_MISSES = 20  # times in a row that the commander has moved before the bot could throw
 AIM_TOLERANCE = 0.1  # blocks that the bot may slide after it has aimed
 PICK_UP_DISTANCE = 1.5
+THROWN_BELOW_EYES = 0.3
+LANDS_NEAR = 1.3  # from the middle of the commander, to each side
+MAX_FLIGHT_TICKS = 60
 TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
@@ -558,7 +562,7 @@ def can_hand_over(job):
     grid, entity = job.world.grid, job.world.commander.entity
     position, coords = place_of(grid, entity)
     return (position.distance(job.body.position) <= HAND_OVER_DISTANCE
-            and (can_see(grid, job.body.position_eyelevel, entity.position_eyelevel)
+            and (comes_to(grid, job.body.position_eyelevel, entity.position)
                  or grid.standing_on(job.body.aabb) == coords))
 
 
@@ -616,12 +620,13 @@ async def step_back(job, entity):
     grid = job.world.grid
     space, cells = GridSpace(grid), set()
     for coords in itertools.product(range(-3, 4), range(-1, 2), range(-3, 4)):
+        await job.pause()
         state = space.get_state_coords(entity.position.grid_shift().offset(*coords))
         if not state.can_stand:
             continue
         distance = Vector(state.center_x, state.platform_y, state.center_z).distance(entity.position)
         if (TOO_NEAR + 0.3 < distance < HAND_OVER_DISTANCE - 0.3
-                and can_see(grid, eyes_in(state), entity.position_eyelevel)):
+                and comes_to(grid, eyes_in(state), entity.position)):
             cells.add(state.coords)
     try:
         if cells:
@@ -631,8 +636,42 @@ async def step_back(job, entity):
         log.msg(e.detail)
 
 
-def can_see(grid, eyes, point):
-    return grid.raycast_to_block(eyes, point - eyes, max_distance=1) is None
+def comes_to(grid, eyes, target):
+    """Whether something thrown to them lands where they can pick it up, and not before a step or a wall, in a hole or
+    on the other side of an edge. It flies as in thrown_distance, and what it hits stops it on that axis."""
+    way = target - eyes
+    distance = math.hypot(way.x, way.z)
+    if distance == 0:
+        return True
+    pitch = throwing_pitch(eyes, target)
+    speed = 0.3 * math.cos(math.radians(pitch)) / distance
+    x, y, z = eyes.offset(dy=-THROWN_BELOW_EYES).tuple
+    velocity = [way.x * speed, 0.1 - 0.3 * math.sin(math.radians(pitch)), way.z * speed]
+    for _ in range(MAX_FLIGHT_TICKS):
+        velocity[1] -= 0.04
+        is_lying = False
+        if grid.is_free(drop_box(x, y + velocity[1], z)):
+            y += velocity[1]
+        else:
+            is_lying = velocity[1] < 0
+            velocity[1] = 0
+        if grid.is_free(drop_box(x + velocity[0], y, z)):
+            x += velocity[0]
+        else:
+            velocity[0] = 0
+        if grid.is_free(drop_box(x, y, z + velocity[2])):
+            z += velocity[2]
+        else:
+            velocity[2] = 0
+        drag = 0.98 * (0.6 if is_lying else 1)  # it slides
+        velocity = [velocity[0] * drag, velocity[1] * 0.98, velocity[2] * drag]
+        if is_lying and max(abs(velocity[0]), abs(velocity[2])) < 0.01:
+            break
+    return max(abs(x - target.x), abs(z - target.z)) < LANDS_NEAR and -0.4 < y - target.y < 1.8
+
+
+def drop_box(x, y, z):
+    return AABB(x - 0.125, y, z - 0.125, x + 0.125, y + 0.25, z + 0.125)
 
 
 def aim_throw(job, target):
@@ -641,8 +680,13 @@ def aim_throw(job, target):
     distance = math.hypot(way.x, way.z)
     if distance > 0:
         job.body.yaw = vector_to_yaw_pitch(*way.tuple)[0]
-    height = round(job.body.position_eyelevel.y - 0.3 - target.y, 1)
-    job.body.pitch = min(range(-30, 90, 5), key=lambda pitch: abs(thrown_distance(pitch, height) - distance))
+    job.body.pitch = throwing_pitch(job.body.position_eyelevel, target)
+
+
+def throwing_pitch(eyes, target):
+    distance = math.hypot(target.x - eyes.x, target.z - eyes.z)
+    height = round(eyes.y - THROWN_BELOW_EYES - target.y, 1)
+    return min(range(-30, 90, 5), key=lambda pitch: abs(thrown_distance(pitch, height) - distance))
 
 
 @functools.cache
@@ -691,7 +735,7 @@ async def throw(job, wanted, count, drops):
     order.unconfirmed += count
     # What somebody gives the bot raises it. What the bot picks up can lower it, before the new slots come.
     before = max(before[item.name], inventory.count_items()[item.name])
-    old, hand = set(job.world.entities.entities), job.body.position_eyelevel.offset(dy=-0.3)
+    old, hand = set(job.world.entities.entities), job.body.position_eyelevel.offset(dy=-THROWN_BELOW_EYES)
     for _ in range(count):
         inventory.throw_one(slot)
     after = await ask_for_content(job)

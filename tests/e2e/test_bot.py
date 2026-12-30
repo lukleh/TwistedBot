@@ -1012,6 +1012,20 @@ def test_throws_again_what_it_picks_up_on_the_way(bot, arena, commander):
     assert taken_back, "the test has not shown anything"
 
 
+def test_throws_up_steps_with_a_hole_before_them(bot, arena, commander):
+    """What hits the steps falls into the hole, two blocks below the commander."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~-9 {y} -6 ~-3 {y} 6 stone", f"fill ~-9 {y + 1} -6 ~-4 {y + 1} 6 stone",
+          f"fill ~-2 {y - 1} -6 ~-2 {y - 1} -1 air", f"fill ~-2 {y - 1} 1 ~-2 {y - 1} 6 air",
+          f"tp {COMMANDER} ~-3.6 {y + 2} 2.5", f"item replace entity {BOT} inventory.7 with oak_log 20",
+          f"tp {BOT} ~-0.5 {y} 2.5")
+    bot.teleports += 1
+    time.sleep(0.5)
+    before = commander.say("bring 12 logs")
+    answer(commander, before, "bring 12 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 12, 8, lambda: logs_of(arena, COMMANDER))
+
+
 @pytest.mark.alone
 def test_leaves_what_players_have_put_on_a_tree(bot, arena, commander):
     y = FLOOR
