@@ -1,26 +1,29 @@
+import asyncio
 import math
-
-from twisted.internet import defer, reactor
-
-from . import logbot
+import signal
 
 cross = [(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1) if ((i == 0) or (j == 0)) and (j != i)]
 corners = [(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1) if (i != 0) and (j != 0)]
 adjacency = cross + corners
 
 
-def do_later(delay, fn, *args, **kwargs):
-    d = defer.Deferred()
-    d.addCallback(lambda ignored: fn(*args, **kwargs))
-    d.addErrback(logbot.exit_on_error)
-    reactor.callLater(delay, d.callback, None)
-    return d
+def do_later(delay, fn, *args):
+    return asyncio.get_running_loop().call_later(delay, fn, *args)
 
 
-def reactor_break():
-    d = defer.Deferred()
-    reactor.callLater(0, d.callback, None)
-    return d
+def spawn(coroutine):
+    """Run it as a task of its own. Its error goes at once to the exception handler of the loop.
+
+    Whoever calls this keeps the task, the loop itself does not.
+    """
+    task = asyncio.create_task(coroutine)
+    task.add_done_callback(lambda task: task.cancelled() or task.result())
+    return task
+
+
+def stop_on_signals(stop):
+    for number in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(number, stop.set)
 
 
 def port_number(text):

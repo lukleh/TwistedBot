@@ -1,6 +1,7 @@
+import asyncio
 import time
 
-from . import config, logbot, utils
+from . import config, logbot
 from .botentity import BotEntity
 from .chat import Chat
 from .entities import Entities
@@ -45,8 +46,6 @@ class World:
         self.protocol = None
         self.factory = None
         self.eventregister.setup()  # plugins can use what is above
-        self.next_tick_time = time.monotonic()
-        utils.do_later(config.TIME_STEP, self.tick)
 
     @property
     def grid(self):
@@ -65,14 +64,15 @@ class World:
             self.bot.tick()
             self.chat.tick()
             self.game_ticks += 1
-        # Late ticks are caught up with, but after a longer pause the server would not accept so many at once.
-        now = time.monotonic()
-        self.next_tick_time = max(self.next_tick_time + config.TIME_STEP, now - 5 * config.TIME_STEP)
-        utils.do_later(max(0, self.next_tick_time - now), self.tick)
 
-    def on_shutdown(self):
-        log.msg("Shutdown")
-        self.factory.log_connection_lost = False
+    async def run(self):
+        next_tick_time = time.monotonic()
+        while True:
+            # Late ticks are caught up with, but after a longer pause the server would not accept so many at once.
+            now = time.monotonic()
+            next_tick_time = max(next_tick_time + config.TIME_STEP, now - 5 * config.TIME_STEP)
+            await asyncio.sleep(max(0, next_tick_time - now))
+            self.tick()
 
     def get_dimension(self, name):
         if name not in self.dimensions:

@@ -3,7 +3,7 @@ Twitter [@lukleh](https://twitter.com/lukleh "@lukleh")
 #### Technical info
 - Support for Minecraft Java Edition 26.4.1, protocol version 779
 - Python 3.14 or newer
-- The only dependency is [Twisted](https://twisted.org/ "Twisted")
+- Nothing else is needed, only macOS or Linux
 - Works with servers in offline mode (`online-mode=false`). There is no Microsoft login and no encryption.
 
 #### Installation

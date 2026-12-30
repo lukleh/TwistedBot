@@ -10,7 +10,7 @@ from .gridspace import GridSpace
 
 log = logbot.getlogger("ASTAR")
 
-NODES_PER_ITERATION = 50  # how much is done before the reactor gets a chance to run
+NODES_PER_ITERATION = 50  # how much is done before others get a chance to run
 
 
 def heuristics(a, b):
@@ -30,7 +30,10 @@ def edge_cost(a, b):
 
 
 class AStar:
-    """Iterator for twisted's cooperate(). `path` holds the coordinates from start to goal, or None."""
+    """Iterate over it to search, others can run between the steps.
+
+    After that `path` holds the coordinates from start to goal, or None.
+    """
 
     def __init__(self, grid, start, goal, avoid=()):
         """Avoid has pairs of neighbouring cells between which the bot is not to go."""

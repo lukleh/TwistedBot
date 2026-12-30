@@ -1,14 +1,12 @@
 """Connection to the server: login, configuration, and passing the packets of the game to the event handlers."""
 
+import asyncio
 import hashlib
 import json
+import random
 import struct
 import time
 import uuid
-
-from twisted.internet import reactor
-from twisted.internet.protocol import Protocol, ReconnectingClientFactory
-from twisted.protocols.policies import TimeoutMixin
 
 from . import config, gamedata, logbot, packets, utils, wire
 from .frames import FrameDecoder, encode
@@ -16,6 +14,8 @@ from .frames import FrameDecoder, encode
 log = logbot.getlogger("PROTOCOL")
 
 SILENCE_TIMEOUT = 30  # seconds; the server sends keep_alive every 15
+CONNECT_TIMEOUT = 30
+DELAY_GROWTH = 2.7
 STABLE_AFTER = 30  # seconds in the game, after which the next reconnection does not have to wait
 WIN_GAME = 4  # among the types of game_event
 COMPRESSION = 2  # among the options of login_finished
@@ -40,9 +40,11 @@ def offline_uuid(name):
     return uuid.UUID(bytes=bytes(digest))
 
 
-class MineCraftProtocol(Protocol, TimeoutMixin):
-    def __init__(self, world):
+class MineCraftProtocol(asyncio.Protocol):
+    def __init__(self, world, factory):
         self.world = world
+        self.factory = factory
+        self.closed = asyncio.get_running_loop().create_future()  # gets the error, or None
         self.state = "handshake"
         self.decoder = FrameDecoder()
         self.offered_threshold = None
@@ -54,8 +56,9 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
 
     # ---- connection
 
-    def connectionMade(self):
-        self.setTimeout(SILENCE_TIMEOUT)
+    def connection_made(self, transport):
+        self.transport = transport
+        self.silence = utils.do_later(SILENCE_TIMEOUT, self.on_silence)
         self.world.protocol = self
         self.world.eventregister.fire("on_connection_made")
         self.send("intention", packets.intention(gamedata.PROTOCOL, self.world.server_host, self.world.server_port))
@@ -63,25 +66,28 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
         name = self.world.bot.name
         self.send("hello", wire.string(name) + offline_uuid(name).bytes)
 
-    def timeoutConnection(self):
+    def on_silence(self):
         log.msg(f"Nothing came from the server for {SILENCE_TIMEOUT} seconds, disconnecting")
-        self.transport.abortConnection()
+        self.transport.abort()
 
-    def connectionLost(self, reason):
-        self.setTimeout(None)
+    def connection_lost(self, error):
+        self.silence.cancel()
         self.world.eventregister.fire("on_connection_lost")
+        if not self.closed.cancelled():  # when the program ends
+            self.closed.set_result(error)
 
-    def dataReceived(self, data):
-        self.resetTimeout()
+    def data_received(self, data):
+        self.silence.cancel()
+        self.silence = utils.do_later(SILENCE_TIMEOUT, self.on_silence)
         self.decoder.feed(data)
         try:
             while (packet := self.decoder.next_packet()) is not None:
                 self.packet_received(*packet)
-                if self.transport.disconnecting:
+                if self.transport.is_closing():
                     return
         except wire.WireError as e:
             log.err(e, "cannot understand the server, disconnecting")
-            self.transport.loseConnection()
+            self.transport.close()
 
     def send(self, name, body=b""):
         if config.DEBUG:
@@ -112,7 +118,7 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
         log.msg(f"Server kicked me out with message: {wire.plain_text(component)}")
         if reason in FATAL_REASONS:
             self.factory.give_up()
-        self.transport.loseConnection()
+        self.transport.close()
 
     # ---- login
 
@@ -122,7 +128,7 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
     def login_key(self, r):
         log.msg("The server is in online mode, which the bot does not support")
         self.factory.give_up()
-        self.transport.loseConnection()
+        self.transport.close()
 
     def login_setup_compression(self, r):
         self.offered_threshold = r.varint()
@@ -189,7 +195,7 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
     def common_transfer(self, r):
         log.msg(f"The server sends me to another server, {r.string()}:{r.varint()}, which the bot does not support")
         self.factory.give_up()
-        self.transport.loseConnection()
+        self.transport.close()
 
     def common_disconnect(self, r):
         self.disconnected(r.nbt())
@@ -209,7 +215,7 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
     def on_stable(self):
         """Not earlier, otherwise the bot would come back several times a second to a server that kicks it."""
         if self.world.protocol is self and not self.factory.gave_up:
-            self.factory.resetDelay()
+            self.factory.reset_delay()
 
     def play_game_event(self, r):
         """After the first way out of the End the server waits until the player has seen the credits."""
@@ -243,41 +249,45 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
         self.send("chat_command", wire.string(utils.printable(command)))
 
 
-class MineCraftFactory(ReconnectingClientFactory):
+class MineCraftFactory:
+    """Connects again and again, until it would not help."""
+
     def __init__(self, world):
         self.world = world
         self.world.factory = self
-        self.maxDelay = config.CONNECTION_MAX_DELAY
-        self.initialDelay = self.delay = config.CONNECTION_INITIAL_DELAY
-        self.log_connection_lost = True
+        self.delay = config.CONNECTION_INITIAL_DELAY
         self.gave_up = False
 
     def give_up(self):
         """Connecting again would end the same way."""
         self.gave_up = True
-        self.stopTrying()
 
-    def startedConnecting(self, connector):
-        log.msg(f"started connecting to {connector.host}:{connector.port}")
+    def reset_delay(self):
+        self.delay = config.CONNECTION_INITIAL_DELAY
 
-    def buildProtocol(self, addr):
-        log.msg(f"connected to {addr.host}:{addr.port}")
-        protocol = MineCraftProtocol(self.world)
-        protocol.factory = self
-        return protocol
+    async def run(self):
+        while True:
+            await self.connect()
+            if self.gave_up:
+                log.msg("Not connecting again")
+                return
+            self.delay = min(self.delay * DELAY_GROWTH, config.CONNECTION_MAX_DELAY)
+            await asyncio.sleep(self.delay * random.uniform(0.9, 1.1))  # not everyone at once after a restart
 
-    def clientConnectionLost(self, connector, reason):
-        if self.log_connection_lost:
-            log.msg(f"Connection lost, reason: {reason.getErrorMessage()}")
-        super().clientConnectionLost(connector, reason)
-        self.stop_if_gave_up()
-
-    def clientConnectionFailed(self, connector, reason):
-        if self.log_connection_lost:
-            log.msg(f"Connection failed, reason: {reason.getErrorMessage()}")
-        super().clientConnectionFailed(connector, reason)
-
-    def stop_if_gave_up(self):
-        if self.gave_up and reactor.running:
-            log.msg("Not connecting again")
-            reactor.stop()
+    async def connect(self):
+        """Until the connection ends."""
+        host, port = self.world.server_host, self.world.server_port
+        log.msg(f"started connecting to {host}:{port}")
+        try:
+            async with asyncio.timeout(CONNECT_TIMEOUT):
+                transport, protocol = await asyncio.get_running_loop().create_connection(
+                    lambda: MineCraftProtocol(self.world, self), host, port)
+        except OSError as e:
+            log.msg(f"Connection failed, reason: {str(e) or 'no answer'}")
+            return
+        log.msg(f"connected to {host}:{port}")
+        try:
+            error = await protocol.closed
+        finally:
+            transport.close()
+        log.msg(f"Connection lost, reason: {error or 'closed'}")

@@ -1,5 +1,6 @@
 """Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
 
+import asyncio
 import random
 
 import pytest
@@ -225,16 +226,23 @@ def test_walks_up_low_steps_after_a_turn(post, properties, top):
 
 
 def test_command_stops_the_search():
+    asyncio.run(command_during_search())
+
+
+async def command_during_search():
     walker = Walker(make_grid([((5, 1, 5), (9, 4, 9), "stone")]), (0, 1, 0))
     goal = GoToSign(walker.world, sign_name="closed")
     travel = goal.in_setup = TravelTo(walker.world, coords=utils.Vector(7, 2, 7))
-    finished = []
-    travel.setup().addCallback(finished.append)
-    assert not finished
+    search = asyncio.create_task(travel.setup())
+    await asyncio.sleep(0)
+    assert not search.done()
     tree = walker.bot.behavior_tree
     tree.bqueue = [goal]
     tree.new_command(None)
-    assert finished and travel.path is None and not travel.no_path
+    await asyncio.sleep(0)
+    assert search.done()
+    await search  # it has ended without an error
+    assert travel.path is None and not travel.no_path
 
 
 @pytest.mark.parametrize("height,pitch", [(5, -90), (-5, 90), (0, 7)])
