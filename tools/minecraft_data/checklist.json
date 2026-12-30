@@ -1,0 +1,387 @@
+{
+ "break: any tool": {
+  "first": true
+ },
+ "break: at once": {
+  "first": true
+ },
+ "break: axe": {
+  "tests": [
+   "test_brings_logs",
+   "test_brings_logs_with_an_axe"
+  ]
+ },
+ "break: cannot be broken": {
+  "left_out": "cannot be broken without creative mode"
+ },
+ "break: hoe": {
+  "first": true
+ },
+ "break: pickaxe": {
+  "first": true
+ },
+ "break: pickaxe, drops nothing without it": {
+  "first": true
+ },
+ "break: shovel": {
+  "first": true
+ },
+ "place: barrier": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: bed": {
+  "first": true
+ },
+ "place: block": {
+  "first": true
+ },
+ "place: chest": {
+  "first": true
+ },
+ "place: command": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: door": {
+  "first": true
+ },
+ "place: end portal frame": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: farmland": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: furnace": {
+  "first": true
+ },
+ "place: infested rotated pillar": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: jigsaw": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: path": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: rotated pillar": {
+  "first": true
+ },
+ "place: test": {
+  "left_out": "only an operator or creative mode"
+ },
+ "place: vault": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use block: bed": {
+  "first": true
+ },
+ "use block: chest": {
+  "first": true
+ },
+ "use block: command": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use block: crafting table": {
+  "first": true
+ },
+ "use block: door": {
+  "first": true
+ },
+ "use block: furnace": {
+  "first": true
+ },
+ "use block: jigsaw": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use block: light": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use block: moving piston": {
+  "left_out": "a piston moves it, nothing to use"
+ },
+ "use block: structure": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use block: test": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use block: test instance": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use item on block: bone meal": {
+  "first": true
+ },
+ "use item on block: debug stick": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use item on block: spawn egg": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use item: knowledge book": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use item: spawn egg": {
+  "left_out": "only an operator or creative mode"
+ },
+ "item with: banner_patterns": {
+  "left_out": "only how it looks"
+ },
+ "item with: consumable": {
+  "first": true
+ },
+ "item with: container": {
+  "tests": [
+   "test_drop_inventory"
+  ]
+ },
+ "item with: cooking_fuel": {
+  "first": true
+ },
+ "item with: cushion/color": {
+  "left_out": "only how it looks"
+ },
+ "item with: damage": {
+  "first": true
+ },
+ "item with: debug_stick_state": {
+  "left_out": "only an operator or creative mode"
+ },
+ "item with: enchantment_glint_override": {
+  "left_out": "only how it looks"
+ },
+ "item with: food": {
+  "first": true
+ },
+ "item with: map_decorations": {
+  "left_out": "only how it looks"
+ },
+ "item with: max_damage": {
+  "first": true
+ },
+ "item with: pot_decorations": {
+  "left_out": "only how it looks"
+ },
+ "item with: recipes": {
+  "left_out": "only an operator or creative mode"
+ },
+ "item with: tool": {
+  "first": true
+ },
+ "item with: weapon": {
+  "first": true
+ },
+ "use entity: interaction": {
+  "left_out": "only an operator or creative mode"
+ },
+ "use entity: minecart command": {
+  "left_out": "only an operator or creative mode"
+ },
+ "entity: creature": {
+  "first": true
+ },
+ "entity: monster": {
+  "first": true
+ },
+ "window: crafting": {
+  "first": true
+ },
+ "window: furnace": {
+  "first": true
+ },
+ "window: generic_9x3": {
+  "first": true
+ },
+ "window: generic_9x6": {
+  "first": true
+ },
+ "recipe: crafting_shaped": {
+  "first": true
+ },
+ "recipe: crafting_shapeless": {
+  "first": true
+ },
+ "recipe: smelting": {
+  "first": true
+ },
+ "touch: end portal": {
+  "tests": [
+   "test_leaves_the_end",
+   "test_portal_keeps_the_direction"
+  ]
+ },
+ "touch: farmland": {
+  "tests": [
+   "test_go_up_from_farmland"
+  ]
+ },
+ "effect: hunger": {
+  "first": true
+ },
+ "effect: luck": {
+  "left_out": "only by a command"
+ },
+ "effect: poison": {
+  "first": true
+ },
+ "effect: unluck": {
+  "left_out": "only by a command"
+ },
+ "damage: arrow": {
+  "first": true
+ },
+ "damage: cactus": {
+  "first": true
+ },
+ "damage: drown": {
+  "first": true
+ },
+ "damage: explosion": {
+  "first": true
+ },
+ "damage: fall": {
+  "first": true
+ },
+ "damage: generic": {
+  "left_out": "only an operator or creative mode"
+ },
+ "damage: generic_kill": {
+  "left_out": "only an operator or creative mode"
+ },
+ "damage: in_fire": {
+  "first": true
+ },
+ "damage: in_wall": {
+  "first": true
+ },
+ "damage: lava": {
+  "first": true
+ },
+ "damage: mob_attack": {
+  "first": true
+ },
+ "damage: mob_projectile": {
+  "first": true
+ },
+ "damage: on_fire": {
+  "first": true
+ },
+ "damage: starve": {
+  "first": true
+ },
+ "send: accept_teleportation": {
+  "tests": [
+   "test_looks_where_the_server_says"
+  ]
+ },
+ "send: attack": {
+  "first": true
+ },
+ "send: block_entity_tag_query": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: change_difficulty": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: change_game_mode": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: chat": {
+  "tests": [
+   "test_answers_only_to_commander"
+  ]
+ },
+ "send: chat_command": {
+  "tests": [
+   "test_whispers_when_asked"
+  ]
+ },
+ "send: chat_command_signed": {
+  "left_out": "the bot plays in offline mode and signs nothing"
+ },
+ "send: chat_session_update": {
+  "left_out": "the bot plays in offline mode and signs nothing"
+ },
+ "send: client_command": {
+  "tests": [
+   "test_respawns_and_continues"
+  ]
+ },
+ "send: container_click": {
+  "tests": [
+   "test_drop_inventory"
+  ]
+ },
+ "send: container_close": {
+  "first": true
+ },
+ "send: debug_subscription_request": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: entity_tag_query": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: jigsaw_generate": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: lock_difficulty": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: move_player_pos_rot": {
+  "tests": [
+   "test_go_over_obstacles"
+  ]
+ },
+ "send: player_action": {
+  "tests": [
+   "test_brings_logs"
+  ]
+ },
+ "send: player_command": {
+  "first": true
+ },
+ "send: player_input": {
+  "tests": [
+   "test_pushed_by_explosion_and_current"
+  ]
+ },
+ "send: set_carried_item": {
+  "tests": [
+   "test_hold_item"
+  ]
+ },
+ "send: set_command_block": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: set_command_minecart": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: set_creative_mode_slot": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: set_game_rule": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: set_jigsaw_block": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: set_structure_block": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: set_test_block": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: spectator_action": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: teleport_to_entity": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: test_instance_block_action": {
+  "left_out": "only an operator or creative mode"
+ },
+ "send: use_item": {
+  "first": true
+ },
+ "send: use_item_on": {
+  "first": true
+ }
+}

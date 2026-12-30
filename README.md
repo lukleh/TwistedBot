@@ -108,3 +108,7 @@ Packet numbers, blocks, items and other registries are in twistedbot/data/minecr
 	uv run tools/minecraft_data/update.py 26.4.1
 
 The layout of packets, components of items and the physics are written by hand in packets.py, control.py, components.py, entity_data.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks, components, particles and values of entities that are missing or have another name, and components with a new layout when some item has them from the start.
+
+CHECKLIST.md lists everything in the game that a player can do or meet, and what of it the bot can do. The list comes from the official server; what is done, with the live test that shows it, and what is left out on purpose is in tools/minecraft_data/checklist.json.
+
+	uv run tools/minecraft_data/checklist.py
