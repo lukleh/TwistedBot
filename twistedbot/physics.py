@@ -70,7 +70,6 @@ class BotObject:
         self.direction = utils.Vector2D(0, 0)  # unit vector, or zero
         self.is_jumping = False
         self.is_sneaking = False
-        self.hold_position_flag = True
         self.set_xyz(0.0, 0.0, 0.0)
 
     def set_xyz(self, x, y, z):

@@ -1,14 +1,15 @@
 """Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
 
-import asyncio
 import random
+from types import SimpleNamespace
 
 import pytest
 from builder import fill, make_grid
 
-from twistedbot import utils
-from twistedbot.behavior_tree import GoToSign, MoveTo, Status, TravelTo, cell_under
+from twistedbot import moving, utils
 from twistedbot.botentity import BotEntity
+from twistedbot.jobs import Failed, Reason, next_tick
+from twistedbot.moving import cell_under, find_path, shorten, travel, walk
 from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
 
@@ -31,31 +32,39 @@ class Walker:
         self.body.set_xyz(start[0] + 0.5, start[1], start[2] + 0.5)
         self.idle(5)
 
+    @property
+    def job(self):
+        return SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick)
+
     def tick(self):
+        if self.bot.is_holding_position:
+            self.bot.hold_position(self.body)
         Physics(self.world.grid).tick(self.body)
         self.body.direction = utils.Vector2D(0, 0)
         self.body.is_jumping = self.body.is_sneaking = False
+        self.bot.is_holding_position = True
         for block in self.world.grid.blocks_in_aabb(self.body.aabb.expand(-1e-5, -1e-5, -1e-5)):
             assert not block.state.is_harmful, f"the bot at {self.body.position} touches {block}"
 
     def idle(self, ticks):
         for _ in range(ticks):
-            self.bot.hold_position(self.body)
+            self.tick()
+
+    def run(self, action):
+        """The result of the action, which goes on after every tick."""
+        while True:
+            try:
+                action.send(None)
+            except StopIteration as e:
+                return e.value
             self.tick()
 
     def go(self, goal):
         """At the first attempt."""
-        travel = TravelTo(self.world, coords=utils.Vector(*goal))
-        astar = AStar(self.world.grid, self.world.grid.standing_on(self.body.aabb), travel.travel_coords)
-        list(astar)
-        assert astar.path is not None, "no path"
-        travel.path = astar.path
-        for step in travel.choices():
-            step.tick()
-            while step.status == Status.running:
-                self.tick()
-                step.tick()
-            assert step.status == Status.success, f"{step} from {step.start_coords} ended at {self.body.position}"
+        avoid = set()
+        path = self.run(find_path(self.job, self.world.grid.standing_on(self.body.aabb), utils.Vector(*goal), avoid))
+        assert path is not None, "no path"
+        self.run(walk(self.job, path, avoid))
         self.idle(60)
         assert self.world.grid.standing_on(self.body.aabb).tuple == goal
 
@@ -131,11 +140,10 @@ def test_too_slow_to_move(ground):
     """With Slowness VII and more the speed is zero."""
     walker = Walker(make_grid([((-2, 1, 2), (4, 1, 2), "cactus")], ground=ground), (0, 1, 0))
     walker.body.attributes["movement_speed"] = 0.0
-    step = MoveTo(walker.world, start=utils.Vector(0, 1, 0), target=utils.Vector(1, 1, 1))
-    for _ in range(MoveTo.max_ticks + 5):
-        step.tick()
-        walker.tick()
-    assert step.is_stuck
+    avoid = set()
+    with pytest.raises(Failed) as failure:
+        walker.run(walk(walker.job, [utils.Vector(1, 1, 1)], avoid))
+    assert failure.value.reason is Reason.STUCK
     walker.idle(5)
     assert abs(walker.body.x - 0.5) < 0.01
 
@@ -225,24 +233,12 @@ def test_walks_up_low_steps_after_a_turn(post, properties, top):
     Walker(grid, (0, 4, 1)).go((8, 4, 1))
 
 
-def test_command_stops_the_search():
-    asyncio.run(command_during_search())
-
-
-async def command_during_search():
+def test_no_path():
     walker = Walker(make_grid([((5, 1, 5), (9, 4, 9), "stone")]), (0, 1, 0))
-    goal = GoToSign(walker.world, sign_name="closed")
-    travel = goal.in_setup = TravelTo(walker.world, coords=utils.Vector(7, 2, 7))
-    search = asyncio.create_task(travel.setup())
-    await asyncio.sleep(0)
-    assert not search.done()
-    tree = walker.bot.behavior_tree
-    tree.bqueue = [goal]
-    tree.new_command(None)
-    await asyncio.sleep(0)
-    assert search.done()
-    await search  # it has ended without an error
-    assert travel.path is None and not travel.no_path
+    avoid = {1}
+    with pytest.raises(Failed) as failure:
+        walker.run(travel(walker.job, utils.Vector(7, 2, 7), avoid=avoid))
+    assert failure.value.reason is Reason.NO_PATH and avoid == set()
 
 
 @pytest.mark.parametrize("height,pitch", [(5, -90), (-5, 90), (0, 7)])
@@ -282,29 +278,55 @@ def test_goes_diagonally_under_harm_above_the_jump():
 ])
 def test_stops_near(near, steps):
     path = [utils.Vector(i, 1, i) for i in range(7)]
-    travel = TravelTo(FakeWorld(make_grid()), coords=path[-1], near=utils.Vector(*near))
-    assert travel.shorten(path) == path[:len(path) - steps]
-    end = travel.shorten(path)[-1].offset(0.5, 0, 0.5)
-    assert end.distance(travel.near) <= 3
+    near = utils.Vector(*near)
+    assert shorten(path, near) == path[:len(path) - steps]
+    assert shorten(path, near)[-1].offset(0.5, 0, 0.5).distance(near) <= 3
 
 
 def test_stays_when_it_is_near():
     path = [utils.Vector(0, 1, 0), utils.Vector(1, 1, 0)]
-    assert TravelTo(FakeWorld(make_grid()), coords=path[-1], near=utils.Vector(1.5, 1, 0.5)).shorten(path) == []
+    assert shorten(path, utils.Vector(1.5, 1, 0.5)) == []
 
 
 def test_stuck_move_is_avoided():
-    world = FakeWorld(make_grid())
+    walker = Walker(make_grid(), (0, 1, 0))
+    walker.body.attributes["movement_speed"] = 0.0
     avoid = set()
-    travel = TravelTo(world, coords=utils.Vector(3, 1, 0), avoid=avoid)
-    a, b = utils.Vector(0, 1, 0), utils.Vector(1, 1, 0)
-    step = MoveTo(world, start=a, target=b)
-    world.bot.bot_object.set_xyz(0.5, 1, 0.5)
-    step.duration_ticks = MoveTo.max_ticks + 1
-    step.tick()
-    travel.from_child(step)
-    assert travel.status == Status.failure
-    assert avoid == {(a, b)}
+    with pytest.raises(Failed) as failure:
+        walker.run(travel(walker.job, utils.Vector(3, 1, 0), avoid=avoid))
+    assert failure.value.reason is Reason.STUCK
+    assert avoid == {(utils.Vector(0, 1, 0), utils.Vector(1, 1, 0))}
+
+
+def test_moves_to_avoid_are_forgotten_at_the_end():
+    walker = Walker(make_grid(), (0, 1, 0))
+    avoid = {(utils.Vector(0, 1, 0), utils.Vector(1, 1, 0))}
+    walker.run(travel(walker.job, utils.Vector(3, 1, 0), avoid=avoid))
+    assert walker.world.grid.standing_on(walker.body.aabb).tuple == (3, 1, 0) and avoid == set()
+
+
+def test_long_search_lets_the_game_go_on(monkeypatch):
+    """And its path is not used when somebody has pushed the bot away meanwhile."""
+    monkeypatch.setattr(moving, "SEARCH_TIME", 0)
+    walker = Walker(make_grid([((3, 1, -20), (3, 4, 20), "stone")]), (0, 1, 0))
+    action = travel(walker.job, utils.Vector(9, 1, 0))
+    action.send(None)
+    walker.body.set_xyz(-4.5, 1, 0.5)
+    with pytest.raises(Failed) as failure:
+        walker.run(action)
+    assert failure.value.reason is Reason.MOVED
+
+
+def test_way_that_has_changed():
+    walker = Walker(make_grid(), (0, 1, 0))
+    action = travel(walker.job, utils.Vector(5, 1, 0))
+    for _ in range(3):
+        action.send(None)
+        walker.tick()
+    fill(walker.world.grid, (1, 1, -5), (1, 3, 5), "stone")
+    with pytest.raises(Failed) as failure:
+        walker.run(action)
+    assert failure.value.reason is Reason.BLOCKED
 
 
 def test_does_not_slide_when_stopped():

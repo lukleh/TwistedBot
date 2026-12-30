@@ -1,6 +1,6 @@
-from . import logbot, packets, utils
-from .behavior_tree import BehaviorTree
+from . import logbot, packets, skills, utils  # noqa: F401
 from .gridspace import SLIPPERY
+from .jobs import Jobs
 from .physics import BotObject, Physics
 from .status import Status
 
@@ -20,7 +20,8 @@ class BotEntity:
         self.location_received = False
         self.last_input = None
         self.is_loaded = False
-        self.behavior_tree = BehaviorTree(world, self)
+        self.jobs = Jobs(world)
+        self.is_holding_position = True
 
     @property
     def physics(self):
@@ -32,7 +33,7 @@ class BotEntity:
         self.last_input = None
         self.is_loaded = False
         self.bot_object = BotObject()
-        self.behavior_tree.restart()
+        self.jobs.restart()
 
     def new_location(self, position, velocities, yaw, pitch):
         self.bot_object.set_xyz(*position.tuple)
@@ -45,6 +46,7 @@ class BotEntity:
         if not self.i_am_dead:
             self.i_am_dead = True
             log.msg("I am dead")
+            self.jobs.on_death()
             utils.do_later(RESPAWN_DELAY, self.respawn, self.world.protocol)
 
     def respawn(self, protocol):
@@ -62,7 +64,9 @@ class BotEntity:
                 self.is_loaded = True
                 self.world.protocol.send("player_loaded")
             b_obj = self.bot_object
-            if b_obj.hold_position_flag:
+            self.is_holding_position = True  # unless the job moves the bot
+            self.jobs.step()
+            if self.is_holding_position:
                 self.hold_position(b_obj)
             self.physics.tick(b_obj)
             self.send_input(b_obj)
@@ -70,7 +74,6 @@ class BotEntity:
             b_obj.direction = utils.Vector2D(0, 0)
             b_obj.is_jumping = False
             b_obj.is_sneaking = False
-            self.behavior_tree.tick()
         self.world.protocol.send("client_tick_end")
 
     def hold_position(self, b_obj):

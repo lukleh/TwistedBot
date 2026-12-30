@@ -1,4 +1,3 @@
-from twistedbot.behavior_tree import ShowPlayerCursor
 from twistedbot.entities import EntityPlayer
 from twistedbot.plugins.base import PluginChatBase
 
@@ -19,6 +18,8 @@ NEARBY = 16  # blocks
 
 def describe_status(world):
     """What the bot knows about itself, in parts."""
+    if world.bot.jobs.job is not None:
+        yield world.bot.jobs.job.title
     status = world.bot.status
     if status.health is None:
         yield "I do not know yet"
@@ -53,7 +54,7 @@ class Show(PluginChatBase):
         return ["show [sign, inventory, status, nearby, cursor]",
                 "sign - show waypoint, group or waypoints in group",
                 "inventory - prints bot inventory",
-                "status - health, food, effects and time",
+                "status - what the bot does, health, food, effects and time",
                 "nearby - what is around the bot",
                 "cursor - prints block you are pointing at with your cursor"]
 
@@ -84,7 +85,7 @@ class Show(PluginChatBase):
                 content = map(describe_entity, entities)
                 self.send_chat_message(join_to_lines(content, self.world.chat.line_size) or "there is nothing")
             elif what == "cursor":
-                self.world.bot.behavior_tree.new_command(ShowPlayerCursor)
+                self.world.bot.jobs.order("show cursor")
             else:
                 self.send_chat_message("I can show sign, inventory, status, nearby and cursor")
         else:

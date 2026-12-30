@@ -11,7 +11,7 @@ class Stop(PluginChatBase):
         return "cancel current activity"
 
     def command(self, verb, args):
-        self.world.bot.behavior_tree.stop()
+        self.world.bot.jobs.stop()
 
 
 plugin = Stop

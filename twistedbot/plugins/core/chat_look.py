@@ -1,4 +1,3 @@
-from twistedbot.behavior_tree import LookAtPlayer
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -13,7 +12,7 @@ class Look(PluginChatBase):
 
     def command(self, verb, args):
         if args == ["at", "me"]:
-            self.world.bot.behavior_tree.new_command(LookAtPlayer)
+            self.world.bot.jobs.order("look at player")
         else:
             self.send_chat_message("look at what?")
 
