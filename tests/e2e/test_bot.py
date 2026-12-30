@@ -888,6 +888,57 @@ def test_breaks(bot, arena, commander, block, tool, drops):
         assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
 
 
+# ---- in the ground
+
+@pytest.fixture
+def hill(bot, arena):
+    """Stone under two blocks of earth. The bot stands on it."""
+    y = FLOOR
+    arena(f"fill ~-9 {y} -9 ~9 {y + 9} 9 stone", f"fill ~-9 {y + 10} -9 ~9 {y + 11} 9 dirt",
+          f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block", f"tp {BOT} ~0.5 {y + 13} 0.5",
+          f"give {BOT} wooden_pickaxe", f"effect give {BOT} instant_health 1 9")
+    bot.teleports += 1
+    time.sleep(0.5)
+    assert arena.health() == 20
+    return y + 13
+
+
+@pytest.mark.alone
+def test_gets_stone_out_of_a_hill(bot, arena, commander, hill):
+    """Over stairs, on which it comes back to the commander."""
+    arena(f"tp {COMMANDER} ~0.5 {hill} -4.5 0 0", f"clear {COMMANDER}")
+    before = commander.say("bring 12 cobblestone")
+    answer(commander, before, "bring 12 cobblestone finished", 150)
+    wait_until(lambda: "Found 12 " in arena(f"clear {COMMANDER} cobblestone 0"), 10)
+    assert arena.health() == 20
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("fluid", ["lava", "water"])
+def test_mines_beside_what_flows(bot, arena, commander, hill, fluid):
+    """It is all around, some blocks away. Nothing flows out."""
+    y = hill
+    arena(*(f"fill ~{x} {y - 7} {z} ~{to_x} {y - 6} {to_z} {fluid}" for x, z, to_x, to_z in (
+        (-4, -4, 4, -4), (4, -4, 4, 4), (-4, 4, 4, 4), (-4, -4, -4, 4))))
+    before = commander.say("debug get 25 cobblestone")
+    ends = "finished", "I have"
+    wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), 180)
+    time.sleep(1)
+    assert arena.health() == 20 and held(arena, "cobblestone") > 5
+    everything = f"~-9 {FLOOR} -9 ~9 {y - 1} 9"
+    count = int(re.search(r"(\d+)", arena(f"fill {everything} glass replace {fluid}").replace("Successfully", ""))[1])
+    assert count == 64  # 32 in each layer, all of them sources
+
+
+@pytest.mark.alone
+def test_gets_coal_from_a_wall(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~5 {y} 3 ~8 {y + 3} 6 stone", f"fill ~5 {y + 1} 4 ~5 {y + 2} 5 coal_ore",
+          f"give {BOT} wooden_pickaxe")
+    ask(commander, "debug get 3 coal", timeout=60)
+    assert held(arena, "coal") in (3, 4) and held(arena, "cobblestone") == 0
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
@@ -1474,4 +1525,4 @@ def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, heigh
         last = json.loads(attempts.readlines()[-1])
     assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
     assert last["ticks"] > 100
-    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")
+    answer(commander, commander.say("bring 5 saddles"), "I can only bring logs so far")

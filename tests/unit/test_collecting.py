@@ -454,7 +454,7 @@ def test_drop_at_the_far_side_of_a_block():
 
 @pytest.mark.parametrize("command,answer", [
     ("bring", "how many"), ("bring logs", "how many"), ("bring 0 logs", "how many"), ("bring 641 logs", "how many"),
-    ("bring -3 logs", "how many"), ("bring ² logs", "how many"), ("bring 3 diamonds", "only bring logs"),
+    ("bring -3 logs", "how many"), ("bring ² logs", "how many"), ("bring 3 saddles", "only bring logs"),
     ("bring 3 nice logs", "only bring logs"),
 ])
 def test_wrong_orders(world, command, answer):

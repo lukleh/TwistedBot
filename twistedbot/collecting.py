@@ -34,6 +34,7 @@ LANDS_NEAR = 1.3  # from the middle of the commander, to each side
 MAX_FLIGHT_TICKS = 60
 # Up to 0.02 to a side and 0.1 up or down, see LivingEntity.createItemStackToDrop. The ends are rare.
 PUSHES = [(0, 0, 0), *itertools.product((-0.014, 0.014), (-0.07, 0.07), (-0.014, 0.014))]
+SPECIAL = {}  # by the name of an item: what makes the wanted thing and the class for its blocks
 TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
@@ -63,6 +64,7 @@ class Wanted:
 
     world: object
     name: str
+    where = "trees"
 
     @property
     def is_tag(self):
@@ -77,6 +79,10 @@ class Wanted:
         if self.is_tag:
             return state.block_id is not None and self.world.is_in_tag("block", state.block_id, self.name)
         return state.name == self.name
+
+    def kind_of_block(self, state):
+        """The item that comes from it, by the name of its stack."""
+        return state.name
 
     def state_ids(self):
         ids = set()
@@ -112,12 +118,12 @@ class Wanted:
 @skill("bring", title=lambda world, what, count: f"bring {count} {what.replace('_', ' ')}", needs_commander=True,
        patience=WAIT_FOR_COMMANDER)
 async def bring(job, what, count):
-    wanted = Wanted(job.world, what)
+    wanted, blocks_class = SPECIAL[what](job.world, what) if what in SPECIAL else (Wanted(job.world, what), Blocks)
     count -= job.order.given
     if count > 0:
         meeting_place = cell_below(job.world.grid, place_of(job.world.grid, commander_entity(job))[0])
         try:
-            await collect(job, wanted, count)
+            await collect(job, wanted, count, blocks_class)
             await hand_over(job, wanted, count, meeting_place)
         except Failed as e:
             confirmed = job.order.given - job.order.unconfirmed
@@ -306,9 +312,10 @@ def is_trunk(blocks):
 
 # ---- collecting
 
-async def collect(job, wanted, count):
+async def collect(job, wanted, count, blocks_class):
     """Until the bot has so many of them, with those it had before."""
-    blocks = Blocks(job, wanted)
+    blocks = blocks_class(job, wanted)
+    blocks.check(count)
     with job.world.grid.watching() as watched:
         watched.append(blocks.trees)
         await collect_from(job, wanted, count, blocks)
@@ -367,7 +374,7 @@ async def collect_from(job, wanted, count, blocks):
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
-        raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}")
+        raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more {wanted.where} with {wanted.name}")
 
 
 class Blocks:
@@ -387,7 +394,8 @@ class Blocks:
 
     def may_break(self, block):
         """A log of a tree when there is room for it, or a leaf in the way. Nothing that holds something."""
-        has_room = block.coords in self.trees and self.wanted.has_room_for(block.state.name, self.lying)
+        has_room = block.coords in self.trees and self.wanted.has_room_for(
+            self.wanted.kind_of_block(block.state), self.lying)
         return (has_room or is_grown_leaf(block.state)) and not self.holds_something(block.coords)
 
     def may_dig(self, coords):
@@ -411,9 +419,10 @@ class Blocks:
         for number, coords in enumerate(list(self.trees)):
             state = self.trees.get(coords)
             if state is not None and coords not in self.unreachable:
-                if state.name not in fitting:
-                    fitting[state.name] = self.wanted.has_room_for(state.name, self.lying)
-                if fitting[state.name]:
+                kind = self.wanted.kind_of_block(state)
+                if kind not in fitting:
+                    fitting[kind] = self.wanted.has_room_for(kind, self.lying)
+                if fitting[kind]:
                     distances.append(((coords.x - x) ** 2 + (coords.y - y) ** 2 + (coords.z - z) ** 2, number, coords))
             if number % 100 == 99:
                 await self.job.pause()
@@ -423,11 +432,17 @@ class Blocks:
     def are_far(self, nearest):
         return not nearest or distance_to_block(self.job.body.position_eyelevel, nearest[0]) > FAR
 
+    def check(self, count):
+        """Fails when there is no use in beginning."""
+
+    async def look_around(self):
+        return await find_trees(self.job, self.wanted)
+
     async def dig_next(self, nearest):
         """Returns False when there is nothing more to dig, not even after another look around."""
         while True:
             if not nearest:
-                for tree in await find_trees(self.job, self.wanted):
+                for tree in await self.look_around():
                     self.trees.update(tree)
                 self.area = None
                 nearest = await self.remaining()
@@ -468,7 +483,7 @@ class Blocks:
                 for cell in cells_to_dig_from(self.job.world.grid, coords, self.may_break, among):
                     if cell is None:
                         await self.job.pause()
-                    elif (cell, coords) not in self.useless:
+                    elif (cell, coords) not in self.useless and self.may_dig_from(cell, coords):
                         found.add(cell)
             if found:
                 cells[coords] = found
@@ -477,6 +492,9 @@ class Blocks:
             if len(cells) == NEAREST_BLOCKS:
                 break
         return cells
+
+    def may_dig_from(self, cell, coords):
+        return True
 
     async def dig_one_of(self, cells):
         """One of the blocks that can be dug from the cell where the bot is, with what is before it."""
@@ -503,7 +521,7 @@ class Blocks:
             if hit.coords == coords:
                 return
             if is_ours:
-                self.lying[hit.state.name] += 1
+                self.lying[self.wanted.kind_of_block(hit.state)] += 1
         self.useless.add((cell, coords))
         raise Failed(Reason.BLOCKED, f"something is before the block at {coords}")
 
