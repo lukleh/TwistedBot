@@ -40,7 +40,6 @@ FAR = 8  # the next tree
 WAIT_FOR_COMMANDER = 1200
 
 MAX_MISSING = 8  # logs that were cut and that the bot did not get, unless it got more
-MAX_RETURNS = 20  # times that the bot has picked up what it had thrown
 STEP_BACK = 4  # blocks that the bot has to come nearer to a place that it does not see, to go on
 
 # what players put on blocks
@@ -120,9 +119,14 @@ async def bring(job, what, count):
         except Failed as e:
             confirmed = job.order.given - job.order.unconfirmed
             thrown = [f"I have thrown {confirmed} {wanted.name}"] if confirmed else []
-            raise Failed(e.reason, ", ".join([e.detail, *thrown, *what_may_be_missing(job, wanted)])) from e
-    if job.order.unconfirmed:
-        raise Failed(Reason.REFUSED, *what_may_be_missing(job, wanted))
+            raise Failed(e.reason, ", ".join([e.detail, *thrown, *what_may_be_missing(job, wanted),
+                                              *what_did_not_arrive(job, wanted)])) from e
+    for _ in range(MAX_PICK_UP_TICKS):
+        if not job.order.thrown.gone and not job.order.thrown.still_lying(job.world.entities):
+            break
+        await job.tick()
+    if missing := what_may_be_missing(job, wanted) + what_did_not_arrive(job, wanted):
+        raise Failed(Reason.REFUSED, ", ".join(missing))
 
 
 def what_may_be_missing(job, wanted):
@@ -513,90 +517,45 @@ def cells_to_pick_up_from(grid, position):
 # ---- handing over
 
 async def hand_over(job, wanted, count, meeting_place):
-    """Throws them to the commander, a few at once, and goes to them again when they have moved."""
-    misses = returns = 0
-    drops = {}  # that the bot has thrown, and how many of each it has picked up again
-    used, bad = set(), set()  # places of the bot and the commander, see where_both_are
+    """Throws them to the commander, a few at once, and goes to them again when they have moved. What does not get to
+    them is not thrown again."""
+    misses = 0
     while count > 0:
-        await meet(job, wanted, meeting_place, bad)
-        place = where_both_are(job)
-        thrown = await throw(job, wanted, count, drops, bad)
-        if thrown:
-            used.add(place)
+        await meet(job, wanted, meeting_place)
+        thrown = await throw(job, wanted, count)
         count -= thrown
-        if count == 0:
-            await leave_to_commander(job, drops)
-            await fetch(job, drops)
-        if returned := take_back(job, drops):
-            count += returned
-            bad |= used
-            used.clear()
-            returns += 1
-            if returns == MAX_RETURNS:
-                raise Failed(Reason.REFUSED, f"I have {wanted.held()} {wanted.name} and pick up again what I throw")
         misses = 0 if thrown else misses + 1
         if misses == MAX_MISSES:
             raise Failed(Reason.NO_PATH, f"I have {wanted.held()} {wanted.name} but {job.world.commander.name} moves "
                                          "too much")
 
 
-async def leave_to_commander(job, drops):
-    """Waits until somebody has everything that was thrown, or could have had it."""
-    for _ in range(MAX_PICK_UP_TICKS):
-        if not lying(job, drops):
-            return
-        await job.tick()
+def what_did_not_arrive(job, wanted):
+    """What the commander did not pick up, by what the server says, and where it is."""
+    thrown, order = job.order.thrown, job.order
+    lying = Counter()
+    for position, count in thrown.still_lying(job.world.entities):
+        lying[position.grid_shift()] += count
+    said = [f"{count} {wanted.name} did not get to you, they lie at {coords}" for coords, count in lying.items()]
+    if back := thrown.taken["bot"]:
+        said.append(f"I have picked up {back} {wanted.name} again")
+    if (gone := order.given - order.unconfirmed - thrown.delivered() - lying.total() - back) > 0:
+        said.append(f"{gone} {wanted.name} did not get to you and I do not know where they are")
+    return said
 
 
-def lying(job, drops):
-    return [entity for eid in drops if (entity := job.world.entities.get_entity(eid)) is not None]
-
-
-async def fetch(job, drops):
-    """Gets back what has fallen where the commander does not pick it up: each throw flies a little differently. What
-    lies at their feet stays there, then they have no room for it."""
-    lost = []
-    for entity in lying(job, drops):
-        if job.world.commander.in_game and is_at_feet(entity.position, job.world.commander.entity.position):
-            continue
-        try:
-            await pick_up(job, entity)
-        except Failed as e:
-            log.msg(e.detail)
-            lost.append(str(entity.data["item"]))
-    if lost:
-        raise Failed(Reason.NO_PATH, f"{', '.join(lost)} fell where I cannot get it")
-
-
-def where_both_are(job):
-    """When the bot gets back what it has thrown, it does not throw from here to there again."""
-    entity = job.world.commander.entity
-    return entity and (job.body.position.grid_shift(), entity.position.grid_shift())
-
-
-def take_back(job, drops):
-    """What the bot has picked up of that which it has thrown, since the last time. The commander did not get it."""
-    returned = 0
-    for eid, known in drops.items():
-        drops[eid] = job.world.inventory.taken[eid]
-        returned += drops[eid] - known
-    returned = min(max(0, returned), job.order.given - job.order.unconfirmed)
-    job.order.given -= returned
-    return returned
-
-
-def can_hand_over(job, bad):
+def can_hand_over(job):
     """Whether the commander is where the bot can throw something to them, now."""
     if not job.world.commander.in_game:
         return False
     grid, entity = job.world.grid, job.world.commander.entity
     position, coords = place_of(grid, entity)
     return (position.distance(job.body.position) <= HAND_OVER_DISTANCE
-            and (where_both_are(job) not in bad and comes_to(grid, job.body.position_eyelevel, entity.position)
+            and (comes_to(grid, job.body.position_eyelevel, entity.position)
                  or grid.standing_on(job.body.aabb) == coords))
 
 
-async def meet(job, wanted, meeting_place, bad):
+async def meet(job, wanted, meeting_place):
     """Goes where the bot can throw something to the commander, or waits for them. They can go away again at once."""
     commander, grid = job.world.commander, job.world.grid
     for attempt in range(MAX_FAILURES + 1):
@@ -608,9 +567,9 @@ async def meet(job, wanted, meeting_place, bad):
             entity = commander.entity
             position, coords = place_of(grid, entity)
             is_near = position.distance(job.body.position) <= HAND_OVER_DISTANCE
-            if can_hand_over(job, bad):
+            if can_hand_over(job):
                 if position.distance(job.body.position) < TOO_NEAR:
-                    await step_back(job, entity, bad)
+                    await step_back(job, entity)
                 return
             if attempt == MAX_FAILURES:
                 raise Failed(Reason.NO_PATH, f"I have {wanted.held()} {wanted.name} but cannot get to {commander.name}")
@@ -645,8 +604,9 @@ async def go_back(job, place):
         await job.wait(PAUSE)
 
 
-async def step_back(job, entity, bad):
-    """Somewhere near from where the bot can throw. When there is no such place it stays."""
+async def step_back(job, entity):
+    """Somewhere near from where the bot can throw. When there is no such place it stays, or comes back.
+    It does not stop exactly in the middle, so a place can turn out to be a bad one."""
     grid = job.world.grid
     space, cells = GridSpace(grid), set()
     for coords in itertools.product(range(-3, 4), range(-1, 2), range(-3, 4)):
@@ -656,13 +616,19 @@ async def step_back(job, entity, bad):
             continue
         distance = Vector(state.center_x, state.platform_y, state.center_z).distance(entity.position)
         if (TOO_NEAR + 0.3 < distance < HAND_OVER_DISTANCE - 0.3
-                and (state.coords, entity.position.grid_shift()) not in bad
                 and comes_to(grid, eyes_in(state), entity.position)):
             cells.add(state.coords)
+    commander_at = entity.position.grid_shift()
     try:
-        if cells:
+        while cells and entity.position.grid_shift() == commander_at:
             await travel(job, cells)
             await stand_still(job)
+            here = grid.standing_on(job.body.aabb)
+            if here not in cells or comes_to(grid, job.body.position_eyelevel, entity.position):
+                return
+            cells.remove(here)
+            if not cells and (coords := place_of(grid, entity)[1]) is not None:
+                await travel(job, coords)
     except Failed as e:
         log.msg(e.detail)
 
@@ -747,7 +713,7 @@ def thrown_distance(pitch, height):
     return distance + speed * 1.43  # it slides
 
 
-async def throw(job, wanted, count, drops, bad):
+async def throw(job, wanted, count):
     """Throws some of them from one slot. Returns how many were thrown, or could have been.
 
     One by one: a whole stack could have grown on the server by what the bot has just picked up. What the server may
@@ -761,13 +727,13 @@ async def throw(job, wanted, count, drops, bad):
         before = await ask_for_content(job)
         if inventory.cursor_item is not None:
             raise Failed(Reason.REFUSED, f"I hold {inventory.cursor_item} and have no room for it")
-    if not can_hand_over(job, bad):
+    if not can_hand_over(job):
         return 0
     target = commander_entity(job).position
     aim_throw(job, target)
     position, look = job.body.position, (job.body.yaw, job.body.pitch)
     await job.tick()  # the server has to know where the bot looks
-    if (inventory.cursor_item is not None or not can_hand_over(job, bad)
+    if (inventory.cursor_item is not None or not can_hand_over(job)
             or commander_entity(job).position.distance(target) > 1
             or job.body.position.distance(position) > AIM_TOLERANCE or (job.body.yaw, job.body.pitch) != look):
         return 0
@@ -779,12 +745,14 @@ async def throw(job, wanted, count, drops, bad):
     order.unconfirmed += count
     # What somebody gives the bot raises it. What the bot picks up can lower it, before the new slots come.
     before = max(before[item.name], inventory.count_items()[item.name])
-    old, hand = set(job.world.entities.entities), job.body.position_eyelevel.offset(dy=-THROWN_BELOW_EYES)
+    job.world.entities.thrown = order.thrown
+    order.thrown.hand = job.body.position_eyelevel.offset(dy=-THROWN_BELOW_EYES)
     for _ in range(count):
         inventory.throw_one(slot)
-    after = await ask_for_content(job)
-    drops.update((e.eid, 0) for e in job.world.entities.entities.values()
-                 if e.eid not in old and e.name == "item" and e.first_position.distance(hand) < 0.5)
+    try:
+        after = await ask_for_content(job)
+    finally:
+        order.thrown.hand = None
     # Less when the server has refused some, or when somebody has given the bot some. It cannot tell which.
     order.unconfirmed -= max(0, min(count, before - after[item.name]))
     return count

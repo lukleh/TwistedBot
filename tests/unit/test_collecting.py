@@ -99,6 +99,15 @@ class DiggingServer:
                 self.world.entities.remove([entity.eid])
                 self.give(item)
 
+    def throw(self, name):
+        """The commander picks it up at once, wherever they are."""
+        self.eid += 1
+        hand = self.world.bot.bot_object.position_eyelevel.offset(dy=-0.3)
+        self.world.entities.add(Entity(self.eid, gamedata.ENTITIES.index("item"), hand))
+        self.world.updates.packet("take_item_entity", {
+            "eid": self.eid, "taker": self.world.commander.entity.eid, "count": 1})
+        self.world.updates.packet("remove_entities", {"eids": [self.eid]})
+
     def has_room(self, entity):
         name = entity.data["item"].name
         return any(item is None or item.name == name and item.count < 64
@@ -130,6 +139,7 @@ class DiggingServer:
             self.accepts -= 1
             left = 0 if button == 1 else item.count - 1
             inventory.set_slot(0, slot, stack(item.name, left) if left else None)
+            self.throw(item.name)
         elif mode == 2:
             hotbar = 36 + button
             inventory.slots[slot], inventory.slots[hotbar] = inventory.slots[hotbar], inventory.slots[slot]
@@ -1167,6 +1177,25 @@ def test_throws_also_where_it_cannot_step_back(world, server):
     world.commander.entity.position = Vector(0.5, 1, 0.5)
     world.inventory.set_slot(0, 20, stack("oak_log", 9))
     assert bring(world, server, 9).reason is None
+
+
+def test_throws_beside_the_commander_when_no_place_is_as_good_as_it_seemed(world, server, monkeypatch):
+    """The bot stops a little beside the middle of a block, for which it has counted. It tries each place once."""
+    fill(world.grid, (-1, 1, -4), (1, 3, 4), "stone")
+    fill(world.grid, (0, 1, -3), (0, 2, 3), "air")
+    world.commander.entity.position = Vector(0.5, 1, 0.5)
+    world.inventory.set_slot(0, 20, stack("oak_log", 5))
+    body, commander = world.bot.bot_object, world.commander.entity
+    old, places = collecting.comes_to, []
+
+    def comes_to(grid, eyes, target):
+        if eyes == body.position_eyelevel and eyes.distance(commander.position) > 2:
+            places.append(grid.standing_on(body.aabb))
+            return False
+        return old(grid, eyes, target)
+    monkeypatch.setattr(collecting, "comes_to", comes_to)
+    assert bring(world, server, 5).reason is None
+    assert len(set(places)) == 2 and body.position.distance(commander.position) < 1
 
 
 # ---- the world changes between the decision and the act

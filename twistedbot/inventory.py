@@ -33,7 +33,6 @@ class Inventory:
     def clear(self):
         self.slots = [None] * SLOTS
         self.picked_up = Counter()  # how many of each item, since the connection was made; never less than it was
-        self.taken = Counter()  # the same by the number of the entity
         self.unanswered = 0  # clicks
         self.answer = None
         self.active_slot = 0

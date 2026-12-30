@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from . import logbot
+from .thrown import Thrown
 
 log = logbot.getlogger("JOBS")
 
@@ -83,8 +84,9 @@ class Order:
     has_started: bool = False
     waited: int = 0  # ticks for the commander
     deaths: list = field(default_factory=list)
-    given: int = 0  # so many has the commander already got, for when it starts again
+    given: int = 0  # so many has the bot thrown to the commander, for when it starts again
     unconfirmed: int = 0  # of them, not yet by the server
+    thrown: Thrown = field(default_factory=Thrown)  # what has become of them
 
 
 @dataclass(frozen=True)

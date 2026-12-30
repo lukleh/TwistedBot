@@ -234,7 +234,10 @@ class Updates:
         if eid == self.world.bot.eid:
             self.world.bot.status.data.update(entity_data.named(PLAYER, data))
         elif entity is not None:
+            old = entity.data.get("item")
             entity.data.update(entity_data.named(entity.etype, data))
+            if old is not None and entity.name == "item" and (new := entity.data["item"]) and new.count > old.count:
+                self.world.entities.thrown.on_grown(entity, new.count - old.count)
 
     def on_set_equipment(self, eid, equipment):
         entity = self.world.entities.get_entity(eid)
@@ -246,9 +249,12 @@ class Updates:
         with too little space takes a part and the message has the whole count. When nothing is left it says so."""
         entity = self.world.entities.get_entity(eid)
         stack = entity and entity.data.get("item")
+        if entity is not None:
+            commander = self.world.commander.entity
+            self.world.entities.thrown.on_taken(entity, "bot" if taker == self.world.bot.eid else "commander"
+                                                if commander is not None and taker == commander.eid else "somebody")
         if stack and taker == self.world.bot.eid:
             self.world.inventory.picked_up[stack.name] += count
-            self.world.inventory.taken[eid] += count
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 

@@ -4,7 +4,6 @@ The order inside a tick is that of ServerPlayer: first it sends the slots that h
 pick up, then it does what the client has sent. What is picked up goes first where the same item is in the bottom row.
 """
 
-import asyncio
 import random
 from collections import Counter
 from types import SimpleNamespace
@@ -13,13 +12,14 @@ import pytest
 from builder import fill, make_grid
 from fakes import stack, tags
 
-from twistedbot import collecting, gamedata, packets, utils, wire
+from twistedbot import gamedata, packets, utils, wire
 from twistedbot.collecting import comes_to, thrown_distance
 from twistedbot.entities import Entity
-from twistedbot.jobs import Failed, Reason
+from twistedbot.jobs import Reason
 from twistedbot.utils import Vector
 
 ORDER = [*range(36, 45), *range(9, 36)]
+ITEM_FIELD = gamedata.ENTITY_FIELDS[gamedata.ENTITIES.index("item")].index("item")
 
 
 class LateServer:
@@ -47,6 +47,10 @@ class LateServer:
         self.thrown = Counter()
         self.allows = lambda: True
         self.on_cursor = {}  # tick: what somebody puts there
+        self.flying = []  # what was thrown: entity, tick when it can be picked up
+        self.got = self.taken_back = 0  # by the commander, by the bot
+        self.strays = {}  # which of the thrown ones do not get to the commander, and where they lie
+        self.pick_up_delay = 5
 
     def tick(self):
         self.now += 1
@@ -65,6 +69,7 @@ class LateServer:
             self.send("set_cursor_item", itemstack=self.cursor)
         while self.to_server and self.to_server[0][0] <= self.now:
             self.click(wire.Reader(self.to_server.pop(0)[1]))
+        self.pick_up_thrown()
         while self.to_bot and self.to_bot[0][0] <= self.now:
             _, name, fields = self.to_bot.pop(0)
             self.world.updates.packet(name, fields)
@@ -97,6 +102,45 @@ class LateServer:
         if count:
             self.slots[next(slot for slot in ORDER if self.slots[slot] is None)] = stack(name, count)
 
+    def pick_up_thrown(self):
+        for flying in list(self.flying):
+            entity, ready = flying
+            for player in (self.world.commander.entity, self.world.bot.bot_object) if self.now >= ready else ():
+                way = player.position - entity.position if player is not None else Vector(9, 9, 9)
+                if max(abs(way.x), abs(way.z)) < 1.425 and abs(way.y) < 2:
+                    self.flying.remove(flying)
+                    self.take(entity, player is self.world.commander.entity)
+                    break
+
+    def take(self, entity, is_commander):
+        self.got += is_commander
+        self.taken_back += not is_commander
+        if not is_commander:
+            slot = next(slot for slot in ORDER if self.slots[slot] is None or self.slots[slot].name == entity.kind
+                        and self.slots[slot].count < 64)
+            self.slots[slot] = stack(entity.kind, self.slots[slot].count + 1 if self.slots[slot] else 1)
+        self.send("take_item_entity", eid=entity.eid, taker=5 if is_commander else 7, count=1)
+        self.send("remove_entities", eids=[entity.eid])
+
+    def fly(self, name):
+        """From the hand of the bot to the feet of the commander."""
+        body, number = self.world.bot.bot_object, self.thrown.total()
+        look = utils.yaw_pitch_to_vector(body.yaw, 0)
+        way = thrown_distance(round(body.pitch), round(body.position_eyelevel.y - 1.3, 1))
+        hand = body.position_eyelevel.offset(dy=-0.3)
+        entity = Entity(5000 + number, gamedata.ENTITIES.index("item"), body.position + Vector(look.x * way, 0,
+                                                                                              look.z * way))
+        entity.kind = name
+        if number in self.strays:
+            entity.position = self.strays[number]
+        elif (commander := self.world.commander.entity) is not None:
+            entity.position = Vector(entity.position.x, commander.position.y, entity.position.z)
+        self.flying.append((entity, self.now + self.pick_up_delay))
+        self.send("add_entity", eid=entity.eid, uuid=number, etype=entity.etype, position=hand,
+                  velocity=Vector(0, 0, 0), yaw=0, pitch=0, head_yaw=0, extra=0)
+        self.send("set_entity_data", eid=entity.eid, data={ITEM_FIELD: stack(name)})
+        self.send("entity_position_sync", eid=entity.eid, position=entity.position, yaw=0, pitch=0, head_yaw=0)
+
     def click(self, r):
         _, state, slot, button, mode = r.varint(), r.varint(), r.i16(), r.i8(), r.varint()
         if (slot, mode) == (-999, 0):
@@ -111,6 +155,7 @@ class LateServer:
         elif mode == 4 and self.slots[slot] and not self.cursor and self.allows():
             item = self.slots[slot]
             self.thrown[item.name] += 1
+            self.fly(item.name)
             self.slots[slot] = stack(item.name, item.count - 1) if item.count > 1 else None
         if state == self.state:
             self.send_changes()
@@ -119,6 +164,9 @@ class LateServer:
             self.state += 1
             self.send("container_set_content", window_id=0, state_id=self.state, slots=list(self.slots),
                       carried=self.cursor)
+
+    def count(self, name):
+        return sum(item.count for item in self.slots if item and item.name == name)
 
     def clicks(self):
         """That throw something."""
@@ -367,12 +415,11 @@ def test_question_does_nothing_else():
 
 
 class Ground(LateServer):
-    """What is thrown flies from the hand of the bot to the commander and can be picked up after 40 ticks."""
-    def __init__(self, world, slots, latency, walks_at, speed):
+    """Where the commander walks away. The bot really moves, and things can be picked up after 40 ticks."""
+    def __init__(self, world, slots, latency, walks_at=10 ** 6, speed=0):
         super().__init__(world, slots, latency)
         self.walks_at, self.speed = walks_at, speed
-        self.on_ground, self.got, self.taken_back = [], 0, 0
-        self.strays = {}  # which of the thrown ones do not get to the commander, and where they lie
+        self.pick_up_delay = 40
         world.bot.location_received = True
         self.step, world.bot.jobs.step = world.bot.jobs.step, lambda: None
 
@@ -384,68 +431,27 @@ class Ground(LateServer):
         if self.now >= self.walks_at and commander.position.x > -10:
             commander.position = commander.position.offset(dx=-self.speed)
         super().tick()
-        for drop in list(self.on_ground):
-            entity, ready = drop
-            if self.now < ready:
-                continue
-            for position in (commander.position, bot.bot_object.position):
-                if max(abs(position.x - entity.position.x), abs(position.z - entity.position.z)) < 1.425:
-                    self.on_ground.remove(drop)
-                    if position is commander.position:
-                        self.got += 1
-                    else:
-                        self.taken_back += 1
-                        self.slots[20] = stack("oak_log", (self.slots[20].count if self.slots[20] else 0) + 1)
-                        self.send("take_item_entity", eid=entity.eid, taker=7, count=1)
-                    self.send("remove_entities", eids=[entity.eid])
-                    break
-
-    def click(self, r):
-        before = self.thrown.total()
-        super().click(r)
-        if self.thrown.total() > before:
-            body = self.world.bot.bot_object
-            look = utils.yaw_pitch_to_vector(body.yaw, 0)
-            way = thrown_distance(round(body.pitch), round(body.position_eyelevel.y - 1.3, 1))
-            entity = Entity(5000 + self.thrown.total(), gamedata.ENTITIES.index("item"),
-                            body.position_eyelevel.offset(dy=-0.3))
-            entity.data["item"] = stack("oak_log")
-            entity.position = body.position + Vector(look.x * way, 0, look.z * way)
-            if self.thrown.total() in self.strays:
-                entity.position = self.strays[self.thrown.total()]
-            self.world.entities.add(entity)
-            self.on_ground.append((entity, self.now + 40))
-
-
-class Everywhere:
-    """Instead of Ground.strays: every log is lost as long as the condition is true."""
-    def __init__(self, condition):
-        self.condition = condition
-
-    def __contains__(self, number):
-        return self.condition()
-
-    def __getitem__(self, number):
-        return Vector(3.3, 1, 0.5)
 
 
 @pytest.mark.parametrize("speed", [0, .1, .2])
 @pytest.mark.parametrize("walks_at", [10, 20, 30, 45])
 @pytest.mark.parametrize("latency", [1, 2, 3, 4])
-def test_picks_up_what_it_has_thrown(world, latency, walks_at, speed):
-    """It throws that again. The commander gets what they can, never more than they wanted."""
+def test_commander_who_walks_away(world, latency, walks_at, speed):
+    """It never throws more than they wanted, and what it says is true, also when it picks up its own ones."""
     server = Ground(world, {20: stack("oak_log", 40)}, latency, walks_at, speed)
     world.bot.jobs.order("bring", what="logs", count=32)
     order = world.bot.jobs.command
     outcome = server.run()
-    for _ in range(60):
-        server.tick()
-    assert server.got <= 32
+    assert server.thrown["oak_log"] == order.given <= 32
+    assert order.thrown.delivered() == server.got
     if outcome.reason is None:
-        assert order.given == 32  # with this number it would start again
-        assert server.got + len(server.on_ground) == 32 and server.slots[20].count == 8
-    elif not speed:
-        raise AssertionError(outcome)
+        assert server.got == 32 and server.count("oak_log") == 8
+    else:
+        assert speed and server.got < 32
+        if server.taken_back:
+            assert f"picked up {server.taken_back} logs again" in outcome.detail
+        if server.flying:
+            assert "they lie at" in outcome.detail
 
 
 def test_does_not_throw_again_what_others_have_given(world):
@@ -487,24 +493,6 @@ def test_thrown_log_that_falls_from_an_edge(depth):
     assert comes_to(grid, EYES, commander)
 
 
-@pytest.mark.parametrize("latency", [0, 2])
-def test_does_not_throw_again_from_where_logs_were_lost(world, latency):
-    """Whatever the reason is."""
-    server = Ground(world, {20: stack("oak_log", 9)}, latency, 10 ** 6, 0)
-    world.bot.bot_object.set_xyz(2.2, 1, 0.5)
-    body, throw, places = world.bot.bot_object, world.inventory.throw_one, []
-
-    def throw_one(slot):
-        places.append(body.position.grid_shift())
-        throw(slot)
-    world.inventory.throw_one = throw_one
-    first = body.position.grid_shift()
-    server.strays = Everywhere(lambda: body.position.grid_shift() == first)  # so near that it need not move for them
-    world.bot.jobs.order("bring", what="logs", count=9)
-    assert server.run().reason is None
-    assert places[0] == first and first not in places[9:] and server.got == 9
-
-
 def test_goes_up_to_the_commander_when_the_logs_would_fall_down(world):
     """As in a real forest: the commander stands two steps higher, with a hole before the steps."""
     server = LateServer(world, {20: stack("oak_log", 20)})
@@ -537,31 +525,131 @@ def test_goes_up_to_the_commander_when_the_logs_would_fall_down(world):
 
 
 @pytest.mark.parametrize("latency", [0, 2])
-@pytest.mark.parametrize("strays", [[1], [5], [2, 3, 9], [9, 10, 11]])  # the tenth and the next are thrown again
-def test_fetches_what_did_not_get_to_the_commander(world, strays, latency):
-    server = Ground(world, {20: stack("oak_log", 9)}, latency, 10 ** 6, 0)
-    server.strays = {n: Vector(3.5 + i, 1, 4.5) for i, n in enumerate(strays)}
-    world.bot.jobs.order("bring", what="logs", count=9)
-    outcome = server.run()
-    assert outcome.reason is None
-    assert (server.got, server.taken_back, server.on_ground) == (9, len(strays), [])
+@pytest.mark.parametrize("strays", [[1], [5], [2, 3, 9]])
+def test_says_where_the_others_lie(world, strays, latency):
+    server = LateServer(world, {20: stack("oak_log", 20)}, latency)
+    server.strays = {n: Vector(3.5, 1, 4.5) for n in strays}
+    outcome = server.bring(9)
+    assert outcome.reason is Reason.REFUSED
+    assert outcome.detail == f"{len(strays)} logs did not get to you, they lie at <3 1 4>"
+    assert (server.thrown["oak_log"], server.got) == (9, 9 - len(strays))
 
 
-def test_says_when_a_log_is_lost(world):
-    server = Ground(world, {20: stack("oak_log", 9)}, 1, 10 ** 6, 0)
-    server.strays = {3: Vector(5.5, -30, 5.5)}
-    world.bot.jobs.order("bring", what="logs", count=9)
-    outcome = server.run()
-    assert outcome.reason is Reason.NO_PATH and "1x oak_log fell where I cannot get it" in outcome.detail
-    assert server.got == 8 and len(server.on_ground) == 1
+def test_says_when_a_log_has_gone(world):
+    """In lava, for example."""
+    server = LateServer(world, {20: stack("oak_log", 9)}, 1)
+    server.strays = {3: Vector(9.5, 1, 5.5)}
+    old = server.tick
+
+    def tick():
+        old()
+        for flying in server.flying:
+            if flying[0].eid == 5003:
+                server.flying.remove(flying)
+                server.send("remove_entities", eids=[5003])
+                break
+    server.tick = tick
+    outcome = server.bring(9)
+    assert outcome.detail == "1 logs did not get to you and I do not know where they are" and server.got == 8
 
 
-def test_leaves_what_the_commander_has_no_room_for(world):
-    server = Ground(world, {20: stack("oak_log", 9)}, 1, 10 ** 6, 0)
-    server.on_ground = type("Nobody", (list,), {"append": lambda self, drop: None})()  # takes it
-    world.bot.jobs.order("bring", what="logs", count=5)
-    outcome = server.run()
-    assert outcome.reason is None and server.thrown == {"oak_log": 5}
+def lie(world, eid, count, is_thrown, name="oak_log"):
+    entity = Entity(eid, gamedata.ENTITIES.index("item"), Vector(5 + eid / 10, 1, 5))
+    entity.data["item"] = stack(name, count)
+    world.entities.thrown.hand = entity.position if is_thrown else None
+    world.entities.add(entity)
+    world.entities.thrown.hand = None
+    return entity
+
+
+def grow(world, eid, count, name="oak_log"):
+    world.updates.packet("set_entity_data", {"eid": eid, "data": {ITEM_FIELD: stack(name, count)}})
+
+
+@pytest.mark.parametrize("who", ["commander", "bot", "nobody"])
+@pytest.mark.parametrize("others", [0, 1, 3])
+def test_thrown_logs_that_become_one_stack(world, others, who):
+    """Three come together, perhaps with others that were there before. Only the three count."""
+    LateServer(world, {})
+    entities, thrown = world.entities, world.entities.thrown
+    last = lie(world, 1, others or 1, is_thrown=not others)
+    for number in range(3 if others else 2):
+        lie(world, 2 + number, 1, is_thrown=True)
+        world.updates.packet("remove_entities", {"eids": [2 + number]})
+        assert thrown.gone
+        grow(world, 1, (others or 1) + number + 1)
+        assert not thrown.gone
+    assert thrown.still_lying(entities) == [(last.position, 3)] and thrown.delivered() == 0
+    if who != "nobody":
+        taker = world.commander.entity.eid if who == "commander" else world.bot.eid
+        world.updates.packet("take_item_entity", {"eid": 1, "taker": taker, "count": 3 + others})
+        world.updates.packet("remove_entities", {"eids": [1]})
+        assert thrown.still_lying(entities) == [] and thrown.delivered() == 3 * (who == "commander")
+        assert thrown.taken == {who: 3}
+
+
+def test_stack_that_grows_by_less_is_not_the_one(world):
+    LateServer(world, {})
+    lie(world, 1, 4, is_thrown=False)
+    thrown = world.entities.thrown
+    thrown.lying[lie(world, 2, 3, is_thrown=True)] = 3
+    world.updates.packet("remove_entities", {"eids": [2]})
+    grow(world, 1, 5)
+    assert thrown.gone and not thrown.still_lying(world.entities)
+
+
+def test_does_not_say_that_logs_of_another_world_lie_there(world):
+    """After it has died or come back the server sends everything again, with other numbers."""
+    LateServer(world, {})
+    thrown = world.entities.thrown
+    lie(world, 1, 1, is_thrown=True)
+    assert thrown.still_lying(world.entities)
+    world.entities.entities.clear()
+    lie(world, 1, 1, is_thrown=False)
+    assert not thrown.still_lying(world.entities)
+
+
+def test_waits_for_what_has_just_become_a_part_of_a_stack(world):
+    """The last log goes away in one packet, the stack grows in one of the next, then the commander takes it."""
+    server = LateServer(world, {20: stack("oak_log", 1)})
+    server.pick_up_delay = 10 ** 6
+    old, gone_at = server.tick, []
+
+    def tick():
+        old()
+        if server.flying and not gone_at:
+            lie(world, 1, 4, is_thrown=False)
+            world.updates.packet("remove_entities", {"eids": [server.flying.pop()[0].eid]})
+            gone_at.append(server.now)
+        elif gone_at and server.now == gone_at[0] + 3:
+            grow(world, 1, 5)
+        elif gone_at and server.now == gone_at[0] + 9:
+            world.updates.packet("take_item_entity", {"eid": 1, "taker": world.commander.entity.eid, "count": 5})
+            world.updates.packet("remove_entities", {"eids": [1]})
+    server.tick = tick
+    outcome = server.bring(1)
+    assert outcome.reason is None, outcome
+
+
+def test_what_goes_away_while_something_else_grows(world):
+    LateServer(world, {})
+    lie(world, 1, 4, is_thrown=False, name="birch_log")
+    lie(world, 2, 1, is_thrown=True)
+    world.updates.packet("remove_entities", {"eids": [2]})
+    grow(world, 1, 5, "birch_log")
+    thrown = world.entities.thrown
+    assert thrown.gone and not thrown.still_lying(world.entities) and not thrown.delivered()
+
+
+def test_commander_with_room_for_a_part(world):
+    server = LateServer(world, {})
+    entities, commander = world.entities, world.commander.entity
+    entity = lie(world, 70, 8, is_thrown=True)
+    entities.thrown.lying[entity] = 8
+    world.updates.packet("take_item_entity", {"eid": 70, "taker": commander.eid, "count": 8})  # so says the server
+    world.updates.packet("set_entity_data", {"eid": 70, "data": {ITEM_FIELD: stack("oak_log", 5)}})
+    assert entities.thrown.delivered() == 3 and server.got == 0
+    assert entities.thrown.still_lying(entities) == [(entity.position, 5)]
 
 
 # From a slope in a normal world, x 57-66, z 2172-2179; heights of the ground, where the feet are.
@@ -584,18 +672,3 @@ def test_corner_beside_the_commander_turns_a_log_away():
     shift = slope(grid)
     eyes, commander = Vector(62.82, 69.62, 2176.38) + shift, Vector(61.5, 69, 2174.5) + shift
     assert not comes_to(grid, eyes, commander)
-
-
-def test_does_not_step_back_to_where_logs_were_lost(world, monkeypatch):
-    LateServer(world, {})
-    commander, offered = world.commander.entity, []
-
-    async def travel(job, cells):
-        offered.append(set(cells))
-        raise Failed(Reason.NO_PATH, "enough")
-    monkeypatch.setattr(collecting, "travel", travel)
-    job = SimpleNamespace(world=world, body=world.bot.bot_object, pause=lambda: asyncio.sleep(0))
-    asyncio.run(collecting.step_back(job, commander, set()))
-    bad = min(offered[0], key=lambda cell: cell.tuple)
-    asyncio.run(collecting.step_back(job, commander, {(bad, commander.position.grid_shift())}))
-    assert len(offered[0]) > 5 and offered[1] == offered[0] - {bad}
