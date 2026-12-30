@@ -8,7 +8,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 | | done | to do | left out |
 |---|---:|---:|---:|
-| Own body and inventory | 4 | 15 | 0 |
+| Own body and inventory | 5 | 14 | 0 |
 | Moving | 5 | 20 | 0 |
 | Fighting | 0 | 30 | 0 |
 | What happens by itself | 1 | 32 | 0 |
@@ -17,7 +17,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Other dimensions | 0 | 5 | 0 |
 | Breaking blocks, by the tool | 6 | 6 | 1 |
 | Placing blocks, by how they turn and join | 9 | 87 | 9 |
-| Using a block | 3 | 42 | 7 |
+| Using a block | 4 | 41 | 7 |
 | Using an item on a block | 0 | 44 | 2 |
 | Using an item | 0 | 25 | 2 |
 | What else items do, by their data | 1 | 48 | 7 |
@@ -31,8 +31,8 @@ Done means that a test on the official server shows it. Things that work alike s
 | Effects | 0 | 39 | 2 |
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 9 | 41 | 19 |
-| **All** | **39** | **728** | **53** |
+| What a client can tell the server | 10 | 40 | 19 |
+| **All** | **42** | **725** | **53** |
 
 ## Own body and inventory
 
@@ -50,7 +50,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] burning: get out of the fire, water puts it out *first*
 - [ ] freezing in powder snow, leather armour protects
 - [ ] experience: collect it, levels pay for enchanting and the anvil
-- [ ] sleeping: in the dark, not with monsters near, skips the night *first*
+- [x] sleeping: in the dark, not with monsters near, skips the night *first*
 - [ ] sleeping in a straw bed: it is gone afterwards and does not set the respawn point
 - [ ] respawn point: set by a bed or a respawn anchor, lost with it
 - [x] going on after a death
@@ -325,7 +325,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] anvil: anvil, chipped_anvil, damaged_anvil
 - [ ] barrel
 - [ ] beacon
-- [ ] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
+- [x] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
 - [ ] bell
 - [ ] brewing stand
 - [ ] button: acacia_button, bamboo_button, birch_button, cherry_button and 11 more
@@ -899,7 +899,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] place recipe
 - [ ] player abilities
 - [x] player action
-- [ ] player command *first*
+- [x] player command *first*
 - [ ] player input *first*
 - [ ] player loaded
 - [ ] pong

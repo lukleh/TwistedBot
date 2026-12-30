@@ -105,7 +105,10 @@
   "left_out": "only an operator or creative mode"
  },
  "use block: bed": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeps_at_night_until_an_order_comes"
+  ]
  },
  "use block: chest": {
   "first": true
@@ -366,7 +369,10 @@
   ]
  },
  "send: player_command": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeps_at_night_until_an_order_comes"
+  ]
  },
  "send: player_input": {
   "first": true
@@ -454,7 +460,10 @@
  "body: freezing in powder snow, leather armour protects": {},
  "body: experience: collect it, levels pay for enchanting and the anvil": {},
  "body: sleeping: in the dark, not with monsters near, skips the night": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeping_skips_the_night"
+  ]
  },
  "body: sleeping in a straw bed: it is gone afterwards and does not set the respawn point": {},
  "body: respawn point: set by a bed or a respawn anchor, lost with it": {},
