@@ -48,7 +48,8 @@ def swaps(world):
     return [body for name, body in world.protocol.sent if name == "container_click"]
 
 
-LOGS = [name for name in ITEM_IDS if name.endswith("_log") and not name.startswith("stripped")]
+# as in the tag of the official server
+LOGS = [name for name in ITEM_IDS if name.endswith(("_log", "_wood", "_stem", "_hyphae")) and name != "mushroom_stem"]
 LEAVES = {"distance": "1", "persistent": "false"}
 
 

@@ -57,6 +57,7 @@ class Updates:
 
     def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes, keep_data):
         self.world.inventory.close_window()
+        self.world.inventory.unanswered = 0  # the server ignores the clicks of the dead
         old = self.world.bot.bot_object
         self.new_dimension(dimension_type, dimension)
         if keep_data:  # the next position of the bot can be relative to it
@@ -246,16 +247,18 @@ class Updates:
         with too little space takes a part and the message has the whole count. When nothing is left it says so."""
         entity = self.world.entities.get_entity(eid)
         stack = entity and entity.data.get("item")
+        if stack and taker == self.world.bot.eid:
+            self.world.inventory.picked_up[stack.name] += count
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 
     # ---- inventory
 
     def on_container_set_content(self, window_id, state_id, slots, carried):
-        self.world.inventory.set_slots(window_id, state_id, slots, carried)
+        self.world.inventory.set_slots(window_id, slots, carried)
 
     def on_container_set_slot(self, window_id, state_id, slot, itemstack):
-        self.world.inventory.set_slot(window_id, state_id, slot, itemstack)
+        self.world.inventory.set_slot(window_id, slot, itemstack)
 
     def on_set_player_inventory(self, index, itemstack):
         self.world.inventory.set_by_index(index, itemstack)

@@ -17,6 +17,7 @@ MAX_ANSWER_TICKS = 40
 MAX_DIG_TICKS = 1200  # what takes longer is not worth it
 MAX_IN_THE_WAY = 6
 MAX_LANDING_TICKS = 20
+STILL = 0.003  # blocks per tick
 
 # Points of a block to aim at: the middle, and near the middle of each side.
 AIMS = [(0.5, 0.5, 0.5), (0.5, 0.05, 0.5), (0.5, 0.95, 0.5), (0.5, 0.5, 0.05), (0.5, 0.5, 0.95), (0.05, 0.5, 0.5),
@@ -100,7 +101,8 @@ def aim_at(grid, eyes, coords, may_break):
     in_the_way = None
     for aim in AIMS:
         point = coords.offset(*aim)
-        hit = grid.raycast_to_block(eyes, point - eyes, max_distance=1)
+        way = point - eyes
+        hit = grid.raycast_to_block(eyes, way, max_distance=min(1, REACH / way.size))
         if hit is None:
             continue
         if hit.coords == coords:
@@ -146,10 +148,20 @@ def face_of(eyes, coords):
     return EAST if dx > 0 else WEST
 
 
-async def dig(job, coords, point):
+async def stand_still(job):
+    """After walking the bot still slides, and would look beside the point that it has chosen. Not on ice for ever."""
+    for _ in range(MAX_LANDING_TICKS):
+        speed = job.body.velocities
+        if job.body.on_ground and math.hypot(speed.x, speed.z) < STILL:
+            return
+        await job.tick()
+
+
+async def dig(job, coords, point, may_go_on=lambda: True):
     """Looks at the point and breaks the block with the best tool the bot has.
 
-    Done when the server says that the block is not there.
+    Done when the server says that the block is not there. Stops when it may not go on, for example because of lava that
+    has come to the block.
     """
     world, grid = job.world, job.world.grid
     await job.until(lambda: job.body.on_ground, MAX_LANDING_TICKS, Reason.MOVED, "nothing to stand on")
@@ -174,6 +186,13 @@ async def dig(job, coords, point):
         """Another state is not enough, leaves change it when a log beside them has gone."""
         return grid.get_state(*coords.tuple).block_id not in (state.block_id, None)
 
+    def check():
+        if not may_go_on():
+            raise Failed(Reason.BLOCKED, f"it is not safe to break {state.name} at {coords} any more")
+        if distance_to_block(job.body.position_eyelevel, coords) > REACH:
+            raise Failed(Reason.MOVED, f"too far from {state.name} at {coords}")
+
+    check()
     is_digging = True
     send(packets.DIG_START)
     protocol.send("punch")
@@ -188,6 +207,7 @@ async def dig(job, coords, point):
             if is_broken():  # by somebody else
                 is_digging = False
                 return
+            check()
             progress += progress_per_tick(world, state, world.inventory.held_item)
             protocol.send("punch")
         if ticks > 0:
