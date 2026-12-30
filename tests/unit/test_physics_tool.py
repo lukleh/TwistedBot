@@ -7,7 +7,11 @@ import sys
 import time
 from pathlib import Path
 
+import generate
 import pytest
+import run
+
+from twistedbot import blocks
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,3 +59,18 @@ def test_the_reason_of_a_failure_is_shown(start):
     assert tool.returncode == 1
     assert "FAILED TO BIND" in output
     assert "Traceback" not in output
+
+
+def test_nothing_to_report(capsys):
+    """With --count 0 there are no arenas that are only compared."""
+    assert run.report([], [], 5, 1e-9) == []
+
+
+def test_names_all_blocks_that_are_in_no_arena():
+    generator = generate.Generator(1)
+    left_out = generator.left_out()
+    assert {"moving_piston", "bamboo", "pointed_dripstone", "piston_head"} & set(left_out) >= {
+        "moving_piston", "bamboo", "pointed_dripstone"}
+    used = {blocks.state(state).name for arena in [*generator.arenas(3, 1), *generator.uncounted(1)]
+            for state in arena.blocks.values()}
+    assert not used & set(left_out) and "stone" in used

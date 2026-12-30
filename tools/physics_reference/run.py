@@ -105,21 +105,27 @@ def run_local(java, jars, work):
 
 
 def run_docker(java_version, work):
-    """In a container without a network. `work` is copied there and the answers back."""
+    """In a container without a network. `work` is copied there and the answers come from its output.
+
+    The container goes away on its own: it holds a pipe from here, which closes also when this process is killed.
+    """
     def docker(*args, **options):
         return subprocess.run(["docker", *args], check=True, text=True, **options)
 
     classpath = "$(find jars -name '*.jar' | tr '\\n' ':')"
     command = " ".join(java_command(f'"{classpath}"'))
-    container = docker("create", "--network", "none", "-w", "/w", f"eclipse-temurin:{java_version}-jdk",
-                       "sh", "-c", f"java {command}", stdout=subprocess.PIPE).stdout.strip()
+    script = (f"java {command} >&2 & java=$!; exec 3<&0; {{ cat <&3 >/dev/null; kill $java; }} & "
+              "wait $java && cat answers.txt")
+    container = docker("create", "--rm", "-i", "--network", "none", "-w", "/w", f"eclipse-temurin:{java_version}-jdk",
+                       "sh", "-c", script, stdout=subprocess.PIPE).stdout.strip()
     try:
         docker("cp", "-q", f"{work}/.", f"{container}:/w")
-        with open(work / "log.txt", "w") as log:
-            docker("start", "-a", container, stdout=log, stderr=subprocess.STDOUT, timeout=TIMEOUT)
-        docker("cp", "-q", f"{container}:/w/answers.txt", str(work / "answers.txt"))
+        stdin, held_open = os.pipe()
+        with (open(work / "log.txt", "w") as log, open(work / "answers.txt", "w") as answers, open(stdin) as stdin,
+              open(held_open, "w")):
+            docker("start", "-a", "-i", container, stdin=stdin, stdout=answers, stderr=log, timeout=TIMEOUT)
     finally:
-        docker("rm", "-f", container, stdout=subprocess.DEVNULL)
+        docker("rm", "-f", container, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def end_of_log(work):
@@ -188,7 +194,7 @@ def report(todo, answers, shown, tolerance):
     for kind, (same, count) in totals.items():
         print(f"  {kind:22} {same:5} of {count:5} arenas the same")
     print(f"  {'together':22} {len(todo) - len(different):5} of {len(todo):5}; {ticks} ticks, "
-          f"{spent / ticks * 1000:.3f} ms each")
+          f"{spent / max(ticks, 1) * 1000:.3f} ms each")
     for number, difference in different[:shown]:
         print(describe(todo[number], number, difference))
     if len(different) > shown:
@@ -278,7 +284,8 @@ def main():
     print(f"seed {args.seed}: {len(todo)} arenas, {len(generator.kinds)} kinds of blocks")
     answers = ask(todo + uncounted)
     different = report(todo, answers[:len(todo)], args.show, args.tolerance)
-    print("Not counted: blocks that the bot avoids (HARMFUL in blocks.py), and the arm of a piston:")
+    print("Not in any arena:", ", ".join(generator.left_out()))
+    print("Not counted, only compared:")
     report(uncounted, answers[len(todo):], 0, args.tolerance)
     sys.exit(1 if different else 0)
 

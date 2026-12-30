@@ -96,7 +96,7 @@ The server repeats the movement of the bot and sends it back when the result dif
 
 	uv run tools/physics_reference/run.py --eula
 
-It covers every block with its own shape or movement, and water, ladders, corners, edges, sneaking, all attributes that change the movement, and knockback. It needs Docker, downloads the server from Mojang and opens no public port; `--eula` says that you agree to the [Minecraft EULA](https://aka.ms/MinecraftEULA). With `--java` and `--server` it uses your own Java (a JDK) and server instead. `--seed` and `--count` give other arenas and more of them.
+It covers every block with its own shape or movement but those that the bot avoids, and water, ladders, corners, edges, sneaking, all attributes that change the movement, and knockback. It needs Docker, downloads the server from Mojang and opens no public port; `--eula` says that you agree to the [Minecraft EULA](https://aka.ms/MinecraftEULA). With `--java` and `--server` it uses your own Java (a JDK) and server instead. It prints which blocks are in no arena and which are compared but not counted. `--seed` and `--count` give other arenas and more of them.
 
 The unit tests notice most mistakes, but not all of them, so after a change in physics.py or collisions.py run it with a few seeds. `--save` writes some of the arenas to tests/unit/physics_cases.json.gz, which the unit tests repeat without Java.
 

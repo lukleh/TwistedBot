@@ -2,6 +2,7 @@
 
 import math
 import random
+from dataclasses import replace
 
 from arena import Arena
 
@@ -106,14 +107,18 @@ class Generator:
             yield from self.rare_rules()
 
     def sorts(self):
-        """One arena of each sort."""
+        """One arena of each sort, and one of them once more with other attributes."""
+        arenas = [*self.usual_sorts(), *self.rare_rules()]
+        yield from arenas
+        yield replace(self.random.choice(arenas), kind="other attributes", attributes=self.attributes())
+
+    def usual_sorts(self):
         yield self.arena("mixed", self.random.sample(self.harmless, 6))
         yield self.arena("stone", [STONE])
         for name, blocks_of in FAMILIES.items():
             yield self.arena(name, [self.pick(n) for n in blocks_of for _ in range(2)])
         yield self.arena("knockback", self.random.sample(self.kinds, 4), velocities=self.velocities())
         yield self.arena("far away", self.random.sample(self.kinds, 4), origin=ORIGINS[2])
-        yield from self.rare_rules()
 
     def rare_rules(self):
         """Arenas in which the rules matter that hardly ever do."""
@@ -131,6 +136,12 @@ class Generator:
         for name in UNCOUNTED:
             for _ in range(count):
                 yield self.arena(name, [self.pick(name)])
+
+    def left_out(self):
+        """Names of the blocks that are in no arena at all, neither counted nor not."""
+        used = {blocks.state(i).name for i in self.harmless} | set(UNCOUNTED)
+        return sorted(name for name, states in self.states.items()
+                      if name not in used and not blocks.state(states[0]).is_air)
 
     def pick(self, name):
         return self.random.choice(self.states[name])
@@ -331,6 +342,13 @@ class Generator:
                             ("scale", 0.5), ("scale", 1.5)):
             yield build(f"{name} {value}", {(3, y, z): STONE for y in (1, 2) for z in range(-3, 4)}
                         | {(x, 3, z): STONE for x, z in area}, 0.8, 0.6, jump=True, attributes={name: value})
+        ceiling = {(0, 0, 0): STONE, (1, 1, 0): STONE, (1, 2, 0): STONE}  # in the first tick it has its usual size
+        yield build("small at a wall", ceiling, 1.0, 0.0, start=(0.69, FLOOR + 1.0, 0.5), attributes={"scale": 0.5})
+        for block in (self.pick_dry("oak_fence"), slab):  # a very thin space is empty beside them, not beside stone
+            yield build("sneaking without steps", {(0, 0, 0): find("stone_slab", type="top", waterlogged="false"),
+                                                   (1, 0, 0): block}, 1.0, 0.0, sneak=True, wait=2,
+                        start=(0.69, FLOOR + 1.0, 0.5), velocities={2: (0.75, -0.08, 0.0)},
+                        attributes={"step_height": 0.0})
         yield build("bounciness on honey", {(x, 0, z): find("honey_block") for x, z in area}, 0.0, 0.0,
                     start=(0.5, FLOOR + 3.0, 0.5), attributes={"bounciness": 1.0})
         yield build("bounciness and drag", {}, 0.0, 0.0, start=(0.5, FLOOR + 3.0, 0.5),

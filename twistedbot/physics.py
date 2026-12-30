@@ -108,6 +108,7 @@ class BotObject:
         self.is_collided_horizontally = False
         self.fall_distance = 0.0
         self.attributes = dict(ATTRIBUTES)
+        self.scale = self.attributes["scale"]  # that it has now, see update_size
         self.stuck_speed = None  # set by a cobweb and such, slows down the next move
         self.jump_delay = 0
         # keys for the next tick
@@ -132,11 +133,16 @@ class BotObject:
 
     def set_attribute(self, name, value):
         self.attributes[name] = value
-        if name == "scale":
+
+    def update_size(self):
+        """The size does not change with the attribute but at the end of the next tick, after the movement.
+        [LivingEntity.refreshDirtyAttributes]"""
+        if self.scale != self.attributes["scale"]:
+            self.scale = self.attributes["scale"]
             self.set_pose(self.pose)
 
     def scaled(self, size):
-        return f32(f32(size) * f32(self.attributes["scale"]))
+        return f32(f32(size) * f32(self.scale))
 
     @property
     def position(self):
@@ -177,6 +183,7 @@ class Physics:
         else:
             movement = self.travel_in_air(b, direction)
         self.apply_effects_from_blocks(b, start, movement, lava > 0)
+        b.update_size()
         self.update_pose(b)
 
     # ---- travelling

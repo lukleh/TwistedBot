@@ -39,6 +39,7 @@ def _shapes_with_places(grid, box, feet_y, is_sneaking):
     min_x, min_y, min_z, max_x, max_y, max_z = box
     first_x, last_x = floor(min_x - EPSILON), floor(max_x + EPSILON)
     first_y, last_y = floor(min_y - EPSILON), floor(max_y + EPSILON)
+    is_empty = min(max_x - min_x, max_y - min_y, max_z - min_z) < EPSILON  # but not for full blocks [Shapes.create]
     get_state = grid.get_state
     for z in range(floor(min_z - EPSILON), floor(max_z + EPSILON) + 1):
         for y in range(first_y - 1, last_y + 1):
@@ -49,6 +50,8 @@ def _shapes_with_places(grid, box, feet_y, is_sneaking):
                 if state.is_full:
                     if min_x < x + 1 and max_x > x and min_y < y + 1 and max_y > y and min_z < z + 1 and max_z > z:
                         yield (x, y, z), state, [(x, y, z, x + 1, y + 1, z + 1)]
+                    continue
+                if is_empty:
                     continue
                 shape = [(a + x, b + y, c + z, d + x, e + y, f + z)
                          for a, b, c, d, e, f in shape_of(state, y, feet_y, is_sneaking)]
