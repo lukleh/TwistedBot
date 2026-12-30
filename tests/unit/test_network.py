@@ -218,19 +218,24 @@ def test_bot_ends_when_sent_to_another_server(programs, listener):
     assert "example.org:25565" in bot.log
 
 
-def test_packet_it_cannot_decode(programs, listener):
+@pytest.mark.parametrize("name,body", [
+    ("set_health", b"\0"),  # for the bot
+    ("game_event", b""),  # for the connection itself
+    ("block_update", bytes(8) + wire.varint(gamedata.STATE_COUNT)),  # no such block
+])
+def test_packet_it_cannot_decode(programs, listener, name, body):
     """The bot does not know what it has missed, so it connects again. But it does not do that forever."""
     bot = start_bot(programs, listener)
     first = accept(listener)
     enter_game(first)
-    first.send("set_health", b"\0")
+    first.send(name, body)
     assert first.is_closed()
     server = accept(listener)
     enter_game(server)
-    server.send("set_health", b"\0")
+    server.send(name, body)
     server.send("system_chat", nbt_text("still here") + b"\0")
     bot.wait_for("server: still here")
-    assert bot.log.count("cannot process set_health") == 2
+    assert bot.log.count(f"cannot process {name}") == 2
     server.send("ping", b"\1\2\3\4")
     assert server.expect("pong") == b"\1\2\3\4"
 
@@ -276,6 +281,29 @@ twistedbot.cli.main()"""
     enter_game(server, ticks=False)
     assert bot.process.wait(10) == 1
     assert "ValueError: mine" in bot.log
+
+
+def test_error_of_a_behaviour_is_not_the_fault_of_a_packet(programs, listener):
+    """The bot cancels what it does when the server sends it elsewhere."""
+    code = """
+import twistedbot.behavior_tree as t, twistedbot.cli
+class Broken(t.Idle):
+    def cancel(self):
+        raise ValueError("mine")
+t.BehaviorTree.check_new_command = lambda self: None
+t.BehaviorTree.tick = lambda self: None
+prepare = t.BehaviorTree.__init__
+def init(self, world, bot):
+    prepare(self, world, bot)
+    world.bot = bot
+    self.bqueue.append(Broken(world))
+t.BehaviorTree.__init__ = init
+twistedbot.cli.main()"""
+    bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
+    enter_game(accept(listener), ticks=False)
+    assert bot.process.wait(10) == 1
+    assert "ValueError: mine" in bot.log
+    assert "cannot process" not in bot.log
 
 
 def test_interrupted_bot_has_not_failed(programs, listener):

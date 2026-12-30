@@ -159,6 +159,14 @@ def test_section_blocks_update():
     assert read(packets.section_blocks_update, data) == {"changes": [(-15, -61, 34, 9)]}
 
 
+@pytest.mark.parametrize("state", [37840, 10 ** 9])
+def test_changes_to_a_wrong_block(state):
+    with pytest.raises(WireError):
+        packets.block_update(Reader(bytes(8) + wire.varint(state)))
+    with pytest.raises(WireError):
+        packets.section_blocks_update(Reader(bytes(8) + b"\x01" + wire.varint(state << 12 & 0x7FFFFFFF)))
+
+
 def test_low_precision_vector():
     assert packets.low_precision_vec3(Reader(b"\0")).tuple == (0, 0, 0)
     packed = 1 | 32766 << 3 | 16383 << 18 | 0 << 33  # scale 1; the biggest, zero and the smallest value

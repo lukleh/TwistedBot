@@ -3,10 +3,18 @@
 import array
 import sys
 
-from . import gamedata
+from . import gamedata, wire
 
 SECTION_SIZE = 16 * 16 * 16
 DIRECT_BITS = (gamedata.STATE_COUNT - 1).bit_length()
+
+
+def read_state(reader):
+    """State id of a block. A wrong one must not get into the world, it would fail only when something looks at it."""
+    state_id = reader.varint()
+    if not 0 <= state_id < gamedata.STATE_COUNT:
+        raise wire.WireError(f"unknown block state {state_id}")
+    return state_id
 
 
 class Section:
@@ -26,14 +34,16 @@ class Section:
     def read(cls, reader):
         bits = reader.u8()
         if bits == 0:
-            return cls(0, [reader.varint()], None)
+            return cls(0, [read_state(reader)], None)
         if bits <= 8:
             bits = max(bits, 4)
-            palette = reader.list(reader.varint)
+            palette = reader.list(lambda: read_state(reader))
         else:
             bits = DIRECT_BITS
             palette = None
-        return cls(bits, palette, read_longs(reader, SECTION_SIZE, bits))
+        longs = read_longs(reader, SECTION_SIZE, bits)
+        check_longs(longs, bits, gamedata.STATE_COUNT if palette is None else len(palette))
+        return cls(bits, palette, longs)
 
     @classmethod
     def air(cls):
@@ -62,6 +72,18 @@ def read_longs(reader, entries, bits):
     if sys.byteorder == "little":
         longs.byteswap()
     return longs
+
+
+def check_longs(longs, bits, limit):
+    """All the numbers in them must be lower than the limit."""
+    mask = (1 << bits) - 1
+    if limit > mask:
+        return
+    shifts = range(0, 64 // bits * bits, bits)
+    for long in set(longs):  # most of them repeat
+        for shift in shifts:
+            if long >> shift & mask >= limit:
+                raise wire.WireError(f"block {long >> shift & mask} in a section that has {limit}")
 
 
 class Chunk:

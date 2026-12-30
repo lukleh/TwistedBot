@@ -106,7 +106,10 @@ class BehaviorTree:
             return
         log.msg(f"cancelling {self.bqueue[0]}")
         for b in reversed(self.bqueue):
-            b.cancel()
+            try:
+                b.cancel()
+            except Exception as e:  # not the fault of what has caused this, for example a message of the server
+                utils.fail(e, f"cannot cancel {b}")
         self.bqueue = []
 
     def check_new_command(self):

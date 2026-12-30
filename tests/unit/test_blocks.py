@@ -50,6 +50,22 @@ def test_section(bits, palette):
     assert [section.get(i) for i in range(4096)] == expected
 
 
+ONES = [1] * 4095
+
+
+@pytest.mark.parametrize("data", [
+    b"\0" + wire.varint(37840), b"\0" + wire.varint(-1),
+    b"\x04\x02" + wire.varint(1) + wire.varint(37840) + packed(4, [0] * 4096),
+    b"\x04\x02\x01\x02" + packed(4, [*ONES, 2]),  # there are only 0 and 1 in the palette
+    b"\x05\x02\x01\x02" + packed(5, [2, *ONES]),
+    b"\x10" + packed(16, [*ONES, 37840]),
+])
+def test_section_with_a_wrong_block(data):
+    """It would end the bot when it gets there."""
+    with pytest.raises(wire.WireError):
+        Section.read(wire.Reader(data))
+
+
 def test_chunk_packet():
     single = b"\0\x01" b"\0\0" + b"\0" + wire.varint(9) + b"\0" + wire.varint(1)
     many_biomes = b"\0\0\0\0" + b"\0" + wire.varint(1) + b"\x02" + wire.varint(3) + b"\x01\x02\x03" + b"\0" * 1024

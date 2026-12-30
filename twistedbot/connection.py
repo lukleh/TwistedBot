@@ -113,13 +113,19 @@ class Connection(asyncio.Protocol):
         handler = getattr(self, f"{self.state}_{name}", None)
         if handler is None and self.state != "login":
             handler = getattr(self, f"common_{name}", None)
-        if handler is not None:
+        if self.state == "play":
+            self.game_packet(name, reader, handler)
+        elif handler is not None:
             handler(reader)
-        elif self.state == "play" and name in packets.CLIENTBOUND:
-            self.game_packet(name, reader)
 
-    def game_packet(self, name, reader):
+    def game_packet(self, name, reader, handler):
+        """Of a packet that fails the bot does not know what it has missed, so it connects again, but only once."""
         try:
+            if handler is not None:
+                handler(reader)
+                return
+            if name not in packets.CLIENTBOUND:
+                return
             fields = packets.CLIENTBOUND[name](reader)
             if name == "login":
                 self.signed_messages = 0
