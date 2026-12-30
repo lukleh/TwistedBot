@@ -973,6 +973,30 @@ def test_picks_up_a_log_that_ends_just_out_of_reach(bot, arena, commander):
     wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
 
 
+@pytest.mark.parametrize("depth,stairs", [(1, False), (2, False), (2, True)])
+def test_goes_for_logs_only_where_it_can_get_back(bot, arena, commander, depth, stairs):
+    """The tree stands lower. A player jumps one block high, not two. The bot also sees the trees of the other tests."""
+    y, kind = FLOOR, "acacia" if depth == 2 and not stairs else "oak"
+    arena(f"clear {COMMANDER}", f"fill ~3 {y - depth} -20 ~20 {y - 1} 20 air", f"fill ~3 {y - depth - 1} -20 ~20 "
+          f"{y - depth - 1} 20 stone")
+    if stairs:
+        arena(f"setblock ~3 {y - 2} 6 stone")
+    grow_at = f"place feature minecraft:{kind} ~9 {y - depth} 0"
+    arena(f"setblock ~9 {y - depth - 1} 0 grass_block")
+    wait_until(lambda: "Placed" in arena(grow_at), 5, "a tree has grown")
+    time.sleep(0.3)
+    before = commander.say(f"bring 2 {kind}_log")
+    if depth == 1 or stairs:
+        answer(commander, before, "bring 2 oak log finished", 60)
+        wait_until(lambda: logs_of(arena, COMMANDER) == 2, 10)
+    else:
+        answer(commander, before, "I have 0 and cannot get to the other acacia_log that I see, or not back", 60)
+        assert arena.position(BOT)[1] == y
+        arena(f"tp {COMMANDER} ~9 {y - depth} 4")
+        commander.say("follow")
+        wait_until(lambda: arena.distance(9, 4) < 4, 30, "the bot follows down")
+
+
 def test_log_that_was_replaced_on_the_way(bot, arena, commander):
     y = FLOOR
     arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",

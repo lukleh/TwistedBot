@@ -379,7 +379,7 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
     monkeypatch.setattr(AStar, "__iter__", count_search)
     world.chat.process_command_line("bring 6 logs")
     play(world, server, 6000)
-    assert "I have 5 and cannot get to the other logs that I see" in said(world)
+    assert "I have 5 and cannot get to the other logs that I see, or not back" in said(world)
     assert searches.count(False) == 1
 
 
@@ -792,7 +792,7 @@ def test_says_that_it_cannot_get_to_the_trees(world, server, monkeypatch):
     monkeypatch.setattr(moving, "AStar", lambda *args: searches.append(AStar(*args)) or searches[-1])
     outcome = bring(world, server, 1)
     assert outcome.reason is Reason.NO_PATH and "cannot get to the other logs that I see" in outcome.detail
-    assert len(searches) == 1 and not searches[0].was_cut_off
+    assert [search.was_cut_off for search in searches if search.path is None] == [False]
 
 
 def test_restart_while_it_hands_over(world, server):
