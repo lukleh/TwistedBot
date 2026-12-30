@@ -7,8 +7,8 @@ name (see eventregister). The functions at the end build the bodies of the serve
 import math
 import struct
 
-from . import wire
-from .chunk import SECTION_SIZE, Chunk, Section, read_longs
+from . import gamedata, wire
+from .chunk import SECTION_SIZE, Chunk, Section, read_longs, read_state
 from .components import item_stack
 from .utils import Vector
 
@@ -187,7 +187,7 @@ def forget_level_chunk(r):
 
 
 def block_update(r):
-    return {"changes": [(*r.position(), r.varint())]}
+    return {"changes": [(*r.position(), read_state(r))]}
 
 
 def section_blocks_update(r):
@@ -195,6 +195,8 @@ def section_blocks_update(r):
     x, z, y = (_signed(packed >> 42, 22) * 16, _signed(packed >> 20 & 0x3FFFFF, 22) * 16,
                _signed(packed & 0xFFFFF, 20) * 16)
     changes = [(x + (v >> 8 & 15), y + (v & 15), z + (v >> 4 & 15), v >> 12) for v in r.list(r.varlong)]
+    if not all(0 <= state_id < gamedata.STATE_COUNT for *_, state_id in changes):
+        raise wire.WireError("unknown block state among the changes")
     return {"changes": changes}
 
 

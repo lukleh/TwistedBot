@@ -4,7 +4,7 @@ import os
 import sys
 
 from . import config, gamedata, logbot, utils
-from .factory import MineCraftFactory
+from .connection import stay_connected
 from .world import World
 
 log = logbot.getlogger("MAIN")
@@ -91,18 +91,17 @@ async def run(args):
 
     asyncio.get_running_loop().set_exception_handler(on_error)
     utils.stop_on_signals(stop)
-    world = World(host=args.serverhost, port=args.serverport,
-                  commander_name=args.commandername, bot_name=args.botname)
-    factory = MineCraftFactory(world)
+    world = World(commander_name=args.commandername, bot_name=args.botname)
     Console(world).start()
-    clock, connection = utils.spawn(world.run()), utils.spawn(factory.run())
+    clock = utils.spawn(world.run())
+    connection = utils.spawn(stay_connected(args.serverhost, args.serverport, args.botname, world.updates))
     connection.add_done_callback(lambda task: stop.set())
     await stop.wait()
     log.msg("Shutdown")
     for task in (clock, connection):
         task.cancel()
     await asyncio.wait([clock, connection])
-    return 1 if factory.gave_up or failed else 0
+    return 1 if failed or not connection.cancelled() else 0
 
 
 def main():

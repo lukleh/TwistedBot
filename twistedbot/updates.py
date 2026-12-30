@@ -1,16 +1,42 @@
+"""What the server says changes the world."""
+
 import math
 
-from twistedbot import gamedata, logbot, packets, utils
-from twistedbot.entities import PLAYER, Entity, EntityPlayer
-from twistedbot.physics import ATTRIBUTE_RANGES
-from twistedbot.plugins.base import PluginEventHandlerBase
+from . import gamedata, logbot, packets, utils
+from .entities import PLAYER, Entity, EntityPlayer
+from .physics import ATTRIBUTE_RANGES
 
-log = logbot.getlogger("CORE EVENT")
+log = logbot.getlogger("UPDATES")
+
+CHAT_TYPES = {"minecraft:chat", "minecraft:msg_command_incoming"}
 
 
-class ProtocolEvents(PluginEventHandlerBase):
-    def on_connection_lost(self):
+class Updates:
+    """The receiver of what comes through the connection.
+
+    The world changes first and then the plugins hear about it. An error in a plugin is its own problem. An error here
+    means that the world is not what the bot thinks, so it is left to the connection.
+    """
+
+    def __init__(self, world):
+        self.world = world
+
+    def connected(self, connection):
+        self.world.protocol = connection
+        self.world.eventregister.fire("on_connection_made")
+
+    def disconnected(self):
         self.world.on_connection_lost()
+        self.world.eventregister.fire("on_connection_lost")
+
+    def game_left(self):
+        self.world.logged_in = False
+
+    def packet(self, name, fields):
+        handler = getattr(self, f"on_{name}", None)
+        if handler is not None:
+            handler(**fields)
+        self.world.eventregister.fire(f"on_{name}", **fields)
 
     # ---- the bot
 
@@ -30,8 +56,8 @@ class ProtocolEvents(PluginEventHandlerBase):
         self.world.inventory.send_active_slot()  # after a death the server does not say which one it is
 
     def new_dimension(self, dimension_type, dimension):
-        self.world.dimension_change(dimension.removeprefix("minecraft:"),
-                                    self.world.protocol.dimension_types[dimension_type]["min_y"])
+        _, data = self.world.protocol.registries["minecraft:dimension_type"][dimension_type]
+        self.world.dimension_change(dimension.removeprefix("minecraft:"), data["min_y"])
 
     def on_player_position(self, teleport_id, position, velocity, yaw, pitch, relative):
         b_obj = self.world.bot.bot_object
@@ -58,6 +84,7 @@ class ProtocolEvents(PluginEventHandlerBase):
 
     def on_set_health(self, health, food, saturation):
         if health <= 0:
+            self.world.bot.on_death()
             self.world.eventregister.fire("on_death")
 
     def on_update_attributes(self, eid, attributes):
@@ -75,8 +102,14 @@ class ProtocolEvents(PluginEventHandlerBase):
         for uuid in uuids:
             self.world.players.pop(uuid, None)
 
-    def on_chat(self, sender, message):
-        self.world.chat.on_chat(sender, message)
+    def on_player_chat(self, sender, message, chat_type, signed):
+        types = self.world.protocol.registries["minecraft:chat_type"]
+        if sender == self.world.protocol.uuid or not 0 <= chat_type < len(types) \
+                or types[chat_type][0] not in CHAT_TYPES:
+            return
+        name = self.world.players.get(sender)
+        self.world.chat.on_chat(name, message)
+        self.world.eventregister.fire("on_chat", sender=name, message=message)
 
     def on_system_chat(self, message, overlay):
         log.msg(f"server: {message}")
@@ -201,5 +234,3 @@ def attribute_value(name, base, modifiers):
     lowest, highest = ATTRIBUTE_RANGES.get(name, (-math.inf, math.inf))
     return max(lowest, min(highest, total))
 
-
-plugin = ProtocolEvents

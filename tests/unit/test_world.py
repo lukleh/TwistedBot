@@ -1,5 +1,7 @@
 """Signs, chat, inventory and events, with a protocol that only remembers what the bot sends."""
 
+import asyncio
+
 import pytest
 from builder import find_state
 
@@ -9,7 +11,7 @@ from twistedbot.components import ItemStack
 from twistedbot.entities import PLAYER, Entity, EntityPlayer
 from twistedbot.gamedata import ITEM_IDS
 from twistedbot.plugins.base import PluginChatBase, PluginEventHandlerBase
-from twistedbot.plugins.core.protocol_events import attribute_value
+from twistedbot.updates import attribute_value
 from twistedbot.utils import Vector, printable, yaw_pitch_to_vector
 from twistedbot.world import World
 
@@ -18,6 +20,8 @@ class Recorder:
     def __init__(self):
         self.sent = []
         self.chat = []
+        self.registries = {}
+        self.uuid = "mine"
 
     def send(self, name, body=b""):
         self.sent.append((name, body))
@@ -31,11 +35,15 @@ class Recorder:
 
 @pytest.fixture
 def world():
-    world = World("localhost", 1, "Boss", "bot")
+    world = World("Boss", "bot")
     world.protocol = Recorder()
     world.logged_in = True
     world.entities.add(EntityPlayer(username="Boss", eid=5, etype=PLAYER, position=Vector(0, 0, 0)))
     return world
+
+
+def came(world, name, **fields):
+    world.updates.packet(name, fields)
 
 
 def said(world):
@@ -140,8 +148,8 @@ def test_sign_that_left_the_group(world, walk_type, lines):
 def test_sign_placed_again_is_the_newest(world):
     place_sign(world, 1, "waypoint", "home")
     place_sign(world, 2, "waypoint", "home")
-    world.eventregister.fire("on_block_update", changes=[(1, 0, 0, 0)])
-    world.eventregister.fire("on_block_update", changes=[(1, 0, 0, find_state("oak_sign"))])
+    came(world, "block_update", changes=[(1, 0, 0, 0)])
+    came(world, "block_update", changes=[(1, 0, 0, find_state("oak_sign"))])
     sign(world, 1, "waypoint", "home")
     assert world.sign_waypoints.find("home").coords.x == 1
 
@@ -254,10 +262,10 @@ def test_new_follow_without_commander_is_refused(world, following):
 # ---- chat
 
 def test_only_commander_is_obeyed(world):
-    world.eventregister.fire("on_chat", sender="Bossy", message="help")
-    world.eventregister.fire("on_chat", sender=None, message="help")
+    world.chat.on_chat("Bossy", "help")
+    world.chat.on_chat(None, "help")
     assert said(world) == []
-    world.eventregister.fire("on_chat", sender="boss", message="\u00a7aHELP go")
+    world.chat.on_chat("boss", "\u00a7aHELP go")
     assert said(world) == ["go to specific sign, can be group name and order separated with space"]
 
 
@@ -422,13 +430,13 @@ def test_swap_without_an_answer(world):
 def test_changes_in_another_window(world):
     """While a chest is open, changes of the inventory come only with the numbers of its window."""
     inventory = world.inventory
-    fire = world.eventregister.fire
-    fire("on_open_screen", window_id=4)
-    fire("on_container_set_content", window_id=4, state_id=1, slots=[stack("apple")] * 27 + [None] * 36, carried=None)
+    came(world, "open_screen", window_id=4)
+    came(world, "container_set_content", window_id=4, state_id=1, slots=[stack("apple")] * 27 + [None] * 36,
+         carried=None)
     assert inventory.occupied_slots() == []
-    fire("on_container_set_slot", window_id=4, state_id=1, slot=26, itemstack=stack("dirt"))
-    fire("on_container_set_slot", window_id=4, state_id=1, slot=27, itemstack=stack("bread"))
-    fire("on_container_set_slot", window_id=4, state_id=1, slot=62, itemstack=stack("stone"))
+    came(world, "container_set_slot", window_id=4, state_id=1, slot=26, itemstack=stack("dirt"))
+    came(world, "container_set_slot", window_id=4, state_id=1, slot=27, itemstack=stack("bread"))
+    came(world, "container_set_slot", window_id=4, state_id=1, slot=62, itemstack=stack("stone"))
     assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (44, "stone")]
 
 
@@ -453,11 +461,11 @@ def test_selected_slot_after_death(world):
 
 def respawn(world, flags):
     """The packet as the official server writes it, to the same dimension."""
-    world.protocol.dimension_types = [{"min_y": -64}]
+    world.protocol.registries["minecraft:dimension_type"] = [("minecraft:overworld", {"min_y": -64})]
     body = (wire.varint(0) + wire.string("minecraft:overworld") + b"\0" + wire.varint(-1) + b"\0\0" + b"\0\0"
             + bytes([flags]))
     r = wire.Reader(body)
-    world.eventregister.fire("on_respawn", **packets.respawn(r))
+    world.updates.packet("respawn", packets.respawn(r))
     assert r.remaining == 0
 
 
@@ -482,7 +490,7 @@ def test_relative_teleport(world, relative, yaw, pitch, velocity):
     b_obj = world.bot.bot_object
     b_obj.set_xyz(1, 2, 3)
     b_obj.yaw, b_obj.pitch, b_obj.velocities = 10.0, 20.0, Vector(0, 0, 1)
-    world.eventregister.fire("on_player_position", teleport_id=7, position=Vector(5, 6, 7), velocity=Vector(0, 0, 0),
+    came(world, "player_position", teleport_id=7, position=Vector(5, 6, 7), velocity=Vector(0, 0, 0),
                              yaw=90.0, pitch=10.0, relative=relative | packets.REL_Y)
     assert (b_obj.position, b_obj.velocities) == (Vector(5, 8, 7), velocity)
     assert (b_obj.yaw, b_obj.pitch) == (yaw, pitch)
@@ -495,7 +503,7 @@ def test_velocity_turns_with_the_bot(world, relative, yaw):
     """What moved forward still moves forward, as through the portals of the Nether."""
     b_obj = world.bot.bot_object
     b_obj.yaw, b_obj.velocities = 10.0, yaw_pitch_to_vector(10, 0)
-    world.eventregister.fire("on_player_position", teleport_id=7, position=Vector(5, 6, 7), velocity=Vector(0, 0, 0),
+    came(world, "player_position", teleport_id=7, position=Vector(5, 6, 7), velocity=Vector(0, 0, 0),
                              yaw=90.0, pitch=0.0, relative=relative | MOTION | packets.REL_ROTATE)
     assert b_obj.velocities.tuple == pytest.approx(yaw_pitch_to_vector(yaw, 0).tuple)
 
@@ -504,21 +512,122 @@ def test_velocity_turns_with_the_bot(world, relative, yaw):
 
 def test_rider_is_where_the_vehicle_is(world):
     from twistedbot.gamedata import ENTITIES
-    fire = world.eventregister.fire
     boat = Entity(eid=8, etype=ENTITIES.index("oak_boat"), position=Vector(10, 64, 0))
     world.entities.add(boat)
-    fire("on_set_passengers", vehicle=8, passengers=[5])
-    fire("on_move_entity_pos", eid=8, delta=(4096, 0, 0))
+    came(world, "set_passengers", vehicle=8, passengers=[5])
+    came(world, "move_entity_pos", eid=8, delta=(4096, 0, 0))
     assert world.commander.entity.position == Vector(11, 63.59, 0)
-    fire("on_set_passengers", vehicle=8, passengers=[])
-    fire("on_move_entity_pos", eid=8, delta=(4096, 0, 0))
+    came(world, "set_passengers", vehicle=8, passengers=[])
+    came(world, "move_entity_pos", eid=8, delta=(4096, 0, 0))
     assert world.commander.entity.position.x == 11
-    fire("on_set_passengers", vehicle=8, passengers=[5])
-    fire("on_remove_entities", eids=[8])
+    came(world, "set_passengers", vehicle=8, passengers=[5])
+    came(world, "remove_entities", eids=[8])
     assert world.commander.entity.vehicle is None
 
 
 # ---- events
+
+def test_plugins_hear_about_it_when_the_world_has_changed(world):
+    seen = []
+
+    class Reads(PluginEventHandlerBase):
+        def on_set_held_slot(self, active_slot):
+            seen.append((active_slot, self.world.inventory.active_slot))
+            raise RuntimeError("broken")
+
+    world.eventregister.register_plugin(Reads)
+    came(world, "set_held_slot", active_slot=4)
+    assert seen == [(4, 4)]
+
+
+def test_nothing_is_done_outside_the_game(world):
+    heard = []
+
+    class Listens(PluginEventHandlerBase):
+        def on_connection_lost(self):
+            heard.append(world.protocol)
+
+    world.eventregister.register_plugin(Listens)
+    world.updates.game_left()
+    assert not world.logged_in
+    world.logged_in = True
+    world.updates.disconnected()
+    assert not world.logged_in and world.protocol is None and heard == [None]
+    assert not world.commander.in_game
+
+
+def test_death(world):
+    heard = []
+
+    class Listens(PluginEventHandlerBase):
+        def on_death(self):
+            heard.append("death")
+
+    async def die():
+        came(world, "set_health", health=0.5, food=0, saturation=0.0)
+        assert not world.bot.i_am_dead and not heard
+        came(world, "set_health", health=0.0, food=0, saturation=0.0)
+    world.eventregister.register_plugin(Listens)
+    asyncio.run(die())
+    assert world.bot.i_am_dead and heard == ["death"]
+
+
+@pytest.mark.parametrize("cause", ["restart", "stop", "new_command"])
+def test_behaviour_that_cannot_be_cancelled(world, cause):
+    """It is an error of the bot, not of the command or the message that has caused it, and the program ends."""
+    class Broken:
+        priority = None
+
+        def cancel(self):
+            raise ValueError("mine")
+    tree, errors = world.bot.behavior_tree, []
+
+    async def run():
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: errors.append(context["exception"]))
+        tree.bqueue = [Broken()]
+        if cause == "new_command":
+            world.chat.process_command_line("follow")
+        else:
+            getattr(tree, cause)()
+    asyncio.run(run())
+    assert [str(e) for e in errors] == ["mine"]
+
+
+def test_error_in_an_update_is_not_hidden(world):
+    with pytest.raises(KeyError):
+        came(world, "respawn", dimension_type=0, dimension="minecraft:the_end", game_mode=0, keep_attributes=True)
+
+
+@pytest.mark.parametrize("sender,chat_type,heard", [
+    ("boss", 0, False), ("boss", 1, True), ("boss", 2, True), ("boss", -1, False), ("boss", 3, False),
+    ("mine", 1, False), ("other", 1, False),
+])
+def test_who_can_command(world, sender, chat_type, heard):
+    """Only messages of the commander to everyone or to the bot, not what the server or a plugin of it writes."""
+    world.protocol.registries["minecraft:chat_type"] = [
+        ("minecraft:say_command", None), ("minecraft:msg_command_incoming", None), ("minecraft:chat", None)]
+    world.players.update({"boss": "Boss", "mine": "Boss", "other": "Other"})
+    told = []
+    world.eventregister.events["on_chat"].subscribe(lambda sender, message: told.append(sender))
+    came(world, "player_chat", sender=sender, message="nonsense", signed=False, chat_type=chat_type)
+    assert told == ([world.players[sender]] if heard or sender == "other" else [])
+    assert said(world) == (["Unknown command: nonsense"] if heard else [])
+
+
+# ---- places that the server has not sent
+
+def test_unknown_is_not_air(world):
+    from twistedbot.chunk import Chunk, Section
+    world.grid.load_chunk(Chunk(0, 0, 0, [Section.air()]))
+    assert world.grid.get_state(15, 5, 0).is_air
+    assert not world.grid.get_state(16, 5, 0).is_air
+    assert world.grid.get_state(16, 5, 0).is_harmful
+    world.grid.change_block(15, 5, 0, find_state("stone"))
+    assert world.grid.raycast_to_block(Vector(10.5, 5.5, 0.5), Vector(1, 0, 0)).coords.x == 15
+    world.grid.load_chunk(Chunk(2, 0, 0, [Section.air()]))
+    world.grid.change_block(35, 5, 0, find_state("stone"))
+    assert world.grid.raycast_to_block(Vector(20.5, 5.5, 0.5), Vector(1, 0, 0)) is None  # it cannot be seen
+
 
 def test_broken_plugin_is_skipped(world):
     class NoHelp(PluginChatBase):
@@ -559,7 +668,7 @@ def test_plugin_can_use_the_world_when_created(monkeypatch):
             seen.append((world.bot.name, world.chat, world.commander.name))
 
     monkeypatch.setattr("twistedbot.plugins.custom.plugs", [Reads])
-    World("localhost", 1, "Boss", "bot")
+    World("Boss", "bot")
     assert seen[0][0] == "bot"
 
 

@@ -1,5 +1,7 @@
 """Block states, built from the generated data. A state is a block with all its properties, such as an open door."""
 
+import copy
+
 from . import gamedata
 
 WATER = {"water", "flowing_water"}
@@ -77,3 +79,10 @@ def state(state_id):
 
 
 AIR = state(0)
+
+# Where the server has not sent anything. Nothing stops the bot there, and it must not go there.
+UNKNOWN = copy.copy(AIR)
+UNKNOWN.id = None
+UNKNOWN.name = "unknown"
+UNKNOWN.is_air = False
+UNKNOWN.is_harmful = True

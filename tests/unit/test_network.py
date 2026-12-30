@@ -18,9 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from twistedbot import factory, gamedata, proxy, proxy_processors, wire
+from twistedbot import connection, gamedata, proxy, proxy_processors, wire
 from twistedbot.frames import FrameDecoder
-from twistedbot.world import World
 
 ROOT = Path(__file__).parents[2]
 HOST = "127.0.0.1"
@@ -141,6 +140,13 @@ def enter_game(server, ticks=True):
         server.expect("client_tick_end")
 
 
+def chunk_with(number):
+    """A chunk with one section and two kinds of blocks, 0 and 1. The last block is the number."""
+    longs = struct.pack(">256Q", *[0x1111111111111111] * 255, number << 60 | 0x111111111111111)
+    section = b"\0\1\0\0" + b"\x04\x02\x00\x01" + longs + b"\0\0"
+    return struct.pack(">ii", 0, 0) + b"\0" + wire.varint(len(section)) + section + b"\0" + b"light"
+
+
 def start_bot(programs, listener, *args, **kwargs):
     return programs(str(ROOT / "bot.py"), "--serverport", str(listener.getsockname()[1]), *args, **kwargs)
 
@@ -219,16 +225,37 @@ def test_bot_ends_when_sent_to_another_server(programs, listener):
     assert "example.org:25565" in bot.log
 
 
-def test_goes_on_after_a_packet_it_cannot_decode(programs, listener):
+@pytest.mark.parametrize("name,body", [
+    ("set_health", b"\0"),  # for the bot
+    ("game_event", b""),  # for the connection itself
+    ("block_update", bytes(8) + wire.varint(gamedata.STATE_COUNT)),  # no such block
+    ("level_chunk_with_light", chunk_with(2)),  # there are only 0 and 1 in the palette
+])
+def test_packet_it_cannot_decode(programs, listener, name, body):
+    """The bot does not know what it has missed, so it connects again. But it does not do that forever."""
+    bot = start_bot(programs, listener)
+    first = accept(listener)
+    enter_game(first)
+    first.send(name, body)
+    assert first.is_closed()
+    server = accept(listener)
+    enter_game(server)
+    server.send(name, body)
+    server.send("system_chat", nbt_text("still here") + b"\0")
+    bot.wait_for("server: still here")
+    assert bot.log.count(f"cannot process {name}") == 2
+    server.send("ping", b"\1\2\3\4")
+    assert server.expect("pong") == b"\1\2\3\4"
+
+
+def test_chunk_with_good_blocks(programs, listener):
     bot = start_bot(programs, listener)
     server = accept(listener)
     enter_game(server)
-    server.send("set_health", b"\0")
-    server.send("system_chat", nbt_text("still here") + b"\0")
-    bot.wait_for("server: still here")
-    assert "cannot decode set_health" in bot.log
+    server.send("level_chunk_with_light", chunk_with(1))
     server.send("ping", b"\1\2\3\4")
     assert server.expect("pong") == b"\1\2\3\4"
+    assert "cannot process" not in bot.log
 
 
 def test_leaves_when_the_stream_is_broken(programs, listener):
@@ -274,6 +301,29 @@ twistedbot.cli.main()"""
     assert "ValueError: mine" in bot.log
 
 
+def test_error_of_a_behaviour_is_not_the_fault_of_a_packet(programs, listener):
+    """The bot cancels what it does when the server sends it elsewhere."""
+    code = """
+import twistedbot.behavior_tree as t, twistedbot.cli
+class Broken(t.Idle):
+    def cancel(self):
+        raise ValueError("mine")
+t.BehaviorTree.check_new_command = lambda self: None
+t.BehaviorTree.tick = lambda self: None
+prepare = t.BehaviorTree.__init__
+def init(self, world, bot):
+    prepare(self, world, bot)
+    world.bot = bot
+    self.bqueue.append(Broken(world))
+t.BehaviorTree.__init__ = init
+twistedbot.cli.main()"""
+    bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
+    enter_game(accept(listener), ticks=False)
+    assert bot.process.wait(10) == 1
+    assert "ValueError: mine" in bot.log
+    assert "cannot process" not in bot.log
+
+
 def test_interrupted_bot_has_not_failed(programs, listener):
     bot = start_bot(programs, listener)
     accept(listener)
@@ -282,7 +332,7 @@ def test_interrupted_bot_has_not_failed(programs, listener):
 
 
 def test_silent_server_is_left(programs, listener):
-    code = "import twistedbot.factory as f, twistedbot.cli as c; f.SILENCE_TIMEOUT = 1; c.main()"
+    code = "import twistedbot.connection as n, twistedbot.cli as c; n.SILENCE_TIMEOUT = 1; c.main()"
     bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
     first = accept(listener)
     configure(first)
@@ -364,8 +414,8 @@ def test_does_not_wait_forever_for_a_connection(monkeypatch, caplog):
     async def connect():
         loop = asyncio.get_running_loop()
         monkeypatch.setattr(loop, "create_connection", lambda *args: asyncio.sleep(60))
-        await asyncio.wait_for(factory.MineCraftFactory(World("localhost", 1, "Boss", "bot")).connect(), 5)
-    monkeypatch.setattr(factory, "CONNECT_TIMEOUT", 0.05)
+        await asyncio.wait_for(connection.connect("localhost", 1, "bot", None, set()), 5)
+    monkeypatch.setattr(connection, "CONNECT_TIMEOUT", 0.05)
     asyncio.run(connect())
     assert "Connection failed, reason: no answer" in caplog.text
 

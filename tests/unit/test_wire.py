@@ -8,7 +8,7 @@ import pytest
 
 from twistedbot import gamedata, packets, wire
 from twistedbot.components import item_stack, typed_component
-from twistedbot.factory import offline_uuid
+from twistedbot.connection import offline_uuid
 from twistedbot.frames import FrameDecoder, encode
 from twistedbot.wire import Reader, WireError
 
@@ -157,6 +157,14 @@ def test_section_blocks_update():
     change = 9 << 12 | 1 << 8 | 2 << 4 | 3  # x 1, z 2, y 3
     data = struct.pack(">Q", section) + b"\x01" + wire.varint(change)
     assert read(packets.section_blocks_update, data) == {"changes": [(-15, -61, 34, 9)]}
+
+
+@pytest.mark.parametrize("state", [37840, 10 ** 9])
+def test_changes_to_a_wrong_block(state):
+    with pytest.raises(WireError):
+        packets.block_update(Reader(bytes(8) + wire.varint(state)))
+    with pytest.raises(WireError):
+        packets.section_blocks_update(Reader(bytes(8) + b"\x01" + wire.varint(state << 12 & 0x7FFFFFFF)))
 
 
 def test_low_precision_vector():

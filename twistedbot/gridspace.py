@@ -48,7 +48,7 @@ class NodeState:
         self.platform_y = y if floor is None else floor
         harmful = self.block.is_harmful or above.is_harmful or (floor is not None and below.is_harmful)
         self.can_be = (
-            grid.is_loaded(x, z) and not harmful
+            not harmful  # so it is not unknown either
             and grid.is_free(AABB(x + NEAR, self.platform_y, z + NEAR,
                                   x + FAR, self.platform_y + config.PLAYER_HEIGHT, z + FAR))
         )

@@ -50,6 +50,41 @@ def test_section(bits, palette):
     assert [section.get(i) for i in range(4096)] == expected
 
 
+@pytest.mark.parametrize("data", [
+    b"\0" + wire.varint(37840), b"\0" + wire.varint(-1),
+    b"\x04\x02" + wire.varint(1) + wire.varint(37840) + packed(4, [0] * 4096),
+])
+def test_section_with_a_wrong_palette(data):
+    with pytest.raises(wire.WireError):
+        Section.read(wire.Reader(data))
+
+
+@pytest.mark.parametrize("index", [0, 1000, 4095])
+@pytest.mark.parametrize("bits,palette,wrong", [
+    (4, 2, 2), (4, 15, 15), (5, 17, 17), (5, 17, 31), (6, 40, 40), (7, 70, 127), (8, 200, 255),
+    (16, 0, 37840), (16, 0, 65535),
+])
+def test_section_with_a_wrong_block(bits, palette, wrong, index):
+    """It would end the bot when it gets there, or the bot would fall through it."""
+    values = [1] * 4096
+    head = bytes([bits]) + (wire.varint(palette) + b"\1" * palette if palette else b"")
+    assert Section.read(wire.Reader(head + packed(bits, values))).get(index) == 1
+    values[index] = wrong
+    with pytest.raises(wire.WireError):
+        Section.read(wire.Reader(head + packed(bits, values)))
+
+
+@pytest.mark.parametrize("bits,size,free", [(5, 17, 8), (5, 9, 8), (6, 40, 4), (7, 70, 8)])
+def test_bits_after_the_last_block_mean_nothing(bits, size, free):
+    """Longs of 12 numbers with 5 bits have place for 4104 of them. Each long also has bits that belong to none."""
+    values = [i % size for i in range(4096)]
+    longs = struct.unpack(">" + "Q" * -(-4096 // (64 // bits)), packed(bits, values + [(1 << bits) - 1] * free))
+    rest = 64 // bits * bits
+    data = struct.pack(f">{len(longs)}Q", *(n | (1 << 64) - (1 << rest) for n in longs))
+    section = Section.read(wire.Reader(bytes([bits]) + wire.varint(size) + bytes(range(size)) + data))
+    assert [section.get(i) for i in range(4096)] == values
+
+
 def test_chunk_packet():
     single = b"\0\x01" b"\0\0" + b"\0" + wire.varint(9) + b"\0" + wire.varint(1)
     many_biomes = b"\0\0\0\0" + b"\0" + wire.varint(1) + b"\x02" + wire.varint(3) + b"\x01\x02\x03" + b"\0" * 1024

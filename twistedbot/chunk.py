@@ -3,10 +3,18 @@
 import array
 import sys
 
-from . import gamedata
+from . import gamedata, wire
 
 SECTION_SIZE = 16 * 16 * 16
 DIRECT_BITS = (gamedata.STATE_COUNT - 1).bit_length()
+
+
+def read_state(reader):
+    """State id of a block. A wrong one must not get into the world, it would fail only when something looks at it."""
+    state_id = reader.varint()
+    if not 0 <= state_id < gamedata.STATE_COUNT:
+        raise wire.WireError(f"unknown block state {state_id}")
+    return state_id
 
 
 class Section:
@@ -26,14 +34,16 @@ class Section:
     def read(cls, reader):
         bits = reader.u8()
         if bits == 0:
-            return cls(0, [reader.varint()], None)
+            return cls(0, [read_state(reader)], None)
         if bits <= 8:
             bits = max(bits, 4)
-            palette = reader.list(reader.varint)
+            palette = reader.list(lambda: read_state(reader))
         else:
             bits = DIRECT_BITS
             palette = None
-        return cls(bits, palette, read_longs(reader, SECTION_SIZE, bits))
+        longs = read_longs(reader, SECTION_SIZE, bits)
+        check_longs(longs, SECTION_SIZE, bits, gamedata.STATE_COUNT if palette is None else len(palette))
+        return cls(bits, palette, longs)
 
     @classmethod
     def air(cls):
@@ -62,6 +72,19 @@ def read_longs(reader, entries, bits):
     if sys.byteorder == "little":
         longs.byteswap()
     return longs
+
+
+def check_longs(longs, entries, bits, limit):
+    """All the entries must be lower than the limit. The bits that are left after the last one mean nothing."""
+    mask, per_long = (1 << bits) - 1, 64 // bits
+    if limit > mask:
+        return
+    in_last = entries - (len(longs) - 1) * per_long
+    last = longs[-1] & ((1 << in_last * bits) - 1)
+    for long in {*longs[:-1], last}:  # most of them repeat
+        for shift in range(0, per_long * bits, bits):
+            if long >> shift & mask >= limit:
+                raise wire.WireError(f"block {long >> shift & mask} in a section that has {limit}")
 
 
 class Chunk:
