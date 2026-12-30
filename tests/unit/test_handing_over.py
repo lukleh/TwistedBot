@@ -371,6 +371,7 @@ class Ground(LateServer):
         super().__init__(world, slots, latency)
         self.walks_at, self.speed = walks_at, speed
         self.on_ground, self.got, self.taken_back = [], 0, 0
+        self.strays = {}  # which of the thrown ones do not get to the commander, and where they lie
         world.bot.location_received = True
         self.step, world.bot.jobs.step = world.bot.jobs.step, lambda: None
 
@@ -409,6 +410,8 @@ class Ground(LateServer):
                             body.position_eyelevel.offset(dy=-0.3))
             entity.data["item"] = stack("oak_log")
             entity.position = body.position + Vector(look.x * way, 0, look.z * way)
+            if self.thrown.total() in self.strays:
+                entity.position = self.strays[self.thrown.total()]
             self.world.entities.add(entity)
             self.on_ground.append((entity, self.now + 40))
 
@@ -501,3 +504,31 @@ def test_goes_up_to_the_commander_when_the_logs_would_fall_down(world):
     assert not comes_to(grid, body.position_eyelevel, commander.position)
     assert server.bring(9).reason is None
     assert server.thrown == {"oak_log": 9} and all(places) and body.y > 1.5
+
+
+@pytest.mark.parametrize("latency", [0, 2])
+@pytest.mark.parametrize("strays", [[1], [5], [2, 3, 9], [9, 10, 11]])  # the tenth and the next are thrown again
+def test_fetches_what_did_not_get_to_the_commander(world, strays, latency):
+    server = Ground(world, {20: stack("oak_log", 9)}, latency, 10 ** 6, 0)
+    server.strays = {n: Vector(3.5 + i, 1, 4.5) for i, n in enumerate(strays)}
+    world.bot.jobs.order("bring", what="logs", count=9)
+    outcome = server.run()
+    assert outcome.reason is None
+    assert (server.got, server.taken_back, server.on_ground) == (9, len(strays), [])
+
+
+def test_says_when_a_log_is_lost(world):
+    server = Ground(world, {20: stack("oak_log", 9)}, 1, 10 ** 6, 0)
+    server.strays = {3: Vector(5.5, -30, 5.5)}
+    world.bot.jobs.order("bring", what="logs", count=9)
+    outcome = server.run()
+    assert outcome.reason is Reason.NO_PATH and "1x oak_log fell where I cannot get it" in outcome.detail
+    assert server.got == 8 and len(server.on_ground) == 1
+
+
+def test_leaves_what_the_commander_has_no_room_for(world):
+    server = Ground(world, {20: stack("oak_log", 9)}, 1, 10 ** 6, 0)
+    server.on_ground = type("Nobody", (list,), {"append": lambda self, drop: None})()  # takes it
+    world.bot.jobs.order("bring", what="logs", count=5)
+    outcome = server.run()
+    assert outcome.reason is None and server.thrown == {"oak_log": 5}

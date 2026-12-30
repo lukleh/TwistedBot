@@ -1026,12 +1026,30 @@ def test_throws_up_steps_with_a_hole_before_them(bot, arena, commander):
     wait_until(lambda: logs_of(arena, COMMANDER) == 12, 8, lambda: logs_of(arena, COMMANDER))
 
 
+def test_fetches_a_log_that_the_commander_did_not_get(bot, arena, commander):
+    """Two of the thrown ones come to lie somewhere else."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"tp {COMMANDER} ~-2.5 {y} 0.5",
+          f"item replace entity {BOT} inventory.7 with oak_log 9")
+    time.sleep(0.5)
+    before = commander.say("bring 5 logs")
+    moved = 0
+    while moved < 2 and "finished" not in str(commander.chat[before:]):
+        moved += "Teleported" in arena.rcon(f"execute positioned {MIDDLE} {y} 0 as @e[type=item,distance=..6,limit=1,"
+                                            f"tag=!moved] run tp @s {MIDDLE + 5 + moved} {y} 4")
+        arena.rcon(f"execute positioned {MIDDLE + 5} {y} 4 run tag @e[type=item,distance=..3] add moved")
+    assert moved == 2
+    answer(commander, before, "bring 5 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 5, 8, lambda: logs_of(arena, COMMANDER))
+
+
 @pytest.mark.alone
 def test_leaves_what_players_have_put_on_a_tree(bot, arena, commander):
     y = FLOOR
     grow(arena, (6, 5))
     arena(f"clear {COMMANDER}", f"setblock ~7 {y + 1} 5 oak_wall_sign[facing=east]",
           f"setblock ~5 {y} 5 wall_torch[facing=west]",
+          f"setblock ~6 {y + 2} 4 stone",  # there is not always a leaf, and the command fails when nothing changes
           f"setblock ~6 {y + 2} 4 air",  # a frame falls down when there is a leaf in its place
           f"summon item_frame ~6 {y + 2} 4 {{Facing:2,Item:{{id:oak_log}}}}")
     time.sleep(0.5)

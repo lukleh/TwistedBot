@@ -26,7 +26,6 @@ MAX_PICK_UP_TICKS = 60  # they cannot be picked up at once
 HAND_OVER_DISTANCE = 4
 MAX_MISSES = 20  # times in a row that the commander has moved before the bot could throw
 AIM_TOLERANCE = 0.1  # blocks that the bot may slide after it has aimed
-PICK_UP_DISTANCE = 1.5
 THROWN_BELOW_EYES = 0.3
 LANDS_NEAR = 1.3  # from the middle of the commander, to each side
 MAX_FLIGHT_TICKS = 60
@@ -521,6 +520,7 @@ async def hand_over(job, wanted, count, meeting_place):
         count -= thrown
         if count == 0:
             await leave_to_commander(job, drops)
+            await fetch(job, drops)
         if returned := take_back(job, drops):
             count += returned
             returns += 1
@@ -533,15 +533,31 @@ async def hand_over(job, wanted, count, meeting_place):
 
 
 async def leave_to_commander(job, drops):
-    """Waits as long as something thrown lies so near that the bot would pick it up."""
-    def are_far():
-        found = [entity for eid in drops if (entity := job.world.entities.get_entity(eid)) is not None]
-        return all(max(abs(way.x), abs(way.z)) > PICK_UP_DISTANCE
-                   for way in (entity.position - job.body.position for entity in found))
+    """Waits until somebody has everything that was thrown, or could have had it."""
     for _ in range(MAX_PICK_UP_TICKS):
-        if are_far():
+        if not lying(job, drops):
             return
         await job.tick()
+
+
+def lying(job, drops):
+    return [entity for eid in drops if (entity := job.world.entities.get_entity(eid)) is not None]
+
+
+async def fetch(job, drops):
+    """Gets back what has fallen where the commander does not pick it up: each throw flies a little differently. What
+    lies at their feet stays there, then they have no room for it."""
+    lost = []
+    for entity in lying(job, drops):
+        if job.world.commander.in_game and is_at_feet(entity.position, job.world.commander.entity.position):
+            continue
+        try:
+            await pick_up(job, entity)
+        except Failed as e:
+            log.msg(e.detail)
+            lost.append(str(entity.data["item"]))
+    if lost:
+        raise Failed(Reason.NO_PATH, f"{', '.join(lost)} fell where I cannot get it")
 
 
 def take_back(job, drops):
@@ -667,7 +683,12 @@ def comes_to(grid, eyes, target):
         velocity = [velocity[0] * drag, velocity[1] * 0.98, velocity[2] * drag]
         if is_lying and max(abs(velocity[0]), abs(velocity[2])) < 0.01:
             break
-    return max(abs(x - target.x), abs(z - target.z)) < LANDS_NEAR and -0.4 < y - target.y < 1.8
+    return is_at_feet(Vector(x, y, z), target)
+
+
+def is_at_feet(position, player):
+    way = position - player
+    return max(abs(way.x), abs(way.z)) < LANDS_NEAR and -0.4 < way.y < 1.8
 
 
 def drop_box(x, y, z):
