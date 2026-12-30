@@ -96,7 +96,9 @@ The server repeats the movement of the bot and sends it back when the result dif
 
 	uv run tools/physics_reference/run.py --eula
 
-It covers every block with its own shape or movement but those that the bot avoids, and water, ladders, corners, edges, sneaking, all attributes that change the movement, and knockback. It needs Docker, downloads the server from Mojang and opens no public port; `--eula` says that you agree to the [Minecraft EULA](https://aka.ms/MinecraftEULA). With `--java` and `--server` it uses your own Java (a JDK) and server instead. It prints which blocks are in no arena and which are compared but not counted. `--seed` and `--count` give other arenas and more of them.
+It covers every block with its own shape or movement but those that the bot avoids, and water, ladders, corners, edges, sneaking, the attributes that change the movement, and knockback. It needs Docker, downloads the server from Mojang and opens no public port; `--eula` says that you agree to the [Minecraft EULA](https://aka.ms/MinecraftEULA). With `--java` and `--server` it uses your own Java (a JDK) and server instead. It prints which blocks are in no arena and which are compared but not counted. `--seed` and `--count` give other arenas and more of them.
+
+Not always the same is the movement of a player with another size (`scale`), such as when it grows into soul sand, and of one who sneaks with a step height of zero. Only commands do that, so the random arenas leave it out. When the tool is killed (`kill -9`) its temporary directory stays, and also its container if that has not started yet. With `--count 0` nothing names the blocks that are compared but not counted.
 
 The unit tests notice most mistakes, but not all of them, so after a change in physics.py or collisions.py run it with a few seeds. `--save` writes some of the arenas to tests/unit/physics_cases.json.gz, which the unit tests repeat without Java.
 

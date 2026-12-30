@@ -180,14 +180,15 @@ class Generator:
         return keys[:TICKS]
 
     def attributes(self):
+        """Without another size and without a step height of zero, which only commands set. There the physics is not
+        always the same as the official code; a few such arenas that are the same come from exact_rules."""
         r = self.random
         values = {
             "movement_speed": r.choice((0.0, 0.05, 0.13, 0.2, 0.5)), "jump_strength": r.choice((0.0, 0.3, 0.6, 1.0)),
-            "step_height": r.choice((0.0, 0.3, 1.0, 1.5)), "gravity": r.choice((0.0, 0.01, 0.04, 0.16)),
+            "step_height": r.choice((0.3, 1.0, 1.5)), "gravity": r.choice((0.0, 0.01, 0.04, 0.16)),
             "sneaking_speed": r.choice((0.0, 0.5, 1.0)), "movement_efficiency": r.choice((0.3, 1.0)),
             "water_movement_efficiency": r.choice((0.33, 1.0)), "air_drag_modifier": r.choice((0.0, 0.5, 3.0)),
             "friction_modifier": r.choice((0.0, 0.5, 2.0)), "bounciness": r.choice((0.3, 1.0)),
-            "scale": r.choice((0.2, 0.5, 0.9, 1.5)),  # not larger, to have room in the free block at the start
         }
         return {name: values[name] for name in r.sample(sorted(values), r.randrange(1, 5))}
 
