@@ -43,7 +43,7 @@ class AStar:
         self.start = start
         self.goals = frozenset(goals)
         self.avoid = avoid
-        self.max_cost = max(config.PATHFIND_MIN_LIMIT, min(
+        self.max_length = max(config.PATHFIND_MIN_LIMIT, min(
             max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
         self.path = None
         self.closed = set()
@@ -58,7 +58,7 @@ class AStar:
         yield from self._search(config.COST_FARMLAND)
         if self.was_cut_off and self.path is None and self.has_spoiled:
             self.closed, self.was_cut_off = set(), False
-            yield from self._search(0)  # a field must not make the way too long
+            yield from self._search(0)  # when the ways around fields are too long
         result = "no path" if self.path is None else f"path {len(self.path)} steps long"
         log.msg(f"{result} from {self.start} to {self._goals_text()}, "
                 f"{time.monotonic() - t_start:.2f} sec, {len(self.closed)} nodes")
@@ -67,6 +67,7 @@ class AStar:
         order = itertools.count()  # breaks ties, coordinates cannot be compared
         came_from = {self.start: None}
         costs = {self.start: 0}
+        lengths = {self.start: 0}  # the same without what the fields cost
         closed = self.closed
         heap = [(self._estimate(self.start), next(order), self.start)]
         while heap:
@@ -82,16 +83,18 @@ class AStar:
                 break
             for state in self.graph.neighbours_of(current):
                 coords = state.coords
-                cost = costs[current] + edge_cost(current, coords)
+                step = edge_cost(current, coords)
+                length, cost = lengths[current] + step, costs[current] + step
                 if self.graph.spoils_farmland(self.graph.get_state_coords(current), state):
                     cost += cost_of_farmland
                     self.has_spoiled = True
-                if cost > self.max_cost:
+                if length > self.max_length:
                     self.was_cut_off = True
                     continue
                 if cost >= costs.get(coords, math.inf) or (current, coords) in self.avoid:
                     continue
                 costs[coords] = cost
+                lengths[coords] = length
                 came_from[coords] = current
                 heapq.heappush(heap, (cost + self._estimate(coords), next(order), coords))
             if len(closed) % NODES_PER_ITERATION == 0:
