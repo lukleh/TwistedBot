@@ -272,7 +272,7 @@ async def connect(host, port, name, receiver, broken):
             transport, connection = await asyncio.get_running_loop().create_connection(
                 lambda: Connection(host, port, name, receiver, broken), host, port)
     except OSError as e:
-        log.msg(f"Connection failed, reason: {e or 'no answer'}")
+        log.msg(f"Connection failed, reason: {str(e) or 'no answer'}")
         return None
     log.msg(f"connected to {host}:{port}")
     try:
