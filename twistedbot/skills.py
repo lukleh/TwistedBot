@@ -41,6 +41,7 @@ async def look_at(job, entity):
 async def show_cursor(job):
     last = None
     while True:
+        await job.look_after_itself()
         player = commander_entity(job)
         look_vector = utils.yaw_pitch_to_vector(player.yaw, player.pitch)
         block = job.world.grid.raycast_to_block(player.position_eyelevel, look_vector)

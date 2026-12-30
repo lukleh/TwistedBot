@@ -113,3 +113,11 @@ def test_food_that_is_no_food(world):
     world.bot.jobs.order("eat", item_name="oak_log")
     run(world, 5)
     assert world.bot.jobs.history[-1].detail == "cannot eat oak_log" and not bites(world)
+
+
+def test_eats_while_it_shows_the_cursor(world):
+    hungry(world, stack("bread"))
+    world.commander.eid = 5
+    world.bot.jobs.order("show cursor")
+    run(world, 5)
+    assert len(bites(world)) == 1
