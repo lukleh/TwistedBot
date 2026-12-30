@@ -987,7 +987,7 @@ def test_is_moved_in_the_moment_of_throwing(bot, arena, commander, delay):
 
 
 @pytest.mark.alone
-def test_throws_again_what_it_picks_up_on_the_way(bot, arena, commander):
+def test_says_what_it_picks_up_on_the_way(bot, arena, commander):
     """The commander walks away over what the bot has thrown to them, faster than they can pick it up."""
     y = FLOOR
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64",
@@ -1003,13 +1003,18 @@ def test_throws_again_what_it_picks_up_on_the_way(bot, arena, commander):
             time.sleep(0.02)
             now = logs_of(arena, BOT)
             taken_back, held = taken_back + max(0, now - held), now
-    answer(commander, before, "bring 32 logs finished", 90)
+    text = answer(commander, before, "I have picked up", 90)
     time.sleep(2.5)
-    lying = arena.rcon(f"execute positioned {MIDDLE} {y} 0 as @e[type=item,distance=..30] "
+    back = int(re.search(r"picked up (\d+) logs again", text)[1])
+    lying = sum(int(count) for count in re.findall(r"(\d+) logs did not get to you, they lie at", text))
+    assert taken_back and back == logs_of(arena, BOT) - 32, (taken_back, text)
+    assert lying == logs_on_the_ground(arena) and logs_of(arena, COMMANDER) == 32 - back - lying, text
+
+
+def logs_on_the_ground(arena):
+    lying = arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 as @e[type=item,distance=..30] "
                        "run data get entity @s Item.count")
-    lying = sum(int(count) for count in re.findall(r"entity data: (\d+)", lying))
-    assert logs_of(arena, BOT) == 32 and logs_of(arena, COMMANDER) + lying == 32, (taken_back, lying)
-    assert taken_back, "the test has not shown anything"
+    return sum(int(count) for count in re.findall(r"entity data: (\d+)", lying))
 
 
 def test_throws_up_steps_with_a_hole_before_them(bot, arena, commander):
@@ -1026,21 +1031,36 @@ def test_throws_up_steps_with_a_hole_before_them(bot, arena, commander):
     wait_until(lambda: logs_of(arena, COMMANDER) == 12, 8, lambda: logs_of(arena, COMMANDER))
 
 
-def test_fetches_a_log_that_the_commander_did_not_get(bot, arena, commander):
-    """Two of the thrown ones come to lie somewhere else."""
+@pytest.mark.parametrize("others", [0, 1, 3])
+@pytest.mark.parametrize("is_near", [False, True])
+def test_says_where_a_log_lies_that_the_commander_did_not_get(bot, arena, commander, others, is_near):
+    """Two of the thrown ones come to lie somewhere else, perhaps on logs that were there before."""
     y = FLOOR
+    x, z = MIDDLE + 5, 4
     arena(f"clear {COMMANDER}", f"tp {COMMANDER} ~-2.5 {y} 0.5",
           f"item replace entity {BOT} inventory.7 with oak_log 9")
+    if others:
+        arena.rcon(f'summon item {x} {y} {z} {{Item:{{id:"oak_log",count:{others}}},Tags:["moved"]}}')
     time.sleep(0.5)
     before = commander.say("bring 5 logs")
     moved = 0
-    while moved < 2 and "finished" not in str(commander.chat[before:]):
-        moved += "Teleported" in arena.rcon(f"execute positioned {MIDDLE} {y} 0 as @e[type=item,distance=..6,limit=1,"
-                                            f"tag=!moved] run tp @s {MIDDLE + 5 + moved} {y} 4")
-        arena.rcon(f"execute positioned {MIDDLE + 5} {y} 4 run tag @e[type=item,distance=..3] add moved")
+    end = time.monotonic() + 20
+    while moved < 2 and time.monotonic() < end:
+        if "Teleported" in arena.rcon(f"execute positioned {MIDDLE} {y} 0 as @e[type=item,distance=..5,limit=1,"
+                                      f"tag=!moved] run tp @s {x} {y} {z}"):
+            moved += 1
+            arena.rcon(f"execute positioned {x} {y} {z} run tag @e[type=item,distance=..1] add moved")
     assert moved == 2
-    answer(commander, before, "bring 5 logs finished", 60)
-    wait_until(lambda: logs_of(arena, COMMANDER) == 5, 8, lambda: logs_of(arena, COMMANDER))
+    wait_until(lambda: logs_of(arena, COMMANDER) == 3, 8, lambda: logs_of(arena, COMMANDER))
+    if is_near:  # the commander goes there and gets all
+        arena(f"tp {COMMANDER} {x} {y} {z}")
+        answer(commander, before, "bring 5 logs finished", 30)
+        wait_until(lambda: logs_of(arena, COMMANDER) == 5 + others, 8, lambda: logs_of(arena, COMMANDER))
+    else:
+        text = answer(commander, before, "did not get to you", 30)
+        assert f"2 logs did not get to you, they lie at <{x} {y} {z}>" in text
+        assert logs_of(arena, COMMANDER) == 3 and logs_on_the_ground(arena) == 2 + others
+    assert logs_of(arena, BOT) == 4
 
 
 @pytest.mark.alone
@@ -1100,12 +1120,14 @@ def test_commander_who_leaves_while_it_throws(bot, arena, commander):
     held = logs_of(arena, BOT)
     assert held > 14
     arena(f"tp {COMMANDER} ~0.5 {FLOOR} -4.5")
-    answer(commander, before, "bring 50 logs finished", 60)
-    # What it threw just before they left stays on the ground or comes back to it, and is not thrown again.
-    # How much that is depends on how fast they left; the unit tests check the exact numbers.
-    wait_until(lambda: logs_of(arena, COMMANDER) > 0)
-    time.sleep(2)
-    assert logs_of(arena, COMMANDER) <= 50 and logs_of(arena, BOT) >= 14
+    # What it threw just before they left stays on the ground or comes back to it, and is not thrown again. How much
+    # that is depends on how fast they left.
+    text = wait_until(lambda: next((m for name, m in commander.chat[before:] if name == BOT and (
+        "finished" in m or "did not get" in m or "I have picked up" in m)), None), 60, "the end of the job")
+    back = sum(int(count) for count in re.findall(r"picked up (\d+) logs again", text))
+    lying = sum(int(count) for count in re.findall(r"(\d+) logs did not get to you", text))
+    wait_until(lambda: logs_of(arena, COMMANDER) == 50 - back - lying, 5, lambda: (logs_of(arena, COMMANDER), text))
+    assert logs_of(arena, BOT) == 14 + back and logs_on_the_ground(arena) == lying, text
 
 
 def test_hands_over_many(bot, arena, commander):
