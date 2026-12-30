@@ -550,15 +550,15 @@ def test_says_when_a_log_has_gone(world):
                 break
     server.tick = tick
     outcome = server.bring(9)
-    assert outcome.detail == "1 logs did not get to you and I do not know where they are" and server.got == 8
+    assert outcome.detail == "1 logs may not have got to you, I do not know where they are" and server.got == 8
 
 
 def lie(world, eid, count, is_thrown, name="oak_log"):
     entity = Entity(eid, gamedata.ENTITIES.index("item"), Vector(5 + eid / 10, 1, 5))
     entity.data["item"] = stack(name, count)
-    world.entities.thrown.hand = entity.position if is_thrown else None
+    world.entities.thrown.hands = (lambda: [entity.position]) if is_thrown else None
     world.entities.add(entity)
-    world.entities.thrown.hand = None
+    world.entities.thrown.hands = None
     return entity
 
 
@@ -596,6 +596,20 @@ def test_stack_that_grows_by_less_is_not_the_one(world):
     world.updates.packet("remove_entities", {"eids": [2]})
     grow(world, 1, 5)
     assert thrown.gone and not thrown.still_lying(world.entities)
+
+
+@pytest.mark.parametrize("latency", [0, 2])
+def test_is_moved_before_the_server_throws(world, latency):
+    """The log appears where the bot is then. It gets to know the new place first."""
+    server = LateServer(world, {20: stack("oak_log", 3)}, latency)
+    server.strays = {1: Vector(9.5, 1, 9.5)}
+    old = server.fly
+
+    def fly(name):
+        world.bot.bot_object.set_xyz(8.5, 1, 7.5)
+        old(name)
+    server.fly = fly
+    assert server.bring(1).detail == "1 logs did not get to you, they lie at <9 1 9>"
 
 
 def test_does_not_say_that_logs_of_another_world_lie_there(world):

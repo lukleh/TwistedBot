@@ -540,7 +540,7 @@ def what_did_not_arrive(job, wanted):
     if back := thrown.taken["bot"]:
         said.append(f"I have picked up {back} {wanted.name} again")
     if (gone := order.given - order.unconfirmed - thrown.delivered() - lying.total() - back) > 0:
-        said.append(f"{gone} {wanted.name} did not get to you and I do not know where they are")
+        said.append(f"{gone} {wanted.name} may not have got to you, I do not know where they are")
     return said
 
 
@@ -713,6 +713,10 @@ def thrown_distance(pitch, height):
     return distance + speed * 1.43  # it slides
 
 
+def hand_of(body):
+    return body.position_eyelevel.offset(dy=-THROWN_BELOW_EYES)
+
+
 async def throw(job, wanted, count):
     """Throws some of them from one slot. Returns how many were thrown, or could have been.
 
@@ -746,13 +750,14 @@ async def throw(job, wanted, count):
     # What somebody gives the bot raises it. What the bot picks up can lower it, before the new slots come.
     before = max(before[item.name], inventory.count_items()[item.name])
     job.world.entities.thrown = order.thrown
-    order.thrown.hand = job.body.position_eyelevel.offset(dy=-THROWN_BELOW_EYES)
+    hand = hand_of(job.body)
+    order.thrown.hands = lambda: (hand, hand_of(job.body))  # the server can move the bot before it throws
     for _ in range(count):
         inventory.throw_one(slot)
     try:
         after = await ask_for_content(job)
     finally:
-        order.thrown.hand = None
+        order.thrown.hands = None
     # Less when the server has refused some, or when somebody has given the bot some. It cannot tell which.
     order.unconfirmed -= max(0, min(count, before - after[item.name]))
     return count
