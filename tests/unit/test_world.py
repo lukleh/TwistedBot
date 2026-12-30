@@ -8,6 +8,7 @@ from builder import find_state
 from fakes import came, said, sign, stack
 
 from twistedbot import config, gamedata, packets, wire
+from twistedbot.components import ItemStack
 from twistedbot.entities import Entity
 from twistedbot.plugins.base import PluginChatBase, PluginEventHandlerBase
 from twistedbot.updates import attribute_value
