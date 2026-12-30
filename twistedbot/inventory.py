@@ -40,18 +40,22 @@ class Inventory:
         self.opened_window = None
         self.first_shared = None  # number of the first shared slot in the opened window
         self.slots_after = 0
+        self.window_slots = None  # what is in the opened window without the shared ones, when the server has sent it
+        self.window_data = {}  # numbers that it shows, see WINDOW_DATA
 
     # ---- from the server
 
     def window_opened(self, window_id, menu=None):
         self.opened_window = window_id
-        self.first_shared = None
+        self.first_shared = self.window_slots = None
+        self.window_data = {}
         self.slots_after = SLOTS_AFTER_SHARED.get(menu, 0)
 
     def window_closed(self):
         """What was on the cursor goes back to the inventory or falls to the ground."""
-        self.opened_window = None
+        self.opened_window = self.window_slots = None
         self.cursor_item = None
+        self.unanswered = 0  # the server says nothing to clicks in a window that is not there
 
     def set_slots(self, window_id, slots, carried):
         self.cursor_item = carried
@@ -63,13 +67,22 @@ class Inventory:
         elif window_id == self.opened_window and (first := len(slots) - self.slots_after - SHARED_SLOTS) >= 0:
             self.first_shared = first
             self.slots[MAIN_SLOT:OFFHAND_SLOT] = slots[first:first + SHARED_SLOTS]
+            self.window_slots = slots[:first] + slots[first + SHARED_SLOTS:]
+            self.unanswered = max(0, self.unanswered - 1)
 
     def set_slot(self, window_id, slot, itemstack):
         if window_id == PLAYER_WINDOW:
             self.slots[slot] = itemstack
-        elif (window_id == self.opened_window and self.first_shared is not None
-              and 0 <= slot - self.first_shared < SHARED_SLOTS):
-            self.slots[MAIN_SLOT + slot - self.first_shared] = itemstack
+        elif window_id == self.opened_window and self.first_shared is not None:
+            place = slot - self.first_shared
+            if 0 <= place < SHARED_SLOTS:
+                self.slots[MAIN_SLOT + place] = itemstack
+            else:
+                self.window_slots[slot if place < 0 else slot - SHARED_SLOTS] = itemstack
+
+    def set_window_data(self, window_id, index, value):
+        if window_id == self.opened_window:
+            self.window_data[index] = value
 
     def set_by_index(self, index, itemstack):
         """The numbers that the server uses for the inventory of the player differ from those of the window."""
@@ -123,6 +136,13 @@ class Inventory:
         self.answer = None
         self.world.protocol.send("container_click", packets.container_click(
             PLAYER_WINDOW, NO_STATE, slot, button, mode))
+
+    def click_window(self, slot, button):
+        """In the opened window, with its numbers of the slots. The left button (0) takes the stack, puts it down or
+        changes it for what is there; the right one (1) puts down one item."""
+        self.unanswered += 1
+        self.world.protocol.send("container_click", packets.container_click(
+            self.opened_window, NO_STATE, slot, button, CLICK))
 
     def ask_for_content(self):
         """With a click that does nothing else."""

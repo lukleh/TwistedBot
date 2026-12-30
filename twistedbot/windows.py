@@ -1,0 +1,200 @@
+"""Chests, furnaces and other blocks with a window: what the bot puts there and what it takes.
+
+Only the content that the server sends says what has really moved, because hoppers and other players use them too.
+"""
+
+import contextlib
+
+from . import logbot
+from .inventory import MAIN_SLOT, OFFHAND_SLOT
+from .jobs import Failed, Reason, skill
+from .using import use_block
+
+log = logbot.getlogger("WINDOWS")
+
+MAX_ANSWER_TICKS = 100
+LEFT, RIGHT = 0, 1
+MAX_ROUNDS = 100  # stacks for one order
+
+FURNACES = "furnace", "blast_furnace", "smoker"
+INPUT, FUEL, RESULT = range(3)
+BURNING = 0  # number of the window: ticks until the fuel is burnt
+SMELTING_TICKS = 200
+CHECK_TICKS = 20
+
+
+@contextlib.asynccontextmanager
+async def window_of(job, coords):
+    """Opens the block and closes it at the end, whatever happens."""
+    inventory = job.world.inventory
+    inventory.close_window()
+    await use_block(job, coords)
+    name = job.world.grid.get_state(*coords.tuple).name
+    await job.until(lambda: inventory.window_slots is not None, MAX_ANSWER_TICKS, Reason.REFUSED,
+                    f"{name} at {coords} does not open")
+    try:
+        yield Window(job, inventory.opened_window, f"{name} at {coords}")
+    finally:
+        if inventory.world is job.world and job.world.protocol is not None:
+            inventory.close_window()
+
+
+class Window:
+    def __init__(self, job, number, title):
+        self.job, self.number, self.title = job, number, title
+        self.inventory = job.world.inventory
+
+    def check(self):
+        """The server closes it when the block is broken, or when somebody pushes the bot away."""
+        if self.inventory.opened_window != self.number:
+            raise Failed(Reason.MOVED, f"{self.title} was closed")
+
+    async def answers(self):
+        def is_answered():
+            self.check()
+            return self.inventory.unanswered == 0
+        await self.job.until(is_answered, MAX_ANSWER_TICKS, Reason.REFUSED, "the server does not answer my clicks")
+
+    def content(self):
+        """All slots by the number that the clicks need."""
+        inventory = self.inventory
+        first = inventory.first_shared
+        shared = inventory.slots[MAIN_SLOT:OFFHAND_SLOT]
+        return dict(enumerate(inventory.window_slots[:first] + shared + inventory.window_slots[first:]))
+
+    def own_slots(self):
+        first, size = self.inventory.first_shared, OFFHAND_SLOT - MAIN_SLOT
+        return [slot for slot in self.content() if not first <= slot < first + size]
+
+    def shared_slots(self):
+        first = self.inventory.first_shared
+        return list(range(first, first + OFFHAND_SLOT - MAIN_SLOT))
+
+    async def move(self, name, count, sources, targets):
+        """Moves so many from the ones to the others. Returns how many it could, by what the bot has then."""
+        gives = sources[0] in self.shared_slots()
+        start = self.held(name)
+
+        def moved():
+            return (start - self.held(name)) * (1 if gives else -1)
+        for _ in range(MAX_ROUNDS):
+            left = count - moved()
+            if left <= 0:
+                break
+            content = self.content()
+            source = next((slot for slot in sources if content[slot] is not None and content[slot].name == name), None)
+            if source is None:
+                break
+            item = content[source]
+            target = self.place_for(item, content, targets)
+            if target is None:
+                break
+            await self.carry(source, target, min(left, item.count), item.count)
+            if self.content()[source] is not None and self.content()[source].count >= item.count:
+                break  # the server does not want it there
+        return max(0, moved())
+
+    def held(self, name):
+        """What the bot picks up meanwhile does not count."""
+        return self.inventory.count_items()[name]
+
+    @staticmethod
+    def place_for(item, content, targets):
+        """First where the same is. What does not fit there goes back."""
+        most = item.get("max_stack_size", 64)
+        for slot in targets:
+            other = content[slot]
+            if other is not None and (other.name, other.changes) == (item.name, item.changes) and other.count < most:
+                return slot
+        return next((slot for slot in targets if content[slot] is None), None)
+
+    async def carry(self, source, target, count, available):
+        """What is not to be moved goes back. At the end the cursor is empty, or the window is closed, which does the
+        same."""
+        if self.inventory.cursor_item is not None:
+            raise Failed(Reason.REFUSED, f"I hold {self.inventory.cursor_item}")
+        self.inventory.click_window(source, LEFT)
+        if count == available:
+            self.inventory.click_window(target, LEFT)
+        else:
+            for _ in range(count):
+                self.inventory.click_window(target, RIGHT)
+        self.inventory.click_window(source, LEFT)
+        await self.answers()
+        if self.inventory.cursor_item is not None:
+            raise Failed(Reason.REFUSED, f"{self.inventory.cursor_item} does not go to {self.title}")
+
+
+# ---- skills
+
+@skill("put", title=lambda world, item_name, count, coords: f"put {count} {item_name} to {coords}")
+async def put(job, item_name, count, coords):
+    held = job.world.inventory.count_items()[item_name]
+    if held < count:
+        raise Failed(Reason.MISSING, f"I have only {held} {item_name}")
+    async with window_of(job, coords) as window:
+        moved = await window.move(item_name, count, window.shared_slots(), window.own_slots())
+        if moved < count:
+            raise Failed(Reason.REFUSED, f"only {moved} {item_name} could get to {window.title}")
+
+
+@skill("take", title=lambda world, item_name, count, coords: f"take {count} {item_name} from {coords}")
+async def take(job, item_name, count, coords):
+    async with window_of(job, coords) as window:
+        moved = await window.move(item_name, count, window.own_slots(), window.shared_slots())
+        if moved < count:
+            is_there = any(item is not None and item.name == item_name for item in job.world.inventory.window_slots)
+            raise Failed(Reason.REFUSED if is_there else Reason.MISSING,
+                         f"I got only {moved} {item_name} from {window.title}")
+
+
+@skill("smelt", title=lambda world, item_name, count, fuel, coords: f"smelt {count} {item_name} at {coords}")
+async def smelt(job, item_name, count, fuel, coords):
+    """Puts one piece of fuel after another, waits and takes what comes out. The furnace has to be empty."""
+    name = job.world.grid.get_state(*coords.tuple).name
+    if name not in FURNACES:
+        raise Failed(Reason.NOT_FOUND, f"there is no furnace at {coords}, but {name}")
+    inventory = job.world.inventory
+    held = inventory.count_items()[item_name]
+    if held < count:
+        raise Failed(Reason.MISSING, f"I have only {held} {item_name}")
+    async with window_of(job, coords) as window:
+        if inventory.window_slots[INPUT] is not None or inventory.window_slots[RESULT] is not None:
+            raise Failed(Reason.BLOCKED, f"{window.title} is not empty")
+        result = None
+        try:
+            done, waited = 0, 0
+            to_do = count
+            while done < count:
+                window.check()
+                slots = inventory.window_slots
+                if slots[RESULT] is not None and slots[INPUT] is None:
+                    result = slots[RESULT].name
+                    got = await window.move(result, slots[RESULT].count, [RESULT], window.shared_slots())
+                    if got == 0:
+                        raise Failed(Reason.REFUSED, f"I have no room for {result}")
+                    done, waited = done + got, 0
+                    continue
+                if slots[INPUT] is None and to_do:
+                    put_in = await window.move(item_name, min(to_do, 64), window.shared_slots(), [INPUT])
+                    if put_in == 0:
+                        raise Failed(Reason.REFUSED, f"{item_name} does not go to {window.title}")
+                    to_do -= put_in
+                    continue
+                if (slots[FUEL] is None and not inventory.window_data.get(BURNING)
+                        and await window.move(fuel, 1, window.shared_slots(), [FUEL]) == 0):
+                    raise Failed(Reason.MISSING, f"I have no {fuel} to burn")
+                before = slots[RESULT].count if slots[RESULT] else 0
+                await job.wait(CHECK_TICKS)
+                window.check()
+                now = inventory.window_slots[RESULT]
+                waited = 0 if (now.count if now else 0) > before else waited + CHECK_TICKS
+                if waited > 2 * SMELTING_TICKS:
+                    raise Failed(Reason.REFUSED, f"nothing comes from {item_name} in {window.title}")
+        except Failed:
+            if inventory.opened_window == window.number:  # it takes back what it has put there
+                for slot in (RESULT, INPUT, FUEL):
+                    item = inventory.window_slots[slot]
+                    if item is not None:
+                        await window.move(item.name, item.count, [slot], window.shared_slots())
+            raise

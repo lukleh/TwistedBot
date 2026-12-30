@@ -1,0 +1,291 @@
+"""Chests and furnaces, with a server that does with the clicks what AbstractContainerMenu.doClick does."""
+
+import random
+
+import pytest
+from builder import fill
+from fakes import came, said, stack
+from test_using import UsingServer, do, server  # noqa: F401
+
+from twistedbot import gamedata, wire
+from twistedbot.jobs import Reason
+from twistedbot.utils import Vector
+
+PLACE = Vector(3, 1, 0)
+
+
+class WindowServer(UsingServer):
+    """Opens the block at PLACE. The clicks are done in order and answered some ticks later."""
+
+    def __init__(self, world, block="chest", own=None, size=27, latency=0, seed=0):
+        super().__init__(world)
+        fill(world.grid, PLACE.tuple, PLACE.tuple, block)
+        self.block = block
+        self.own = [None] * size
+        for slot, item in (own or {}).items():
+            self.own[slot] = item
+        self.shared = list(world.inventory.slots[9:45])
+        self.cursor, self.number, self.is_open = None, 0, False
+        self.latency, self.random = latency, random.Random(seed)
+        self.now, self.queue = 0, []
+        self.opens = True
+        self.lit = self.cooked = 0
+        self.burns = {"coal": 1600, "stick": 100}
+        self.smelts = {"raw_iron": "iron_ingot"}
+        self.at = {}  # tick after the opening: what happens then
+        self.opened_at = None
+
+    def tick(self):
+        seen = self.seen
+        packets = self.protocol.sent[seen:]
+        clicks = [(name, body) for name, body in packets if name in ("container_click", "container_close")]
+        super().tick()
+        self.now += 1
+        for name, body in clicks:
+            if name == "container_close":
+                self.close()
+            elif self.is_open:
+                self.window_click(wire.Reader(body))
+        if self.block == "furnace":
+            self.smelt()
+        if self.opened_at is not None and self.now - self.opened_at in self.at:
+            self.at.pop(self.now - self.opened_at)()
+        while self.queue and self.queue[0][0] <= self.now:
+            _, name, fields = self.queue.pop(0)
+            came(self.world, name, **fields)
+
+    def click(self, r):
+        before = len(self.used)
+        super().click(r)
+        if self.clicks[-1][0] == PLACE and self.opens and len(self.used) == before:
+            self.number, self.is_open, self.opened_at = self.number + 1, True, self.now
+            menu = "furnace" if self.block == "furnace" else "generic_9x3"
+            self.send("open_screen", window_id=self.number, menu=gamedata.MENUS.index(menu), title="")
+            self.send_content()
+
+    def send(self, name, **fields):
+        when = self.now + self.latency + (self.random.random() < 0.1)
+        self.queue.append((max(when, self.queue[-1][0] if self.queue else 0), name, fields))
+
+    def send_content(self):
+        self.send("container_set_content", window_id=self.number, state_id=1, slots=[*self.own, *self.shared],
+                  carried=self.cursor)
+
+    def close(self, tell=False):
+        self.is_open = False
+        if self.cursor is not None:
+            self.shared[self.shared.index(None)], self.cursor = self.cursor, None
+        if tell:
+            self.send("container_close", window_id=self.number)
+
+    def window_click(self, r):
+        number, _, slot, button, mode = r.varint(), r.varint(), r.i16(), r.i8(), r.varint()
+        assert (number, mode) == (self.number, 0)
+        place, at = (self.own, slot) if slot < len(self.own) else (self.shared, slot - len(self.own))
+        item, held = place[at], self.cursor
+        is_result = self.block == "furnace" and slot == 2
+        if held is None:
+            place[at], self.cursor = None, item
+        elif is_result:
+            pass
+        elif item is None or item.name == held.name:
+            room = 64 - (item.count if item else 0)
+            n = min(room, 1 if button else held.count)
+            if n:
+                place[at] = stack(held.name, n + (item.count if item else 0))
+            self.cursor = stack(held.name, held.count - n) if held.count > n else None
+        else:
+            place[at], self.cursor = held, item
+        self.send_content()
+
+    def smelt(self):
+        before = list(self.own), self.lit
+        self.lit = max(0, self.lit - 1)
+        raw, fuel, result = self.own
+        if raw is not None and raw.name in self.smelts:
+            if not self.lit and fuel is not None and fuel.name in self.burns:
+                self.lit = self.burns[fuel.name]
+                self.own[1] = stack(fuel.name, fuel.count - 1) if fuel.count > 1 else None
+            if self.lit:
+                self.cooked += 1
+                if self.cooked == 200:
+                    self.cooked = 0
+                    self.own[0] = stack(raw.name, raw.count - 1) if raw.count > 1 else None
+                    self.own[2] = stack(self.smelts[raw.name], 1 + (result.count if result else 0))
+        if self.is_open:
+            for slot, item in enumerate(self.own):
+                if item is not before[0][slot]:
+                    self.send("container_set_slot", window_id=self.number, state_id=1, slot=slot, itemstack=item)
+            if self.lit != before[1]:
+                self.send("container_set_data", window_id=self.number, index=0, value=self.lit)
+
+    def count(self, name, where=None):
+        return sum(item.count for item in (self.shared if where is None else where) if item and item.name == name)
+
+
+def give(world, *items):
+    for slot in range(9, 45):
+        world.inventory.slots[slot] = None
+    for slot, item in items:
+        world.inventory.slots[slot] = item
+
+
+def result(world):
+    return world.bot.jobs.history[-1] if world.bot.jobs.history[-1].skill in ("put", "take", "smelt") else [
+        o for o in world.bot.jobs.history if o.skill in ("put", "take", "smelt")][-1]
+
+
+@pytest.mark.parametrize("latency", [0, 1, 4])
+@pytest.mark.parametrize("count", [1, 23, 64, 77, 100])
+def test_puts_the_exact_number(world, server, count, latency):  # noqa: F811
+    give(world, (20, stack("cobblestone", 40)), (36, stack("cobblestone", 60)), (21, stack("stick", 3)))
+    server = WindowServer(world, own={3: stack("cobblestone", 50), 0: stack("stick", 5)}, latency=latency)
+    do(world, server, "put", item_name="cobblestone", count=count, coords=PLACE)
+    assert result(world).reason is None
+    assert server.count("cobblestone", server.own) == 50 + count and server.count("cobblestone") == 100 - count
+    assert server.count("stick") == 3 and server.own[0].count == 5
+    assert not server.is_open and world.inventory.opened_window is None and world.inventory.cursor_item is None
+
+
+@pytest.mark.parametrize("latency", [0, 1, 4])
+@pytest.mark.parametrize("count", [1, 40, 64, 70])
+def test_takes_the_exact_number(world, server, count, latency):  # noqa: F811
+    give(world, (20, stack("cobblestone", 40)))
+    server = WindowServer(world, own={3: stack("cobblestone", 30), 26: stack("cobblestone", 64)}, latency=latency)
+    do(world, server, "take", item_name="cobblestone", count=count, coords=PLACE)
+    assert result(world).reason is None
+    assert server.count("cobblestone", server.own) == 94 - count and server.count("cobblestone") == 40 + count
+
+
+@pytest.mark.parametrize("order,held,own,reason,text", [
+    (("put", 9), 5, {}, Reason.MISSING, "I have only 5"),
+    (("put", 5), 5, {i: stack("dirt", 64) for i in range(27)}, Reason.REFUSED, "only 0 cobblestone could get"),
+    (("put", 5), 5, {i: stack("dirt", 64) for i in range(26)} | {26: stack("cobblestone", 62)}, Reason.REFUSED,
+     "only 2 cobblestone could get"),
+    (("take", 5), 0, {4: stack("cobblestone", 3)}, Reason.MISSING, "I got only 3"),
+    (("take", 5), 0, {}, Reason.MISSING, "I got only 0"),
+])
+def test_when_there_is_not_enough(world, server, order, held, own, reason, text):  # noqa: F811
+    give(world, *[(20, stack("cobblestone", held))] * bool(held))
+    server = WindowServer(world, own=own)
+    do(world, server, order[0], item_name="cobblestone", count=order[1], coords=PLACE)
+    assert result(world).reason is reason and text in result(world).detail
+    assert server.count("cobblestone") + server.count("cobblestone", server.own) == held + sum(
+        i.count for i in own.values() if i.name == "cobblestone")
+
+
+def test_takes_with_a_full_inventory(world, server):  # noqa: F811
+    give(world, *((slot, stack("dirt", 64)) for slot in range(9, 44)), (44, stack("cobblestone", 60)))
+    server = WindowServer(world, own={0: stack("cobblestone", 9)})
+    do(world, server, "take", item_name="cobblestone", count=9, coords=PLACE)
+    assert result(world).reason is Reason.REFUSED and "I got only 4" in result(world).detail
+    assert server.own[0].count == 5 and server.shared[35].count == 64
+
+
+def test_chest_that_does_not_open(world, server):  # noqa: F811
+    give(world, (20, stack("cobblestone", 40)))
+    server = WindowServer(world)
+    server.opens = False
+    do(world, server, "put", item_name="cobblestone", count=1, coords=PLACE)
+    assert result(world).reason is Reason.REFUSED and "does not open" in result(world).detail
+
+
+@pytest.mark.parametrize("latency", [0, 3])
+@pytest.mark.parametrize("tick", range(1, 14))
+def test_chest_that_is_closed_meanwhile(world, server, tick, latency):  # noqa: F811
+    """It ends, nothing is lost, and the inventory can be used again."""
+    give(world, *((slot, stack("cobblestone", 64)) for slot in range(9, 19)))
+    server = WindowServer(world, latency=latency)
+    server.at[tick] = lambda: server.close(tell=True)
+    do(world, server, "put", item_name="cobblestone", count=630, coords=PLACE)
+    outcome = result(world)  # it cannot tell a chest that is closed at once from one that does not open
+    assert outcome.reason in (Reason.MOVED, None) or "does not open" in outcome.detail
+    assert server.count("cobblestone") + server.count("cobblestone", server.own) == 640
+    assert world.inventory.opened_window is None and world.inventory.unanswered == 0
+
+
+@pytest.mark.parametrize("tick", range(1, 10))
+def test_somebody_else_uses_the_chest(world, server, tick):  # noqa: F811
+    """What is taken from the chest or put there meanwhile does not count as moved by the bot."""
+    give(world, (20, stack("cobblestone", 40)))
+    server = WindowServer(world, own={0: stack("cobblestone", 20)}, latency=1)
+
+    def change():
+        server.own[0] = None
+        server.send("container_set_slot", window_id=server.number, state_id=1, slot=0, itemstack=None)
+    server.at[tick] = change
+    do(world, server, "put", item_name="cobblestone", count=30, coords=PLACE)
+    assert result(world).reason is None and server.count("cobblestone") == 10
+
+
+@pytest.mark.parametrize("latency", [0, 3])
+@pytest.mark.parametrize("fuel,given,left", [("coal", 3, 1), ("stick", 40, 22)])
+def test_smelts(world, server, fuel, given, left, latency):  # noqa: F811
+    give(world, (20, stack("raw_iron", 11)), (21, stack(fuel, given)))
+    server = WindowServer(world, "furnace", size=3, latency=latency)
+    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel=fuel, coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert (server.count("iron_ingot"), server.count("raw_iron"), server.count(fuel)) == (9, 2, left)
+    assert server.own == [None] * 3
+
+
+def test_smelts_more_than_a_stack(world, server):  # noqa: F811
+    give(world, (20, stack("raw_iron", 64)), (22, stack("raw_iron", 10)), (21, stack("coal", 20)))
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=20000, item_name="raw_iron", count=70, fuel="coal", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert (server.count("iron_ingot"), server.count("raw_iron"), server.count("coal")) == (70, 4, 11)
+
+
+@pytest.mark.parametrize("item,fuel,given,text", [
+    ("raw_iron", "stick", 3, "I have no stick to burn"), ("dirt", "coal", 3, "nothing comes from dirt"),
+    ("raw_iron", "dirt", 0, "I have no dirt to burn"), ("raw_iron", "cobblestone", 3, "nothing comes from raw_iron")])
+def test_does_not_smelt(world, server, item, fuel, given, text):  # noqa: F811
+    """Everything that is left comes back."""
+    give(world, (20, stack(item, 5)), *[(21, stack(fuel, given))] * bool(given))
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=4000, item_name=item, count=5, fuel=fuel, coords=PLACE)
+    assert text in result(world).detail
+    assert server.count(item) + server.count("iron_ingot") == 5 and server.own == [None] * 3
+
+
+def test_furnace_of_somebody_else(world, server):  # noqa: F811
+    give(world, (20, stack("raw_iron", 5)), (21, stack("coal", 5)))
+    server = WindowServer(world, "furnace", own={0: stack("beef", 4)}, size=3)
+    do(world, server, "smelt", item_name="raw_iron", count=5, fuel="coal", coords=PLACE)
+    assert result(world).reason is Reason.BLOCKED and server.own[0].name == "beef"
+    fill(world.grid, PLACE.tuple, PLACE.tuple, "stone")
+    do(world, server, "smelt", item_name="raw_iron", count=5, fuel="coal", coords=PLACE)
+    assert result(world).reason is Reason.NOT_FOUND
+
+
+@pytest.mark.parametrize("line,skill,args", [
+    ("put 5 cobblestone 3 1 0", "put", {"item_name": "cobblestone", "count": 5, "coords": PLACE}),
+    ("take 12 raw iron 3 1 0", "take", {"item_name": "raw_iron", "count": 12, "coords": PLACE}),
+    ("smelt 5 raw iron with oak planks 3 1 0", "smelt",
+     {"item_name": "raw_iron", "count": 5, "fuel": "oak_planks", "coords": PLACE}),
+    ("put cobblestone 3 1 0", None, "put how many of what?"), ("put 0 stick 3 1 0", None, "put how many of what?"),
+    ("put 5 3 1 0", None, "put how many of what?"), ("smelt 5 raw iron 3 1 0", None, "smelt how many of what?"),
+    ("take 5 nonsense 3 1 0", None, "unknown item nonsense"), ("take 3 1 0", None, "take how many of what?"),
+    ("smelt 5 beef with 3 1 0", None, "unknown item "), ("put 5 stick 3 1", None, "where?"),
+])
+def test_command(world, line, skill, args):
+    world.chat.process_command_line("debug " + line)
+    order = world.bot.jobs.command
+    if skill is None:
+        assert order is None and args in said(world)[-1]
+    else:
+        assert (order.skill.name, order.args) == (skill, args)
+
+
+def test_window_after_another_one(world):
+    """The server can open one without closing the other. Its content is not that of the first."""
+    inventory = world.inventory
+    came(world, "open_screen", window_id=1, menu=gamedata.MENUS.index("generic_9x3"), title="")
+    came(world, "container_set_content", window_id=1, state_id=1, carried=None, slots=[stack("dirt")] + [None] * 62)
+    came(world, "container_set_data", window_id=1, index=0, value=5)
+    assert inventory.window_slots[0].name == "dirt" and inventory.window_data == {0: 5}
+    came(world, "open_screen", window_id=2, menu=gamedata.MENUS.index("furnace"), title="")
+    assert inventory.window_slots is None and inventory.window_data == {}
+    came(world, "container_set_data", window_id=1, index=0, value=5)
+    assert inventory.window_data == {}

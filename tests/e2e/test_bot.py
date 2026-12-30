@@ -676,6 +676,90 @@ def test_places_beside_a_chest_without_opening_it(bot, arena, commander):
     assert "Test passed" in arena(f"execute if block ~5 {y + 1} 5 cobblestone")
 
 
+def content(server, x, y, z):
+    """Of a block: the number of the slot, the item and how many."""
+    answer = server.rcon(f"data get block {MIDDLE + x} {y} {z} Items")
+    found = {}
+    for part in re.findall(r"\{[^{}]*\}", answer):
+        slot, name, count = (re.search(p, part) for p in (r"Slot: (\d+)b", r'id: "minecraft:(\w+)"', r"count: (\d+)"))
+        found[int(slot[1])] = name[1], int(count[1]) if count else 1
+    return found
+
+
+def held(server, name):
+    found = re.search(r"Found (\d+)", server(f"clear {BOT} {name} 0"))
+    return int(found[1]) if found else 0
+
+
+def test_puts_to_a_chest_and_takes(bot, arena, commander):
+    """The exact number, from more stacks, and what is there already stays."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"item replace block ~5 {y} 5 container.3 with cobblestone 60",
+          f"item replace block ~5 {y} 5 container.0 with stick 5", f"give {BOT} cobblestone 100", f"give {BOT} stick 3")
+    place = f"{MIDDLE + 5} {y} 5"
+    ask(commander, f"debug put 77 cobblestone {place}")
+    assert held(arena, "cobblestone") == 23 and held(arena, "stick") == 3
+    inside = content(arena, 5, y, 5)
+    assert sum(n for name, n in inside.values() if name == "cobblestone") == 137 and inside[0] == ("stick", 5)
+    ask(commander, f"debug take 70 cobblestone {place}")
+    assert held(arena, "cobblestone") == 93
+    ask(commander, f"debug take 6 stick {place}", "I got only 5 stick")
+    ask(commander, f"debug put 200 cobblestone {place}", "I have only 93 cobblestone")
+    assert held(arena, "stick") == 8 and held(arena, "cobblestone") == 93
+
+
+def test_large_chest(bot, arena, commander):
+    """The first half is full, so everything goes to the other one."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest[facing=north,type=left]", f"setblock ~6 {y} 5 chest[facing=north,type=right]",
+          *(f"item replace block ~6 {y} 5 container.{i} with dirt 64" for i in range(27)), f"give {BOT} cobblestone 70")
+    ask(commander, f"debug put 66 cobblestone {MIDDLE + 5} {y} 5")
+    assert sum(n for _, n in content(arena, 5, y, 5).values()) == 66 and held(arena, "cobblestone") == 4
+    ask(commander, f"debug take 65 cobblestone {MIDDLE + 6} {y} 5")
+    assert held(arena, "cobblestone") == 69
+
+
+def test_chest_that_does_not_open_or_is_full(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"setblock ~5 {y + 1} 5 stone", f"give {BOT} cobblestone 10")
+    place = f"{MIDDLE + 5} {y} 5"
+    ask(commander, f"debug put 1 cobblestone {place}", "does not open")
+    arena(f"setblock ~5 {y + 1} 5 air", *(f"item replace block ~5 {y} 5 container.{i} with dirt 64" for i in range(26)),
+          f"item replace block ~5 {y} 5 container.26 with cobblestone 60")
+    ask(commander, f"debug put 9 cobblestone {place}", "only 4 cobblestone could get")
+    assert held(arena, "cobblestone") == 6
+
+
+def test_chest_that_is_broken_meanwhile(bot, arena, commander):
+    """Nothing is lost, and the bot goes on."""
+    y = FLOOR
+    arena(f"setblock ~3 {y} 3 chest",
+          *(f"item replace entity {BOT} inventory.{i} with cobblestone 64" for i in range(9)))
+    before = commander.say(f"debug put 500 cobblestone {MIDDLE + 3} {y} 3")
+    wait_until(lambda: content(arena, 3, y, 3), 20)
+    arena(f"setblock ~3 {y} 3 air")
+    ends = "finished", "closed", "there is no"
+    wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), 30)
+    ask(commander, f"debug break {MIDDLE + 3} {y - 1} 3")
+
+
+def test_smelts(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"give {BOT} raw_iron 9", f"give {BOT} coal 3")
+    place = f"{MIDDLE + 5} {y} 5"
+    ask(commander, f"debug smelt 9 raw iron with coal {place}", timeout=120)
+    assert (held(arena, "iron_ingot"), held(arena, "raw_iron"), held(arena, "coal")) == (9, 0, 1)
+    ask(commander, f"debug smelt 1 coal with coal {place}", "nothing comes", timeout=60)
+
+
+def test_smelts_without_enough_fuel(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 5", f"give {BOT} stick 3")
+    ask(commander, f"debug smelt 5 beef with stick {MIDDLE + 5} {y} 5", "I have no stick to burn", timeout=60)
+    assert held(arena, "beef") + held(arena, "cooked_beef") == 5 and held(arena, "cooked_beef") >= 1
+    assert content(arena, 5, y, 5) == {}
+
+
 def test_places_where_it_stands(bot, arena, commander):
     """It has to go away first."""
     arena(f"give {BOT} cobblestone")
