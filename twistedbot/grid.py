@@ -46,7 +46,7 @@ class Grid:
 
     def get_state(self, x, y, z):
         chunk = self.chunks.get((x >> 4, z >> 4))
-        return blocks.AIR if chunk is None else blocks.state(chunk.get(x, y, z))
+        return blocks.UNKNOWN if chunk is None else blocks.state(chunk.get(x, y, z))
 
     def get_block(self, x, y, z):
         return Block(x, y, z, self.get_state(x, y, z))
@@ -118,6 +118,8 @@ class Grid:
         travelled = 0
         while travelled <= max_distance:
             state = self.get_state(*cell)
+            if state is blocks.UNKNOWN:
+                return None
             if any(_ray_hits(origin, step, box, cell) for box in state.outline):
                 return Block(*cell, state)
             axis = next_border.index(min(next_border))

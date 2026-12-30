@@ -9,6 +9,7 @@ from .eventregister import EventRegister
 from .grid import Grid
 from .inventory import Inventory
 from .signwaypoints import SignWayPoints
+from .updates import Updates
 
 log = logbot.getlogger("WORLD")
 
@@ -30,9 +31,7 @@ class Dimension:
 
 
 class World:
-    def __init__(self, host=None, port=None, commander_name=None, bot_name=None):
-        self.server_host = host
-        self.server_port = port
+    def __init__(self, commander_name, bot_name):
         self.eventregister = EventRegister(self)
         self.commander = Commander(self, commander_name)
         self.chat = Chat(self)
@@ -43,8 +42,8 @@ class World:
         self.bot = BotEntity(self, bot_name)
         self.game_ticks = 0
         self.logged_in = False
-        self.protocol = None
-        self.factory = None
+        self.protocol = None  # the connection
+        self.updates = Updates(self)
         self.eventregister.setup()  # plugins can use what is above
 
     @property

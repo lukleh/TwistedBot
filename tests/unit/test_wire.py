@@ -8,7 +8,7 @@ import pytest
 
 from twistedbot import gamedata, packets, wire
 from twistedbot.components import item_stack, typed_component
-from twistedbot.factory import offline_uuid
+from twistedbot.connection import offline_uuid
 from twistedbot.frames import FrameDecoder, encode
 from twistedbot.wire import Reader, WireError
 

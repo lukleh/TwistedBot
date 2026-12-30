@@ -1,4 +1,11 @@
-"""Connection to the server: login, configuration, and passing the packets of the game to the event handlers."""
+"""Connection to the server: login, configuration, and what has to be answered at once.
+
+It knows nothing about the bot. What the server says about the game goes decoded to a receiver, which has
+    connected(connection)   the connection can be used for sending, once the game starts
+    packet(name, fields)    a packet of the game, one of packets.CLIENTBOUND
+    game_left()             the server configures the player again, the game goes on with the next login
+    disconnected()
+"""
 
 import asyncio
 import hashlib
@@ -20,7 +27,7 @@ STABLE_AFTER = 30  # seconds in the game, after which the next reconnection does
 WIN_GAME = 4  # among the types of game_event
 COMPRESSION = 2  # among the options of login_finished
 CHUNKS_PER_TICK = 9.0
-CHAT_TYPES = {"minecraft:chat", "minecraft:msg_command_incoming"}
+REGISTRIES = {"minecraft:dimension_type", "minecraft:chat_type"}  # the others are not needed yet
 UNREPORTED_MESSAGES = 64  # signed messages received, after which the server wants to know about them
 # answers to a resource pack: accepted, downloaded, loaded
 RESOURCE_PACK_ANSWERS = (3, 4, 0)
@@ -40,18 +47,23 @@ def offline_uuid(name):
     return uuid.UUID(bytes=bytes(digest))
 
 
-class MineCraftProtocol(asyncio.Protocol):
-    def __init__(self, world, factory):
-        self.world = world
-        self.factory = factory
+class Connection(asyncio.Protocol):
+    def __init__(self, host, port, name, receiver, broken):
+        """In broken are the names of packets that have already caused a new connection."""
+        self.host = host
+        self.port = port
+        self.name = name
+        self.receiver = receiver
+        self.broken = broken
+        self.is_final = False  # connecting again would end the same way
+        self.playing_since = None
         self.closed = asyncio.get_running_loop().create_future()  # gets the error, or None
         self.state = "handshake"
         self.decoder = FrameDecoder()
         self.offered_threshold = None
         self.threshold = None  # not None when the compression is on
         self.uuid = None
-        self.dimension_types = []
-        self.chat_types = []
+        self.registries = {}  # name -> [(name of the entry, its data)]
         self.signed_messages = 0
 
     # ---- connection
@@ -59,12 +71,10 @@ class MineCraftProtocol(asyncio.Protocol):
     def connection_made(self, transport):
         self.transport = transport
         self.silence = utils.do_later(SILENCE_TIMEOUT, self.on_silence)
-        self.world.protocol = self
-        self.world.eventregister.fire("on_connection_made")
-        self.send("intention", packets.intention(gamedata.PROTOCOL, self.world.server_host, self.world.server_port))
+        self.receiver.connected(self)
+        self.send("intention", packets.intention(gamedata.PROTOCOL, self.host, self.port))
         self.state = "login"
-        name = self.world.bot.name
-        self.send("hello", wire.string(name) + offline_uuid(name).bytes)
+        self.send("hello", wire.string(self.name) + offline_uuid(self.name).bytes)
 
     def on_silence(self):
         log.msg(f"Nothing came from the server for {SILENCE_TIMEOUT} seconds, disconnecting")
@@ -72,7 +82,7 @@ class MineCraftProtocol(asyncio.Protocol):
 
     def connection_lost(self, error):
         self.silence.cancel()
-        self.world.eventregister.fire("on_connection_lost")
+        self.receiver.disconnected()
         if not self.closed.cancelled():  # when the program ends
             self.closed.set_result(error)
 
@@ -106,18 +116,31 @@ class MineCraftProtocol(asyncio.Protocol):
         if handler is not None:
             handler(reader)
         elif self.state == "play" and name in packets.CLIENTBOUND:
-            try:
-                arguments = packets.CLIENTBOUND[name](reader)
-            except Exception as e:  # the next packet starts at a known place
-                log.err(e, f"cannot decode {name}")
-                return
-            self.world.eventregister.fire(f"on_{name}", **arguments)
+            self.game_packet(name, reader)
+
+    def game_packet(self, name, reader):
+        try:
+            fields = packets.CLIENTBOUND[name](reader)
+            if name == "login":
+                self.signed_messages = 0
+                self.playing_since = self.playing_since or time.monotonic()
+            elif name == "player_chat" and fields["signed"]:
+                self.count_signed_message()
+            self.receiver.packet(name, fields)
+        except Exception as e:
+            log.err(e, f"cannot process {name}")
+            if name not in self.broken:  # otherwise it would go on forever
+                log.msg("What the bot knows about the world is wrong now, connecting again")
+                self.broken.add(name)
+                self.transport.close()
 
     def disconnected(self, component):
         reason = component.get("translate") if isinstance(component, dict) else None
         log.msg(f"Server kicked me out with message: {wire.plain_text(component)}")
-        if reason in FATAL_REASONS:
-            self.factory.give_up()
+        self.leave(is_final=reason in FATAL_REASONS)
+
+    def leave(self, is_final):
+        self.is_final = is_final
         self.transport.close()
 
     # ---- login
@@ -127,8 +150,7 @@ class MineCraftProtocol(asyncio.Protocol):
 
     def login_key(self, r):
         log.msg("The server is in online mode, which the bot does not support")
-        self.factory.give_up()
-        self.transport.close()
+        self.leave(is_final=True)
 
     def login_setup_compression(self, r):
         self.offered_threshold = r.varint()
@@ -160,14 +182,8 @@ class MineCraftProtocol(asyncio.Protocol):
 
     def configuration_registry_data(self, r):
         registry = r.string()
-        if registry == "minecraft:dimension_type":
-            self.dimension_types = [data for _, data in self.registry_entries(r)]
-        elif registry == "minecraft:chat_type":
-            self.chat_types = [name for name, _ in self.registry_entries(r)]
-
-    @staticmethod
-    def registry_entries(r):
-        return r.list(lambda: (r.string(), r.optional(r.nbt)))
+        if registry in REGISTRIES:
+            self.registries[registry] = r.list(lambda: (r.string(), r.optional(r.nbt)))
 
     def configuration_code_of_conduct(self, r):
         self.send("accept_code_of_conduct")
@@ -194,8 +210,7 @@ class MineCraftProtocol(asyncio.Protocol):
 
     def common_transfer(self, r):
         log.msg(f"The server sends me to another server, {r.string()}:{r.varint()}, which the bot does not support")
-        self.factory.give_up()
-        self.transport.close()
+        self.leave(is_final=True)
 
     def common_disconnect(self, r):
         self.disconnected(r.nbt())
@@ -203,19 +218,9 @@ class MineCraftProtocol(asyncio.Protocol):
     # ---- play
 
     def play_start_configuration(self, r):
-        self.world.logged_in = False
+        self.receiver.game_left()
         self.send("configuration_acknowledged")
         self.state = "configuration"
-
-    def play_login(self, r):
-        self.signed_messages = 0
-        utils.do_later(STABLE_AFTER, self.on_stable)
-        self.world.eventregister.fire("on_login", **packets.login(r))
-
-    def on_stable(self):
-        """Not earlier, otherwise the bot would come back several times a second to a server that kicks it."""
-        if self.world.protocol is self and not self.factory.gave_up:
-            self.factory.reset_delay()
 
     def play_game_event(self, r):
         """After the first way out of the End the server waits until the player has seen the credits."""
@@ -225,19 +230,11 @@ class MineCraftProtocol(asyncio.Protocol):
     def play_chunk_batch_finished(self, r):
         self.send("chunk_batch_received", struct.pack(">f", CHUNKS_PER_TICK))
 
-    def play_player_chat(self, r):
-        chat = packets.player_chat(r)
-        if chat["signed"]:
-            self.signed_messages += 1
-            if self.signed_messages > UNREPORTED_MESSAGES:
-                self.send("chat_ack", wire.varint(self.signed_messages))
-                self.signed_messages = 0
-        self.world.eventregister.fire("on_player_chat", **chat)
-        chat_type = chat["chat_type"]
-        if chat["sender"] != self.uuid and 0 <= chat_type < len(self.chat_types) \
-                and self.chat_types[chat_type] in CHAT_TYPES:
-            self.world.eventregister.fire(
-                "on_chat", sender=self.world.players.get(chat["sender"]), message=chat["message"])
+    def count_signed_message(self):
+        self.signed_messages += 1
+        if self.signed_messages > UNREPORTED_MESSAGES:
+            self.send("chat_ack", wire.varint(self.signed_messages))
+            self.signed_messages = 0
 
     def send_chat(self, message):
         """Write to the public chat."""
@@ -249,45 +246,38 @@ class MineCraftProtocol(asyncio.Protocol):
         self.send("chat_command", wire.string(utils.printable(command)))
 
 
-class MineCraftFactory:
+async def stay_connected(host, port, name, receiver):
     """Connects again and again, until it would not help."""
-
-    def __init__(self, world):
-        self.world = world
-        self.world.factory = self
-        self.delay = config.CONNECTION_INITIAL_DELAY
-        self.gave_up = False
-
-    def give_up(self):
-        """Connecting again would end the same way."""
-        self.gave_up = True
-
-    def reset_delay(self):
-        self.delay = config.CONNECTION_INITIAL_DELAY
-
-    async def run(self):
-        while True:
-            await self.connect()
-            if self.gave_up:
-                log.msg("Not connecting again")
-                return
-            self.delay = min(self.delay * DELAY_GROWTH, config.CONNECTION_MAX_DELAY)
-            await asyncio.sleep(self.delay * random.uniform(0.9, 1.1))  # not everyone at once after a restart
-
-    async def connect(self):
-        """Until the connection ends."""
-        host, port = self.world.server_host, self.world.server_port
-        log.msg(f"started connecting to {host}:{port}")
-        try:
-            async with asyncio.timeout(CONNECT_TIMEOUT):
-                transport, protocol = await asyncio.get_running_loop().create_connection(
-                    lambda: MineCraftProtocol(self.world, self), host, port)
-        except OSError as e:
-            log.msg(f"Connection failed, reason: {e or 'no answer'}")
+    broken = set()
+    delay = config.CONNECTION_INITIAL_DELAY
+    while True:
+        connection = await connect(host, port, name, receiver, broken)
+        if connection is not None and connection.is_final:
+            log.msg("Not connecting again")
             return
-        log.msg(f"connected to {host}:{port}")
-        try:
-            error = await protocol.closed
-        finally:
-            transport.close()
-        log.msg(f"Connection lost, reason: {error or 'closed'}")
+        # Getting into the game is not enough, otherwise the bot would come back several times a second to a server
+        # that kicks it.
+        since = connection and connection.playing_since
+        if since is not None and time.monotonic() - since > STABLE_AFTER:
+            delay = config.CONNECTION_INITIAL_DELAY
+        delay = min(delay * DELAY_GROWTH, config.CONNECTION_MAX_DELAY)
+        await asyncio.sleep(delay * random.uniform(0.9, 1.1))  # not everyone at once after a restart
+
+
+async def connect(host, port, name, receiver, broken):
+    """Returns the connection when it has ended, None when there was none."""
+    log.msg(f"started connecting to {host}:{port}")
+    try:
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            transport, connection = await asyncio.get_running_loop().create_connection(
+                lambda: Connection(host, port, name, receiver, broken), host, port)
+    except OSError as e:
+        log.msg(f"Connection failed, reason: {e or 'no answer'}")
+        return None
+    log.msg(f"connected to {host}:{port}")
+    try:
+        error = await connection.closed
+    finally:
+        transport.close()
+    log.msg(f"Connection lost, reason: {error or 'closed'}")
+    return connection

@@ -17,9 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from twistedbot import factory, gamedata, proxy, proxy_processors, wire
+from twistedbot import connection, gamedata, proxy, proxy_processors, wire
 from twistedbot.frames import FrameDecoder
-from twistedbot.world import World
 
 ROOT = Path(__file__).parents[2]
 HOST = "127.0.0.1"
@@ -218,14 +217,19 @@ def test_bot_ends_when_sent_to_another_server(programs, listener):
     assert "example.org:25565" in bot.log
 
 
-def test_goes_on_after_a_packet_it_cannot_decode(programs, listener):
+def test_packet_it_cannot_decode(programs, listener):
+    """The bot does not know what it has missed, so it connects again. But it does not do that forever."""
     bot = start_bot(programs, listener)
+    first = accept(listener)
+    enter_game(first)
+    first.send("set_health", b"\0")
+    assert first.is_closed()
     server = accept(listener)
     enter_game(server)
     server.send("set_health", b"\0")
     server.send("system_chat", nbt_text("still here") + b"\0")
     bot.wait_for("server: still here")
-    assert "cannot decode set_health" in bot.log
+    assert bot.log.count("cannot process set_health") == 2
     server.send("ping", b"\1\2\3\4")
     assert server.expect("pong") == b"\1\2\3\4"
 
@@ -281,7 +285,7 @@ def test_interrupted_bot_has_not_failed(programs, listener):
 
 
 def test_silent_server_is_left(programs, listener):
-    code = "import twistedbot.factory as f, twistedbot.cli as c; f.SILENCE_TIMEOUT = 1; c.main()"
+    code = "import twistedbot.connection as n, twistedbot.cli as c; n.SILENCE_TIMEOUT = 1; c.main()"
     bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
     first = accept(listener)
     configure(first)
@@ -363,8 +367,8 @@ def test_does_not_wait_forever_for_a_connection(monkeypatch):
     async def connect():
         loop = asyncio.get_running_loop()
         monkeypatch.setattr(loop, "create_connection", lambda *args: asyncio.sleep(60))
-        await asyncio.wait_for(factory.MineCraftFactory(World("localhost", 1, "Boss", "bot")).connect(), 5)
-    monkeypatch.setattr(factory, "CONNECT_TIMEOUT", 0.05)
+        await asyncio.wait_for(connection.connect("localhost", 1, "bot", None, set()), 5)
+    monkeypatch.setattr(connection, "CONNECT_TIMEOUT", 0.05)
     asyncio.run(connect())
 
 

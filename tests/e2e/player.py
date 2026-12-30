@@ -6,7 +6,7 @@ import threading
 import time
 
 from twistedbot import gamedata, packets, wire
-from twistedbot.factory import offline_uuid
+from twistedbot.connection import offline_uuid
 from twistedbot.frames import FrameDecoder, encode
 
 
