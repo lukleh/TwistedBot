@@ -140,13 +140,20 @@ def test_add_entity():
 
 
 def test_set_entity_data():
-    assert read(packets.set_entity_data, "ac02000002061405ff") == {"eid": 300, "data": {0: 2, 6: 5}}
-    assert read(packets.set_entity_data, "ac02ff") == {"eid": 300, "data": {}}
+    assert read(packets.set_entity_data, "ac02000002061405ff") == {"eid": 300, "data": {0: 2, 6: 5}, "pose": 5}
+    assert read(packets.set_entity_data, "ac02ff") == {"eid": 300, "data": {}, "pose": None}
     assert entity_data.named(gamedata.ENTITIES.index("cow"), {0: 2, 9: 10.0}) == {"shared_flags": 2, "health": 10.0}
     with pytest.raises(WireError):
         read(packets.set_entity_data, "ac020063" + "02ff")  # no such kind
     with pytest.raises(WireError):
         entity_data.named(gamedata.ENTITIES.index("cow"), {90: 1})
+
+
+@pytest.mark.parametrize("data,name", [
+    ("010a100101ff", "block"), ("010a107901ff", "dust_pillar"), ("010a107d01ff", "block_crumble")])
+def test_particles_of_a_block(data, name):
+    """The cloud of a potion with particles of stone, written by the official server."""
+    assert read(packets.set_entity_data, data)["data"] == {10: (name, 1)}
 
 
 def test_set_equipment():
@@ -223,9 +230,8 @@ REAL = json.loads(Path(__file__).with_name("packets.json").read_text())
 def test_real_packet(name, data):
     """Bodies that the official server has sent. Everything in them has to be understood."""
     read(packets.CLIENTBOUND[name], data)
-    if name != "level_chunk_with_light":  # the light at its end is not read
-        with pytest.raises(WireError):
-            read(packets.CLIENTBOUND[name], data[:-2])
+    with pytest.raises(WireError):
+        read(packets.CLIENTBOUND[name], data[:-2])
 
 
 def test_real_values():
@@ -244,6 +250,7 @@ def test_components_of_every_item():
         assert stack.get("max_stack_size") in (1, 16, 64), name
     axe = ItemStack(gamedata.ITEM_IDS["iron_axe"], 1, {"damage": 10})
     assert (axe.get("max_damage"), axe.get("damage"), axe.get("food")) == (250, 10, None)
+    axe.get("tool")[0].clear()  # what a plugin does to one of them is not seen by the others
     rules, *_ = axe.get("tool")
     assert ("minecraft:mineable/axe", 6.0, True) in rules
 
