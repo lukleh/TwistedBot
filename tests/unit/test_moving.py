@@ -1,14 +1,16 @@
 """Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
 
 import random
+import time
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
 from builder import fill, make_grid
 
-from twistedbot import moving, utils
+from twistedbot import jobs, utils
 from twistedbot.botentity import BotEntity
-from twistedbot.jobs import Failed, Reason, next_tick
+from twistedbot.jobs import Failed, Job, Reason, next_tick
 from twistedbot.moving import cell_under, find_path, shorten, travel, walk
 from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
@@ -34,7 +36,10 @@ class Walker:
 
     @property
     def job(self):
-        return SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick)
+        job = SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick,
+                              pause_at=time.perf_counter() + jobs.SEARCH_TIME)
+        job.pause = partial(Job.pause, job)
+        return job
 
     def tick(self):
         if self.bot.is_holding_position:
@@ -307,7 +312,7 @@ def test_moves_to_avoid_are_forgotten_at_the_end():
 
 def test_long_search_lets_the_game_go_on(monkeypatch):
     """And its path is not used when somebody has pushed the bot away meanwhile."""
-    monkeypatch.setattr(moving, "SEARCH_TIME", 0)
+    monkeypatch.setattr(jobs, "SEARCH_TIME", 0)
     walker = Walker(make_grid([((3, 1, -20), (3, 4, 20), "stone")]), (0, 1, 0))
     action = travel(walker.job, utils.Vector(9, 1, 0))
     action.send(None)

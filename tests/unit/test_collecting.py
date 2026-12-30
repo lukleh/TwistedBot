@@ -6,7 +6,7 @@ import struct
 
 import pytest
 from builder import fill, find_state, make_grid
-from fakes import LOGS, said, stack, tags, tree
+from fakes import LEAVES, LOGS, said, stack, tags, tree
 
 from twistedbot import blocks, collecting, digging, gamedata, packets, utils, wire
 from twistedbot.collecting import Wanted, cells_to_pick_up_from, find_trees
@@ -81,9 +81,15 @@ class DiggingServer:
         body = self.world.bot.bot_object
         for entity in self.world.entities.near(body.position, 3):
             near = max(abs(entity.position.x - body.x), abs(entity.position.z - body.z)) < 1.425
-            if "item" in entity.data and near and self.tick_number > entity.lands and self.allows:
+            is_ready = self.tick_number > entity.lands if "item" in entity.data else False
+            if is_ready and near and self.allows and self.has_room(entity):
                 self.world.entities.remove([entity.eid])
                 self.give(entity.data["item"])
+
+    def has_room(self, entity):
+        name = entity.data["item"].name
+        return any(item is None or item.name == name and item.count < 64
+                   for item in self.world.inventory.slots[9:45])
 
     def give(self, item):
         inventory = self.world.inventory
@@ -189,10 +195,14 @@ def test_best_tool(world, server):
 
 # ---- where from
 
+def cells_from(grid, y=1):
+    return [c for c in cells_to_dig_from(grid, Vector(5, y, 0), lambda hit: False) if c is not None]
+
+
 def test_cells_to_dig_from(server):
     def heights(y):
         grid = make_grid([((5, y, 0), (5, y, 0), "oak_log")])
-        cells = list(cells_to_dig_from(grid, Vector(5, y, 0), lambda state: False))
+        cells = cells_from(grid, y)
         assert all(cell.y == 1 for cell in cells)
         return len(cells)
     assert heights(1) > 40
@@ -202,7 +212,7 @@ def test_cells_to_dig_from(server):
 
 def test_does_not_dig_through_walls(server):
     grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log"), ((4, 1, -9), (4, 4, 9), "stone")])
-    cells = list(cells_to_dig_from(grid, Vector(5, 1, 0), lambda state: False))
+    cells = cells_from(grid)
     assert cells and all(cell.x > 4 for cell in cells)
 
 
@@ -210,16 +220,16 @@ def test_aims_at_the_part_that_can_be_seen(server):
     """The middle is hidden, the upper half is not."""
     grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log"), ((4, 1, 0), (4, 1, 0), "oak_slab", {"type": "bottom"})])
     eyes = Vector(2.5, 1.2, 0.5)
-    hit, point = digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda state: False)
+    hit, point = digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda hit: False)
     assert hit.coords == Vector(5, 1, 0) and point.y > 1.9
     fill(grid, (4, 1, -9), (4, 3, 9), "oak_leaves")
-    assert digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda state: False) is None
-    assert digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda state: "leaves" in state.name)[0].coords.x == 4
+    assert digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda hit: False) is None
+    assert digging.aim_at(grid, eyes, Vector(5, 1, 0), lambda hit: "leaves" in hit.state.name)[0].coords.x == 4
 
 
 def test_does_not_stand_on_what_it_digs(server):
     grid = make_grid([((5, 1, 0), (5, 1, 0), "oak_log")])
-    assert not [c for c in cells_to_dig_from(grid, Vector(5, 1, 0), lambda state: False) if (c.x, c.z) == (5, 0)]
+    assert not [c for c in cells_from(grid) if (c.x, c.z) == (5, 0)]
 
 
 # ---- trees
@@ -320,7 +330,7 @@ def test_abort_is_not_sent_to_another_connection(world, server):
 def test_searches_the_whole_area_only_once(world, server, monkeypatch):
     """Of the trees near the bot only the tops are left, and it cannot get there. One further away is whole."""
     for x, z in ((4, 4), (4, -4), (-4, 4), (-4, -4), (8, 0)):
-        fill(world.grid, (x - 1, 8, z - 1), (x + 1, 10, z + 1), "oak_leaves", distance="1", persistent="false")
+        fill(world.grid, (x - 1, 8, z - 1), (x + 1, 12, z + 1), "oak_leaves", **LEAVES)
         fill(world.grid, (x, 9, z), (x, 11, z), "oak_log", axis="y")
     tree(world.grid, -20, 20)
     searches = []
@@ -338,7 +348,7 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
 
 def test_looks_around_again_before_it_gives_up(world, server, monkeypatch):
     """A tree has grown, or has come into sight, while the bot was looking for a way to another one."""
-    fill(world.grid, (3, 8, 3), (5, 10, 5), "oak_leaves", distance="1", persistent="false")
+    fill(world.grid, (3, 8, 3), (5, 12, 5), "oak_leaves", **LEAVES)
     fill(world.grid, (4, 9, 4), (4, 11, 4), "oak_log", axis="y")
     search = AStar.__iter__
 
@@ -451,3 +461,172 @@ def test_block_that_only_changes_is_not_broken(world, server):
     world.updates.packet("block_update", {"changes": [(*coords, x)]})
     play(world, server, collecting.MAX_ANSWER_TICKS + 100, until=lambda: server.started is None)
     assert server.broken == [] and world.bot.jobs.command is not None
+
+
+# ---- what must not happen
+
+def logs_broken(server):
+    return [coords for name, coords in server.broken if name in LOGS]
+
+
+def bring(world, server, count, ticks=4000, what="logs"):
+    world.chat.process_command_line(f"bring {count} {what}")
+    play(world, server, ticks)
+    assert world.bot.jobs.command is None, "it has not ended"
+    return world.bot.jobs.history[-1]
+
+
+def test_does_not_cut_when_it_has_no_room(world, server):
+    tree(world.grid, 5, 5)
+    for slot in range(9, 45):
+        world.inventory.set_slot(0, 1, slot, stack("dirt", 64))
+    outcome = bring(world, server, 3)
+    assert outcome.reason is Reason.REFUSED and "no room" in outcome.detail and server.broken == []
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 62))
+    world.inventory.set_slot(0, 1, 21, stack("birch_log", 64))
+    assert Wanted(world, "logs").has_room() and Wanted(world, "oak_log").has_room()
+    assert not Wanted(world, "birch_log").has_room()
+
+
+def test_gives_up_when_it_can_dig_but_not_pick_up(world, server):
+    for x in range(-24, 25, 8):
+        tree(world.grid, x, 8)
+    server.has_room = lambda entity: False
+    outcome = bring(world, server, 3)
+    assert outcome.reason is Reason.REFUSED and len(logs_broken(server)) < 15
+
+
+@pytest.mark.parametrize("count", [7, 8, 10])
+def test_picks_up_before_it_goes_to_a_distant_tree(world, server, count):
+    tree(world.grid, -14, 0)
+    tree(world.grid, 14, 0)
+    assert bring(world, server, count).reason is None
+    assert len(logs_broken(server)) == count
+
+
+def test_does_not_dig_through_a_house(world, server):
+    fill(world.grid, (3, 1, -8), (3, 5, 8), "oak_log", axis="y")
+    tree(world.grid, 6, 0)
+    bring(world, server, 2)
+    assert not [c for c in logs_broken(server) if c[0] == 3]
+
+
+@pytest.mark.parametrize("x,height", [(8, 4), (7, 4), (7, 2), (8, 2)])
+def test_house_at_a_tree(world, server, x, height):
+    """Only its leaves touch the wall, or are above it, or the trunk touches it."""
+    tree(world.grid, x, 0, height=height)
+    fill(world.grid, (6, 1, -3), (6, 3, 3), "oak_log", axis="y")
+    tree(world.grid, -8, 8)
+    assert bring(world, server, 4).reason is None
+    assert all(c[0] != 6 for c in logs_broken(server))
+
+
+def test_trunks_of_two_by_two_that_touch(world, server):
+    for x, z in ((5, 5), (8, 7)):
+        fill(world.grid, (x - 1, 6, z - 1), (x + 2, 7, z + 2), "dark_oak_leaves", **LEAVES)
+        fill(world.grid, (x, 1, z), (x + 1, 5, z + 1), "dark_oak_log", axis="y")
+    fill(world.grid, (7, 5, 6), (7, 5, 6), "dark_oak_log", axis="x")
+    assert finds(world) == [41]
+
+
+def test_does_not_dig_what_it_stands_on(world, server):
+    """On logs above a hole, from which it can also reach the others."""
+    fill(world.grid, (-3, -9, -3), (3, 0, 3), "air")
+    fill(world.grid, (-1, 0, 0), (3, 0, 0), "oak_log", axis="x")
+    fill(world.grid, (3, 1, 0), (3, 1, 0), "oak_leaves", **LEAVES)
+    bring(world, server, 2)
+    assert server.broken and server.broken[0][1] != (0, 0, 0)
+    assert world.bot.bot_object.y >= 1
+
+
+def test_does_not_dig_what_holds_lava(world, server):
+    tree(world.grid, 5, 0)
+    fill(world.grid, (6, 2, 0), (6, 2, 0), "lava")
+    bring(world, server, 5)
+    assert server.broken and (5, 2, 0) not in logs_broken(server)
+
+
+def test_tree_in_water_does_not_stop_it(world, server):
+    fill(world.grid, (0, 1, 2), (12, 1, 14), "water")
+    tree(world.grid, 6, 8)
+    tree(world.grid, -10, 8)
+    assert bring(world, server, 3).reason is None
+    assert all(c[0] == -10 for c in logs_broken(server))
+
+
+@pytest.mark.parametrize("x", [-1, 1])
+def test_block_just_out_of_reach_does_not_end_it(world, server, x):
+    tree(world.grid, x, 6, height=6)
+    assert bring(world, server, 6).reason is not Reason.MOVED
+
+
+def test_says_that_it_cannot_get_to_the_trees(world, server):
+    fill(world.grid, (4, 8, 4), (4, 11, 4), "oak_log", axis="y")
+    fill(world.grid, (3, 12, 3), (5, 12, 5), "oak_leaves", **LEAVES)
+    outcome = bring(world, server, 1)
+    assert outcome.reason is Reason.NO_PATH and "cannot get to the other trees" in outcome.detail
+
+
+def test_restart_while_it_hands_over(world, server):
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 20))
+    world.chat.process_command_line("bring 10 logs")
+    for thrown in (3, 8):
+        play(world, server, 200, until=lambda thrown=thrown: Wanted(world, "logs").held() == 20 - thrown)
+        world.bot.jobs.restart()
+    play(world, server, 500)
+    assert Wanted(world, "logs").held() == 10 and world.bot.jobs.command is None
+    assert bring(world, server, 10).reason is None and Wanted(world, "logs").held() == 0  # another order starts from 0
+
+
+def test_commander_who_rides(world, server):
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
+    boat = Entity(500, gamedata.ENTITIES.index("oak_boat"), Vector(10.5, 1, 0.5))
+    world.entities.add(boat)
+    world.commander.entity.vehicle = boat
+    world.commander.entity.position = Vector(10.5, 1.4, 0.5)
+    assert bring(world, server, 3).reason is None and world.bot.bot_object.x > 5
+
+
+def test_commander_who_leaves_when_the_bot_is_coming(world, server):
+    commander = world.commander.entity
+    commander.position = Vector(12.5, 5, 0.5)  # they fly
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
+    world.chat.process_command_line("bring 3 logs")
+    play(world, server, 30)
+    world.entities.remove([commander.eid])
+    play(world, server, 400)
+    assert world.bot.jobs.command is not None and world.bot.bot_object.x > 11  # it waits under the place
+    commander.position = Vector(8.5, 1, 0.5)
+    world.entities.add(commander)
+    play(world, server, 100)
+    assert Wanted(world, "logs").held() == 0
+
+
+def test_does_not_throw_against_a_wall(world, server):
+    fill(world.grid, (-2, 1, -4), (-2, 6, 4), "stone")
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
+    assert bring(world, server, 3).reason is None
+    assert world.bot.bot_object.x < -2
+
+
+def test_picks_up_another_log_while_it_throws(world, server):
+    world.inventory.set_slot(0, 1, 20, stack("oak_log", 64))
+    server.drop("spruce_log", Vector(0.5, 1, 0.5))
+    assert bring(world, server, 30).reason is None
+    assert Wanted(world, "oak_log").held() == 34 and Wanted(world, "spruce_log").held() == 1
+
+
+@pytest.mark.parametrize("x", [0.5, 0.8, 0.95])
+def test_drop_beside_the_cell_where_it_stands(world, server, x):
+    world.bot.bot_object.set_xyz(x, 1, 0.5)
+    server.drop("oak_log", Vector(-0.65, 1, 0.5))
+    assert bring(world, server, 1).reason is None
+
+
+def test_digging_that_gets_too_slow(world, server):
+    tree(world.grid, 2, 2)
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 500, until=lambda: server.started is not None)
+    world.bot.status.effects = {"mining_fatigue": 9}
+    play(world, server, digging.MAX_DIG_TICKS + 100, until=lambda: server.started is None)
+    assert server.aborted

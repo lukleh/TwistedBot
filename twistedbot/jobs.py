@@ -25,6 +25,7 @@ log = logbot.getlogger("JOBS")
 ARRIVAL_TICKS = 20  # until the bot has also received the players and signs around it
 MAX_DEATHS, DEATHS_TICKS = 3, 6000  # who dies so many times in five minutes does not try it again
 HISTORY = 50
+SEARCH_TIME = 0.03  # seconds in every tick, the rest is for the connection
 TICK = object()
 
 
@@ -78,6 +79,7 @@ class Order:
     is_command: bool
     is_resuming: bool = False  # it was given before the bot has died, reconnected...
     deaths: list = field(default_factory=list)
+    given: int = 0  # so many has the commander already got, for when it starts again
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,8 @@ class Job:
         self.order = order
         self.title = order.title
         self.ticks = 0
+        self.place = None  # dimension and position in the last tick
+        self.start_tick()
         self.running = order.skill.run(self, **order.args)
 
     @property
@@ -111,6 +115,10 @@ class Job:
     def body(self):
         return self.world.bot.bot_object
 
+    def start_tick(self):
+        self.place = self.world.dimension.name, self.body.position
+        self.pause_at = time.perf_counter() + SEARCH_TIME
+
     def say(self, text, **kwargs):
         self.world.chat.send_chat_message(text, **kwargs)
 
@@ -120,6 +128,11 @@ class Job:
 
     async def wait(self, ticks):
         for _ in range(ticks):
+            await next_tick()
+
+    async def pause(self):
+        """Divides a long computation among ticks, when it is called often enough."""
+        if time.perf_counter() > self.pause_at:
             await next_tick()
 
     async def until(self, condition, limit, reason, detail):
@@ -172,6 +185,8 @@ class Jobs:
         order = self.command
         if order is None or self.job is None or self.job.order is not order:
             return
+        if self.cancel_reason is not None:
+            return  # the job has not run since, so it is the same death after another connection
         now = self.world.game_ticks
         order.deaths = [tick for tick in order.deaths if now - tick < DEATHS_TICKS] + [now]
         if len(order.deaths) >= MAX_DEATHS:
@@ -188,6 +203,7 @@ class Jobs:
         if self.sleep_until > self.world.game_ticks:
             return
         self.choose()
+        self.job.start_tick()
         try:
             waits_for = self.job.running.send(None)
         except StopIteration:
@@ -225,18 +241,18 @@ class Jobs:
         job, self.job = self.job, None
         self.history.append(Outcome(job.title, job.order.skill.name, job.order.args, reason, detail, job.ticks))
         if self.attempts is not None and job.order.is_command:
-            self.attempts.write(json.dumps(self.record(self.history[-1])) + "\n")
+            self.attempts.write(json.dumps(self.record(self.history[-1], *job.place)) + "\n")
             self.attempts.flush()
         log.msg(f"{'done' if reason is None else reason.value}: {job.title} after {job.ticks} ticks. {detail}")
         if job.order is self.command and reason not in (Reason.CANCELLED, Reason.DIED):
             self.command = None
             job.say(detail or f"{job.title} finished")
 
-    def record(self, outcome):
+    def record(self, outcome, dimension, position):
         """What the bot can learn from later: what it has tried, where, how long it took and how it ended."""
         return {
             "time": round(time.time()), "skill": outcome.skill, "args": outcome.args,
             "result": "done" if outcome.reason is None else outcome.reason.value, "detail": outcome.detail,
-            "ticks": outcome.ticks, "dimension": self.world.dimension.name,
-            "position": [round(c, 1) for c in self.world.bot.bot_object.position.tuple],
+            "ticks": outcome.ticks, "dimension": dimension,
+            "position": [round(c, 1) for c in position.tuple],
         }

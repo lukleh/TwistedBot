@@ -2,7 +2,7 @@
 
 from . import logbot, utils
 from .jobs import Failed, Reason, skill
-from .moving import cell_at_sign, cell_under, travel
+from .moving import cell_at_sign, place_of, travel
 
 log = logbot.getlogger("SKILLS")
 
@@ -59,12 +59,7 @@ async def follow(job):
     avoid = set()
     while True:
         entity, grid = commander_entity(job), job.world.grid
-        if entity.vehicle is None:
-            position = entity.position
-            coords = grid.standing_on(entity.aabb)
-        else:
-            position = entity.vehicle.position
-            coords = cell_under(grid, position)
+        position, coords = place_of(grid, entity)
         if coords is not None and (coords != last_coords or position.distance(job.body.position) > 4):
             try:
                 await travel(job, coords, near=position, avoid=avoid)
@@ -122,11 +117,14 @@ async def walk_signs(job, group, walk_type):
         if not signs.check_sign(signpoint):
             continue  # it is not in the group any more
         log.msg(f"go to sign {signpoint}")
+        ticks = job.ticks
         try:
             await travel(job, cell_at_sign(job.world.grid, signpoint), avoid=avoid)
         except Failed as e:
             log.msg(e.detail)
             await job.wait(PAUSE)
+        if job.ticks == ticks:  # more signs may belong to the place where the bot is
+            await job.tick()
 
 
 @skill("drop inventory", title=lambda world: "drop inventory")

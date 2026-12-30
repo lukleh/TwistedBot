@@ -93,7 +93,7 @@ def eyes_in(state):
 def aim_at(grid, eyes, coords, may_break):
     """Where to look to hit the block, or what the bot may break before it: the block that is hit and the point.
 
-    None when it is too far, or there is something else in the way.
+    May_break gets the block that is in the way. None when it is too far, or there is something else in the way.
     """
     if distance_to_block(eyes, coords) > REACH:
         return None
@@ -105,26 +105,32 @@ def aim_at(grid, eyes, coords, may_break):
             continue
         if hit.coords == coords:
             return hit, point
-        if in_the_way is None and may_break(hit.state):
+        if in_the_way is None and may_break(hit):
             in_the_way = hit, point
     return in_the_way
 
 
-def cells_to_dig_from(grid, coords, may_break):
-    """Cells to stand in. Not the one above the block, the bot would fall down."""
+def cells_to_dig_from(grid, coords, may_break, among=None):
+    """Cells to stand in, only from the given ones if there are any. Between them also None, for a pause.
+
+    Not those where the bot would have to dig what it stands on, and not in water, where it swims up and down.
+    """
     space = GridSpace(grid)
     radius = math.ceil(REACH)
     for dx in range(-radius, radius + 1):
+        yield None
         for dz in range(-radius, radius + 1):
             for dy in range(-radius - 2, radius):
                 cell = coords.offset(dx, dy, dz)
-                if (dx, dz) == (0, 0) and dy > 0:
+                if (dx, dz) == (0, 0) and dy > 0 or among and cell not in among:
                     continue
                 if distance_to_block(cell.offset(0.5, config.PLAYER_EYELEVEL, 0.5), coords) > REACH + 1:
                     continue
                 state = space.get_state_coords(cell)
-                if state.can_stand and aim_at(grid, eyes_in(state), coords, may_break):
-                    yield cell
+                if state.can_stand and not state.can_hold:
+                    aim = aim_at(grid, eyes_in(state), coords, may_break)
+                    if aim is not None and aim[0].coords != cell.offset(dy=-1):
+                        yield cell
 
 
 # ---- and how
@@ -173,7 +179,11 @@ async def dig(job, coords, point):
     protocol.send("punch")
     try:
         progress = 0.0
+        dug = 0
         while ticks > 0 and progress < 1:
+            dug += 1
+            if dug > MAX_DIG_TICKS:  # it has got slower
+                raise Failed(Reason.MISSING, f"cannot break {state.name}")
             await job.tick()
             if is_broken():  # by somebody else
                 is_digging = False
