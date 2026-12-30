@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from twistedbot import connection, gamedata, wire
+from twistedbot import connection, control, gamedata, wire
 from twistedbot.frames import FrameDecoder
 
 
@@ -134,37 +134,109 @@ def test_bytes_that_are_left():
     assert session.receiver.seen[-1] != ("set_held_slot", {"active_slot": 1})
 
 
-@pytest.mark.parametrize("name,body", [
-    ("update_tags", b"\0"), ("keep_alive", bytes(8)), ("ping", bytes(4)), ("chunk_batch_finished", b"\1"),
-    ("resource_pack_push", bytes(16) + b"\0\0\0\0"), ("cookie_request", b"\1a"), ("start_configuration", b""),
-])
-def test_bytes_that_are_left_for_the_connection(name, body):
-    """Also in what the connection answers itself."""
+TAG = b"\1" + wire.string("minecraft:block") + b"\1" + wire.string("minecraft:logs") + b"\1"
+CONTROL = {  # state -> whole packets, by the official StreamCodecs of 26.4.1
+    "login": {
+        "login_disconnect": wire.string(json.dumps({"text": "bye"})),
+        "key": bytes(8) + b"\0" + b"\2ab" + b"\1",
+        "setup_compression": b"\x05",
+        "login_finished": bytes(16) + wire.string("bot") + b"\1\1a\1b\1\1c" + bytes(16) + b"\0",
+        "custom_query": b"\7" + wire.string("a:b"),
+        "cookie_request": wire.string("a:b"),
+    },
+    "configuration": {
+        "select_known_packs": b"\1\1a\1b\1c",
+        "registry_data": wire.string("minecraft:chat_type") + b"\1" + wire.string("minecraft:chat") + b"\1\x0a\0",
+        "code_of_conduct": wire.string("be nice"),
+        "finish_configuration": b"",
+    },
+    "play": {
+        "start_configuration": b"",
+        "chunk_batch_finished": b"\1",
+    },
+}
+COMMON = {
+    "update_tags": TAG + b"\x07",
+    "keep_alive": bytes(8),
+    "ping": bytes(4),
+    "cookie_request": wire.string("a:b"),
+    "resource_pack_push": bytes(16) + wire.string("http://a") + b"\0\1" + b"\1\x08\0\1a",
+    "transfer": wire.string("example.org") + wire.varint(25565) + b"\1\1a\1b",
+    "disconnect": b"\x08\0\1a",
+}
+CONTROL_CASES = [(state, name, body) for state, bodies in CONTROL.items()
+                 for name, body in {**bodies, **({} if state == "login" else COMMON)}.items()]
+
+
+def session_in(state, broken=()):
+    session = Session(broken)
+    session.sent()
+    if state != "login":
+        session.send("login_finished", CONTROL["login"]["login_finished"])
+        session.send("update_tags", TAG + b"\5")
+    if state == "play":
+        session.send("finish_configuration")
+    return session
+
+
+def what_it_knows(session):
+    c = session.connection
+    return (c.state, c.is_final, c.uuid, c.offered_threshold, c.threshold, c.decoder.compressed, dict(c.registries),
+            dict(c.tags), c.signed_messages, c.playing_since, list(session.receiver.seen))
+
+
+def test_every_packet_of_the_connection_is_tried():
+    assert {name for _, name, _ in CONTROL_CASES} == set(control.READERS)
+
+
+@pytest.mark.parametrize("state,name,body", CONTROL_CASES)
+def test_packet_of_the_connection(state, name, body):
+    """A whole one does something, except for data that are not needed."""
     @in_loop
     def test():
-        session = Session().play()
-        session.send(name, body)
-        assert not session.transport.closing
-        session = Session().play()
-        session.send(name, body + b"\xff")
-        assert session.transport.closing
+        session = session_in(state)
+        before = what_it_knows(session)
+        sent = session.send(name, body)
+        assert sent or session.transport.closing or what_it_knows(session) != before
+        assert name in ("key", "login_disconnect", "disconnect", "transfer") or not session.transport.closing
+        assert not session.connection.broken
     test()
 
 
-@pytest.mark.parametrize("name,body", [
-    ("select_known_packs", b"\1\1a\1b\1c"), ("code_of_conduct", b"\1a"), ("update_tags", b"\0"),
-    ("registry_data", wire.string("minecraft:dimension_type") + b"\1\1a\0"),
-])
-def test_bytes_that_are_left_before_the_game(name, body):
+@pytest.mark.parametrize("broken", [False, True], ids=["first time", "again"])
+@pytest.mark.parametrize("state,name,body", CONTROL_CASES)
+def test_wrong_packet_of_the_connection_changes_nothing(state, name, body, broken):
+    """It is too long or ends anywhere. In the game the bot connects again, but only once."""
+    wrong = [body + b"\xff"] + [body[:i] for i in range(len(body))]
+    if name == "custom_query":  # it ends with something of any length
+        wrong = [body[:i] for i in range(len(body))]
+
     @in_loop
     def test():
-        for more in (b"", b"\xff"):
-            session = Session()
-            session.sent()
-            session.send("login_finished", bytes(16) + wire.string("bot") + b"\0" + bytes(16) + b"\0")
-            session.send(name, body + more)
-            assert session.transport.closing == bool(more)
+        for data in wrong:
+            session = session_in(state, {name} if broken else ())
+            before = what_it_knows(session)
+            assert session.send(name, data) == [], data
+            assert what_it_knows(session) == before, data
+            assert session.transport.closing == (state != "play" or not broken), data
     test()
+
+
+@in_loop
+def test_reason_that_is_not_json():
+    session = session_in("login")
+    session.send("login_disconnect", wire.string("bye"))
+    assert session.transport.closing and not session.connection.is_final
+
+
+@in_loop
+def test_data_that_are_not_needed_have_to_be_right_too():
+    session = session_in("configuration")
+    enchantments = wire.string("minecraft:enchantment") + b"\1" + wire.string("minecraft:sharpness") + b"\0"
+    session.send("registry_data", enchantments)
+    assert not session.transport.closing and not session.connection.registries
+    session.send("registry_data", enchantments + b"\xff")
+    assert session.transport.closing
 
 
 @in_loop

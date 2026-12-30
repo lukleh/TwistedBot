@@ -454,6 +454,19 @@ def test_status(bot, arena, commander):
     answer(commander, commander.say("show status"), "creative, health")
 
 
+def test_transfer(server):
+    """The bot does not follow, and coming back would end the same way."""
+    bot = Bot(name="transferred")
+    try:
+        wait_until(lambda: "transferred" in server.players(), what=f"the bot joined:\n{bot.log}")
+        server.rcon("transfer example.org 25565 transferred")
+        assert bot.process.wait(10) == 1
+        assert "to another server, example.org:25565" in bot.log
+        assert "cannot process" not in bot.log
+    finally:
+        bot.stop()
+
+
 @pytest.mark.alone
 def test_time_of_the_day(bot, server, commander):
     """The server sends the clock when it changes and then only the game time."""
