@@ -1303,6 +1303,32 @@ def test_tree_that_goes_while_it_is_looked_at(world, server, chosen, monkeypatch
     assert finish(world, server, search)[0] == []
 
 
+def test_wall_that_comes_before_the_log_while_it_digs(world, server):
+    """The official client digs only what it looks at."""
+    tree(world.grid, 4, 0)
+    world.chat.process_command_line("bring 1 logs")
+    play(world, server, 1000, until=lambda: server.started)
+    coords = server.started[0]
+    x = math.floor(world.bot.bot_object.x) + 1
+    assert x < 4
+    fill(world.grid, (x, 1, -20), (x, 8, 20), "stone")
+    play(world, server, 3)
+    assert server.aborted == [coords]
+    play(world, server, 200)
+    assert server.broken == []
+
+
+def test_turned_away_before_it_starts_to_dig(world, server, chosen):
+    """By the server, in the tick between the look and the first click."""
+    fill(world.grid, (2, 1, 0), (2, 1, 0), "oak_log", axis="y")
+    dig = digging.dig(chosen.job, Vector(2, 1, 0), Vector(2.5, 1.5, 0.5))
+    dig.send(None)  # it looks at it
+    world.bot.bot_object.yaw += 180
+    with pytest.raises(Failed) as failure:
+        finish(world, server, dig)
+    assert failure.value.reason is Reason.MOVED and server.started is None
+
+
 def test_slot_that_fills_while_it_digs(world, server):
     tree(world.grid, 4, 0)
     fill_inventory(world, None)
