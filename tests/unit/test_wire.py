@@ -140,8 +140,8 @@ def test_add_entity():
 
 
 def test_set_entity_data():
-    assert read(packets.set_entity_data, "ac02000002061405ff") == {"eid": 300, "data": {0: 2, 6: 5}, "pose": 5}
-    assert read(packets.set_entity_data, "ac02ff") == {"eid": 300, "data": {}, "pose": None}
+    assert read(packets.set_entity_data, "ac02000002061405ff") == {"eid": 300, "data": {0: 2, 6: 5}}
+    assert read(packets.set_entity_data, "ac02ff") == {"eid": 300, "data": {}}
     assert entity_data.named(gamedata.ENTITIES.index("cow"), {0: 2, 9: 10.0}) == {"shared_flags": 2, "health": 10.0}
     with pytest.raises(WireError):
         read(packets.set_entity_data, "ac020063" + "02ff")  # no such kind

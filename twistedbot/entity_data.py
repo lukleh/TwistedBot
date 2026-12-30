@@ -9,7 +9,6 @@ from .components import f32, f64, holder, i32, item_stack, lst, opt, patch, prof
 from .wire import Reader, WireError
 
 END = 0xFF
-POSE = 6  # the number of the field, the same for every entity
 position = Reader.position
 
 PARTICLES = {  # the others have nothing but the kind

@@ -53,7 +53,7 @@ Use signs as a waypoints. When you want the sign to be part of waypoints that bo
 - line 4: Name, if number on line 2 and groupname on line 3, then has same function as name in line 2.
 
 #### Plugins
-Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core.
+Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core. A handler is a method with the name of the event and gets one object, for example `def on_set_health(self, event)` with `event.health`.
 
 ## Proxy
 - Shows network traffic between client and server, useful for debugging and figuring out how Minecraft works.

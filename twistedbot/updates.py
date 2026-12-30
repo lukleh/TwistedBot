@@ -69,17 +69,8 @@ class Updates:
 
     def on_player_position(self, teleport_id, position, velocity, yaw, pitch, relative):
         b_obj = self.world.bot.bot_object
-        old_yaw, old_pitch = b_obj.yaw, b_obj.pitch
-        if relative & packets.REL_YAW:
-            yaw += old_yaw
-        if relative & packets.REL_PITCH:
-            pitch += old_pitch
-        pitch = max(-90.0, min(90.0, pitch))
-        kept = b_obj.velocities
-        if relative & packets.REL_ROTATE:
-            kept = utils.rotate_vector(kept, old_yaw - yaw, old_pitch - pitch)
-        position = add_relative(position, b_obj.position, relative)
-        velocity = add_relative(velocity, kept, relative >> 5)
+        position, velocity, yaw, pitch = place_after(
+            (position, velocity, yaw, pitch), relative, (b_obj.position, b_obj.velocities, b_obj.yaw, b_obj.pitch))
         log.msg(f"received location {position}")
         self.world.bot.new_location(position, velocity, yaw, pitch)
         self.world.protocol.send("accept_teleportation",
@@ -199,13 +190,15 @@ class Updates:
         self.world.entities.teleport(eid, position)
         self.world.entities.look(eid, yaw=yaw, pitch=pitch, head_yaw=head_yaw)
 
-    def on_teleport_entity(self, eid, position, yaw, pitch, relative):
+    def on_teleport_entity(self, eid, position, velocity, yaw, pitch, relative):
         entity = self.world.entities.get_entity(eid)
         if entity is None:
             return
-        self.world.entities.teleport(eid, add_relative(position, entity.position, relative))
-        self.world.entities.look(eid, yaw=yaw + (entity.body_yaw if relative & packets.REL_YAW else 0),
-                                 pitch=pitch + (entity.pitch if relative & packets.REL_PITCH else 0))
+        position, entity.velocity, yaw, pitch = place_after(
+            (position, velocity, yaw, pitch), relative,
+            (entity.position, entity.velocity, entity.body_yaw, entity.pitch))
+        self.world.entities.teleport(eid, position)
+        self.world.entities.look(eid, yaw=yaw, pitch=pitch)
 
     def on_set_passengers(self, vehicle, passengers):
         self.world.entities.set_passengers(vehicle, passengers)
@@ -220,8 +213,10 @@ class Updates:
         if eid == self.world.bot.eid:
             b_obj = self.world.bot.bot_object
             b_obj.velocities = b_obj.velocities + velocity
+        elif (entity := self.world.entities.get_entity(eid)) is not None:
+            entity.velocity = entity.velocity + velocity
 
-    def on_set_entity_data(self, eid, data, pose=None):  # the pose is also in the data
+    def on_set_entity_data(self, eid, data):
         entity = self.world.entities.get_entity(eid)
         if eid == self.world.bot.eid:
             self.world.bot.status.data.update(entity_data.named(PLAYER, data))
@@ -262,6 +257,21 @@ class Updates:
 
     def on_container_close(self, window_id):
         self.world.inventory.opened_window = None
+
+
+def place_after(given, relative, current):
+    """Position, velocity, yaw and pitch after a teleport. The flags say what is an addition to the current ones."""
+    position, velocity, yaw, pitch = given
+    old_position, old_velocity, old_yaw, old_pitch = current
+    if relative & packets.REL_YAW:
+        yaw += old_yaw
+    if relative & packets.REL_PITCH:
+        pitch += old_pitch
+    pitch = max(-90.0, min(90.0, pitch))
+    if relative & packets.REL_ROTATE:
+        old_velocity = utils.rotate_vector(old_velocity, old_yaw - yaw, old_pitch - pitch)
+    return (add_relative(position, old_position, relative), add_relative(velocity, old_velocity, relative >> 5),
+            yaw, pitch)
 
 
 def add_relative(given, current, flags):

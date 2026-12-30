@@ -1,11 +1,10 @@
 """Events and the plugins that handle them.
 
 There is an event for every packet of the play phase that packets.CLIENTBOUND can decode, on_ and the name of the
-packet, and a few more in OTHER_EVENTS. Handlers get by name those arguments that they have, or all with **kwargs, so
-an event can get more of them later.
+packet, and a few more in OTHER_EVENTS. A handler gets one Event with everything that is known about it.
 """
 
-import inspect
+from types import SimpleNamespace
 
 from . import logbot, packets
 from .plugins import core, custom
@@ -21,30 +20,28 @@ OTHER_EVENTS = [
 ]
 
 
+class Event(SimpleNamespace):
+    """What has happened, for example event.health of on_set_health. What there is depends on the event.
+
+    An event can say more in a later version of the bot, the handlers stay the same.
+    """
+
+
 class EventHook:
     def __init__(self, name):
         self.name = name
         self.handlers = []
 
-    def fire(self, **kwargs):
+    def fire(self, **fields):
         """An error in one plugin must not stop the others."""
-        for handler, wanted in self.handlers:
+        for handler in self.handlers:
             try:
-                handler(**(kwargs if wanted is None else {name: kwargs[name] for name in wanted & kwargs.keys()}))
+                handler(Event(**fields))
             except Exception as e:
                 log.err(e, f"error in {getattr(handler, '__qualname__', handler)}")
 
     def subscribe(self, f):
-        self.handlers.append((f, arguments_of(f)))
-
-
-def arguments_of(f):
-    """Names of the arguments, None when it takes all of them or when it is not known, for example for dict.update."""
-    try:
-        parameters = inspect.signature(f).parameters.values()
-    except (TypeError, ValueError):
-        return None
-    return None if any(p.kind is p.VAR_KEYWORD for p in parameters) else {p.name for p in parameters}
+        self.handlers.append(f)
 
 
 class EventRegister:
@@ -57,8 +54,8 @@ class EventRegister:
         for plugin_cls in core.plugs + custom.plugs:
             self.register_plugin(plugin_cls)
 
-    def fire(self, name, **kwargs):
-        self.events[name].fire(**kwargs)
+    def fire(self, name, **fields):
+        self.events[name].fire(**fields)
 
     def register_chat_command(self, command, plugin):
         if command not in self.chat_commands:

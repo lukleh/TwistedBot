@@ -329,11 +329,10 @@ def entity_position_sync(r):
 
 
 def teleport_entity(r):
-    eid, position = r.varint(), vec3(r)
-    vec3(r)  # velocity
+    eid, position, velocity = r.varint(), vec3(r), vec3(r)
     look = {"yaw": r.f32(), "pitch": r.f32(), "relative": r.i32()}
     r.bool()  # on ground
-    return {"eid": eid, "position": position, **look}
+    return {"eid": eid, "position": position, "velocity": velocity, **look}
 
 
 def set_passengers(r):
@@ -350,8 +349,7 @@ def add_entity_motion(r):
 
 def set_entity_data(r):
     """Only the fields that have changed."""
-    eid, data = r.varint(), entity_data.read(r)
-    return {"eid": eid, "data": data, "pose": data.get(entity_data.POSE)}
+    return {"eid": r.varint(), "data": entity_data.read(r)}
 
 
 def set_equipment(r):

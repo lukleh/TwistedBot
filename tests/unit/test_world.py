@@ -1,6 +1,7 @@
 """Signs, chat, inventory and events, with a protocol that only remembers what the bot sends."""
 
 import asyncio
+import struct
 
 import pytest
 from builder import find_state
@@ -602,14 +603,35 @@ def test_rider_is_where_the_vehicle_is(world):
     assert world.commander.entity.vehicle is None
 
 
+def test_velocity_of_an_entity(world):
+    """Also after a teleport. The turn by 90 degrees makes south (z) from east (x), like for the bot."""
+    world.entities.add(Entity(eid=8, etype=0, position=Vector(1, 2, 3), yaw=0.0))
+    entity = world.entities.get_entity(8)
+
+    def teleport(relative, yaw=0.0):
+        body = wire.varint(8) + struct.pack(">6d2fi?", 10, 64, 5, 0, 0.5, 0, yaw, 0.0, relative, True)
+        world.updates.packet("teleport_entity", packets.teleport_entity(wire.Reader(body)))
+    came(world, "set_entity_motion", eid=8, velocity=Vector(1, 0, 0))
+    came(world, "add_entity_motion", eid=8, velocity=Vector(1, 0, 0))
+    assert entity.velocity == Vector(2, 0, 0)
+    teleport(MOTION)
+    assert (entity.position, entity.velocity) == (Vector(10, 64, 5), Vector(2, 0.5, 0))
+    teleport(MOTION | packets.REL_ROTATE, yaw=90.0)
+    assert (round(entity.velocity.x, 6), entity.velocity.y, round(entity.velocity.z, 6)) == (0, 1, 2)
+    came(world, "entity_position_sync", eid=8, position=Vector(0, 0, 0), yaw=0.0, pitch=0.0, head_yaw=0.0)
+    assert round(entity.velocity.z, 6) == 2
+    teleport(0)
+    assert entity.velocity == Vector(0, 0.5, 0)
+
+
 # ---- events
 
 def test_plugins_hear_about_it_when_the_world_has_changed(world):
     seen = []
 
     class Reads(PluginEventHandlerBase):
-        def on_set_held_slot(self, active_slot):
-            seen.append((active_slot, self.world.inventory.active_slot))
+        def on_set_held_slot(self, event):
+            seen.append((event.active_slot, self.world.inventory.active_slot))
             raise RuntimeError("broken")
 
     world.eventregister.register_plugin(Reads)
@@ -621,7 +643,7 @@ def test_nothing_is_done_outside_the_game(world):
     heard = []
 
     class Listens(PluginEventHandlerBase):
-        def on_connection_lost(self):
+        def on_connection_lost(self, event):
             heard.append(world.protocol)
 
     world.eventregister.register_plugin(Listens)
@@ -637,7 +659,7 @@ def test_death(world):
     heard = []
 
     class Listens(PluginEventHandlerBase):
-        def on_death(self):
+        def on_death(self, event):
             heard.append("death")
 
     async def die():
@@ -686,7 +708,7 @@ def test_who_can_command(world, sender, chat_type, heard):
         ("minecraft:say_command", None), ("minecraft:msg_command_incoming", None), ("minecraft:chat", None)]
     world.players.update({"boss": "Boss", "mine": "Boss", "other": "Other"})
     told = []
-    world.eventregister.events["on_chat"].subscribe(lambda sender, message: told.append(sender))
+    world.eventregister.events["on_chat"].subscribe(lambda event: told.append(event.sender))
     came(world, "player_chat", sender=sender, message="nonsense", signed=False, chat_type=chat_type)
     assert told == ([world.players[sender]] if heard or sender == "other" else [])
     assert said(world) == (["Unknown command: nonsense"] if heard else [])
@@ -728,7 +750,7 @@ def test_plugin_with_broken_aliases_is_skipped(world, wrong):
         def command(self, verb, args):
             pass
 
-        def on_system_chat(self, message, overlay):
+        def on_system_chat(self, event):
             raise AssertionError("half registered")
 
     handlers = len(world.eventregister.events["on_system_chat"].handlers)
@@ -750,51 +772,57 @@ def test_plugin_can_use_the_world_when_created(monkeypatch):
     assert seen[0][0] == "bot"
 
 
-def test_plugin_gets_the_arguments_that_it_has(world):
-    """An event can get more of them later. The first two were written for older versions of the bot."""
+def test_event(world):
+    """Everything that is known, with names. What one plugin does to its event is not seen by the next one."""
     seen = []
 
-    class Old(PluginEventHandlerBase):
-        def on_set_entity_data(self, eid, pose):
-            seen.append((eid, pose))
+    class Changes(PluginEventHandlerBase):
+        def on_set_health(self, event):
+            seen.append((event.health, event.food, event.saturation))
+            event.health = 99
 
-        def on_open_screen(self, window_id):
-            seen.append(window_id)
+    class Later(Changes):
+        pass
 
-    class All(PluginEventHandlerBase):
-        def on_open_screen(self, **fields):
-            seen.append(sorted(fields))
-
-    class BuiltIn(PluginEventHandlerBase):
-        """Python does not know the arguments of dict.update."""
-        latest = {}
-        on_open_screen = latest.update
-
-    for plugin in (Old, All, BuiltIn):
+    for plugin in (Changes, Later):
         world.eventregister.register_plugin(plugin)
-    world.updates.packet("set_entity_data", packets.set_entity_data(wire.Reader(bytes.fromhex("ac02000002061405ff"))))
-    world.eventregister.fire("on_open_screen", window_id=2, menu=3, title="")
-    assert seen == [(300, 5), 2, ["menu", "title", "window_id"]]
-    assert BuiltIn.latest == {"window_id": 2, "menu": 3, "title": ""}
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    assert seen == [(7.5, 18, 2.0)] * 2
+
+
+@pytest.mark.parametrize("kind", ["type hint", "built in", "old"])
+def test_start_does_not_depend_on_how_a_handler_is_written(world, kind):
+    class Listens(PluginEventHandlerBase):
+        if kind == "type hint":
+            def on_death(self, event: OnlyForTheTypeChecker):  # noqa: F821
+                pass
+        elif kind == "built in":
+            on_death = [].append
+        else:
+            def on_death(self, one, two):
+                pass
+
+    world.eventregister.register_plugin(Listens)
+    world.eventregister.fire("on_death")
 
 
 def test_error_in_a_plugin_does_not_stop_the_others(world):
     calls = []
 
     class Broken(PluginEventHandlerBase):
-        def on_system_chat(self, message, overlay):
+        def on_system_chat(self, event):
             raise RuntimeError("broken")
 
     class Child(Broken):
-        def on_system_chat(self, message, overlay):
-            calls.append(message)
+        def on_system_chat(self, event):
+            calls.append(event.message)
 
     class Inherits(Child):
         pass
 
     class Static(PluginEventHandlerBase):
         @staticmethod
-        def on_system_chat(message, overlay):
+        def on_system_chat(event):
             raise RuntimeError("broken")
 
     for plugin in (Broken, Static, Child, Inherits):
