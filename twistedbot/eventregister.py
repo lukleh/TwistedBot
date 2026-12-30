@@ -4,6 +4,8 @@ There is an event for every packet of the play phase that packets.CLIENTBOUND ca
 packet, and a few more in OTHER_EVENTS. A handler gets one Event with everything that is known about it.
 """
 
+import copy
+import inspect
 from types import SimpleNamespace
 
 from . import logbot, packets
@@ -23,7 +25,8 @@ OTHER_EVENTS = [
 class Event(SimpleNamespace):
     """What has happened, for example event.health of on_set_health. What there is depends on the event.
 
-    An event can say more in a later version of the bot, the handlers stay the same.
+    An event can say more in a later version of the bot, the handlers stay the same. Its values are copies, so they do
+    not change later and a handler can do with them what it wants.
     """
 
 
@@ -36,7 +39,7 @@ class EventHook:
         """An error in one plugin must not stop the others."""
         for handler in self.handlers:
             try:
-                handler(Event(**fields))
+                handler(Event(**copy.deepcopy(fields)))
             except Exception as e:
                 log.err(e, f"error in {getattr(handler, '__qualname__', handler)}")
 
@@ -74,7 +77,9 @@ class EventRegister:
         for verb in verbs:
             self.register_chat_command(verb, plugin)
         for name, handler in handlers.items():
-            if name in self.events:
+            if inspect.iscoroutinefunction(handler):
+                log.msg(f"{name} of {plugin} is not called, a handler cannot be async; it can start a task")
+            elif name in self.events:
                 self.events[name].subscribe(handler)
             else:
                 log.msg(f"no event {name} handled by {plugin}")

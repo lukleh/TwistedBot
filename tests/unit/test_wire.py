@@ -156,6 +156,21 @@ def test_particles_of_a_block(data, name):
     assert read(packets.set_entity_data, data)["data"] == {10: (name, 1)}
 
 
+def test_values_inside_of_components():
+    """A shulker box with a diamond pickaxe that has damage 7, and a compass to a lodestone."""
+    components = gamedata.COMPONENTS.index
+    pickaxe = (wire.varint(gamedata.ITEM_IDS["diamond_pickaxe"]) + b"\1" + b"\1\0"
+               + wire.varint(components("damage")) + b"\7")
+    box = item_stack(wire.Reader(b"\1" + wire.varint(gamedata.ITEM_IDS["shulker_box"]) + b"\1\0"
+                                 + wire.varint(components("container")) + b"\2\0\1" + pickaxe))
+    nothing, inside = box.get("container")
+    assert (nothing, inside.name, inside.count, inside.get("damage")) == (None, "diamond_pickaxe", 1, 7)
+    compass = item_stack(wire.Reader(b"\1" + wire.varint(gamedata.ITEM_IDS["compass"]) + b"\1\0"
+                                     + wire.varint(components("lodestone_tracker")) + b"\1" + wire.string("a:b")
+                                     + wire.position(100, 64, -200) + b"\1"))
+    assert compass.get("lodestone_tracker") == (("a:b", (100, 64, -200)), True)
+
+
 def test_set_equipment():
     """Another slot follows when the highest bit is set."""
     dirt = gamedata.ITEM_IDS["dirt"]

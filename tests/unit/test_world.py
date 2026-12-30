@@ -518,6 +518,46 @@ def test_changes_in_another_window(world):
     assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (44, "stone")]
 
 
+def test_crafter(world):
+    """Nine slots, those of the player and then one more, by the official CrafterMenu."""
+    inventory, bread = world.inventory, stack("bread")
+    came(world, "open_screen", window_id=4, menu=gamedata.MENUS.index("crafter_3x3"), title="")
+    came(world, "container_set_content", window_id=4, state_id=1, carried=None,
+         slots=[stack("apple")] * 9 + [bread] + [None] * 34 + [stack("dirt")] + [stack("apple")])
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (44, "dirt")]
+    for slot in (8, 45):
+        came(world, "container_set_slot", window_id=4, state_id=1, slot=slot, itemstack=stack("apple"))
+    came(world, "container_set_slot", window_id=4, state_id=1, slot=36, itemstack=stack("stone"))
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread"), (36, "stone"), (44, "dirt")]
+    came(world, "container_close", window_id=4)
+    came(world, "open_screen", window_id=5, menu=gamedata.MENUS.index("generic_9x1"), title="")
+    came(world, "container_set_content", window_id=5, state_id=1, carried=None,
+         slots=[None] * 9 + [bread] + [None] * 35)
+    assert [(i, s.name) for i, s in inventory.occupied_slots()] == [(9, "bread")]
+
+
+@pytest.mark.parametrize("how", ["server", "respawn"])
+def test_window_is_closed(world, how):
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    came(world, "open_screen", window_id=4, menu=2, title="Chest")
+    came(world, "set_cursor_item", itemstack=stack("dirt"))
+    if how == "server":
+        came(world, "container_close", window_id=4)
+    else:
+        came(world, "respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=0, keep_attributes=False,
+             keep_data=False)
+        assert ("container_close", b"\4") in world.protocol.sent
+    assert (world.inventory.opened_window, world.inventory.cursor_item) == (None, None)
+
+
+def test_many_nearby(world):
+    for eid in range(100, 130):
+        world.entities.add(Entity(eid=eid, etype=gamedata.ENTITIES.index("cow"), position=Vector(1, 0, 0)))
+    world.chat.process_command_line("show nearby")
+    text = ", ".join(said(world))
+    assert text.count("cow at") == 19 and text.endswith("and 11 more")  # the commander is the nearest
+
+
 def test_empty_slot_is_used_for_holding(world):
     inventory = world.inventory
     inventory.set_slot(0, 9, 36, stack("dirt"))
@@ -601,6 +641,50 @@ def test_rider_is_where_the_vehicle_is(world):
     came(world, "set_passengers", vehicle=8, passengers=[5])
     came(world, "remove_entities", eids=[8])
     assert world.commander.entity.vehicle is None
+
+
+@pytest.mark.parametrize("keep_data,after", [
+    (True, (135, 20, Vector(0.1, 0, 0.2))), (False, (0, 0, Vector(0, 0, 0)))])
+def test_portal(world, keep_data, after):
+    """The server sends the position on the other side relative to how the bot looked and moved."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    b_obj = world.bot.bot_object
+    b_obj.yaw, b_obj.pitch, b_obj.velocities = 135, 20, Vector(0.1, 0, 0.2)
+    came(world, "respawn", dimension_type=0, dimension="minecraft:the_nether", game_mode=0, keep_attributes=True,
+         keep_data=keep_data)
+    came(world, "player_position", teleport_id=1, position=Vector(1, 2, 3), velocity=Vector(0, 0, 0),
+         yaw=0.0, pitch=0.0, relative=MOTION | packets.REL_YAW | packets.REL_PITCH | packets.REL_ROTATE)
+    b_obj = world.bot.bot_object
+    assert (b_obj.yaw, b_obj.pitch, b_obj.velocities) == after
+
+
+@pytest.mark.parametrize("taken,left", [(60, 4), (64, 64)])
+def test_part_of_an_item_is_picked_up(world, taken, left):
+    """The server says 64 also when a player took only a part of them. Then nobody knows how many are left."""
+    came(world, "add_entity", eid=50, uuid=1, etype=gamedata.ENTITIES.index("item"), position=Vector(0, 0, 0),
+         velocity=Vector(0, 0, 0), yaw=0, pitch=0, head_yaw=0, extra=0)
+    field = gamedata.ENTITY_FIELDS[gamedata.ENTITIES.index("item")].index("item")
+    came(world, "set_entity_data", eid=50, data={field: ItemStack(gamedata.ITEM_IDS["wheat"], 64)})
+    came(world, "take_item_entity", eid=50, taker=7, count=taken)
+    assert world.entities.get_entity(50).data["item"].count == left
+    came(world, "take_item_entity", eid=51, taker=7, count=1)  # nobody knows it
+
+
+@pytest.mark.parametrize("from_eyes,point,yaw,pitch", [
+    (True, (10, 65.62, 20), 0, 0), (True, (0, 65.62, 10), 90, 0), (False, (10, 74, 20), 0, -45)])
+def test_look_at(world, from_eyes, point, yaw, pitch):
+    b_obj = world.bot.bot_object
+    b_obj.set_xyz(10, 64, 10)
+    body = bytes([from_eyes]) + struct.pack(">3d", *point) + b"\1\7\1"
+    world.updates.packet("player_look_at", packets.player_look_at(wire.Reader(body)))
+    assert (round(b_obj.yaw, 4), round(b_obj.pitch, 4)) == (yaw, pitch)
+
+
+def test_empty_frame(world):
+    from twistedbot.plugins.core.chat_show import describe_entity
+    frame = Entity(eid=1, etype=gamedata.ENTITIES.index("item_frame"), position=Vector(1, 64, 1))
+    frame.data["item"] = None
+    assert describe_entity(frame) == "item_frame at <1 64 1>"
 
 
 def test_velocity_of_an_entity(world):
@@ -770,6 +854,36 @@ def test_plugin_can_use_the_world_when_created(monkeypatch):
     monkeypatch.setattr("twistedbot.plugins.custom.plugs", [Reads])
     World("Boss", "bot")
     assert seen[0][0] == "bot"
+
+
+def test_values_of_an_event_are_its_own(world):
+    kept = []
+
+    class Keeps(PluginEventHandlerBase):
+        def on_container_set_content(self, event):
+            kept.append(event.slots)
+
+        def on_set_entity_motion(self, event):
+            event.velocity.normalize()
+
+    world.eventregister.register_plugin(Keeps)
+    world.bot.eid = 1
+    came(world, "container_set_content", window_id=0, state_id=1, slots=[None] * 46, carried=None)
+    came(world, "container_set_slot", window_id=0, state_id=1, slot=36, itemstack=stack("dirt"))
+    assert kept[0][36] is None
+    came(world, "set_entity_motion", eid=1, velocity=Vector(3, 0, 0))
+    assert world.bot.bot_object.velocities == Vector(3, 0, 0)
+
+
+def test_async_handler_is_refused(world, caplog):
+    class Async(PluginEventHandlerBase):
+        async def on_death(self, event):
+            pass
+
+    before = len(world.eventregister.events["on_death"].handlers)
+    world.eventregister.register_plugin(Async)
+    assert len(world.eventregister.events["on_death"].handlers) == before
+    assert "cannot be async" in caplog.text
 
 
 def test_event(world):

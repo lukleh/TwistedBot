@@ -87,7 +87,8 @@ def typed_component(r):
 
 def template(r):
     """Item stack inside of a component; unlike elsewhere the item is before the count."""
-    return r.varint(), r.varint(), patch(r)
+    item_id, count = r.varint(), r.varint()
+    return changed_stack(r, item_id, count)
 
 
 def effect_details(r):
@@ -190,7 +191,7 @@ DECODERS = {
     "jukebox_playable": holder(rec(sound, text, f32, v)),
     "provides_banner_patterns": holderset,
     "recipes": nbt,
-    "lodestone_tracker": rec(opt(rec(string, i64)), boolean),
+    "lodestone_tracker": rec(opt(rec(string, Reader.position)), boolean),
     "firework_explosion": explosion,
     "fireworks": rec(v, lst(explosion)),
     "profile": profile,
@@ -284,5 +285,8 @@ def item_stack(r):
     count = r.varint()
     if count <= 0:
         return None
-    item_id = r.varint()
+    return changed_stack(r, r.varint(), count)
+
+
+def changed_stack(r, item_id, count):
     return ItemStack(item_id, count, {gamedata.COMPONENTS[kind]: value for kind, value in patch(r).items()})

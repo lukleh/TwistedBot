@@ -83,6 +83,14 @@ def player_rotation(r):
     return {"yaw": r.f32(), "relative_yaw": r.bool(), "pitch": r.f32(), "relative_pitch": r.bool()}
 
 
+def player_look_at(r):
+    """Turn the bot to a point, from its eyes or from its feet. When it is an entity, the point is where it was."""
+    out = {"from_eyes": r.varint() == 1, "point": vec3(r)}
+    if r.bool():
+        r.varint(), r.varint()  # the entity, and its feet or eyes
+    return out
+
+
 def set_health(r):
     return {"health": r.f32(), "food": r.varint(), "saturation": r.f32()}
 
@@ -366,12 +374,15 @@ def set_equipment(r):
 
 
 def take_item_entity(r):
-    """Somebody has picked up an item from the ground."""
+    """Somebody has picked up an item from the ground, or an arrow or a ball of experience."""
     return {"eid": r.varint(), "taker": r.varint(), "count": r.varint()}
 
 
 def damage_event(r):
-    """The attacker is None when nobody did it. An arrow is the direct cause and who shot it the attacker."""
+    """The attacker is None when nobody did it. An arrow is the direct cause and who shot it the attacker.
+
+    The kind is an index to connection.registries["minecraft:damage_type"].
+    """
     return {"eid": r.varint(), "kind": r.varint(), "attacker": entity_data.number_or_none(r),
             "direct": entity_data.number_or_none(r), "position": r.optional(lambda: vec3(r))}
 
@@ -417,7 +428,7 @@ def container_close(r):
 
 
 CLIENTBOUND = {f.__name__: f for f in (
-    login, respawn, player_position, player_rotation, set_health, update_attributes, set_experience,
+    login, respawn, player_position, player_rotation, player_look_at, set_health, update_attributes, set_experience,
     game_event, set_time, update_mob_effect, remove_mob_effect,
     player_info_update, player_info_remove, player_chat, system_chat,
     level_chunk_with_light, forget_level_chunk, block_update, section_blocks_update, block_entity_data,

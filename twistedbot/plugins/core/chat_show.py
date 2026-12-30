@@ -15,6 +15,7 @@ def join_to_lines(parts, size):
 
 
 NEARBY = 16  # blocks
+MOST = 20  # entities, more would fill the chat for a long time
 
 
 def describe_status(world):
@@ -32,8 +33,8 @@ def describe_status(world):
 
 def describe_entity(entity):
     text = f"player {entity.username}" if isinstance(entity, EntityPlayer) else entity.name
-    if "item" in entity.data:
-        text += f" {entity.data['item']}"
+    if item := entity.data.get("item"):
+        text += f" {item}"
     if "health" in entity.data:
         text += f" health {entity.data['health']:g}"
     if entity.data.get("baby"):
@@ -81,7 +82,9 @@ class Show(PluginChatBase):
                 self.send_chat_message(join_to_lines(describe_status(self.world), self.world.chat.line_size))
             elif what == "nearby":
                 entities = self.world.entities.near(self.world.bot.bot_object.position, NEARBY)
-                content = map(describe_entity, entities)
+                content = [describe_entity(entity) for entity in entities[:MOST]]
+                if len(entities) > MOST:
+                    content.append(f"and {len(entities) - MOST} more")
                 self.send_chat_message(join_to_lines(content, self.world.chat.line_size) or "there is nothing")
             elif what == "cursor":
                 self.world.bot.behavior_tree.new_command(ShowPlayerCursor)

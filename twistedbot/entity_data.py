@@ -5,7 +5,7 @@ gamedata.ENTITY_FIELDS.
 """
 
 from . import gamedata
-from .components import f32, f64, holder, i32, item_stack, lst, opt, patch, profile, rec, string, text, uuid, v
+from .components import f32, f64, holder, i32, item_stack, lst, opt, profile, rec, string, template, text, uuid, v
 from .wire import Reader, WireError
 
 END = 0xFF
@@ -30,7 +30,7 @@ PARTICLES = {  # the others have nothing but the kind
     "sculk_charge": f32,
     "flash": i32,
     "instant_effect": rec(i32, f32),
-    "item": rec(v, v, patch),
+    "item": template,
     "vibration": rec(lambda r: position(r) if r.varint() == 0 else (r.varint(), r.f32()), v),
     "trail": rec(f64, f64, f64, i32, v),
     "current_down": f32,

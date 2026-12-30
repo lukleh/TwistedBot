@@ -26,8 +26,9 @@ STABLE_AFTER = 30  # seconds in the game, after which the next reconnection does
 WIN_GAME = 4  # among the types of game_event
 COMPRESSION = 2  # among the options of login_finished
 CHUNKS_PER_TICK = 9.0
-# the others are not needed yet
-REGISTRIES = {"minecraft:dimension_type", "minecraft:chat_type", "minecraft:world_clock"}
+# The others are not needed yet. The numbers of their entries depend on the server, the name is the first of an entry.
+REGISTRIES = {f"minecraft:{name}" for name in (
+    "dimension_type", "chat_type", "world_clock", "damage_type", "enchantment")}
 UNREPORTED_MESSAGES = 64  # signed messages received, after which the server wants to know about them
 # answers to a resource pack: accepted, downloaded, loaded
 RESOURCE_PACK_ANSWERS = (3, 4, 0)
