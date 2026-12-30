@@ -6,7 +6,6 @@ import sys
 from . import gamedata, wire
 
 SECTION_SIZE = 16 * 16 * 16
-UNREADABLE = 0xFFFF  # instead of the state id where the server has sent nonsense
 DIRECT_BITS = (gamedata.STATE_COUNT - 1).bit_length()
 
 
@@ -42,7 +41,9 @@ class Section:
         else:
             bits = DIRECT_BITS
             palette = None
-        return cls(bits, palette, read_longs(reader, SECTION_SIZE, bits))
+        longs = read_longs(reader, SECTION_SIZE, bits)
+        check_longs(longs, SECTION_SIZE, bits, gamedata.STATE_COUNT if palette is None else len(palette))
+        return cls(bits, palette, longs)
 
     @classmethod
     def air(cls):
@@ -55,9 +56,7 @@ class Section:
             return self.palette[0]
         per_long = 64 // self.bits
         value = self.longs[index // per_long] >> (index % per_long * self.bits) & ((1 << self.bits) - 1)
-        if self.palette is None:
-            return value if value < gamedata.STATE_COUNT else UNREADABLE
-        return self.palette[value] if value < len(self.palette) else UNREADABLE
+        return value if self.palette is None else self.palette[value]
 
     def find(self, state_ids):
         """Indexes of the blocks with these states. Quick when there are none."""
@@ -79,6 +78,19 @@ def read_longs(reader, entries, bits):
     if sys.byteorder == "little":
         longs.byteswap()
     return longs
+
+
+def check_longs(longs, entries, bits, limit):
+    """All the entries must be lower than the limit. The bits that are left after the last one mean nothing."""
+    mask, per_long = (1 << bits) - 1, 64 // bits
+    if limit > mask:
+        return
+    in_last = entries - (len(longs) - 1) * per_long
+    last = longs[-1] & ((1 << in_last * bits) - 1)
+    for long in {*longs[:-1], last}:  # most of them repeat
+        for shift in range(0, per_long * bits, bits):
+            if long >> shift & mask >= limit:
+                raise wire.WireError(f"block {long >> shift & mask} in a section that has {limit}")
 
 
 class Chunk:
