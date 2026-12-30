@@ -2,7 +2,7 @@ import re
 import time
 
 import pytest
-from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, Bot, join, wait_until
+from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, WORKER, Bot, join, wait_until
 from delay import SlowConnection
 from player import Player
 
@@ -61,11 +61,27 @@ def test_whispers_when_asked(arena, commander):
 
 
 def test_long_help_is_not_spam(bot, server, commander):
-    for _ in range(12):
+    for _ in range(8):
         commander.whisper(BOT, "help show")
         time.sleep(1.2)
-    wait_until(lambda: sum("cursor - prints" in m for _, m in commander.chat) == 12, 90)
+    wait_until(lambda: sum("cursor - prints" in m for _, m in commander.chat) == 8, 90)
     assert BOT in server.players()
+
+
+@pytest.mark.alone
+def test_long_answer_on_a_slow_server(bot, arena, commander):
+    """The server counts the messages in its own ticks, which are slower than those of the bot."""
+    signs = [(x, z) for x in range(-6, 7, 3) for z in (4, 6, 8, 10)]
+    for n, (x, z) in enumerate(signs):
+        arena.sign(x, FLOOR, z, "waypoint", str(n), TOUR)
+    arena("tick rate 10")
+    try:
+        before = commander.say(f"show sign {TOUR}")
+        wait_until(lambda: sum(name == BOT and "value:" in m for name, m in commander.chat[before:]) == len(signs), 60,
+                   lambda: commander.chat[before:])
+    finally:
+        arena("tick rate 20")
+    assert "kicked" not in bot.log
 
 
 # ---- walking
@@ -504,6 +520,74 @@ def test_changes_dimension(bot, arena, commander):
     bot.teleports += 1
     time.sleep(2)
     answer(commander, commander.say(f"go {BASE}"), "cannot identify sign")
+
+
+@pytest.mark.alone  # because of the rule
+def test_holds_the_same_slot_after_death(bot, arena, commander):
+    """The server keeps it when the inventory is kept, and does not say it."""
+    arena(f"spawnpoint {BOT} ~0 {FLOOR} 0", f"item replace entity {BOT} hotbar.2 with bread",
+          "gamerule keep_inventory true")
+    try:
+        answer(commander, commander.say("debug inventoryselect bread"), "finished")
+        arena(f"kill {BOT}")
+        bot.teleports += 1
+        bot.wait_for("I am dead")
+        wait_until(lambda: arena.health() == 20)
+        assert arena.data(BOT, "SelectedItemSlot") == "2"
+        time.sleep(0.5)
+        # the click goes to the slot that the bot believes to hold
+        arena(f"clear {BOT}", f"item replace entity {BOT} inventory.11 with apple",
+              *(f"item replace entity {BOT} hotbar.{i} with stone" for i in range(9)))
+        time.sleep(0.5)
+        answer(commander, commander.say("debug inventoryselect apple"), "finished")
+        assert arena.data(BOT, "SelectedItemSlot") == "2"
+        assert '"minecraft:apple"' in arena.data(BOT, "SelectedItem")
+    finally:
+        arena("gamerule keep_inventory false")
+
+
+def test_keeps_the_speed_in_another_dimension(bot, arena, commander):
+    """The server does not send again that the bot is slow."""
+    nether = f"execute in the_nether positioned {MIDDLE}.0 0.0 0.0 run "
+    arena(nether + "forceload add ~0 0", nether + "fill ~-3 99 -3 ~3 99 12 stone",
+          nether + "fill ~-3 100 -3 ~3 104 12 air", f"attribute {BOT} movement_speed base set 0.03")
+    try:
+        time.sleep(0.5)
+        arena(nether + f"tp {COMMANDER} ~0.5 100 -1.5", nether + f"tp {BOT} ~0.5 100 0.5")
+        bot.teleports += 1
+        bot.wait_for("dimension the_nether")
+        arena.sign(0, 100, 9, "waypoint", BASE, before=nether)
+        time.sleep(1)
+        start = time.monotonic()
+        commander.say(f"go {BASE}")
+        arrives(arena, 0, 100, 9)
+        assert time.monotonic() - start > 5  # it is 8 blocks at 1.3 blocks per second, usually 4.3
+    finally:
+        arena(f"attribute {BOT} movement_speed base reset")
+
+
+def test_leaves_the_end(arena):
+    """The first time, the server waits until the player has seen the credits."""
+    name = f"end{WORKER}_{time.time_ns() // 10**6 % 10**10}"
+    end = "execute in the_end positioned 1000.0 0.0 0.0 run "
+    arena(end + "forceload add ~0 0", end + "fill ~-2 99 -2 ~2 99 2 stone", end + "fill ~-2 100 -2 ~2 103 2 air")
+    bot = Bot(name=name)
+    try:
+        wait_until(lambda: name in arena.players())
+        time.sleep(0.5)
+        arena(f"gamemode survival {name}", end + f"tp {name} ~0.5 100 0.5")
+        bot.wait_for("dimension the_end")
+        time.sleep(1)
+        arena(end + "setblock ~0 100 0 end_portal")
+        wait_until(lambda: "overworld" in arena.data(name, "Dimension"), 10, "the bot is back")
+        arena(f"tp {name} ~3.5 {FLOOR} 3.5")
+        wait_until(lambda: arena.distance(3.5, 3.5, name) < 0.1, 5, "the bot moves")
+        time.sleep(1)
+        assert arena.distance(3.5, 3.5, name) < 0.1
+        assert bot.log.count("dimension overworld") == 2
+    finally:
+        print(bot.log)
+        bot.stop()
 
 
 # ---- connection

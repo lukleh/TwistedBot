@@ -112,4 +112,7 @@ class Inventory:
             if None in row:
                 self.active_slot = row.index(None)
             self._click(slot, self.active_slot, SWAP)
+        self.send_active_slot()
+
+    def send_active_slot(self):
         self.world.protocol.send("set_carried_item", struct.pack(">h", self.active_slot))

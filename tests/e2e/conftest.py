@@ -3,11 +3,13 @@
 What the bot does is checked on the server through RCON, not by what the bot believes.
 """
 
+import fcntl
 import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -125,6 +127,14 @@ class Bot(Process):
         self.name = name
         self.teleports = 0  # how many times the server is expected to say where the bot is
         super().__init__("bot.py", "--serverport", str(port), "--botname", name, "--commandername", COMMANDER, *args)
+
+
+@pytest.fixture(autouse=True)
+def turn(request):
+    """A test marked with `alone` changes the whole server, so it waits for the others and they wait for it."""
+    with open(os.path.join(tempfile.gettempdir(), "twistedbot_test_turn.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if request.node.get_closest_marker("alone") else fcntl.LOCK_SH)
+        yield
 
 
 @pytest.fixture(scope="session")

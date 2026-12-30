@@ -17,6 +17,7 @@ log = logbot.getlogger("PROTOCOL")
 
 SILENCE_TIMEOUT = 30  # seconds; the server sends keep_alive every 15
 STABLE_AFTER = 30  # seconds in the game, after which the next reconnection does not have to wait
+WIN_GAME = 4  # among the types of game_event
 COMPRESSION = 2  # among the options of login_finished
 CHUNKS_PER_TICK = 9.0
 CHAT_TYPES = {"minecraft:chat", "minecraft:msg_command_incoming"}
@@ -210,6 +211,11 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
         if self.world.protocol is self and not self.factory.gave_up:
             self.factory.resetDelay()
 
+    def play_game_event(self, r):
+        """After the first way out of the End the server waits until the player has seen the credits."""
+        if r.u8() == WIN_GAME:
+            self.send("client_command", b"\x00")
+
     def play_chunk_batch_finished(self, r):
         self.send("chunk_batch_received", struct.pack(">f", CHUNKS_PER_TICK))
 
@@ -229,17 +235,12 @@ class MineCraftProtocol(Protocol, TimeoutMixin):
 
     def send_chat(self, message):
         """Write to the public chat."""
-        self.send("chat", packets.chat(printable(message), int(time.time() * 1000), self.signed_messages))
+        self.send("chat", packets.chat(utils.printable(message), int(time.time() * 1000), self.signed_messages))
         self.signed_messages = 0
 
     def send_command(self, command):
         """Run a command of the server, given without the slash."""
-        self.send("chat_command", wire.string(printable(command)))
-
-
-def printable(text):
-    """Without the characters for which the server disconnects."""
-    return "".join(c for c in text if c >= " " and c not in "\x7f\u00a7")
+        self.send("chat_command", wire.string(utils.printable(command)))
 
 
 class MineCraftFactory(ReconnectingClientFactory):

@@ -31,6 +31,11 @@ def port_number(text):
     return port
 
 
+def printable(text):
+    """Without the characters for which the server disconnects."""
+    return "".join(c for c in text if c >= " " and c not in "\x7f\u00a7")
+
+
 def grid_shift(v):
     return int(math.floor(v))
 

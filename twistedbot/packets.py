@@ -15,6 +15,8 @@ from .utils import Vector
 # flags of player_position
 REL_X, REL_Y, REL_Z, REL_YAW, REL_PITCH, REL_DX, REL_DY, REL_DZ, REL_ROTATE = (1 << i for i in range(9))
 
+KEEP_ATTRIBUTES = 1  # among the flags of respawn
+
 ENTITY_POSE_INDEX = 6
 POSE_CROUCHING = 5
 
@@ -63,7 +65,7 @@ def login(r):
 
 
 def respawn(r):
-    return spawn_info(r)
+    return {**spawn_info(r), "keep_attributes": bool(r.u8() & KEEP_ATTRIBUTES)}
 
 
 def player_position(r):

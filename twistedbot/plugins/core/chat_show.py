@@ -2,6 +2,17 @@ from twistedbot.behavior_tree import ShowPlayerCursor
 from twistedbot.plugins.base import PluginChatBase
 
 
+def join_to_lines(parts, size):
+    """As few lines as possible, because the chat is slow."""
+    lines = []
+    for part in parts:
+        if lines and len(lines[-1]) + len(", ") + len(part) <= size:
+            lines[-1] += ", " + part
+        else:
+            lines.append(part)
+    return lines
+
+
 class Show(PluginChatBase):
     @property
     def command_verb(self):
@@ -32,11 +43,8 @@ class Show(PluginChatBase):
                 for sign in self.world.sign_waypoints.group(sign_name):
                     self.send_chat_message(str(sign))
             elif what == "inventory":
-                content = self.world.inventory.occupied_slots()
-                for slot_id, item in content:
-                    self.send_chat_message(f"slot {slot_id} {item}")
-                if not content:
-                    self.send_chat_message("inventory is empty")
+                content = [f"slot {slot_id} {item}" for slot_id, item in self.world.inventory.occupied_slots()]
+                self.send_chat_message(join_to_lines(content, self.world.chat.line_size) or "inventory is empty")
             elif what == "cursor":
                 self.world.bot.behavior_tree.new_command(ShowPlayerCursor)
             else:

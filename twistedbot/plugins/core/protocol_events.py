@@ -22,9 +22,12 @@ class ProtocolEvents(PluginEventHandlerBase):
         self.world.inventory.clear()
         self.new_dimension(dimension_type, dimension)
 
-    def on_respawn(self, dimension_type, dimension, game_mode):
-        self.world.inventory.active_slot = 0  # after a death the server does not say it
+    def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes):
+        attributes = self.world.bot.bot_object.attributes
         self.new_dimension(dimension_type, dimension)
+        if keep_attributes:  # the server does not send them again
+            self.world.bot.bot_object.attributes = attributes
+        self.world.inventory.send_active_slot()  # after a death the server does not say which one it is
 
     def new_dimension(self, dimension_type, dimension):
         self.world.dimension_change(dimension.removeprefix("minecraft:"),

@@ -1,27 +1,33 @@
 import re
 from collections import deque
 
-from . import config, logbot
+from . import config, logbot, utils
 
 log = logbot.getlogger("CHAT")
 
 MAX_LENGTH = 256  # in units of UTF-16, as Java counts it
-# The server adds 20 for every message, takes 1 away every tick and kicks whoever gets over 200.
+# The server adds 20 for every message, takes 1 away every tick and kicks whoever gets over 200. Its ticks can be slower
+# than those of the bot and its limit can be set lower, so the bot stays far below: four lines at once, enough for the
+# longest help, and then one every two seconds.
 SPAM_PER_MESSAGE = 20
-SPAM_LIMIT = 160
+SPAM_PER_TICK = 0.5
+SPAM_LIMIT = 80
 
 
 def divide(line, size):
     """Parts of the line that fit in a message. None starts with a slash: some servers would take it for a command,
-    and the text can come from a sign that anybody has written."""
+    and the text can come from a sign that anybody has written. Spaces at the start are left out, they could hide it."""
     part, length = "", 0
-    for c in line:
+    for c in utils.printable(line):
         width = 2 if c > "\uffff" else 1
         if length + width > size:
             yield part
             part, length = "", 0
-        if not part and c == "/":
-            part, length = ".", 1
+        if not part:
+            if c.isspace():
+                continue
+            if c == "/":
+                part, length = ".", 1
         part += c
         length += width
     if part:
@@ -37,8 +43,7 @@ class Chat:
         self.outgoing = deque()  # (text, what it replaces)
 
     def tick(self):
-        if self.spam_count > 0:
-            self.spam_count -= 1
+        self.spam_count = max(0, self.spam_count - SPAM_PER_TICK)
         if not self.world.commander.in_game:  # they have left since the lines were queued
             self.outgoing.clear()
         if self.outgoing and self.spam_count + SPAM_PER_MESSAGE <= SPAM_LIMIT:
@@ -53,6 +58,11 @@ class Chat:
     def whisper_prefix(self):
         return f"tell {self.world.commander.name} "
 
+    @property
+    def line_size(self):
+        """How much text fits in one message."""
+        return MAX_LENGTH - (len("/" + self.whisper_prefix) if config.WHISPER else 0)
+
     def send_chat_message(self, msg, replaces=None):
         """Queue a line, or a list of lines, for the commander. Without the commander around it is only logged.
 
@@ -65,8 +75,7 @@ class Chat:
             if not self.world.commander.in_game:
                 self.outgoing.clear()
                 continue
-            size = MAX_LENGTH - (len("/" + self.whisper_prefix) if config.WHISPER else 0)
-            self.outgoing.extend((part, replaces) for part in divide(line, size))
+            self.outgoing.extend((part, replaces) for part in divide(line, self.line_size))
 
     def clear(self):
         self.outgoing.clear()

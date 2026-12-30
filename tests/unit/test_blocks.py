@@ -19,6 +19,14 @@ def test_data():
         blocks.state(gamedata.STATE_COUNT)
 
 
+def test_names_of_blocks():
+    """A block with another name in a new version would be harmless without a warning."""
+    names = {block["name"] for block in gamedata.BLOCKS}
+    assert blocks.HARMFUL | blocks.STUCK_SPEED.keys() | blocks.CAMPFIRES | blocks.PORTALS <= names
+    fluids = {name for name, *_ in gamedata.FLUIDS}
+    assert {"water", "lava"} <= fluids
+
+
 def packed(bits, values):
     per_long = 64 // bits
     longs = [sum(v << (i * bits) for i, v in enumerate(values[n:n + per_long]))
