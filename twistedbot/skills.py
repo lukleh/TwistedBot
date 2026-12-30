@@ -21,12 +21,14 @@ def commander_entity(job):
 @skill("nothing", title=lambda world: "doing nothing")
 async def do_nothing(job):
     while True:
+        await job.look_after_itself()
         await job.tick()
 
 
 @skill("look at player", title=lambda world: f"look at player {world.commander.name}", needs_commander=True)
 async def look_at_player(job):
     while True:
+        await job.look_after_itself()
         await look_at(job, commander_entity(job))
 
 
@@ -39,6 +41,7 @@ async def look_at(job, entity):
 async def show_cursor(job):
     last = None
     while True:
+        await job.look_after_itself()
         player = commander_entity(job)
         look_vector = utils.yaw_pitch_to_vector(player.yaw, player.pitch)
         block = job.world.grid.raycast_to_block(player.position_eyelevel, look_vector)
@@ -68,6 +71,7 @@ async def follow(job):
                 log.msg(e.detail)
                 last_coords = None
                 await job.wait(PAUSE)
+        await job.look_after_itself()
         await look_at(job, commander_entity(job))
 
 

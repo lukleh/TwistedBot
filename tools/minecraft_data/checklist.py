@@ -1,9 +1,10 @@
-"""Regenerate tools/minecraft_data/mechanics.json, the list of everything in the game that a player can do or meet.
+"""Regenerate tools/minecraft_data/mechanics.json, the list of what a player can do or meet in the official server.
 
     uv run tools/minecraft_data/checklist.py 26.4.1
 
 Needs Docker, like update.py. Blocks, items and entities that work alike share a line, which names all of them.
 checklist.json says by hand what the bot can do: the live tests that show it, or why it is left out on purpose.
+It also has the lines of the sections BY_HAND, for what cannot be read from the server; look for new ones there.
 CHECKLIST.md is made from both:
 
     uv run tools/minecraft_data/checklist.py --only-text
@@ -44,6 +45,15 @@ SECTIONS = {
     "enchantment": "Enchantments",
     "send": "What a client can tell the server",
 }
+BY_HAND = {
+    "body": "Own body and inventory",
+    "move": "Moving",
+    "fight": "Fighting",
+    "world": "What happens by itself",
+    "live": "Living from the world",
+    "redstone": "Redstone and machines",
+    "dimension": "Other dimensions",
+}
 METHODS = {
     ("block", "useWithoutItem"): "use block", ("block", "useItemOn"): "use item on block",
     ("item", "useOn"): "use item on block", ("item", "use"): "use item", ("item", "releaseUsing"): "use item",
@@ -72,6 +82,7 @@ def class_lines(rows):
 
 def break_lines(jar):
     tools = {tool: read_tag(jar, f"mineable/{tool}") for tool in ("pickaxe", "axe", "shovel", "hoe")}
+    tiers = {tier: read_tag(jar, f"needs_{tier}_tool") for tier in ("stone", "iron", "diamond")}
     lines = defaultdict(set)
     for block in gamedata.BLOCKS:
         name = block["name"]
@@ -81,7 +92,8 @@ def break_lines(jar):
         elif block["hardness"] == 0:
             tool = "at once"
         elif block["needs_tool"]:
-            tool += ", drops nothing without it"
+            tier = next((f" of {t} or better" for t, names in tiers.items() if name in names), "")
+            tool += f"{tier}, drops nothing without it"
         lines[f"break: {tool}"].add(name)
     return lines
 
@@ -149,20 +161,26 @@ def build(version, work):
     lines |= {f"effect: {name}": set() for name in gamedata.EFFECTS}
     lines |= {f"send: {name}": set() for name in gamedata.PACKET_IDS["play"]["serverbound"]}
     order = list(SECTIONS)
-    return {line: sorted(lines[line]) for line in sorted(lines, key=lambda k: (order.index(k.split(": ")[0]), k))}
+    lines = {line: sorted(lines[line]) for line in sorted(lines, key=lambda k: (order.index(k.split(": ")[0]), k))}
+    return {"version": gamedata.VERSION, "lines": lines}
 
 
 def text(mechanics, status):
     out = ["# What the bot can do", "",
-           f"Everything in Minecraft {gamedata.VERSION} that a player can do or meet. Made by "
-           "`tools/minecraft_data/checklist.py` from the official server; do not edit it here.", "",
+           f"What a player can do or meet in Minecraft {mechanics['version']}. Made by "
+           "`tools/minecraft_data/checklist.py`; do not edit it here.", "",
+           f"The sections from *{SECTIONS['break']}* on are generated from the official server. The sections before "
+           "are written by hand in `tools/minecraft_data/checklist.json`, because the server has no list of such "
+           "things. They can miss something. So can the generated ones, when a thing is in none of the lists they "
+           "are made from. Add what you find.", "",
            "Done means that a test on the official server shows it. Things that work alike share a line. "
            "A line with *first* is needed to live alone for three days.", "", "| | done | to do | left out |",
            "|---|---:|---:|---:|"]
     body = []
     totals = [0, 0, 0]
-    for section, title in SECTIONS.items():
-        lines = {k: v for k, v in mechanics.items() if k.split(": ")[0] == section}
+    every = {line: [] for line in status if line.split(": ")[0] in BY_HAND} | mechanics["lines"]
+    for section, title in (BY_HAND | SECTIONS).items():
+        lines = {k: v for k, v in every.items() if k.split(": ")[0] == section}
         numbers = [0, 0, 0]
         body += ["", f"## {title}", ""]
         for line, names in lines.items():
@@ -170,8 +188,9 @@ def text(mechanics, status):
             state = 0 if entry.get("tests") else 2 if "left_out" in entry else 1
             numbers[state] += 1
             name = line.split(": ", 1)[1].replace("_", " ")
+            same = [name.replace(" ", "_")]
             some = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
-            body.append(f"- [{'x' if state == 0 else ' '}] {name}" + (f": {some}" if names and names != [name] else "")
+            body.append(f"- [{'x' if state == 0 else ' '}] {name}" + (f": {some}" if names and names != same else "")
                         + (" *first*" if entry.get("first") else "")
                         + (f" (left out: {entry['left_out']})" if state == 2 else ""))
         out.append(f"| {title} | " + " | ".join(map(str, numbers)) + " |")
@@ -190,7 +209,7 @@ def main():
             MECHANICS.write_text(json.dumps(build(args.version, Path(work)), indent=1) + "\n")
     mechanics, status = json.loads(MECHANICS.read_text()), json.loads(STATUS.read_text())
     TEXT.write_text(text(mechanics, status))
-    print(f"{TEXT}: {len(mechanics)} lines")
+    print(f"{TEXT}: {TEXT.read_text().count('- [')} lines")
 
 
 if __name__ == "__main__":

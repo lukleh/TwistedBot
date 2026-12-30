@@ -28,6 +28,7 @@ In `server.properties` set `online-mode=false`. New servers also have `white-lis
 - In the idle state bot just stares at you, turning his head and body.
 - After a death or a lost connection the bot comes back and continues, with following as soon as it sees you again. It ends when connecting again would not help: after a ban or a kick without a reason, when it is not on the whitelist, or when the server has another version or is in online mode. After a kick with a reason it comes back, because that is also how servers announce a restart.
 - 'bring 10 logs' (or 'bring 5 birch logs') sends the bot to cut trees, pick up the logs and throw them to you. It uses the best tool it has. It takes only trees that have grown, not logs that are a part of a building. When it is not sure it leaves the tree alone: one that touches another tree or anything made of logs, one with long branches, fallen ones and those in water. It also leaves a log that holds a sign, a ladder, a torch, a painting or an item frame. A few logs of the same kind right at the trunk or among the leaves of a tree can still look like a part of it. Logs it already has count too. It counts what the server says that you have picked up; when some did not get to you, it says how many and where they lie, and does not throw others for them.
+- Eats when it is hungry, before it goes somewhere and while it has nothing to do. It takes what wastes the least. It does not eat what does harm, nor golden apples, and rotten flesh or raw chicken only when there is nothing else and it could not run any more.
 - The result of every command is added to `~/.local/state/twistedbot/attempts.jsonl`, see `--attempts`. Later the bot is to learn from it.
 - Known limits: the bot does not run away from lava or fire that comes to it, does not count its breath in long flooded tunnels, does not climb scaffolding, and waits when the commander flies.
 
@@ -55,7 +56,7 @@ Use signs as a waypoints. When you want the sign to be part of waypoints that bo
 - line 4: Name, if number on line 2 and groupname on line 3, then has same function as name in line 2.
 
 #### Plugins
-Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core. A handler is a method with the name of the event and gets one object, for example `def on_set_health(self, event)` with `event.health`.
+Modules in twistedbot/plugins/custom are loaded at the start. A plugin can add a chat command or handle events, see twistedbot/plugins/base.py, twistedbot/eventregister.py and the plugins in twistedbot/plugins/core. A handler is a method with the name of the event and gets one object, for example `def on_set_health(self, event)` with `event.health`. What the bot can do is a function with `@skill`, and what it looks after itself for one with `@need`, see twistedbot/jobs.py and twistedbot/eating.py.
 
 ## Proxy
 - Shows network traffic between client and server, useful for debugging and figuring out how Minecraft works.
@@ -109,6 +110,6 @@ Packet numbers, blocks, items and other registries are in twistedbot/data/minecr
 
 The layout of packets, components of items and the physics are written by hand in packets.py, control.py, components.py, entity_data.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks, components, particles and values of entities that are missing or have another name, and components with a new layout when some item has them from the start.
 
-CHECKLIST.md lists everything in the game that a player can do or meet, and what of it the bot can do. The list comes from the official server; what is done, with the live test that shows it, and what is left out on purpose is in tools/minecraft_data/checklist.json.
+CHECKLIST.md lists what a player can do or meet in the game, and what of it the bot can do. Most lines come from the official server. Written by hand in tools/minecraft_data/checklist.json are the lines that the server has no list of, what is done, with the live test that shows it, and what is left out on purpose.
 
 	uv run tools/minecraft_data/checklist.py

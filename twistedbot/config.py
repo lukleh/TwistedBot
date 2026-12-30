@@ -33,6 +33,7 @@ TIME_STEP = 0.05
 
 COST_CLIMB = 0.5  # added to the distance when going up
 COST_FALL = 0.3
+COST_FARMLAND = 20  # rather this many blocks around than to fall on a field
 COST_DIRECT = 1
 COST_DIAGONAL = math.sqrt(2) * COST_DIRECT
 PATHFIND_LIMIT = 400  # roughly in blocks
