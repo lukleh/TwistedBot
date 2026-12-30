@@ -74,6 +74,7 @@ class World:
         if self.logged_in:
             self.bot.tick()
             self.chat.tick()
+            self.entities.thrown.on_tick()
             self.game_ticks += 1
 
     async def run(self):

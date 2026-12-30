@@ -250,8 +250,7 @@ class Updates:
             entity.equipment.update(equipment)
 
     def on_take_item_entity(self, eid, taker, count):
-        """The server does not say how much is left. When it says that all was taken, some can still be there: a player
-        with too little space takes a part and the message has the whole count. When nothing is left it says so."""
+        """The count is what was left. When a player has taken a part before, the server has not said so."""
         entity = self.world.entities.get_entity(eid)
         stack = entity and entity.data.get("item")
         if entity is not None:

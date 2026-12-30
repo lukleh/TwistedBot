@@ -4,6 +4,7 @@ The order inside a tick is that of ServerPlayer: first it sends the slots that h
 pick up, then it does what the client has sent. What is picked up goes first where the same item is in the bottom row.
 """
 
+import itertools
 import random
 from collections import Counter
 from types import SimpleNamespace
@@ -55,6 +56,7 @@ class LateServer:
     def tick(self):
         self.now += 1
         self.world.bot.jobs.step()
+        self.world.entities.thrown.on_tick()
         self.world.game_ticks += 1
         sent, self.seen = self.world.protocol.sent[self.seen:], len(self.world.protocol.sent)
         self.to_server += [(self.arrival(self.to_server), body) for name, body in sent if name == "container_click"]
@@ -239,12 +241,13 @@ def test_random(world, seed):
 @pytest.mark.parametrize("ready", range(1, 25))
 @pytest.mark.parametrize("slot", [20, 21])
 def test_somebody_gives_it_more_while_it_throws(world, latency, ready, slot):
-    """The server does not say where that has come from, so it looks as if a throw was refused. None is repeated."""
+    """The server does not say where that has come from, so it looks as if a throw was refused. None is repeated. Then
+    it says that the commander has got them all."""
     server = LateServer(world, {20: stack("oak_log", 32)}, latency, seed=ready)
     server.gifts[ready] = slot, "oak_log"
     outcome = server.bring(20)
-    assert server.thrown == {"oak_log": 20}
-    assert outcome.reason is None or outcome.detail.startswith("1 logs may be missing")
+    assert server.thrown == {"oak_log": 20} and server.got == 20
+    assert outcome.reason is None, outcome
 
 
 @pytest.mark.parametrize("latency", range(4))
@@ -285,7 +288,7 @@ def test_as_many_come_as_it_throws(world, latency, ready, count):
         server.gifts[ready + i] = 20, "oak_log"
     outcome = server.bring(count)
     assert server.thrown == {"oak_log": count}
-    assert outcome.reason is None or "may be missing" in outcome.detail
+    assert outcome.reason is None, outcome
 
 
 @pytest.mark.parametrize("ticks", range(1, 12))
@@ -668,14 +671,71 @@ def test_what_goes_away_while_something_else_grows(world):
 
 
 def test_commander_with_room_for_a_part(world):
-    server = LateServer(world, {})
-    entities, commander = world.entities, world.commander.entity
-    entity = lie(world, 70, 8, is_thrown=True)
-    entities.thrown.lying[entity] = 8
-    world.updates.packet("take_item_entity", {"eid": 70, "taker": commander.eid, "count": 8})  # so says the server
-    world.updates.packet("set_entity_data", {"eid": 70, "data": {ITEM_FIELD: stack("oak_log", 5)}})
-    assert entities.thrown.delivered() == 3 and server.got == 0
-    assert entities.thrown.still_lying(entities) == [(entity.position, 5)]
+    """Recorded on the official server: nothing comes when a player takes 4 of 10, and later one packet for the 6."""
+    LateServer(world, {})
+    entity = lie(world, 70, 10, is_thrown=True)
+    thrown = world.entities.thrown
+    thrown.lying[entity] = 10
+    assert thrown.still_lying(world.entities) == [(entity.position, 10)]
+    world.updates.packet("take_item_entity", {"eid": 70, "taker": world.commander.entity.eid, "count": 6})
+    world.updates.packet("remove_entities", {"eids": [70]})
+    assert thrown.delivered() == 10 and not thrown.still_lying(world.entities)
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations((13, 14, 15))))
+def test_more_stacks_that_grow_in_the_same_tick(world, order):
+    """Of 2, 2 and 3 the first two go to one stack and the last one to another."""
+    LateServer(world, {})
+    thrown, sizes = world.entities.thrown, {11: 4, 12: 4, 13: 2, 14: 2, 15: 3}
+    for eid, size in sizes.items():
+        thrown.lying[lie(world, eid, size, is_thrown=True)] = size
+    world.updates.packet("remove_entities", {"eids": list(order)})
+    grow(world, 11, 8)
+    grow(world, 12, 7)
+    assert [count for _, count in thrown.still_lying(world.entities)] == [8, 7] and not thrown.gone
+    for eid, count in ((11, 8), (12, 7)):
+        world.updates.packet("take_item_entity", {"eid": eid, "taker": world.commander.entity.eid, "count": count})
+        world.updates.packet("remove_entities", {"eids": [eid]})
+    assert thrown.delivered() == 15
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_any_stacks_that_come_together_in_one_tick(world, seed):
+    LateServer(world, {})
+    random_, thrown = random.Random(seed), world.entities.thrown
+    groups = [[random_.randint(1, 8) for _ in range(random_.randint(1, 4))] for _ in range(random_.randint(1, 4))]
+    joined = []
+    for number, group in enumerate(groups, 1):
+        for i, size in enumerate(group):
+            thrown.lying[lie(world, 10 * number + i, size, is_thrown=True)] = size
+        joined += [10 * number + i for i in range(1, len(group))]
+    random_.shuffle(joined)
+    world.updates.packet("remove_entities", {"eids": joined})
+    grown = [(number, sum(group)) for number, group in enumerate(groups, 1) if len(group) > 1]
+    random_.shuffle(grown)
+    for number, size in grown:
+        grow(world, 10 * number, size)
+    assert [count for _, count in thrown.still_lying(world.entities)] == [sum(group) for group in groups]
+    assert not thrown.gone
+
+
+@pytest.mark.parametrize("ticks", [0, 1, 20])
+def test_log_that_is_only_shown_for_a_tick(world, ticks):
+    """Recorded on the official server: `give` shows it at the hand of the bot, where the thrown ones appear."""
+    LateServer(world, {})
+    thrown = world.entities.thrown
+    first, second = lie(world, 1, 1, is_thrown=True), lie(world, 2, 4, is_thrown=True)
+    thrown.lying[second] = 4
+    lie(world, 3, 1, is_thrown=True)
+    world.updates.packet("remove_entities", {"eids": [3]})
+    for _ in range(ticks):
+        thrown.on_tick()
+    world.updates.packet("remove_entities", {"eids": [2]})
+    grow(world, 1, 5)
+    assert thrown.still_lying(world.entities) == [(first.position, 5)]
+    for _ in range(4):
+        thrown.on_tick()
+    assert not thrown.gone
 
 
 # From a slope in a normal world, x 57-66, z 2172-2179; heights of the ground, where the feet are.
