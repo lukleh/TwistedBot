@@ -350,6 +350,7 @@ class Generator:
                                                    (1, 0, 0): block}, 1.0, 0.0, sneak=True, wait=2,
                         start=(0.69, FLOOR + 1.0, 0.5), velocities={2: (0.75, -0.08, 0.0)},
                         attributes={"step_height": 0.0})
+        yield build("into the abyss", {(x, 0, z): 0 for x, z in area}, 0.1, 0.0, start=(0.5, -40.0, 0.5))  # no ground
         yield build("bounciness on honey", {(x, 0, z): find("honey_block") for x, z in area}, 0.0, 0.0,
                     start=(0.5, FLOOR + 3.0, 0.5), attributes={"bounciness": 1.0})
         yield build("bounciness and drag", {}, 0.0, 0.0, start=(0.5, FLOOR + 3.0, 0.5),

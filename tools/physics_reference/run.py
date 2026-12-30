@@ -19,6 +19,7 @@ is over the tolerance soon.
 """
 
 import argparse
+import contextlib
 import gzip
 import hashlib
 import json
@@ -27,6 +28,7 @@ import os
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.request
@@ -58,6 +60,7 @@ enable-query=false
 enable-rcon=false
 management-server-enabled=false
 level-type=minecraft\\:flat
+generator-settings={"layers"\\:[],"biome"\\:"minecraft\\:plains"}
 generate-structures=false
 difficulty=peaceful
 view-distance=2
@@ -105,27 +108,35 @@ def run_local(java, jars, work):
 
 
 def run_docker(java_version, work):
-    """In a container without a network. `work` is copied there and the answers come from its output.
+    """In a container without a network. It gets the files through its input and writes the answers to its output.
 
-    The container goes away on its own: it holds a pipe from here, which closes also when this process is killed.
+    The input stays open as long as we wait. When it closes, for whatever reason, the container ends and docker removes
+    it. So docker itself is never stopped, also not by a Ctrl+C: between making a container and starting it, it would
+    leave it there.
     """
-    def docker(*args, **options):
-        return subprocess.run(["docker", *args], check=True, text=True, **options)
-
     classpath = "$(find jars -name '*.jar' | tr '\\n' ':')"
     command = " ".join(java_command(f'"{classpath}"'))
-    script = (f"java {command} >&2 & java=$!; exec 3<&0; {{ cat <&3 >/dev/null; kill $java; }} & "
-              "wait $java && cat answers.txt")
-    container = docker("create", "--rm", "-i", "--network", "none", "-w", "/w", f"eclipse-temurin:{java_version}-jdk",
-                       "sh", "-c", script, stdout=subprocess.PIPE).stdout.strip()
-    try:
-        docker("cp", "-q", f"{work}/.", f"{container}:/w")
-        stdin, held_open = os.pipe()
-        with (open(work / "log.txt", "w") as log, open(work / "answers.txt", "w") as answers, open(stdin) as stdin,
-              open(held_open, "w")):
-            docker("start", "-a", "-i", container, stdin=stdin, stdout=answers, stderr=log, timeout=TIMEOUT)
-    finally:
-        docker("rm", "-f", container, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    script = (f"tar xf - && {{ java {command} >&2 & java=$!; exec 3<&0; {{ cat <&3 >/dev/null; kill $java; }} & "
+              "wait $java && cat answers.txt; }")
+    docker = ["docker", "run", "--rm", "-i", "--network", "none", "-w", "/w", f"eclipse-temurin:{java_version}-jdk",
+              "sh", "-c", script]
+    names = sorted(work.iterdir())
+    with open(work / "log.txt", "w") as log, open(work / "answers.txt", "w") as answers:
+        process = subprocess.Popen(docker, stdin=subprocess.PIPE, stdout=answers, stderr=log, start_new_session=True)
+        try:
+            with tarfile.open(fileobj=process.stdin, mode="w|") as tar:
+                for name in names:
+                    tar.add(name, name.name)
+            process.stdin.flush()
+            process.wait(TIMEOUT)
+        except BrokenPipeError:
+            pass  # it has ended, the log says why
+        finally:
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.close()
+            process.wait()
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, "docker run")
 
 
 def end_of_log(work):
