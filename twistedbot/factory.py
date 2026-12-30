@@ -283,7 +283,7 @@ class MineCraftFactory:
                 transport, protocol = await asyncio.get_running_loop().create_connection(
                     lambda: MineCraftProtocol(self.world, self), host, port)
         except OSError as e:
-            log.msg(f"Connection failed, reason: {e or 'no answer'}")
+            log.msg(f"Connection failed, reason: {str(e) or 'no answer'}")
             return
         log.msg(f"connected to {host}:{port}")
         try:

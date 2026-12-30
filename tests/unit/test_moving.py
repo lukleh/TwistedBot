@@ -240,7 +240,9 @@ async def command_during_search():
     tree.bqueue = [goal]
     tree.new_command(None)
     await asyncio.sleep(0)
-    assert search.done() and travel.path is None and not travel.no_path
+    assert search.done()
+    await search  # it has ended without an error
+    assert travel.path is None and not travel.no_path
 
 
 @pytest.mark.parametrize("height,pitch", [(5, -90), (-5, 90), (0, 7)])

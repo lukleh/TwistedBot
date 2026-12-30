@@ -6,6 +6,7 @@ The packets sent here have the layout of the official server.
 import asyncio
 import json
 import os
+import random
 import signal
 import socket
 import struct
@@ -358,7 +359,7 @@ def test_leaves_the_terminal_as_it_was(listener):
         os.close(theirs)
 
 
-def test_does_not_wait_forever_for_a_connection(monkeypatch):
+def test_does_not_wait_forever_for_a_connection(monkeypatch, caplog):
     """Some firewalls do not answer at all."""
     async def connect():
         loop = asyncio.get_running_loop()
@@ -366,6 +367,7 @@ def test_does_not_wait_forever_for_a_connection(monkeypatch):
         await asyncio.wait_for(factory.MineCraftFactory(World("localhost", 1, "Boss", "bot")).connect(), 5)
     monkeypatch.setattr(factory, "CONNECT_TIMEOUT", 0.05)
     asyncio.run(connect())
+    assert "Connection failed, reason: no answer" in caplog.text
 
 
 @pytest.mark.parametrize("port", ["0", "-5", "99999", "abc"])
@@ -510,6 +512,67 @@ def test_proxy_without_a_server(programs):
         proxy.process.send_signal(signal.SIGINT)
         assert proxy.process.wait(10) == 0
     assert "STATISTICS" in proxy.log and "Traceback" not in proxy.log
+
+
+SLOW_SERVER = """
+import asyncio, os, sys, twistedbot.proxy as p
+connect = asyncio.open_connection
+async def slow(*args):
+    try:
+        while not os.path.exists(FILE):
+            await asyncio.sleep(0.02)
+    except asyncio.CancelledError:
+        print("gave up", flush=True)
+        raise
+    return await connect(*args)
+asyncio.open_connection = slow
+p.main()"""
+
+
+@pytest.fixture
+def waiting_proxy(programs, listener, tmp_path):
+    """The proxy with a client, connected to the server only after the file is made."""
+    file = tmp_path / "connect"
+    with socket.socket() as unused:
+        unused.bind((HOST, 0))
+        port = unused.getsockname()[1]
+    proxy = programs("-c", f"FILE = {str(file)!r}" + SLOW_SERVER, "--proxyport", str(port),
+                     "--serverport", str(listener.getsockname()[1]))
+    proxy.wait_for("Proxy ready")
+    return proxy, Peer(socket.create_connection((HOST, port), timeout=15), "clientbound"), file
+
+
+@pytest.mark.parametrize("sent", [b"", b"\x01\x00"])
+@pytest.mark.parametrize("way", ["closes", "only stops sending", "resets"])
+def test_proxy_when_the_client_leaves_early(waiting_proxy, sent, way):
+    proxy, client, _ = waiting_proxy
+    client.socket.sendall(sent)
+    time.sleep(0.1)
+    if way == "only stops sending":
+        client.socket.shutdown(socket.SHUT_WR)
+        assert client.is_closed()
+    else:
+        if way == "resets":
+            client.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        client.socket.close()
+    proxy.wait_for("gave up")
+    proxy.wait_for("Lost connection from client before")
+    assert "Traceback" not in proxy.log
+
+
+def test_proxy_keeps_what_the_client_sends_early(waiting_proxy, listener):
+    proxy, client, file = waiting_proxy
+    data = random.randbytes(1_000_000)
+    sender = threading.Thread(target=client.socket.sendall, args=[data])
+    sender.start()
+    time.sleep(0.2)
+    file.touch()
+    server = listener.accept()[0]
+    received = b""
+    while len(received) < len(data):
+        received += server.recv(65536)
+    sender.join()
+    assert received == data
 
 
 def test_proxy_start_mistakes(programs, listener):
