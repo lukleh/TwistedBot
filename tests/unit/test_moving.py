@@ -149,6 +149,7 @@ def test_too_slow_to_move(ground):
     with pytest.raises(Failed) as failure:
         walker.run(walk(walker.job, [utils.Vector(1, 1, 1)], avoid))
     assert failure.value.reason is Reason.STUCK
+    assert (walker.body.direction.x, walker.body.direction.z) == (0, 0)  # no key is pressed after giving up
     walker.idle(5)
     assert abs(walker.body.x - 0.5) < 0.01
 

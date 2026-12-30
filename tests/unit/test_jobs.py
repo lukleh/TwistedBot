@@ -116,19 +116,21 @@ def test_replaced_job_has_really_ended(world, skill_named):
     assert outcomes(world) == [("stubborn", Reason.CANCELLED)] * 2
 
 
+@pytest.mark.parametrize("error,seen", [(ValueError, ValueError), (asyncio.CancelledError, RuntimeError)])
 @pytest.mark.parametrize("when", ["running", "cancelled"])
-def test_error_of_a_skill_is_not_hidden(world, skill_named, when):
+def test_error_of_a_skill_is_not_hidden(world, skill_named, when, error, seen):
+    """The clock of the game would end silently with CancelledError."""
     @skill_named("broken")
     async def broken(job):
         try:
             await job.tick()
         finally:
-            raise ValueError("mine")
+            raise error("mine")
     world.bot.jobs.order("broken")
     step(world)
     if when == "cancelled":
         world.chat.process_command_line("stop")
-    with pytest.raises(ValueError, match="mine"):
+    with pytest.raises(seen, match="mine"):
         step(world)
 
 
@@ -299,9 +301,13 @@ def test_follow_without_the_commander(world, waiting):
     assert world.bot.jobs.command is None and outcomes(world)[-1] == ("follow", Reason.NOT_FOUND)
 
 
+def health(world, points):
+    world.updates.packet("set_health", {"health": points, "food": 20, "saturation": 5.0})
+
+
 async def die(world):
-    world.bot.on_death()
-    world.bot.on_death()  # the server says it more than once
+    health(world, 0)
+    health(world, 0)  # the server says it more than once
 
 
 @pytest.mark.parametrize("ticks_between,gives_up", [(100, True), (jobs.DEATHS_TICKS, False)])
@@ -314,6 +320,7 @@ def test_does_not_die_again_and_again(world, ticks_between, gives_up):
         world.game_ticks += ticks_between
         world.bot.i_am_dead = False
         world.bot.jobs.restart()
+        health(world, 20)
     step(world, ARRIVAL_TICKS + 2)
     assert (world.bot.jobs.command is None) == gives_up
     assert ("I have died 3 times, no more following Boss" in said(world)) == gives_up
@@ -348,6 +355,29 @@ def test_attempt_is_recorded_where_it_has_ended(world):
     step(world, ARRIVAL_TICKS + 2)
     record = json.loads(world.bot.jobs.attempts.getvalue().splitlines()[0])
     assert (record["dimension"], record["position"]) == ("the_nether", [100, 50, 100])
+
+
+def test_dies_again_before_the_command_goes_on(world):
+    """The bot is killed where it comes back to life."""
+    def comes_back():
+        commander = world.commander.entity
+        world.dimension_change("overworld", 0)
+        world.entities.add(commander)
+        health(world, 20)
+
+    world.bot.jobs.order("follow")
+    step(world, 2)
+    for deaths in (1, 2):
+        asyncio.run(die(world))
+        assert len(world.bot.jobs.command.deaths) == deaths
+        comes_back()
+        step(world, 5)
+        assert world.bot.jobs.job is None
+    asyncio.run(die(world))
+    assert world.bot.jobs.command is None and "I have died 3 times, no more following Boss" in said(world)
+    comes_back()
+    step(world, ARRIVAL_TICKS + 2)
+    assert world.bot.jobs.job.title == "look at player Boss"
 
 
 def test_death_without_a_command(world):
@@ -434,6 +464,28 @@ def test_tour_goes_on_after_a_sign_it_cannot_get_to(world, travels):
     assert travels == [1]
     step(world)
     assert travels == [1, 2]
+
+
+@pytest.mark.parametrize("walk_type", ["rotate", "circulate"])
+@pytest.mark.parametrize("reason", [Reason.NO_PATH, None])
+def test_tour_with_one_sign(world, travels, walk_type, reason):
+    travels.reasons = [reason]
+    sign(world, 1, "waypoint", "1", "tour")
+    world.bot.jobs.order("walk signs", group="tour", walk_type=walk_type)
+    step(world, skills.PAUSE + 2)
+    assert travels == [1] and outcomes(world)[0] == ("walk signs", reason)
+
+
+def test_tour_that_has_got_to_its_last_sign(world, travels):
+    travels.reasons = [Reason.NO_PATH]
+    for x in (1, 2):
+        sign(world, x, "waypoint", str(x), "tour")
+    world.bot.jobs.order("walk signs", group="tour", walk_type="rotate")
+    step(world, skills.PAUSE + 2)
+    assert travels == [1, 2]
+    sign(world, 1, "hello")
+    step(world)
+    assert outcomes(world) == [("walk signs", None)]
 
 
 def test_tour_without_signs(world, travels):

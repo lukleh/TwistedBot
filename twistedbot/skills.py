@@ -98,8 +98,9 @@ async def go_to_sign(job, sign_name):
 
 @skill("walk signs", title=lambda world, group, walk_type: f'{walk_type} signs in group "{group}"')
 async def walk_signs(job, group, walk_type):
-    """Rotate goes from the last sign to the first one again, circulate goes back in the opposite order."""
-    signpoint, is_forward = None, True
+    """Rotate goes from the last sign to the first one again, circulate goes back in the opposite order. A sign that the
+    bot cannot get to is left out. The tour ends when there is only one."""
+    signpoint, is_forward, failure = None, True, None
     avoid = set()
     while True:
         signs = job.world.sign_waypoints
@@ -112,16 +113,19 @@ async def walk_signs(job, group, walk_type):
         next_sign = {"circulate": signs.next_circulate, "rotate": signs.next_rotate}[walk_type]
         following, is_forward = next_sign(group, signpoint, is_forward)
         if signpoint is not None and following.coords == signpoint.coords:
+            if failure is not None:
+                raise failure
             return
         signpoint = following
         if not signs.check_sign(signpoint):
             continue  # it is not in the group any more
         log.msg(f"go to sign {signpoint}")
-        ticks = job.ticks
+        ticks, failure = job.ticks, None
         try:
             await travel(job, cell_at_sign(job.world.grid, signpoint), avoid=avoid)
         except Failed as e:
             log.msg(e.detail)
+            failure = e
             await job.wait(PAUSE)
         if job.ticks == ticks:  # more signs may belong to the place where the bot is
             await job.tick()

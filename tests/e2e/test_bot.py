@@ -689,6 +689,21 @@ def test_holds_the_same_slot_after_death(bot, arena, commander):
         arena("gamerule keep_inventory false")
 
 
+def test_killed_again_before_the_command_goes_on(bot, arena, commander):
+    arena(f"spawnpoint {BOT} ~0 {FLOOR} 0")
+    before = commander.say("follow")
+    answer(commander, before, "new goal behavior is following")
+    for deaths in (1, 2, 3):
+        arena(f"kill {BOT}")
+        bot.teleports += 1
+        wait_until(lambda deaths=deaths: bot.count("I am dead") == deaths)
+        wait_until(lambda: arena.health() == 20)
+        time.sleep(0.25)
+    answer(commander, before, "I have died 3 times, no more following")
+    time.sleep(2)
+    assert bot.count("start: following") == 1
+
+
 def test_keeps_the_speed_in_another_dimension(bot, arena, commander):
     """The server does not send again that the bot is slow."""
     nether = f"execute in the_nether positioned {MIDDLE}.0 0.0 0.0 run "
