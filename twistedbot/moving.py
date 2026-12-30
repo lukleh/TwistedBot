@@ -1,0 +1,242 @@
+"""Walking: finding a path and going along it."""
+
+import math
+
+from . import config, fops, utils
+from .axisbox import AABB
+from .gridspace import GridSpace
+from .jobs import Failed, Reason
+from .pathfinding import AStar
+
+RIDEABLE_RADIUS = 0.7  # of a horse
+NEAR_DISTANCE = 3  # where the bot stops when it follows
+MAX_DEPTH = 64  # of the ground under those who fly
+MAX_STEP_TICKS = 100  # after that the bot is stuck
+
+
+def cell_under(grid, position):
+    """The cell with the feet of a vehicle, which may stand over an edge. None in the air, as for those who walk."""
+    gs = GridSpace(grid)
+    x, y, z = position.tuple
+    r = RIDEABLE_RADIUS
+    coords = grid.standing_on(AABB(x - r, y, z - r, x + r, y + 1, z + r))
+    if coords is not None and gs.get_state_coords(coords).is_reachable:
+        return coords
+    coords = position.grid_shift()  # on rails or water
+    if gs.get_state_coords(coords).is_reachable:
+        return coords
+    coords = coords.offset(dy=-1)  # at the top of a slope the minecart is higher than the block with the rail
+    state = gs.get_state_coords(coords)
+    return coords if state.is_reachable and state.block.name.endswith("rail") else None
+
+
+def place_of(grid, entity):
+    """Position of a player, or of what they ride, and the cell to go to. The cell is None when they are in the air."""
+    if entity.vehicle is None:
+        return entity.position, grid.standing_on(entity.aabb)
+    return entity.vehicle.position, cell_under(grid, entity.vehicle.position)
+
+
+def cell_below(grid, position):
+    """Where one gets by falling from the position."""
+    gs, coords = GridSpace(grid), position.grid_shift()
+    for depth in range(MAX_DEPTH):
+        cell = coords.offset(dy=-depth)
+        if gs.get_state_coords(cell).is_reachable:
+            return cell
+    return coords
+
+
+def cell_at_sign(grid, sign):
+    """Where to go to be at the sign: a sign on a wall hangs above the place where one can stand."""
+    gs = GridSpace(grid)
+    for depth in range(3):
+        coords = sign.coords.offset(dy=-depth)
+        if gs.get_state_coords(coords).is_reachable:
+            return coords
+    return sign.coords
+
+
+async def travel(job, coords, near=None, avoid=None, reachable=None):
+    """Goes to the cell, or to the easiest one of more cells.
+
+    Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
+    is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
+    reachable gets all the cells that the bot can get to.
+    """
+    avoid = set() if avoid is None else avoid
+    grid = job.world.grid
+    start = grid.standing_on(job.body.aabb)
+    if start is None:
+        raise Failed(Reason.MOVED, "in the air")
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, reachable)
+    if path is None:
+        avoid.clear()
+        raise Failed(Reason.NO_PATH, "no path")
+    if start != grid.standing_on(job.body.aabb):
+        raise Failed(Reason.MOVED, "the bot has moved during the search")
+    await walk(job, path if near is None else shorten(path, near), avoid)
+    avoid.clear()
+
+
+async def find_path(job, start, goals, avoid, reachable=None):
+    astar = AStar(job.world.grid, start, goals, avoid)
+    for _ in astar:
+        await job.pause()
+    if astar.path is None and reachable is not None:
+        reachable.clear()
+        reachable |= astar.closed
+    return astar.path
+
+
+def shorten(path, near):
+    for _ in range(2):
+        if len(path) > 1 and path[-2].offset(0.5, 0, 0.5).distance(near) > NEAR_DISTANCE:
+            break
+        path = path[:-1]
+    return path
+
+
+async def walk(job, path, avoid):
+    # The first step only gets the bot to the middle of the block it stands on.
+    for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
+        try:
+            await walk_step(job, Step(job.world, start, target, following))
+        except Failed as e:
+            if e.reason is Reason.STUCK:
+                avoid.add((start, target))
+            raise
+
+
+async def walk_step(job, step):
+    for _ in range(MAX_STEP_TICKS + 1):
+        if step.press_keys():
+            return
+        await job.tick()
+    if not step.press_keys():
+        raise step.stuck(job.body)
+
+
+class Step:
+    """One step of a path, from the middle of a cell to a neighbouring one. Following is the cell after that."""
+
+    def __init__(self, world, start, target, following=None):
+        self.world = world
+        self.bot = world.bot
+        self.start_coords = start
+        self.target_coords = target
+        self.following_coords = following
+        self.was_at_target = False
+
+    def _is_done(self, b_obj):
+        gs = GridSpace(self.world.grid, start=self.start_coords)
+        self.start_state = gs.get_state_coords(self.start_coords)
+        self.target_state = gs.get_state_coords(self.target_coords)
+        if self.start_coords != self.target_coords and not gs.can_go(self.start_state, self.target_state):
+            raise Failed(Reason.BLOCKED, f"cannot go between {self.start_state} {self.target_state}")
+        if max(abs(self.target_state.center_x - b_obj.x), abs(self.target_state.center_z - b_obj.z)) > 3:
+            raise self.stuck(b_obj)
+        if not self.was_at_target:
+            self.was_at_target = self.target_state.vertical_center_in(b_obj.position)
+        self.has_to_stop = self._has_to_stop(gs)
+        self.has_to_brake = (self.has_to_stop or gs.is_danger_behind(self.start_state, self.target_state)
+                             or self.is_on_ice and not self._goes_straight_on())
+        return (self.target_state.base_in(b_obj.aabb) and self.target_state.touch_platform(b_obj.position)
+                and (not self.has_to_stop or self._stands_in_the_middle(b_obj)))
+
+    def stuck(self, b_obj):
+        return Failed(Reason.STUCK, f"stuck on the way from {self.start_coords} to {self.target_coords}"
+                                    f" at {b_obj.position}")
+
+    @property
+    def step(self):
+        return self.target_coords.x - self.start_coords.x, self.target_coords.z - self.start_coords.z
+
+    @property
+    def is_on_ice(self):
+        return self.start_state.is_slippery or self.target_state.is_slippery
+
+    def _goes_straight_on(self):
+        """Only then the bot may slide over the target with speed: along a level way that does not turn there."""
+        following = self.following_coords
+        return (following is not None and self.target_state.platform_y == self.start_state.platform_y
+                and (following.x - self.target_coords.x, following.z - self.target_coords.z) == self.step)
+
+    def _has_to_stop(self, gs):
+        """Whether the bot could miss the next cell when it arrives with speed."""
+        if self.target_state.can_hold:
+            return False
+        if self.following_coords is None:
+            return self.target_state.is_slippery
+        following = gs.get_state_coords(self.following_coords)
+        step = following.x - self.target_state.x, following.z - self.target_state.z
+        rises = following.platform_y - self.target_state.platform_y > config.STEP_HEIGHT
+        if self.target_state.is_slippery and step != self.step:
+            return True
+        if (rises or step != self.step) and gs.is_danger_behind(self.target_state, following):
+            return True
+        return all(step) and rises
+
+    def _stands_in_the_middle(self, b_obj):
+        return (math.hypot(self.target_state.center_x - b_obj.x, self.target_state.center_z - b_obj.z) < 0.1
+                and math.hypot(b_obj.velocities.x, b_obj.velocities.z) < 0.02)
+
+    def press_keys(self):
+        """Keys for the next tick. Returns True, and presses none, when the bot is there."""
+        b_obj = self.bot.bot_object
+        if self._is_done(b_obj):
+            return True
+        self.bot.is_holding_position = False
+        elev = self.target_state.platform_y - b_obj.y
+        on_ladder = self.bot.is_on_ladder(b_obj)
+        if on_ladder or self.bot.is_in_water(b_obj):
+            if fops.gt(elev, 0):
+                b_obj.is_jumping = True
+            elif on_ladder and not b_obj.on_ground:
+                if fops.eq(elev, 0):
+                    b_obj.is_sneaking = True
+                else:
+                    self.climb_down(b_obj)
+                    return False
+        elif (b_obj.on_ground and fops.gt(elev, 0) and not self._can_step_up(b_obj, elev)
+              and (self.start_state.base_in(b_obj.aabb) or self.target_state.base_in(b_obj.aabb))):
+            b_obj.is_jumping = True
+        self.move(b_obj)
+        return False
+
+    def _can_step_up(self, b_obj, rise):
+        """Whether it is enough to walk: the step is low and there is floor all the way to it."""
+        if rise > config.STEP_HEIGHT or not self.target_state.can_stand:
+            return False
+        dx, dz = self.target_state.center_x - b_obj.x, self.target_state.center_z - b_obj.z
+        count = math.ceil(math.hypot(dx, dz) / 0.05) or 1
+        for i in range(count + 1):
+            bb = b_obj.aabb.offset(dx * i / count, 0, dz * i / count)
+            if not self.world.grid.is_free(bb):
+                return True
+            if self.world.grid.is_free(bb.offset(dy=-0.01)):
+                return False
+        return True
+
+    def climb_down(self, b_obj):
+        """Whoever touches a wall while on a ladder climbs up, so the bot keeps in the middle of the column.
+
+        It leaves for another column only below the ceiling that may be over the way there.
+        """
+        if self.target_state.vertical_center_in(b_obj.position):
+            b_obj.direction = self.bot.physics.keys_to_stop_at(
+                b_obj, self.target_state.center_x, self.target_state.center_z)
+        elif fops.lte(b_obj.y, self.start_state.platform_y):
+            self.move(b_obj)
+
+    def move(self, b_obj):
+        x, z = self.target_state.center_x, self.target_state.center_z
+        direction = utils.Vector2D(x - b_obj.x, z - b_obj.z)
+        direction.normalize()
+        if not self.was_at_target:
+            self.bot.turn_to_direction(b_obj, direction.x, 0, direction.z)
+        if self.has_to_brake:
+            direction = self.bot.physics.keys_to_stop_at(b_obj, x, z)
+        elif self.is_on_ice:  # do not slide to the side
+            direction = self.bot.physics.keys_to_stop_at(b_obj, x + self.step[0], z + self.step[1])
+        b_obj.direction = direction

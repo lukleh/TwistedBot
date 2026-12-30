@@ -1,8 +1,24 @@
+import json
 import re
 import time
 
 import pytest
-from conftest import BASE, BOT, COMMANDER, FLOOR, HOST, MIDDLE, PORT, STRANGER, TOUR, WORKER, Bot, join, wait_until
+from conftest import (
+    ATTEMPTS,
+    BASE,
+    BOT,
+    COMMANDER,
+    FLOOR,
+    HOST,
+    MIDDLE,
+    PORT,
+    STRANGER,
+    TOUR,
+    WORKER,
+    Bot,
+    join,
+    wait_until,
+)
 from delay import SlowConnection
 from player import Player
 
@@ -422,6 +438,54 @@ def test_show_cursor_of_a_player_who_turns_and_sneaks(bot, arena, commander):
     answer(commander, before, f"cursor at gold block at <{MIDDLE} -59 -4>")
 
 
+# ---- what the bot knows
+
+def test_status(bot, arena, commander):
+    arena(f"effect give {BOT} haste 100 1", f"effect give {BOT} speed 100", f"effect clear {BOT} speed",
+          f"xp set {BOT} 7 levels", f"damage {BOT} 3 generic")
+    time.sleep(0.5)
+    health = arena.health()
+    assert health < 20
+    before = commander.say("show status")
+    text = answer(commander, before, f"survival, health {health:g}, food 20, air 300, level 7, haste 2, day ")
+    assert "speed" not in text
+    arena(f"gamemode creative {BOT}")
+    time.sleep(0.5)
+    answer(commander, commander.say("show status"), "creative, health")
+
+
+def test_status_in_another_dimension(bot, arena, commander):
+    """The server sends the effects again."""
+    arena(f"effect give {BOT} haste 100 1")
+    before = bot.count("dimension the_end")
+    arena.rcon(f"execute in the_end run tp {BOT} 100.5 49 0.5")
+    wait_until(lambda: bot.count("dimension the_end") > before)
+    time.sleep(1)
+    bot.teleports += 1
+    bot.write("show status")
+    bot.wait_for("haste 2")
+
+
+def test_air_under_water(bot, arena, commander):
+    """There is a lid, because the bot swims up."""
+    arena(f"fill ~-1 {FLOOR} -1 ~1 {FLOOR + 3} 1 glass", f"fill ~ {FLOOR} 0 ~ {FLOOR + 2} 0 water")
+    wait_until(lambda: int(arena.data(BOT, "Air").rstrip("s")) < 200)
+    text = answer(commander, commander.say("show status"), "air ")
+    assert abs(int(re.search(r"air (\d+)", text)[1]) - int(arena.data(BOT, "Air").rstrip("s"))) < 60
+
+
+def test_nearby(bot, arena, commander):
+    arena(f"summon item ~3.5 {FLOOR} 0.5 {{Item:{{id:diamond,count:5}},PickupDelay:32767}}",
+          f"summon pig ~5.5 {FLOOR} 0.5 {{NoAI:1b,Age:-24000,Health:7f,"
+          f"equipment:{{mainhand:{{id:iron_sword}},head:{{id:iron_helmet}}}}}}",
+          f"summon cow ~30.5 {FLOOR} 0.5 {{NoAI:1b}}")
+    time.sleep(1)
+    text = answer(commander, commander.say("show nearby"), "item 5x diamond")
+    assert f"item 5x diamond at <{MIDDLE + 3} {FLOOR} 0>" in text
+    assert f"pig health 7 baby holding 1x iron_sword at <{MIDDLE + 5} {FLOOR} 0>" in text
+    assert "cow" not in text
+
+
 # ---- inventory
 
 ITEMS = [
@@ -683,3 +747,63 @@ def test_banned(arena):
         assert "disconnect.banned" in bot.log
     finally:
         arena(f"pardon {BOT}")
+
+
+# ---- trees
+
+def logs_of(server, name, kind="#minecraft:logs"):
+    """How many the player has. The command only counts them when it is to remove none."""
+    answer = server(f"clear {name} {kind} 0")
+    return int(re.search(r"Found (\d+)", answer)[1]) if "Found" in answer else 0
+
+
+def grow(server, *places, kind="oak"):
+    for x, z in places:
+        command = f"place feature minecraft:{kind} ~{x} {FLOOR} {z}"
+        wait_until(lambda command=command: "Placed" in server(command), 5, "a tree has grown")
+    time.sleep(0.3)  # until the players get it; a message in the chat can come sooner
+
+
+@pytest.mark.alone  # the bots of the others would take them
+def test_brings_logs(bot, arena, commander):
+    """From trees that have grown, and not from the wall of a house."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~3 {y} -3 ~3 {y + 2} 0 oak_log")
+    grow(arena, (8, 6), (-7, 7), (2, 13))
+    before = commander.say("bring 10 logs")
+    answer(commander, before, "bring 10 logs finished", 150)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 10, 10, lambda: logs_of(arena, COMMANDER))
+    assert "Test passed" in arena(f"execute if blocks ~3 {y} -3 ~3 {y + 2} 0 ~3 {y} -3 all")
+    assert arena.health() == 20
+
+
+def test_brings_logs_with_an_axe(bot, arena, commander):
+    """The one kind that was asked for, a part of a stack, and faster than with a hand."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"item replace entity {BOT} inventory.7 with birch_log 5")
+    grow(arena, (6, 5), kind="birch")
+    grow(arena, (-5, 5))
+    time.sleep(0.5)
+    before = commander.say("bring 7 birch logs")
+    answer(commander, before, "bring 7 birch log finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER, "birch_log") == 7, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, COMMANDER, "oak_log") == 0
+    assert "iron_axe" in arena.data(BOT, "SelectedItem")
+
+
+@pytest.mark.parametrize("kind,height,text,result", [
+    ("spruce", 4, "I have 4 and see no more trees with spruce_log", "not found"),
+    ("jungle", 14, "and cannot get to the other jungle_log that I see", "no path"),
+])
+def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, height, text, result):
+    """Of a tall tree the bot gets only the lower part. Each has its kind, the bot sees also the next places."""
+    top = FLOOR + height
+    arena(f"fill ~5 {top - 1} 4 ~7 {top} 6 {kind}_leaves[distance=1]",
+          f"fill ~6 {FLOOR} 5 ~6 {top - 1} 5 {kind}_log")
+    time.sleep(0.3)  # until the players get it
+    answer(commander, commander.say(f"bring 60 {kind} logs"), text, 75)
+    with open(ATTEMPTS, encoding="utf-8") as attempts:
+        last = json.loads(attempts.readlines()[-1])
+    assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
+    assert last["ticks"] > 100
+    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")

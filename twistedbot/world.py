@@ -31,7 +31,7 @@ class Dimension:
 
 
 class World:
-    def __init__(self, commander_name, bot_name):
+    def __init__(self, commander_name, bot_name, attempts=None):
         self.eventregister = EventRegister(self)
         self.commander = Commander(self, commander_name)
         self.chat = Chat(self)
@@ -39,12 +39,18 @@ class World:
         self.dimension = self.get_dimension("overworld")
         self.inventory = Inventory(self)
         self.players = {}  # uuid -> name
-        self.bot = BotEntity(self, bot_name)
+        self.bot = BotEntity(self, bot_name, attempts)
         self.game_ticks = 0
+        self.game_time = None  # ticks since the world began, by the last message of the server
+        self.day_time = None  # ticks since the first morning, a day has 24000
         self.logged_in = False
         self.protocol = None  # the connection
         self.updates = Updates(self)
         self.eventregister.setup()  # plugins can use what is above
+
+    def is_in_tag(self, registry, number, tag):
+        """Whether the server counts the block, item... among those with the tag, for example logs."""
+        return number in self.protocol.tags.get(f"minecraft:{registry}", {}).get(f"minecraft:{tag}", ())
 
     @property
     def grid(self):

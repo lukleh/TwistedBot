@@ -18,6 +18,7 @@ log = logbot.getlogger("PROXY")
 INTENTIONS = {1: "status", 2: "login", 3: "login"}
 COMPRESSION = 2
 READ_SIZE = 65536
+CONNECT_TIMEOUT = 30  # seconds
 
 
 class Session:
@@ -110,9 +111,10 @@ async def serve_client(args, client_reader, client_writer):
     writers, tasks = [client_writer], []
     try:
         try:
-            server_reader, server_writer = await asyncio.open_connection(args.serverhost, args.serverport)
+            async with asyncio.timeout(CONNECT_TIMEOUT):  # until then nobody notices that the client has left
+                server_reader, server_writer = await asyncio.open_connection(args.serverhost, args.serverport)
         except OSError as e:
-            log.msg(f"Server connection failed: {e}")
+            log.msg(f"Server connection failed: {str(e) or 'no answer'}")
             return
         log.msg("Made connection to server")
         writers.append(server_writer)

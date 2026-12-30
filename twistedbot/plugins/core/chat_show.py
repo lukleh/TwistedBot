@@ -1,4 +1,4 @@
-from twistedbot.behavior_tree import ShowPlayerCursor
+from twistedbot.entities import EntityPlayer
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -13,6 +13,37 @@ def join_to_lines(parts, size):
     return lines
 
 
+NEARBY = 16  # blocks
+
+
+def describe_status(world):
+    """What the bot knows about itself, in parts."""
+    if world.bot.jobs.job is not None:
+        yield world.bot.jobs.job.title
+    status = world.bot.status
+    if status.health is None:
+        yield "I do not know yet"
+        return
+    yield f"{status.game_mode}, health {status.health:g}, food {status.food}, air {status.air}, level {status.level}"
+    for name, strength in status.effects.items():
+        yield f"{name} {strength + 1}"
+    if world.day_time is not None:
+        yield f"day {world.day_time // 24000}, time {world.day_time % 24000}"
+
+
+def describe_entity(entity):
+    text = f"player {entity.username}" if isinstance(entity, EntityPlayer) else entity.name
+    if "item" in entity.data:
+        text += f" {entity.data['item']}"
+    if "health" in entity.data:
+        text += f" health {entity.data['health']:g}"
+    if entity.data.get("baby"):
+        text += " baby"
+    if held := entity.equipment.get("mainhand"):
+        text += f" holding {held}"
+    return f"{text} at {entity.position.grid_shift()}"
+
+
 class Show(PluginChatBase):
     @property
     def command_verb(self):
@@ -20,9 +51,11 @@ class Show(PluginChatBase):
 
     @property
     def help(self):
-        return ["show [sign, inventory, cursor]",
+        return ["show [sign, inventory, status, nearby, cursor]",
                 "sign - show waypoint, group or waypoints in group",
                 "inventory - prints bot inventory",
+                "status - what the bot does, health, food, effects and time",
+                "nearby - what is around the bot",
                 "cursor - prints block you are pointing at with your cursor"]
 
     def command(self, verb, args):
@@ -45,10 +78,16 @@ class Show(PluginChatBase):
             elif what == "inventory":
                 content = [f"slot {slot_id} {item}" for slot_id, item in self.world.inventory.occupied_slots()]
                 self.send_chat_message(join_to_lines(content, self.world.chat.line_size) or "inventory is empty")
+            elif what == "status":
+                self.send_chat_message(join_to_lines(describe_status(self.world), self.world.chat.line_size))
+            elif what == "nearby":
+                entities = self.world.entities.near(self.world.bot.bot_object.position, NEARBY)
+                content = map(describe_entity, entities)
+                self.send_chat_message(join_to_lines(content, self.world.chat.line_size) or "there is nothing")
             elif what == "cursor":
-                self.world.bot.behavior_tree.new_command(ShowPlayerCursor)
+                self.world.bot.jobs.order("show cursor")
             else:
-                self.send_chat_message("I can show sign, inventory and cursor")
+                self.send_chat_message("I can show sign, inventory, status, nearby and cursor")
         else:
             self.send_chat_message("show what?")
 

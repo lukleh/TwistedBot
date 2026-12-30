@@ -114,7 +114,6 @@ class BotObject:
         self.direction = utils.Vector2D(0, 0)  # unit vector, or zero
         self.is_jumping = False
         self.is_sneaking = False
-        self.hold_position_flag = True
         self.x = self.y = self.z = 0.0
         self.set_pose(config.PLAYER_HEIGHT)
 

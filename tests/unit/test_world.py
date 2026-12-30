@@ -4,59 +4,16 @@ import asyncio
 
 import pytest
 from builder import find_state
+from fakes import came, said, sign, stack
 
 from twistedbot import config, gamedata, packets, wire
-from twistedbot.behavior_tree import FollowPlayer, GoToSign, InventorySelectActive, Status, WalkSigns
-from twistedbot.components import ItemStack
-from twistedbot.entities import PLAYER, Entity, EntityPlayer
-from twistedbot.gamedata import ITEM_IDS
+from twistedbot.entities import Entity
 from twistedbot.plugins.base import PluginChatBase, PluginEventHandlerBase
 from twistedbot.updates import attribute_value
 from twistedbot.utils import Vector, printable, yaw_pitch_to_vector
 from twistedbot.world import World
 
-
-class Recorder:
-    def __init__(self):
-        self.sent = []
-        self.chat = []
-        self.registries = {}
-        self.uuid = "mine"
-
-    def send(self, name, body=b""):
-        self.sent.append((name, body))
-
-    def send_chat(self, message):
-        self.chat.append(message)
-
-    def send_command(self, command):
-        self.chat.append("/" + command)
-
-
-@pytest.fixture
-def world():
-    world = World("Boss", "bot")
-    world.protocol = Recorder()
-    world.logged_in = True
-    world.entities.add(EntityPlayer(username="Boss", eid=5, etype=PLAYER, position=Vector(0, 0, 0)))
-    return world
-
-
-def came(world, name, **fields):
-    world.updates.packet(name, fields)
-
-
-def said(world):
-    for _ in range(3000):
-        world.chat.tick()
-    return world.protocol.chat
-
-
 # ---- signs
-
-def sign(world, x, *lines):
-    world.sign_waypoints.update_sign(Vector(x, 0, 0), [*lines, "", "", ""][:4])
-
 
 def order(step, count, group="tour"):
     current, forward, out = None, True, []
@@ -124,27 +81,6 @@ def test_number_without_group_is_a_name(world):
     assert signs.find("6") is signs.find("7") is None
 
 
-def test_sign_with_changed_number(world):
-    """The tour goes on from the new number."""
-    for x in (1, 2, 3):
-        sign(world, x, "waypoint", str(x), "tour")
-    walk = WalkSigns(world, group="tour", walk_type="rotate")
-    assert next(walk.choices_queue).travel_coords.x == 1
-    sign(world, 1, "waypoint", "1.5", "tour")
-    assert next(walk.choices_queue).travel_coords.x == 2
-
-
-@pytest.mark.parametrize("walk_type", ["rotate", "circulate"])
-@pytest.mark.parametrize("lines", [("waypoint", "shop", "tour"), ("waypoint", "9", "other"), ("hello",)])
-def test_sign_that_left_the_group(world, walk_type, lines):
-    for x in (1, 2, 3):
-        sign(world, x, "waypoint", str(x), "tour")
-    walk = WalkSigns(world, group="tour", walk_type=walk_type)
-    assert next(walk.choices_queue).travel_coords.x == 1
-    sign(world, 1, *lines)
-    assert next(walk.choices_queue).travel_coords.x == 2
-
-
 def test_sign_placed_again_is_the_newest(world):
     place_sign(world, 1, "waypoint", "home")
     place_sign(world, 2, "waypoint", "home")
@@ -162,101 +98,6 @@ def test_sign_that_is_sent_again_is_not_newer(world):
     assert world.sign_waypoints.find("home").coords.x == 2
     place_sign(world, 1, "waypoint", "home", "", "changed")
     assert world.sign_waypoints.find("home").coords.x == 1
-
-
-# ---- commands
-
-@pytest.fixture
-def following(world, monkeypatch):
-    """The bot has followed the commander, came back after a lost connection and does not see them."""
-    world.said = []
-    monkeypatch.setattr(world.chat, "send_chat_message", world.said.append)
-    tree = world.bot.behavior_tree
-    tree.new_command(FollowPlayer)
-    tree.check_new_command()
-    commander = world.commander.entity
-    tree.restart()
-    world.entities.remove([commander.eid])
-    tree.check_new_command()
-    tree.select_goal()
-    assert tree.current_behavior.name == "doing nothing"
-    return tree, commander
-
-
-def test_follows_again_when_the_commander_comes_later(world, following):
-    tree, commander = following
-    tree.restart()  # once more, before they are here
-    tree.check_new_command()
-    world.entities.add(commander)
-    tree.select_goal()
-    tree.check_new_command()
-    assert tree.current_behavior.name == "following Boss"
-    assert "cannot start following Boss" not in world.said
-
-
-# What starts each command that takes some time, and what it is called then.
-LONG_COMMANDS = {
-    "go home": "go to home", "rotate tour": 'rotate signs in group "tour"',
-    "circulate tour": 'circulate signs in group "tour"', "follow": "following Boss",
-    "look at me": "look at player Boss", "show cursor": "show player Boss cursor",
-    "drop inventory": "drop inventory", "debug inventoryselect bread": "hold item bread",
-}
-SHORT_COMMANDS = {"help", "stop"}
-
-
-def test_every_command_is_known_here(world):
-    """So that a new one is not forgotten in the test below."""
-    assert {c.split()[0] for c in LONG_COMMANDS} | SHORT_COMMANDS == {
-        verb for verb, plugin in world.eventregister.chat_commands.items() if ".core." in type(plugin).__module__}
-
-
-@pytest.mark.parametrize("command,name", LONG_COMMANDS.items())
-@pytest.mark.parametrize("commander_is_late", [False, True])
-@pytest.mark.parametrize("restarts", [1, 2])
-def test_every_command_goes_on_after_a_restart(world, command, name, commander_is_late, restarts):
-    sign(world, 1, "waypoint", "home")
-    sign(world, 2, "waypoint", "1", "tour")
-    sign(world, 3, "waypoint", "2", "tour")
-    world.inventory.set_slot(0, 9, 20, stack("bread"))
-    tree, commander = world.bot.behavior_tree, world.commander.entity
-    world.chat.process_command_line(command)
-    tree.check_new_command()
-    assert tree.current_behavior.name == name
-    for _ in range(restarts):
-        world.bot.on_new_surroundings()
-        if commander_is_late:
-            world.entities.remove([commander.eid])
-            tree.check_new_command()
-    world.entities.add(commander)
-    tree.check_new_command()
-    assert tree.current_behavior.name == name
-
-
-def test_new_command_replaces_the_waiting_one(world, following):
-    tree, commander = following
-    sign(world, 1, "waypoint", "home")
-    tree.new_command(GoToSign, sign_name="home")
-    tree.check_new_command()
-    world.entities.add(commander)
-    tree.check_new_command()
-    assert tree.current_behavior.name == "go to home"
-
-
-def test_stop_cancels_the_waiting_command(world, following):
-    tree, commander = following
-    tree.stop()
-    world.entities.add(commander)
-    tree.select_goal()
-    tree.check_new_command()
-    assert tree.current_behavior.name == "look at player Boss"
-
-
-def test_new_follow_without_commander_is_refused(world, following):
-    tree, _ = following
-    tree.new_command(FollowPlayer)
-    tree.check_new_command()
-    assert tree.user_command is None
-    assert "cannot start following Boss" in world.said
 
 
 # ---- chat
@@ -348,10 +189,6 @@ def test_queued_lines_are_not_sent_after_the_commander_left(world):
 
 # ---- inventory
 
-def stack(name, count=1):
-    return ItemStack(ITEM_IDS[name], count)
-
-
 def test_inventory_numbers(world):
     inventory = world.inventory
     for index, name in ((0, "stone"), (9, "dirt"), (36, "iron_boots"), (39, "iron_helmet"), (40, "shield")):
@@ -390,47 +227,86 @@ def test_hold_and_drop(world):
     assert world.protocol.sent == [("set_carried_item", b"\0\x02")]
 
 
-def swaps(world):
-    return [body for name, body in world.protocol.sent if name == "container_click"]
+def test_status(world):
+    world.bot.eid = 1
+    status = world.bot.status
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    came(world, "set_experience", progress=0.5, level=3, total=30)
+    came(world, "game_event", kind=3, value=1.0)
+    came(world, "game_event", kind=7, value=0.0)  # rain
+    came(world, "set_entity_data", eid=1, data={1: 120})
+    haste, speed = gamedata.EFFECTS.index("haste"), gamedata.EFFECTS.index("speed")
+    came(world, "update_mob_effect", eid=1, effect=haste, strength=1, duration=100)
+    came(world, "update_mob_effect", eid=1, effect=speed, strength=0, duration=100)
+    came(world, "update_mob_effect", eid=5, effect=4, strength=9, duration=100)  # somebody else
+    came(world, "remove_mob_effect", eid=1, effect=speed)
+    came(world, "remove_mob_effect", eid=1, effect=speed)  # once more
+    assert (status.health, status.food, status.saturation, status.level, status.level_progress, status.air,
+            status.game_mode, status.effects) == (7.5, 18, 2.0, 3, 0.5, 120, "creative", {"haste": 1})
+    world.protocol.registries["minecraft:world_clock"] = [("minecraft:the_end", None), ("minecraft:overworld", None)]
+    came(world, "set_time", game_time=99, clocks={0: 5, 1: 25000})
+    came(world, "set_time", game_time=100, clocks={})
+    assert (world.game_time, world.day_time) == (100, 25000)
+    world.chat.process_command_line("show status")
+    assert said(world) == ["creative, health 7.5, food 18, air 120, level 3, haste 2, day 1, time 1000"]
 
 
-def run(action, ticks):
-    for _ in range(ticks):
-        if action.status == Status.running:
-            action.tick()
+@pytest.mark.parametrize("keep_data,air", [(True, 120), (False, 300)])
+def test_status_after_a_respawn(world, keep_data, air):
+    """The server sends the effects again, the fields of the entity only when they were not kept."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    world.bot.eid = 1
+    came(world, "set_entity_data", eid=1, data={1: 120})
+    came(world, "update_mob_effect", eid=1, effect=0, strength=1, duration=100)
+    came(world, "respawn", dimension_type=0, dimension="minecraft:overworld", game_mode=2, keep_attributes=True,
+         keep_data=keep_data)
+    assert (world.bot.status.air, world.bot.status.effects, world.bot.status.game_mode) == (air, {}, "adventure")
 
 
-def test_swaps_once_on_a_slow_connection(world):
-    """The second swap would put the bread back."""
-    inventory = world.inventory
-    inventory.set_slot(0, 7, 20, stack("bread"))
-    action = InventorySelectActive(world, item_name="bread")
-    run(action, 30)
-    assert len(swaps(world)) == 1
-    inventory.set_slot(0, 8, 10, stack("dirt"))  # picked up meanwhile, not an answer
-    run(action, 10)
-    inventory.set_slot(0, 9, 20, None)
-    run(action, 10)
-    inventory.set_slot(0, 9, 36, stack("bread"))
-    run(action, 5)
-    assert action.status == Status.success
-    assert len(swaps(world)) == 1
-    assert said(world) == ["hold item bread finished"]
+def test_status_after_a_new_login(world):
+    """The server says everything again."""
+    world.protocol.registries["minecraft:dimension_type"] = [("overworld", {"min_y": -64})]
+    world.bot.eid = 1
+    came(world, "set_health", health=7.5, food=18, saturation=2.0)
+    came(world, "update_mob_effect", eid=1, effect=0, strength=1, duration=100)
+    came(world, "login", eid=2, dimension_type=0, dimension="minecraft:overworld", game_mode=3)
+    status = world.bot.status
+    assert (status.health, status.effects, status.game_mode) == (None, {}, "spectator")
 
 
-def test_swap_without_an_answer(world):
-    world.inventory.set_slot(0, 7, 20, stack("bread"))
-    action = InventorySelectActive(world, item_name="bread")
-    run(action, 200)
-    assert action.status == Status.failure
-    assert len(swaps(world)) == 1
-    assert said(world) == ["hold item bread failed, the server did not accept it"]
+def test_status_that_is_not_known(world):
+    world.chat.process_command_line("show status")
+    assert said(world) == ["I do not know yet"]
+
+
+def test_nearby(world):
+    def add(eid, name, x):
+        came(world, "add_entity", eid=eid, uuid=eid, etype=gamedata.ENTITIES.index(name), position=Vector(x, 64.5, 0),
+             velocity=Vector(0, 1, 0), yaw=0, pitch=0, head_yaw=0, extra=0)
+    world.bot.bot_object.set_xyz(0, 64, 0)  # the commander is farther
+    world.chat.process_command_line("show nearby")
+    assert said(world) == ["there is nothing"]
+    add(7, "zombie", 9)
+    add(8, "item", 3)
+    add(9, "cow", 17)
+    came(world, "set_entity_data", eid=8, data={8: stack("dirt", 5)})
+    came(world, "set_entity_data", eid=7, data={9: 20.0})
+    came(world, "set_entity_data", eid=7, data={16: True})
+    came(world, "set_equipment", eid=7, equipment={"mainhand": stack("bow"), "head": stack("stone")})
+    came(world, "set_equipment", eid=7, equipment={"head": None})
+    assert world.entities.get_entity(7).equipment["head"] is None
+    assert world.entities.get_entity(7).velocity.y == 1
+    came(world, "set_entity_motion", eid=7, velocity=Vector(1, 0, 0))
+    assert world.entities.get_entity(7).velocity.tuple == (1, 0, 0)
+    world.protocol.chat.clear()
+    world.chat.process_command_line("show nearby")
+    assert said(world) == ["item 5x dirt at <3 64 0>, zombie health 20 baby holding 1x bow at <9 64 0>"]
 
 
 def test_changes_in_another_window(world):
     """While a chest is open, changes of the inventory come only with the numbers of its window."""
     inventory = world.inventory
-    came(world, "open_screen", window_id=4)
+    came(world, "open_screen", window_id=4, menu=2, title="Chest")
     came(world, "container_set_content", window_id=4, state_id=1, slots=[stack("apple")] * 27 + [None] * 36,
          carried=None)
     assert inventory.occupied_slots() == []
@@ -587,7 +463,8 @@ def test_death(world):
 
 def test_error_in_an_update_is_not_hidden(world):
     with pytest.raises(KeyError):
-        came(world, "respawn", dimension_type=0, dimension="minecraft:the_end", game_mode=0, keep_attributes=True)
+        came(world, "respawn", dimension_type=0, dimension="minecraft:the_end", game_mode=0, keep_attributes=True,
+             keep_data=True)
 
 
 @pytest.mark.parametrize("sender,chat_type,heard", [

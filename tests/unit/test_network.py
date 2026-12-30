@@ -6,6 +6,7 @@ The packets sent here have the layout of the official server.
 import asyncio
 import json
 import os
+import random
 import signal
 import socket
 import struct
@@ -134,9 +135,16 @@ def enter_game(server, ticks=True):
     server.expect("finish_configuration")
     server.state = "play"
     server.send("login", struct.pack(">i", 1) + b"\0" + b"\0" + b"\x01\x01\x01" + b"\0\0\0" + dimension
-                + b"\0\0\0\0\0\0")
+                + b"\0\0\0\0\0\0" + b"\0\0")
     if ticks:
         server.expect("client_tick_end")
+
+
+def chunk_with(number):
+    """A chunk with one section and two kinds of blocks, 0 and 1. The last block is the number."""
+    longs = struct.pack(">256Q", *[0x1111111111111111] * 255, number << 60 | 0x111111111111111)
+    section = b"\0\1\0\0" + b"\x04\x02\x00\x01" + longs + b"\0\0"
+    return struct.pack(">ii", 0, 0) + b"\0" + wire.varint(len(section)) + section + b"\0" + b"light"
 
 
 def start_bot(programs, listener, *args, **kwargs):
@@ -217,21 +225,37 @@ def test_bot_ends_when_sent_to_another_server(programs, listener):
     assert "example.org:25565" in bot.log
 
 
-def test_packet_it_cannot_decode(programs, listener):
+@pytest.mark.parametrize("name,body", [
+    ("set_health", b"\0"),  # for the bot
+    ("game_event", b""),  # for the connection itself
+    ("block_update", bytes(8) + wire.varint(gamedata.STATE_COUNT)),  # no such block
+    ("level_chunk_with_light", chunk_with(2)),  # there are only 0 and 1 in the palette
+])
+def test_packet_it_cannot_decode(programs, listener, name, body):
     """The bot does not know what it has missed, so it connects again. But it does not do that forever."""
     bot = start_bot(programs, listener)
     first = accept(listener)
     enter_game(first)
-    first.send("set_health", b"\0")
+    first.send(name, body)
     assert first.is_closed()
     server = accept(listener)
     enter_game(server)
-    server.send("set_health", b"\0")
+    server.send(name, body)
     server.send("system_chat", nbt_text("still here") + b"\0")
     bot.wait_for("server: still here")
-    assert bot.log.count("cannot process set_health") == 2
+    assert bot.log.count(f"cannot process {name}") == 2
     server.send("ping", b"\1\2\3\4")
     assert server.expect("pong") == b"\1\2\3\4"
+
+
+def test_chunk_with_good_blocks(programs, listener):
+    bot = start_bot(programs, listener)
+    server = accept(listener)
+    enter_game(server)
+    server.send("level_chunk_with_light", chunk_with(1))
+    server.send("ping", b"\1\2\3\4")
+    assert server.expect("pong") == b"\1\2\3\4"
+    assert "cannot process" not in bot.log
 
 
 def test_leaves_when_the_stream_is_broken(programs, listener):
@@ -260,7 +284,7 @@ def test_watches_the_credits(programs, listener):
     assert server.expect("client_command") == b"\0"
 
 
-@pytest.mark.parametrize("place", ["botentity.BotEntity.tick", "behavior_tree.BehaviorTree.check_new_command"])
+@pytest.mark.parametrize("place", ["botentity.BotEntity.tick", "jobs.Jobs.choose"])
 def test_error_in_the_game_is_a_failure(programs, listener, place):
     """Whoever starts the bot can see that it has not ended on its own."""
     code = f"""
@@ -362,7 +386,7 @@ def test_leaves_the_terminal_as_it_was(listener):
         os.close(theirs)
 
 
-def test_does_not_wait_forever_for_a_connection(monkeypatch):
+def test_does_not_wait_forever_for_a_connection(monkeypatch, caplog):
     """Some firewalls do not answer at all."""
     async def connect():
         loop = asyncio.get_running_loop()
@@ -370,6 +394,7 @@ def test_does_not_wait_forever_for_a_connection(monkeypatch):
         await asyncio.wait_for(connection.connect("localhost", 1, "bot", None, set()), 5)
     monkeypatch.setattr(connection, "CONNECT_TIMEOUT", 0.05)
     asyncio.run(connect())
+    assert "Connection failed, reason: no answer" in caplog.text
 
 
 @pytest.mark.parametrize("port", ["0", "-5", "99999", "abc"])
@@ -514,6 +539,60 @@ def test_proxy_without_a_server(programs):
         proxy.process.send_signal(signal.SIGINT)
         assert proxy.process.wait(10) == 0
     assert "STATISTICS" in proxy.log and "Traceback" not in proxy.log
+
+
+SLOW_SERVER = """
+import asyncio, os, sys, twistedbot.proxy as p
+connect = asyncio.open_connection
+async def slow(*args):
+    try:
+        while not os.path.exists(FILE):
+            await asyncio.sleep(0.02)
+    except asyncio.CancelledError:
+        print("gave up", flush=True)
+        raise
+    return await connect(*args)
+asyncio.open_connection = slow
+p.CONNECT_TIMEOUT = 3
+p.main()"""
+
+
+@pytest.fixture
+def waiting_proxy(programs, listener, tmp_path):
+    """The proxy with a client, connected to the server only after the file is made."""
+    file = tmp_path / "connect"
+    with socket.socket() as unused:
+        unused.bind((HOST, 0))
+        port = unused.getsockname()[1]
+    proxy = programs("-c", f"FILE = {str(file)!r}" + SLOW_SERVER, "--proxyport", str(port),
+                     "--serverport", str(listener.getsockname()[1]))
+    proxy.wait_for("Proxy ready")
+    return proxy, Peer(socket.create_connection((HOST, port), timeout=15), "clientbound"), file
+
+
+def test_proxy_gives_up_a_server_that_does_not_answer(waiting_proxy):
+    proxy, client, _ = waiting_proxy
+    proxy.wait_for("Server connection failed: no answer")
+    proxy.wait_for("gave up")
+    assert client.is_closed()
+
+
+def test_proxy_keeps_what_the_client_sends_early(waiting_proxy, listener):
+    proxy, client, file = waiting_proxy
+    data = random.randbytes(5_000_000)
+    sender = threading.Thread(target=client.socket.sendall, args=[data])
+    sender.start()
+    time.sleep(0.2)
+    file.touch()
+    server = listener.accept()[0]
+    server.settimeout(10)
+    received = b""
+    while len(received) < len(data):
+        part = server.recv(65536)
+        assert part, f"closed after {len(received)} bytes"
+        received += part
+    sender.join(10)
+    assert received == data
 
 
 def test_proxy_start_mistakes(programs, listener):

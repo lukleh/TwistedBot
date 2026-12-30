@@ -32,30 +32,37 @@ def edge_cost(a, b):
 class AStar:
     """Iterate over it to search, others can run between the steps.
 
-    After that `path` holds the coordinates from start to goal, or None.
+    After that `path` holds the coordinates from start to goal, or None. `closed` are the cells it has gone through;
+    when there is no path these are all that the bot can get to, up to the limits.
     """
 
-    def __init__(self, grid, start, goal, avoid=()):
-        """Avoid has pairs of neighbouring cells between which the bot is not to go."""
+    def __init__(self, grid, start, goals, avoid=()):
+        """The path leads to the goal that is the easiest to get to. Avoid has pairs of neighbouring cells between which
+        the bot is not to go."""
         self.graph = GridSpace(grid, start=start)
         self.start = start
-        self.goal = goal
+        self.goals = frozenset(goals)
         self.avoid = avoid
-        self.max_cost = max(config.PATHFIND_MIN_LIMIT, min((start - goal).manhatan_size * 2, config.PATHFIND_LIMIT))
+        self.max_cost = max(config.PATHFIND_MIN_LIMIT, min(
+            max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
         self.path = None
+        self.closed = set()
+
+    def _estimate(self, coords):
+        return min(heuristics(coords, goal) for goal in self.goals)
 
     def __iter__(self):
         t_start = time.monotonic()
         order = itertools.count()  # breaks ties, coordinates cannot be compared
         came_from = {self.start: None}
         costs = {self.start: 0}
-        closed = set()
-        heap = [(heuristics(self.start, self.goal), next(order), self.start)]
+        closed = self.closed
+        heap = [(self._estimate(self.start), next(order), self.start)]
         while heap:
             _, _, current = heapq.heappop(heap)
             if current in closed:
                 continue
-            if current == self.goal:
+            if current in self.goals:
                 self.path = self._reconstruct(came_from, current)
                 break
             closed.add(current)
@@ -68,12 +75,15 @@ class AStar:
                     continue
                 costs[coords] = cost
                 came_from[coords] = current
-                heapq.heappush(heap, (cost + heuristics(coords, self.goal), next(order), coords))
+                heapq.heappush(heap, (cost + self._estimate(coords), next(order), coords))
             if len(closed) % NODES_PER_ITERATION == 0:
                 yield
         result = "no path" if self.path is None else f"path {len(self.path)} steps long"
-        log.msg(f"{result} from {self.start} to {self.goal}, "
+        log.msg(f"{result} from {self.start} to {self._goals_text()}, "
                 f"{time.monotonic() - t_start:.2f} sec, {len(closed)} nodes")
+
+    def _goals_text(self):
+        return next(iter(self.goals)) if len(self.goals) == 1 else f"one of {len(self.goals)} cells"
 
     @staticmethod
     def _reconstruct(came_from, current):

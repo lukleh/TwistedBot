@@ -7,18 +7,20 @@ name (see eventregister). The functions at the end build the bodies of the serve
 import math
 import struct
 
-from . import wire
-from .chunk import SECTION_SIZE, Chunk, Section, read_longs
+from . import entity_data, gamedata, wire
+from .chunk import SECTION_SIZE, Chunk, Section, read_longs, read_state
 from .components import item_stack
 from .utils import Vector
 
 # flags of player_position
 REL_X, REL_Y, REL_Z, REL_YAW, REL_PITCH, REL_DX, REL_DY, REL_DZ, REL_ROTATE = (1 << i for i in range(9))
 
-KEEP_ATTRIBUTES = 1  # among the flags of respawn
+KEEP_ATTRIBUTES, KEEP_ENTITY_DATA = 1, 2  # flags of respawn
 
-ENTITY_POSE_INDEX = 6
+GAME_MODE_CHANGED = 3  # among the kinds of game_event
+
 POSE_CROUCHING = 5
+EQUIPMENT_SLOTS = ("mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle")
 
 
 def vec3(r):
@@ -61,11 +63,15 @@ def login(r):
     r.bool()  # reduced debug info
     r.bool()  # death screen
     r.bool()  # limited crafting
-    return {"eid": eid, **spawn_info(r)}
+    info = spawn_info(r)
+    r.bool()  # online mode
+    r.bool()  # only signed messages
+    return {"eid": eid, **info}
 
 
 def respawn(r):
-    return {**spawn_info(r), "keep_attributes": bool(r.u8() & KEEP_ATTRIBUTES)}
+    info, flags = spawn_info(r), r.u8()
+    return {**info, "keep_attributes": bool(flags & KEEP_ATTRIBUTES), "keep_data": bool(flags & KEEP_ENTITY_DATA)}
 
 
 def player_position(r):
@@ -79,6 +85,31 @@ def player_rotation(r):
 
 def set_health(r):
     return {"health": r.f32(), "food": r.varint(), "saturation": r.f32()}
+
+
+def set_experience(r):
+    return {"progress": r.f32(), "level": r.varint(), "total": r.varint()}
+
+
+def game_event(r):
+    """A change of the game mode, rain and so on."""
+    return {"kind": r.u8(), "value": r.f32()}
+
+
+def set_time(r):
+    """Ticks since the world began, and for some of the clocks (day and night) their time and speed."""
+    return {"game_time": r.i64(),
+            "clocks": dict(r.list(lambda: (r.varint(), (r.varlong(), r.f32(), r.f32())[0])))}
+
+
+def update_mob_effect(r):
+    out = {"eid": r.varint(), "effect": r.varint(), "strength": r.varint(), "duration": r.varint()}
+    r.u8()  # how it is shown
+    return out
+
+
+def remove_mob_effect(r):
+    return {"eid": r.varint(), "effect": r.varint()}
 
 
 def update_attributes(r):
@@ -125,6 +156,10 @@ def player_info_remove(r):
     return {"uuids": r.list(r.uuid)}
 
 
+def chat_decoration(r):
+    return r.string(), r.list(r.varint), r.nbt()
+
+
 def player_chat(r):
     r.varint()  # index among all messages
     sender = r.uuid()
@@ -137,7 +172,13 @@ def player_chat(r):
     r.optional(r.nbt)  # changed by the server
     if r.varint() == 2:
         r.bytes(r.varint())  # filtered characters
-    return {"sender": sender, "message": message, "signed": signature is not None, "chat_type": r.varint() - 1}
+    chat_type = r.varint() - 1
+    if chat_type == -1:  # it is not in the registry, how to show and how to read it aloud follows
+        chat_decoration(r)
+        chat_decoration(r)
+    r.nbt()  # name of the sender
+    r.optional(r.nbt)  # name of the receiver
+    return {"sender": sender, "message": message, "signed": signature is not None, "chat_type": chat_type}
 
 
 def system_chat(r):
@@ -178,7 +219,13 @@ def level_chunk_with_light(r):
         if lines is not None:
             signs.append((Vector(x * 16 + (xz >> 4), y, z * 16 + (xz & 15)), lines))
     r.list(block_entity)
+    r.rest()  # light
     return {"chunk": Chunk(x, z, None, sections), "signs": signs}
+
+
+def block_changed_ack(r):
+    """Everything that the bot did to blocks up to this number is done, and the blocks were sent before."""
+    return {"sequence": r.varint()}
 
 
 def forget_level_chunk(r):
@@ -187,7 +234,7 @@ def forget_level_chunk(r):
 
 
 def block_update(r):
-    return {"changes": [(*r.position(), r.varint())]}
+    return {"changes": [(*r.position(), read_state(r))]}
 
 
 def section_blocks_update(r):
@@ -195,6 +242,8 @@ def section_blocks_update(r):
     x, z, y = (_signed(packed >> 42, 22) * 16, _signed(packed >> 20 & 0x3FFFFF, 22) * 16,
                _signed(packed & 0xFFFFF, 20) * 16)
     changes = [(x + (v >> 8 & 15), y + (v & 15), z + (v >> 4 & 15), v >> 12) for v in r.list(r.varlong)]
+    if not all(0 <= state_id < gamedata.STATE_COUNT for *_, state_id in changes):
+        raise wire.WireError("unknown block state among the changes")
     return {"changes": changes}
 
 
@@ -222,7 +271,8 @@ def sign_lines(tag):
 def add_entity(r):
     eid = r.varint()
     return {"eid": eid, "uuid": r.uuid(), "etype": r.varint(), "position": vec3(r),
-            "velocity": low_precision_vec3(r), "pitch": r.angle(), "yaw": r.angle(), "head_yaw": r.angle()}
+            "velocity": low_precision_vec3(r), "pitch": r.angle(), "yaw": r.angle(), "head_yaw": r.angle(),
+            "extra": r.varint()}  # depends on the kind, for example the block of a falling block
 
 
 def remove_entities(r):
@@ -266,13 +316,17 @@ def entity_position_sync(r):
             raise wire.WireError("empty path of an entity")
         position = path[-1][0]
         r.bool()  # start immediately
-    return {"eid": eid, "position": position, "yaw": r.f32(), "pitch": r.f32(), "head_yaw": r.f32()}
+    look = {"yaw": r.f32(), "pitch": r.f32(), "head_yaw": r.f32()}
+    r.bool()  # on ground
+    return {"eid": eid, "position": position, **look}
 
 
 def teleport_entity(r):
     eid, position = r.varint(), vec3(r)
     vec3(r)  # velocity
-    return {"eid": eid, "position": position, "yaw": r.f32(), "pitch": r.f32(), "relative": r.i32()}
+    look = {"yaw": r.f32(), "pitch": r.f32(), "relative": r.i32()}
+    r.bool()  # on ground
+    return {"eid": eid, "position": position, **look}
 
 
 def set_passengers(r):
@@ -288,17 +342,32 @@ def add_entity_motion(r):
 
 
 def set_entity_data(r):
-    """Only the pose. It is among the first fields, which have simple types; what follows is not needed."""
-    readers = {0: r.i8, 1: r.varint, 6: lambda: r.optional(r.nbt), 8: r.bool, 20: r.varint}
-    eid, pose = r.varint(), None
-    while (index := r.u8()) <= ENTITY_POSE_INDEX:
-        serializer = r.varint()
-        if serializer not in readers:
-            raise wire.WireError(f"unexpected type {serializer} of entity field {index}")
-        value = readers[serializer]()
-        if index == ENTITY_POSE_INDEX:
-            pose = value
-    return {"eid": eid, "pose": pose}
+    """Only the fields that have changed."""
+    return {"eid": r.varint(), "data": entity_data.read(r)}
+
+
+def set_equipment(r):
+    """What the entity holds and wears now, only the slots that have changed."""
+    eid, equipment, more = r.varint(), {}, True
+    while more:
+        slot = r.u8()
+        more = slot & 0x80
+        slot &= 0x7F
+        if slot >= len(EQUIPMENT_SLOTS):
+            raise wire.WireError(f"unknown equipment slot {slot}")
+        equipment[EQUIPMENT_SLOTS[slot]] = item_stack(r)
+    return {"eid": eid, "equipment": equipment}
+
+
+def take_item_entity(r):
+    """Somebody has picked up an item from the ground."""
+    return {"eid": r.varint(), "taker": r.varint(), "count": r.varint()}
+
+
+def damage_event(r):
+    """The attacker is None when nobody did it. An arrow is the direct cause and who shot it the attacker."""
+    return {"eid": r.varint(), "kind": r.varint(), "attacker": entity_data.number_or_none(r),
+            "direct": entity_data.number_or_none(r), "position": r.optional(lambda: vec3(r))}
 
 
 # ---- inventory
@@ -324,12 +393,17 @@ def set_held_slot(r):
     return {"active_slot": r.varint()}
 
 
+def container_set_data(r):
+    """A number that the window shows, for example how far a furnace is."""
+    return {"window_id": r.varint(), "index": r.i16(), "value": r.i16()}
+
+
 def open_screen(r):
-    return {"window_id": r.varint()}
+    return {"window_id": r.varint(), "menu": r.varint(), "title": r.text()}
 
 
 def mount_screen_open(r):
-    return {"window_id": r.varint()}
+    return {"window_id": r.varint(), "columns": r.varint(), "eid": r.i32()}
 
 
 def container_close(r):
@@ -337,13 +411,16 @@ def container_close(r):
 
 
 CLIENTBOUND = {f.__name__: f for f in (
-    login, respawn, player_position, player_rotation, set_health, update_attributes,
+    login, respawn, player_position, player_rotation, set_health, update_attributes, set_experience,
+    game_event, set_time, update_mob_effect, remove_mob_effect,
     player_info_update, player_info_remove, player_chat, system_chat,
     level_chunk_with_light, forget_level_chunk, block_update, section_blocks_update, block_entity_data,
+    block_changed_ack,
     add_entity, remove_entities, move_entity_pos, move_entity_pos_rot, move_entity_rot, rotate_head,
     entity_position_sync, teleport_entity, set_passengers, set_entity_motion, add_entity_motion, set_entity_data,
+    set_equipment, take_item_entity, damage_event,
     container_set_content, container_set_slot, set_player_inventory, set_cursor_item, set_held_slot,
-    open_screen, mount_screen_open, container_close,
+    open_screen, mount_screen_open, container_close, container_set_data,
 )}
 
 
@@ -377,6 +454,14 @@ def chat(message, timestamp, seen):
     """Without a signature, which servers in offline mode accept. Seen is the number of signed messages received."""
     return (wire.string(message) + struct.pack(">qq", timestamp, 0) + b"\x00"
             + wire.varint(seen) + b"\x00\x00\x00" + b"\x01")
+
+
+DIG_START, DIG_ABORT, DIG_STOP = 0, 2, 3
+
+
+def player_action(action, coords, face, sequence):
+    """Digging. The server answers with block_changed_ack and the same sequence, after the change of the block."""
+    return wire.varint(action) + wire.position(*coords.tuple) + struct.pack(">b", face) + wire.varint(sequence)
 
 
 def container_click(window_id, state_id, slot, button, mode):

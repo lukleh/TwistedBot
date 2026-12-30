@@ -2,9 +2,12 @@ import math
 
 from . import config, gamedata, logbot
 from .axisbox import AABB
+from .packets import POSE_CROUCHING
 from .utils import Vector
 
 log = logbot.getlogger("ENTITIES")
+
+ZERO = Vector(0.0, 0.0, 0.0)
 
 PLAYER = gamedata.ENTITIES.index("player")
 
@@ -17,8 +20,11 @@ RIDER_HEIGHT = {
 
 
 class Entity:
-    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0):
+    def __init__(self, eid, etype, position, yaw=0.0, pitch=0.0, head_yaw=0.0, velocity=ZERO):
         self.eid = eid
+        self.velocity = velocity  # the last that the server has sent, in blocks per tick
+        self.data = {}  # see gamedata.ENTITY_FIELDS; only what is not usual for the entity
+        self.equipment = {}  # see packets.EQUIPMENT_SLOTS
         self.etype = etype
         self.vehicle = None
         self.position = position
@@ -27,14 +33,18 @@ class Entity:
         self.yaw = head_yaw  # where it looks
 
     def __repr__(self):
-        return f"EID {self.eid} {gamedata.ENTITIES[self.etype]}"
+        return f"EID {self.eid} {self.name}"
+
+    @property
+    def name(self):
+        return gamedata.ENTITIES[self.etype]
 
     @property
     def position(self):
         """The server does not send the position of those who ride, only that of the vehicle."""
         if self.vehicle is None:
             return self._position
-        name = gamedata.ENTITIES[self.vehicle.etype]
+        name = self.vehicle.name
         height = -0.41 if name.endswith("_boat") else -0.1 if name.endswith("_raft") else RIDER_HEIGHT.get(name, 0)
         return self.vehicle.position.offset(dy=height)
 
@@ -47,7 +57,10 @@ class EntityPlayer(Entity):
     def __init__(self, username=None, **kwargs):
         super().__init__(**kwargs)
         self.username = username
-        self.is_sneaking = False
+
+    @property
+    def is_sneaking(self):
+        return self.data.get("pose") == POSE_CROUCHING
 
     @property
     def position_eyelevel(self):
@@ -73,6 +86,11 @@ class Entities:
             if isinstance(entity, EntityPlayer) and entity.username.lower() == name.lower():
                 return entity
         return None
+
+    def near(self, position, distance):
+        """The nearest first."""
+        found = [((entity.position - position).size, entity) for entity in self.entities.values()]
+        return [entity for size, entity in sorted(found, key=lambda f: f[0]) if size <= distance]
 
     def add(self, entity):
         self.entities[entity.eid] = entity

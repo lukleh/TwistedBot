@@ -16,6 +16,7 @@ SHARED_SLOTS = OFFHAND_SLOT - MAIN_SLOT  # at the end of every other window; cha
 OUTSIDE = -999
 
 CLICK, SWAP, THROW = 0, 2, 4
+CLICK_ONE, CLICK_STACK = 0, 1  # how much is thrown
 
 
 class Inventory:
@@ -98,11 +99,11 @@ class Inventory:
             self.world.protocol.send("container_close", wire.varint(self.opened_window))
             self.opened_window = None
 
-    def drop_slot(self, slot):
+    def drop_slot(self, slot, how_much=CLICK_STACK):
         if self.cursor_item is not None:
             self._click(OUTSIDE, 0, CLICK)
             self.cursor_item = None
-        self._click(slot, 1, THROW)
+        self._click(slot, how_much, THROW)
 
     def hold_slot(self, slot):
         if self.is_active(slot):
