@@ -458,7 +458,10 @@
   "first": true
  },
  "body: own window: craft in its 2x2 grid": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table"
+  ]
  },
  "body: own window: put on armour and take it off": {},
  "body: own window: the slot of the off hand": {},

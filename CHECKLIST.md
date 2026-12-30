@@ -8,7 +8,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 | | done | to do | left out |
 |---|---:|---:|---:|
-| Own body and inventory | 4 | 15 | 0 |
+| Own body and inventory | 5 | 14 | 0 |
 | Moving | 5 | 20 | 0 |
 | Fighting | 0 | 30 | 0 |
 | What happens by itself | 1 | 32 | 0 |
@@ -32,12 +32,12 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 10 | 40 | 19 |
-| **All** | **51** | **716** | **53** |
+| **All** | **52** | **715** | **53** |
 
 ## Own body and inventory
 
 - [ ] own window: move, split and join stacks *first*
-- [ ] own window: craft in its 2x2 grid *first*
+- [x] own window: craft in its 2x2 grid *first*
 - [ ] own window: put on armour and take it off
 - [ ] own window: the slot of the off hand
 - [x] picking up items from the ground
