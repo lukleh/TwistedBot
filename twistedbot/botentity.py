@@ -1,4 +1,4 @@
-from . import collecting, logbot, packets, skills, utils  # noqa: F401, they register what the bot can do
+from . import collecting, logbot, packets, skills, using, utils  # noqa: F401, they register what the bot can do
 from .gridspace import SLIPPERY
 from .jobs import Jobs
 from .physics import BotObject, Physics
@@ -23,6 +23,7 @@ class BotEntity:
         self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
         self.sequence = 0  # of the last click on a block
+        self.acknowledged = 0  # of the last one that the server has done
 
     @property
     def physics(self):

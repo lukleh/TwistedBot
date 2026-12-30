@@ -481,6 +481,12 @@ def player_action(action, coords, face, sequence):
     return wire.varint(action) + wire.position(*coords.tuple) + struct.pack(">b", face) + wire.varint(sequence)
 
 
+def use_item_on(coords, face, point, sequence):
+    """A click with the main hand. The point is from the corner of the block. The server answers like to digging."""
+    return (wire.varint(0) + wire.position(*coords.tuple) + wire.varint(face)
+            + struct.pack(">fff??", *point.tuple, False, False) + wire.varint(sequence))
+
+
 def container_click(window_id, state_id, slot, button, mode):
     """Says that nothing changed and nothing is held, so the server answers with everything that did."""
     return (wire.varint(window_id) + wire.varint(state_id) + struct.pack(">hb", slot, button) + wire.varint(mode)

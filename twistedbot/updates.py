@@ -259,6 +259,9 @@ class Updates:
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 
+    def on_block_changed_ack(self, sequence):
+        self.world.bot.acknowledged = sequence
+
     # ---- inventory
 
     def on_container_set_content(self, window_id, state_id, slots, carried):

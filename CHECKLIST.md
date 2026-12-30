@@ -6,12 +6,12 @@ Done means that a test on the official server shows it. Things that work alike s
 
 | | done | to do | left out |
 |---|---:|---:|---:|
-| Breaking blocks, by the tool | 1 | 8 | 1 |
-| Placing blocks, by how they turn and join | 0 | 96 | 9 |
-| Using a block | 0 | 45 | 7 |
+| Breaking blocks, by the tool | 6 | 3 | 1 |
+| Placing blocks, by how they turn and join | 9 | 87 | 9 |
+| Using a block | 3 | 42 | 7 |
 | Using an item on a block | 0 | 44 | 2 |
 | Using an item | 0 | 25 | 2 |
-| What else items do, by their data | 1 | 48 | 7 |
+| What else items do, by their data | 2 | 47 | 7 |
 | Using an entity | 0 | 51 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
 | Windows | 0 | 26 | 0 |
@@ -22,20 +22,20 @@ Done means that a test on the official server shows it. Things that work alike s
 | Effects | 0 | 39 | 2 |
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 9 | 41 | 19 |
-| **All** | **13** | **610** | **53** |
+| What a client can tell the server | 10 | 40 | 19 |
+| **All** | **32** | **591** | **53** |
 
 ## Breaking blocks, by the tool
 
-- [ ] any tool: bamboo_sapling, beacon, black_bed, black_candle and 181 more *first*
+- [x] any tool: bamboo_sapling, beacon, black_bed, black_candle and 181 more *first*
 - [ ] any tool, drops nothing without it: cobweb
-- [ ] at once: acacia_sapling, air, allium, attached_melon_stem and 181 more *first*
+- [x] at once: acacia_sapling, air, allium, attached_melon_stem and 181 more *first*
 - [x] axe: acacia_button, acacia_door, acacia_fence, acacia_fence_gate and 300 more
 - [ ] cannot be broken: barrier, bedrock, chain_command_block, command_block and 11 more (left out: cannot be broken without creative mode)
-- [ ] hoe: acacia_leaves, azalea_leaves, birch_leaves, calibrated_sculk_sensor and 29 more *first*
+- [x] hoe: acacia_leaves, azalea_leaves, birch_leaves, calibrated_sculk_sensor and 29 more *first*
 - [ ] pickaxe: activator_rail, amethyst_cluster, bell, black_shulker_box and 80 more *first*
-- [ ] pickaxe, drops nothing without it: amethyst_block, ancient_debris, andesite, andesite_slab and 460 more *first*
-- [ ] shovel: black_concrete_powder, blue_concrete_powder, brown_concrete_powder, clay and 30 more *first*
+- [x] pickaxe, drops nothing without it: amethyst_block, ancient_debris, andesite, andesite_slab and 460 more *first*
+- [x] shovel: black_concrete_powder, blue_concrete_powder, brown_concrete_powder, clay and 30 more *first*
 - [ ] shovel, drops nothing without it: snow, snow_block, snow_brick_slab, snow_brick_stairs and 2 more
 
 ## Placing blocks, by how they turn and join
@@ -47,18 +47,18 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] barrier (left out: only an operator or creative mode)
 - [ ] base coral plant type: brain_coral, brain_coral_fan, bubble_coral, bubble_coral_fan and 16 more
 - [ ] base rail: activator_rail, detector_rail, powered_rail, rail
-- [ ] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
+- [x] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
 - [ ] beehive: bee_nest, beehive
 - [ ] bell
 - [ ] big dripleaf: big_dripleaf
-- [ ] block: acacia_planks, acacia_pressure_plate, acacia_sapling, allium and 396 more *first*
+- [x] block: acacia_planks, acacia_pressure_plate, acacia_sapling, allium and 396 more *first*
 - [ ] calibrated sculk sensor: calibrated_sculk_sensor
 - [ ] campfire: campfire, soul_campfire
 - [ ] candle: black_candle, blue_candle, brown_candle, candle and 13 more
 - [ ] carved pumpkin: carved_pumpkin, jack_o_lantern
 - [ ] ceiling hanging sign: acacia_hanging_sign, bamboo_hanging_sign, birch_hanging_sign, cherry_hanging_sign and 9 more
 - [ ] chain: copper_chain, exposed_copper_chain, iron_chain, oxidized_copper_chain and 5 more
-- [ ] chest: chest, trapped_chest *first*
+- [x] chest: chest, trapped_chest *first*
 - [ ] chiseled book shelf: chiseled_bookshelf
 - [ ] chorus plant: chorus_plant
 - [ ] cocoa: cocoa_beans
@@ -74,7 +74,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] decorated pot: decorated_pot
 - [ ] diode: comparator
 - [ ] dispenser: dispenser, dropper
-- [ ] door: acacia_door, bamboo_door, birch_door, cherry_door and 18 more *first*
+- [x] door: acacia_door, bamboo_door, birch_door, cherry_door and 18 more *first*
 - [ ] double plant: large_fern, lilac, peony, pitcher_plant and 3 more
 - [ ] dried ghast: dried_ghast
 - [ ] end portal frame: end_portal_frame (left out: only an operator or creative mode)
@@ -82,10 +82,10 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] ender chest: ender_chest
 - [ ] face attached horizontal directional: acacia_button, bamboo_button, birch_button, cherry_button and 13 more
 - [ ] farmland (left out: only an operator or creative mode)
-- [ ] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
+- [x] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
 - [ ] fence gate: acacia_fence_gate, bamboo_fence_gate, birch_fence_gate, cherry_fence_gate and 9 more
 - [ ] flower bed: pink_petals, wildflowers
-- [ ] furnace: blast_furnace, furnace, smoker *first*
+- [x] furnace: blast_furnace, furnace, smoker *first*
 - [ ] glazed terracotta: black_glazed_terracotta, blue_glazed_terracotta, brown_glazed_terracotta, cyan_glazed_terracotta and 12 more
 - [ ] growing plant head: glow_berries, twisting_vines, weeping_vines
 - [ ] hanging roots: hanging_roots
@@ -118,7 +118,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] redstone lamp: redstone_lamp
 - [ ] redstone wire: redstone
 - [ ] repeater
-- [ ] rotated pillar: acacia_log, acacia_wood, bamboo_block, basalt and 58 more *first*
+- [x] rotated pillar: acacia_log, acacia_wood, bamboo_block, basalt and 58 more *first*
 - [ ] scaffolding
 - [ ] sculk sensor: sculk_sensor
 - [ ] sculk shrieker: sculk_shrieker
@@ -128,12 +128,12 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] shelf mushroom: shelf_mushroom
 - [ ] shulker box: black_shulker_box, blue_shulker_box, brown_shulker_box, cyan_shulker_box and 13 more
 - [ ] skull: creeper_head, dragon_head, piglin_head, player_head and 3 more
-- [ ] slab: acacia_slab, andesite_slab, bamboo_mosaic_slab, bamboo_slab and 102 more
+- [x] slab: acacia_slab, andesite_slab, bamboo_mosaic_slab, bamboo_slab and 102 more
 - [ ] small dripleaf: small_dripleaf
 - [ ] snow layer: snow
 - [ ] snowy: grass_block, mycelium, podzol
 - [ ] speleothem: pointed_dripstone, sulfur_spike
-- [ ] stair: acacia_stairs, andesite_stairs, bamboo_mosaic_stairs, bamboo_stairs and 98 more
+- [x] stair: acacia_stairs, andesite_stairs, bamboo_mosaic_stairs, bamboo_stairs and 98 more
 - [ ] standing sign: acacia_sign, bamboo_sign, birch_sign, cherry_sign and 9 more
 - [ ] stonecutter
 - [ ] test: test_block (left out: only an operator or creative mode)
@@ -170,12 +170,12 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] daylight detector: daylight_detector
 - [ ] decorated pot: decorated_pot
 - [ ] dispenser: dispenser, dropper
-- [ ] door: acacia_door, bamboo_door, birch_door, cherry_door and 18 more *first*
+- [x] door: acacia_door, bamboo_door, birch_door, cherry_door and 18 more *first*
 - [ ] dragon egg: dragon_egg
 - [ ] enchanting table: enchanting_table
 - [ ] ender chest: ender_chest
 - [ ] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
-- [ ] fence gate: acacia_fence_gate, bamboo_fence_gate, birch_fence_gate, cherry_fence_gate and 9 more
+- [x] fence gate: acacia_fence_gate, bamboo_fence_gate, birch_fence_gate, cherry_fence_gate and 9 more
 - [ ] flower pot: flower_pot, potted_acacia_sapling, potted_allium, potted_azalea_bush and 36 more
 - [ ] furnace: blast_furnace, furnace, smoker *first*
 - [ ] grindstone
@@ -199,7 +199,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] sweet berry bush: sweet_berry_bush
 - [ ] test: test_block (left out: only an operator or creative mode)
 - [ ] test instance: test_instance_block (left out: only an operator or creative mode)
-- [ ] trap door: acacia_trapdoor, bamboo_trapdoor, birch_trapdoor, cherry_trapdoor and 18 more
+- [x] trap door: acacia_trapdoor, bamboo_trapdoor, birch_trapdoor, cherry_trapdoor and 18 more
 
 ## Using an item on a block
 
@@ -332,7 +332,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] sign text front: acacia_hanging_sign, acacia_sign, bamboo_hanging_sign, bamboo_sign and 22 more
 - [ ] stored enchantments: enchanted_book
 - [ ] suspicious stew effects: suspicious_stew
-- [ ] tool: copper_axe, copper_hoe, copper_pickaxe, copper_shovel and 34 more *first*
+- [x] tool: copper_axe, copper_hoe, copper_pickaxe, copper_shovel and 34 more *first*
 - [ ] use cooldown: chorus_fruit, ender_pearl, wind_charge
 - [ ] use remainder: beetroot_soup, honey_bottle, milk_bucket, mushroom_stew and 3 more
 - [ ] villager food: beetroot, bread, carrot, potato
@@ -750,4 +750,4 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] teleport to entity (left out: only an operator or creative mode)
 - [ ] test instance block action (left out: only an operator or creative mode)
 - [ ] use item *first*
-- [ ] use item on *first*
+- [x] use item on *first*

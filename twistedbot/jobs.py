@@ -296,5 +296,5 @@ class Jobs:
             "result": "done" if outcome.reason is None else outcome.reason.value, "detail": outcome.detail,
             "ticks": outcome.ticks, "dimension": dimension,
             "position": [round(c, 1) for c in position.tuple],
-        }) + "\n")
+        }, default=lambda value: value.tuple) + "\n")  # coordinates
         self.attempts.flush()
