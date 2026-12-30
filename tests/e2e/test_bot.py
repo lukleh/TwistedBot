@@ -932,6 +932,7 @@ def test_chest_that_is_broken_meanwhile(bot, arena, commander):
     y = FLOOR
     arena(f"setblock ~3 {y} 3 chest",
           *(f"item replace entity {BOT} inventory.{i} with cobblestone 64" for i in range(9)))
+    time.sleep(0.3)  # until the bot gets the chest
     before = commander.say(f"debug put 500 cobblestone {MIDDLE + 3} {y} 3")
     wait_until(lambda: content(arena, 3, y, 3), 20)
     arena(f"setblock ~3 {y} 3 air")
