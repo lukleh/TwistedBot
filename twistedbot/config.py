@@ -17,10 +17,14 @@ VIEW_DISTANCE = 8  # in chunks, the server may lower it
 CONNECTION_MAX_DELAY = 5
 CONNECTION_INITIAL_DELAY = 0.1
 
-PLAYER_HEIGHT = 1.8
+# Floats in the official code, so these are the doubles that it computes with
+PLAYER_HEIGHT = 1.7999999523162842
+PLAYER_SNEAKING_HEIGHT = 1.5
+PLAYER_LYING_HEIGHT = 0.6000000238418579  # where it does not fit even crouched
 PLAYER_EYELEVEL = 1.62
 PLAYER_SNEAKING_EYELEVEL = 1.27
-PLAYER_RADIUS = 0.3
+PLAYER_LYING_EYELEVEL = 0.4
+PLAYER_RADIUS = 0.30000001192092896
 
 MAX_JUMP_HEIGHT = 1.25
 STEP_HEIGHT = 0.6  # what the bot gets on without a jump

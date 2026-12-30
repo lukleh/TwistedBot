@@ -52,14 +52,14 @@ class AABB:
         return utils.grid_shift(self.posz)
 
     @classmethod
-    def from_player_coords(cls, coords):
+    def from_player_coords(cls, coords, height=config.PLAYER_HEIGHT, radius=config.PLAYER_RADIUS):
         return cls(
-            coords.x - config.PLAYER_RADIUS,
+            coords.x - radius,
             coords.y,
-            coords.z - config.PLAYER_RADIUS,
-            coords.x + config.PLAYER_RADIUS,
-            coords.y + config.PLAYER_HEIGHT,
-            coords.z + config.PLAYER_RADIUS)
+            coords.z - radius,
+            coords.x + radius,
+            coords.y + height,
+            coords.z + radius)
 
     def collides(self, bb):
         for i in range(3):

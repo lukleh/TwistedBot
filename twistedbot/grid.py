@@ -106,16 +106,6 @@ class Grid:
         return all(self.is_loaded(x, z)
                    for x in _cells(bb.min_x, bb.max_x) for z in _cells(bb.min_z, bb.max_z))
 
-    def is_any_liquid(self, bb):
-        return any(b.state.is_water or b.state.is_lava for b in self.blocks_in_aabb(bb))
-
-    def fluid_height(self, blk):
-        """How much of the block the fluid fills. It is full when there is more of the same fluid above."""
-        above = self.get_state(blk.x, blk.y + 1, blk.z)
-        if (blk.state.is_water and above.is_water) or (blk.state.is_lava and above.is_lava):
-            return 1.0
-        return blk.state.fluid_height
-
     def standing_on(self, bb):
         """Coordinates of the cell with the feet of a standing, climbing or swimming player; None in the air."""
         center = utils.Vector(bb.gridpos_x, utils.grid_shift(bb.min_y + fops.TOLERANCE), bb.gridpos_z)

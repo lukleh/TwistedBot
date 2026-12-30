@@ -10,6 +10,7 @@ from fakes import came, said, sign, stack
 from twistedbot import config, gamedata, packets, wire
 from twistedbot.components import ItemStack
 from twistedbot.entities import Entity
+from twistedbot.physics import Physics
 from twistedbot.plugins.base import PluginChatBase, PluginEventHandlerBase
 from twistedbot.updates import attribute_value
 from twistedbot.utils import Vector, printable, yaw_pitch_to_vector
@@ -395,6 +396,24 @@ def test_attributes_in_another_dimension(world, flags, speed):
     world.bot.bot_object.attributes["movement_speed"] = 0.03
     respawn(world, flags)
     assert world.bot.bot_object.attributes["movement_speed"] == pytest.approx(speed)
+
+
+def test_size_from_the_server(world):
+    """[EntityDimensions.scale] Half of 1.8 and 0.6, until a respawn that does not keep the attributes. It changes at
+    the end of the next tick [LivingEntity.tick]."""
+    def size_after(ticks):
+        body = world.bot.bot_object
+        for _ in range(ticks):
+            Physics(world.grid).tick(body)
+        return pytest.approx((body.aabb.max_y - body.y, body.aabb.max_x - body.x))
+
+    scale = next(i for i, n in enumerate(gamedata.ATTRIBUTES) if n.endswith("scale"))
+    world.updates.packet("update_attributes", {"eid": world.bot.eid, "attributes": [(scale, 0.5, [])]})
+    assert size_after(0) == (1.8, 0.3) and size_after(1) == (0.9, 0.15)
+    respawn(world, 1)
+    assert size_after(1) == (0.9, 0.15)
+    respawn(world, 0)
+    assert size_after(1) == (1.8, 0.3)
 
 
 MOTION = packets.REL_DX | packets.REL_DY | packets.REL_DZ

@@ -23,6 +23,7 @@ packages = ["twistedbot"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]  # tests/e2e need a running server, see README
+pythonpath = ["tools/physics_reference"]  # test_physics_reference.py replays the arenas of that tool
 markers = ["alone: no other test runs at the same time"]
 
 [tool.ruff]
