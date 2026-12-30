@@ -5,6 +5,7 @@ from twistedbot.utils import Vector
 
 SKILLS = {"use": ("use block", {}), "break": ("break", {}), "open": ("open", {"is_open": True}),
           "close": ("open", {"is_open": False})}
+WINDOWS = {"put", "take", "smelt"}
 MAX_COORDINATE = 30_000_000
 MAX_COUNT = 2304
 
@@ -17,7 +18,8 @@ class Debug(PluginChatBase):
     @property
     def help(self):
         return ("'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', "
-                "'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close")
+                "'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close, "
+                "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z'")
 
     def command(self, verb, args):
         if not args:
@@ -37,17 +39,33 @@ class Debug(PluginChatBase):
                     self.world.bot.jobs.order("get", what=item_name, count=int(args[0]))
                 else:
                     self.send_chat_message(f"I do not know where {item_name} comes from")
-        elif subject != "place" and subject not in SKILLS:
+        elif subject != "place" and subject not in SKILLS and subject not in WINDOWS:
             self.send_chat_message("unknown subject")
         elif (coords := coordinates(args[-3:])) is None:
             self.send_chat_message("where? Three whole numbers, for example 10 64 -3")
         elif subject in SKILLS:
             name, more = SKILLS[subject]
             self.world.bot.jobs.order(name, coords=coords, **more)
+        elif subject in WINDOWS:
+            self.window(subject, args[:-3], coords)
         elif not args[:-3]:
             self.send_chat_message("place what?")
         elif item_name := self.item(args[:-3]):
             self.world.bot.jobs.order("place", item_name=item_name, coords=coords)
+
+    def window(self, subject, args, coords):
+        count, *words = args or [""]
+        fuel = {}
+        if subject == "smelt" and "with" in words:
+            at = words.index("with")
+            words, fuel_name = words[:at], self.item(words[at + 1:])
+            if fuel_name is None:
+                return
+            fuel = {"fuel": fuel_name}
+        if not (count.isdecimal() and 0 < int(count) <= MAX_COUNT and words) or subject == "smelt" and not fuel:
+            self.send_chat_message(f"{subject} how many of what?")
+        elif item_name := self.item(words):
+            self.world.bot.jobs.order(subject, item_name=item_name, count=int(count), coords=coords, **fuel)
 
     def item(self, words):
         name = "_".join(words).removeprefix("minecraft:")

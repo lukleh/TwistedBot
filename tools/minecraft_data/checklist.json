@@ -108,7 +108,10 @@
   "first": true
  },
  "use block: chest": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_to_a_chest_and_takes"
+  ]
  },
  "use block: command": {
   "left_out": "only an operator or creative mode"
@@ -123,7 +126,11 @@
   ]
  },
  "use block: furnace": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts",
+   "test_smelts_without_enough_fuel"
+  ]
  },
  "use block: jigsaw": {
   "left_out": "only an operator or creative mode"
@@ -165,7 +172,10 @@
   "first": true
  },
  "item with: cooking_fuel": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts"
+  ]
  },
  "item with: cushion/color": {
   "left_out": "only how it looks"
@@ -220,13 +230,23 @@
   "first": true
  },
  "window: furnace": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts"
+  ]
  },
  "window: generic_9x3": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_to_a_chest_and_takes",
+   "test_chest_that_does_not_open_or_is_full"
+  ]
  },
  "window: generic_9x6": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_large_chest"
+  ]
  },
  "recipe: crafting_shaped": {
   "first": true
@@ -235,7 +255,10 @@
   "first": true
  },
  "recipe: smelting": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts"
+  ]
  },
  "touch: end portal": {
   "tests": [
@@ -341,7 +364,10 @@
   ]
  },
  "send: container_close": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_to_a_chest_and_takes"
+  ]
  },
  "send: debug_subscription_request": {
   "left_out": "only an operator or creative mode"

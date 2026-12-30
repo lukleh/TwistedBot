@@ -7,6 +7,7 @@ from . import (  # noqa: F401, they register what the bot can do
     skills,
     using,
     utils,
+    windows,
 )
 from .danger import Dangers
 from .gridspace import SLIPPERY

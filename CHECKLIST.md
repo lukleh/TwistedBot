@@ -17,22 +17,22 @@ Done means that a test on the official server shows it. Things that work alike s
 | Other dimensions | 0 | 5 | 0 |
 | Breaking blocks, by the tool | 6 | 6 | 1 |
 | Placing blocks, by how they turn and join | 9 | 87 | 9 |
-| Using a block | 3 | 42 | 7 |
+| Using a block | 5 | 40 | 7 |
 | Using an item on a block | 0 | 44 | 2 |
 | Using an item | 0 | 25 | 2 |
-| What else items do, by their data | 1 | 48 | 7 |
+| What else items do, by their data | 2 | 47 | 7 |
 | Using an entity | 0 | 51 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
-| Windows | 0 | 26 | 0 |
-| Recipes, by type | 0 | 22 | 0 |
+| Windows | 3 | 23 | 0 |
+| Recipes, by type | 1 | 21 | 0 |
 | Blocks that act on who touches them | 1 | 35 | 0 |
 | Blocks that react to a hit or a projectile | 0 | 14 | 0 |
 | Blocks that give a redstone signal | 0 | 17 | 0 |
 | Effects | 0 | 39 | 2 |
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 9 | 41 | 19 |
-| **All** | **39** | **728** | **53** |
+| What a client can tell the server | 10 | 40 | 19 |
+| **All** | **47** | **720** | **53** |
 
 ## Own body and inventory
 
@@ -334,7 +334,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] cartography table
 - [ ] cave vines
 - [ ] cave vines plant
-- [ ] chest: chest, copper_chest, exposed_copper_chest, oxidized_copper_chest and 6 more *first*
+- [x] chest: chest, copper_chest, exposed_copper_chest, oxidized_copper_chest and 6 more *first*
 - [ ] chiseled book shelf: chiseled_bookshelf
 - [ ] command: chain_command_block, command_block, repeating_command_block (left out: only an operator or creative mode)
 - [ ] comparator
@@ -351,7 +351,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
 - [x] fence gate: acacia_fence_gate, bamboo_fence_gate, birch_fence_gate, cherry_fence_gate and 9 more
 - [ ] flower pot: flower_pot, potted_acacia_sapling, potted_allium, potted_azalea_bush and 36 more
-- [ ] furnace: blast_furnace, furnace, smoker *first*
+- [x] furnace: blast_furnace, furnace, smoker *first*
 - [ ] grindstone
 - [ ] hopper
 - [ ] jigsaw (left out: only an operator or creative mode)
@@ -470,7 +470,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] compostable: acacia_leaves, acacia_sapling, allium, apple and 118 more
 - [ ] consumable: apple, baked_potato, beef, beetroot and 39 more *first*
 - [ ] container: acacia_shelf, bamboo_shelf, barrel, birch_shelf and 41 more
-- [ ] cooking fuel: acacia_boat, acacia_button, acacia_chest_boat, acacia_door and 343 more *first*
+- [x] cooking fuel: acacia_boat, acacia_button, acacia_chest_boat, acacia_door and 343 more *first*
 - [ ] cushion/color: black_cushion, blue_cushion, brown_cushion, cyan_cushion and 12 more (left out: only how it looks)
 - [ ] damage: bow, brush, carrot_on_a_stick, chainmail_boots and 80 more *first*
 - [ ] damage resistant: ancient_debris, nether_star, netherite_axe, netherite_block and 13 more
@@ -590,14 +590,14 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] crafter 3x3
 - [ ] crafting *first*
 - [ ] enchantment
-- [ ] furnace *first*
+- [x] furnace *first*
 - [ ] generic 3x3
 - [ ] generic 9x1
 - [ ] generic 9x2
-- [ ] generic 9x3 *first*
+- [x] generic 9x3 *first*
 - [ ] generic 9x4
 - [ ] generic 9x5
-- [ ] generic 9x6 *first*
+- [x] generic 9x6 *first*
 - [ ] grindstone
 - [ ] hopper
 - [ ] jukebox
@@ -628,7 +628,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] crafting special repairitem: repair_item
 - [ ] crafting special shielddecoration: shield_decoration
 - [ ] crafting transmute: black_bundle, black_shulker_box, blue_bundle, blue_shulker_box and 29 more
-- [ ] smelting: baked_potato, black_glazed_terracotta, blue_glazed_terracotta, brick and 69 more *first*
+- [x] smelting: baked_potato, black_glazed_terracotta, blue_glazed_terracotta, brick and 69 more *first*
 - [ ] smithing transform: netherite_axe_smithing, netherite_boots_smithing, netherite_chestplate_smithing, netherite_helmet_smithing and 8 more
 - [ ] smithing trim: bolt_armor_trim_smithing_template_smithing_trim, coast_armor_trim_smithing_template_smithing_trim, dune_armor_trim_smithing_template_smithing_trim, eye_armor_trim_smithing_template_smithing_trim and 14 more
 - [ ] smoking: baked_potato_from_smoking, cooked_beef_from_smoking, cooked_chicken_from_smoking, cooked_cod_from_smoking and 5 more
@@ -875,7 +875,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] configuration acknowledged
 - [ ] container button click
 - [x] container click
-- [ ] container close *first*
+- [x] container close *first*
 - [ ] container slot state changed
 - [ ] cookie response
 - [ ] custom click action
