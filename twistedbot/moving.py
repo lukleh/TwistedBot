@@ -11,6 +11,7 @@ from .pathfinding import AStar
 
 RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
+MAX_WALKED = 20000  # cells, the bot can follow somebody for days
 MAX_DEPTH = 64  # of the ground under those who fly
 MAX_STEP_TICKS = 100  # after that the bot is stuck
 
@@ -90,8 +91,8 @@ async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False)
     avoid.clear()
 
 
-async def find_path(job, start, goals, avoid=(), area=None, both_ways=False):
-    astar = AStar(job.world.grid, start, goals, avoid, both_ways)
+async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None):
+    astar = AStar(job.world.grid, start, goals, avoid, both_ways, among)
     for _ in astar:
         await job.pause()
     if astar.path is None and area is not None:
@@ -107,11 +108,31 @@ def shorten(path, near):
     return path
 
 
+async def go_back_along(job, place):
+    """Over the cells where the bot has walked in this order, to the one that is the nearest to the place. For when the
+    search finds no way, because it was cut off. Returns whether the bot has moved."""
+    start = job.world.grid.standing_on(job.body.aabb)
+    walked = job.order.walked
+    if start is None or not walked:
+        return False
+    nearest = min(walked, key=lambda cell: (cell - place).size)
+    path = await find_path(job, start, [nearest], among=walked) if nearest != start else None
+    if path is None:
+        return False
+    await walk(job, path, set())
+    return True
+
+
 async def walk(job, path, avoid):
+    walked = job.order.walked
+    if len(walked) > MAX_WALKED:
+        walked.clear()
+    walked.update(path[:1])
     # The first step only gets the bot to the middle of the block it stands on.
     for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
         try:
             await walk_step(job, Step(job.world, start, target, following))
+            walked.add(target)
         except Failed as e:
             if e.reason is Reason.STUCK:
                 avoid.add((start, target))

@@ -241,6 +241,7 @@ def test_does_not_spoil_a_field(bot, arena, commander):
     arena(f"fill ~-8 {y} -3 ~8 {y + 1} 2 stone",
           f"fill ~-8 {y - 1} 3 ~7 {y - 1} 9 farmland[moisture=7]", f"fill ~8 {y - 1} 3 ~8 {y - 1} 9 stone",
           f"fill ~-9 {y} -3 ~-9 {y + 4} 10 stone", f"fill ~9 {y} -3 ~9 {y + 4} 10 stone")
+    time.sleep(0.5)  # until the bot has the blocks that it is to stand on
     arena(f"tp {BOT} ~0.5 {y + 2} 0.5")
     arena.sign(0, y, 10, "waypoint", BASE)
     go(arena, commander, 0, y, 10)

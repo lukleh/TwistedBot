@@ -96,6 +96,7 @@ class Order:
     given: int = 0  # so many has the bot thrown to the commander, for when it starts again
     unconfirmed: int = 0  # of them, not yet by the server
     thrown: Thrown = field(default_factory=Thrown)  # what has become of them
+    walked: set = field(default_factory=set)  # cells, for the way back
 
 
 @dataclass(frozen=True)

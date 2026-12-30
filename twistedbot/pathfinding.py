@@ -36,7 +36,7 @@ class AStar:
     when there is no path these are all that the bot can get to, unless the search `was_cut_off` by a limit.
     """
 
-    def __init__(self, grid, start, goals, avoid=(), both_ways=False):
+    def __init__(self, grid, start, goals, avoid=(), both_ways=False, among=None):
         """The path leads to the goal that is the easiest to get to. Avoid has pairs of neighbouring cells between which
         the bot is not to go. Both_ways means only steps that the bot can also go back, not down where it cannot jump
         up again."""
@@ -45,6 +45,7 @@ class AStar:
         self.goals = frozenset(goals)
         self.avoid = avoid
         self.both_ways = both_ways
+        self.among = among  # the only cells to use, None for all
         self.max_length = max(config.PATHFIND_MIN_LIMIT, min(
             max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
         self.path = None
@@ -88,6 +89,8 @@ class AStar:
                 if self.both_ways and not self.graph.can_go(state, here):
                     continue
                 coords = state.coords
+                if self.among is not None and coords not in self.among:
+                    continue
                 step = edge_cost(current, coords)
                 length, cost = lengths[current] + step, costs[current] + step
                 if self.graph.spoils_farmland(here, state):

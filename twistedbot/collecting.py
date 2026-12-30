@@ -12,7 +12,7 @@ from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to
 from .gridspace import GridSpace
 from .inventory import MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
-from .moving import Area, cell_below, find_path, place_of, travel
+from .moving import Area, cell_below, find_path, go_back_along, place_of, travel
 from .skills import PAUSE, commander_entity
 from .utils import Vector, vector_to_yaw_pitch
 
@@ -652,7 +652,11 @@ async def meet(job, wanted, meeting_place):
                 raise Failed(Reason.NO_PATH, f"I have {wanted.held()} {wanted.name} but cannot get to {commander.name}")
             if coords is None:
                 raise Failed(Reason.MOVED, f"{commander.name} is in the air")
-            await travel(job, coords, near=None if is_near else position)  # near but behind a wall: go all the way
+            try:
+                await travel(job, coords, near=None if is_near else position)  # near but behind a wall: go all the way
+            except Failed as e:
+                if e.reason is not Reason.NO_PATH or not await go_back_along(job, coords):
+                    raise
         except Failed as e:
             if attempt == MAX_FAILURES or e.reason is Reason.NOT_FOUND:
                 raise

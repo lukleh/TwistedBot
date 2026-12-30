@@ -1263,6 +1263,25 @@ def test_comes_down_from_a_ledge_to_the_commander(world, server):
     assert bring(world, server, 2).reason is None
 
 
+def test_goes_back_the_way_it_came_when_the_search_is_cut_off(world, server, monkeypatch):
+    """The commander is behind a long wall with one gap at its end."""
+    fill(world.grid, (4, 1, -32), (4, 3, 18), "stone")
+    tree(world.grid, 12, 0)
+    monkeypatch.setattr(config, "PATHFIND_MAX_NODES", 5000)
+    searches = []
+
+    def cut_off_on_the_way_back(astar):
+        searches.append(astar.among)
+        if world.commander.entity.position.x < 4 < astar.start.x and astar.among is None and not astar.both_ways:
+            monkeypatch.setattr(config, "PATHFIND_MAX_NODES", 100)
+        yield from search(astar)
+        monkeypatch.setattr(config, "PATHFIND_MAX_NODES", 5000)
+    search = AStar.__iter__
+    monkeypatch.setattr(AStar, "__iter__", cut_off_on_the_way_back)
+    assert bring(world, server, 2).reason is None
+    assert any(searches)
+
+
 # ---- and what else can go wrong
 
 def test_logs_that_hide_each_other_when_there_is_no_room(world, server, chosen):
