@@ -4,6 +4,7 @@ import json
 import math
 import struct
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from builder import fill, find_state, make_grid
@@ -944,3 +945,20 @@ def test_hands_over_around_a_corner(world, server):
     world.inventory.set_slot(0, 1, 20, stack("oak_log", 3))
     assert bring(world, server, 3).reason is None
     assert world.bot.bot_object.x < -4
+
+
+@pytest.mark.parametrize("distance", [0, 0.8, 1.9, 3, 3.9])
+@pytest.mark.parametrize("height", [-1, 0, 1])
+def test_throws_to_the_feet(world, server, distance, height):
+    """A player picks up what is about 1.4 blocks from their middle. Each throw differs by about half a block."""
+    body = world.bot.bot_object
+    job = SimpleNamespace(body=body)
+    collecting.aim_throw(job, Vector(0.5 - distance, 1 + height, 0.5))
+    look = utils.yaw_pitch_to_vector(body.yaw, body.pitch)
+    way, y = 0.0, body.position_eyelevel.y - 0.3
+    speed, rise = 0.3 * math.hypot(look.x, look.z), 0.3 * look.y + 0.1
+    while y > 1 + height or rise > 0:
+        rise -= 0.04
+        way, y, speed, rise = way + speed, y + rise, speed * 0.98, rise * 0.98
+    assert abs(way + 1.43 * speed - distance) < 0.7
+    assert distance == 0 or look.x < 0 and abs(look.z) < 0.01

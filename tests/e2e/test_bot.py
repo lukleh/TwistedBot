@@ -895,9 +895,20 @@ def test_commander_who_leaves_while_it_throws(bot, arena, commander):
     assert held > 14
     arena(f"tp {COMMANDER} ~0.5 {FLOOR} -4.5")
     answer(commander, before, "bring 50 logs finished", 60)
-    # What it threw just before they left is on the ground. It may pick that up, but does not throw it again.
-    wait_until(lambda: logs_of(arena, COMMANDER) + logs_of(arena, BOT) == 64)
-    assert 20 <= logs_of(arena, COMMANDER) <= 50
+    # What it threw just before they left stays on the ground or comes back to it, and is not thrown again.
+    wait_until(lambda: logs_of(arena, COMMANDER) >= held - 30)
+    time.sleep(2)
+    assert logs_of(arena, COMMANDER) <= 50 and logs_of(arena, BOT) >= 14
+
+
+def test_hands_over_many(bot, arena, commander):
+    """The commander gets all of them without a step."""
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 64",
+          f"item replace entity {BOT} inventory.9 with birch_log 64")
+    time.sleep(0.5)
+    answer(commander, commander.say("bring 100 logs"), "bring 100 logs finished", 60)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 100, 10, lambda: logs_of(arena, COMMANDER))
+    assert logs_of(arena, BOT) == 28
 
 
 def test_brings_logs_with_an_axe(bot, arena, commander):

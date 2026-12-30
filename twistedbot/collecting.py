@@ -1,5 +1,7 @@
 """Getting blocks for the commander: finding trees, cutting them down, picking up what falls and handing it over."""
 
+import functools
+import math
 from collections import Counter, deque
 from dataclasses import dataclass
 
@@ -9,8 +11,8 @@ from .gridspace import GridSpace
 from .inventory import CLICK_ONE, MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
 from .moving import cell_below, place_of, travel
-from .skills import PAUSE, commander_entity, look_at
-from .utils import Vector
+from .skills import PAUSE, commander_entity
+from .utils import Vector, vector_to_yaw_pitch
 
 log = logbot.getlogger("COLLECTING")
 
@@ -377,7 +379,8 @@ async def hand_over(job, wanted, count, meeting_place):
     """Throws them to the commander, a few at once, and goes to them again when they have moved."""
     while count > 0:
         await meet(job, wanted, count, meeting_place)
-        await look_at(job, commander_entity(job))
+        aim_throw(job, commander_entity(job).position)
+        await job.tick()  # the server has to know where the bot looks
         count -= await throw(job, wanted, count)
 
 
@@ -410,6 +413,30 @@ async def meet(job, wanted, count, meeting_place):
 
 def can_see(grid, eyes, point):
     return grid.raycast_to_block(eyes, point - eyes, max_distance=1) is None
+
+
+def aim_throw(job, target):
+    """So that it falls at the feet of the commander. When the bot looks at their eyes, it flies over them."""
+    way = target - job.body.position
+    distance = math.hypot(way.x, way.z)
+    if distance > 0:
+        job.body.yaw = vector_to_yaw_pitch(*way.tuple)[0]
+    height = round(job.body.position_eyelevel.y - 0.3 - target.y, 1)
+    job.body.pitch = min(range(-30, 90, 5), key=lambda pitch: abs(thrown_distance(pitch, height) - distance))
+
+
+@functools.cache
+def thrown_distance(pitch, height):
+    """How far something thrown gets when it falls from the height. By LivingEntity.createItemStackToDrop and
+    ItemEntity.tick, without the random part."""
+    speed, rise = 0.3 * math.cos(math.radians(pitch)), 0.1 - 0.3 * math.sin(math.radians(pitch))
+    distance = 0
+    while height > 0 or rise > 0:
+        rise -= 0.04
+        height += rise
+        distance += speed
+        speed, rise = speed * 0.98, rise * 0.98
+    return distance + speed * 1.43  # it slides
 
 
 async def throw(job, wanted, count):
