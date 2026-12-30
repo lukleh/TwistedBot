@@ -6,6 +6,7 @@ pick up, then it does what the client has sent. What is picked up goes first whe
 
 import random
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from builder import make_grid
@@ -43,6 +44,7 @@ class LateServer:
         self.gifts = {}  # tick: slot and name of one that comes there
         self.thrown = Counter()
         self.allows = lambda: True
+        self.on_cursor = {}  # tick: what somebody puts there
 
     def tick(self):
         self.now += 1
@@ -56,6 +58,9 @@ class LateServer:
         if self.now in self.gifts:
             slot, name = self.gifts.pop(self.now)
             self.slots[slot] = stack(name, self.slots[slot].count + 1 if self.slots[slot] else 1)
+        if self.now in self.on_cursor:
+            self.cursor = self.on_cursor.pop(self.now)
+            self.send("set_cursor_item", itemstack=self.cursor)
         while self.to_server and self.to_server[0][0] <= self.now:
             self.click(wire.Reader(self.to_server.pop(0)[1]))
         while self.to_bot and self.to_bot[0][0] <= self.now:
@@ -101,7 +106,7 @@ class LateServer:
         elif mode == 2:
             other = 36 + button
             self.slots[slot], self.slots[other] = self.slots[other], self.slots[slot]
-        elif mode == 4 and self.slots[slot] and self.allows():
+        elif mode == 4 and self.slots[slot] and not self.cursor and self.allows():
             item = self.slots[slot]
             self.thrown[item.name] += 1
             self.slots[slot] = stack(item.name, item.count - 1) if item.count > 1 else None
@@ -190,6 +195,70 @@ def test_somebody_gives_it_more_while_it_throws(world, latency, ready, slot):
     outcome = server.bring(20)
     assert server.thrown == {"oak_log": 20}
     assert outcome.reason is None or outcome.detail.startswith("1 logs may be missing")
+
+
+@pytest.mark.parametrize("latency", range(4))
+@pytest.mark.parametrize("ready", range(1, 25))
+def test_something_comes_on_the_cursor(world, latency, ready):
+    server = LateServer(world, {20: stack("oak_log", 20)}, latency, seed=ready)
+    server.on_cursor[ready] = stack("oak_log", 12)
+    outcome = server.bring(9)
+    assert server.thrown["oak_log"] <= 9
+    assert server.thrown["oak_log"] == 9 or outcome.reason is Reason.REFUSED and "may be missing" in outcome.detail
+
+
+@pytest.mark.parametrize("ticks", range(1, 12))
+@pytest.mark.parametrize("what", ["on the cursor", "in the slot"])
+def test_what_the_bot_knows_before_it_throws_does_not_confuse_it(world, ticks, what):
+    server = LateServer(world, {20: stack("oak_log", 20)})
+    server.random = SimpleNamespace(random=lambda: 1)  # everything comes in time
+    world.bot.jobs.order("bring", what="logs", count=1)
+    for _ in range(ticks):
+        server.tick()
+    if what == "on the cursor":
+        server.cursor = world.inventory.cursor_item = stack("oak_log", 12)
+    else:
+        server.slots[20] = world.inventory.slots[20] = stack("oak_log", server.slots[20].count + 1)
+        server.known = list(server.slots)
+    if world.bot.jobs.command is not None:
+        assert server.run().reason is None
+    assert server.thrown == {"oak_log": 1}
+
+
+@pytest.mark.parametrize("latency", range(4))
+@pytest.mark.parametrize("ready", range(1, 16))
+@pytest.mark.parametrize("count", [1, 2])
+def test_as_many_come_as_it_throws(world, latency, ready, count):
+    """It looks as if nothing was thrown. The bot does not know better, so it must not say that the server refused."""
+    server = LateServer(world, {20: stack("oak_log", 20)}, latency, seed=ready)
+    for i in range(count):
+        server.gifts[ready + i] = 20, "oak_log"
+    outcome = server.bring(count)
+    assert server.thrown == {"oak_log": count}
+    assert outcome.reason is None or "may be missing" in outcome.detail
+
+
+@pytest.mark.parametrize("ticks", range(1, 12))
+@pytest.mark.parametrize("change", ["place", "look"])
+def test_bot_is_moved_while_it_aims(world, ticks, change):
+    """It looks the other way then, and has to aim again before it throws."""
+    server = LateServer(world, {20: stack("oak_log", 8)})
+    body = world.bot.bot_object
+    aimed = []
+
+    def throw_one(slot):
+        aimed.append((body.position.x < -1.5, round(body.yaw) % 360))
+        throw(slot)
+    throw, world.inventory.throw_one = world.inventory.throw_one, throw_one
+    world.bot.jobs.order("bring", what="logs", count=8)
+    for _ in range(ticks):
+        server.tick()
+    if not aimed:
+        if change == "place":
+            body.set_xyz(-4.5, 1, 0.5)
+        body.yaw = 90.0 if change == "place" else -90.0
+    assert server.run().reason is None
+    assert set(aimed) <= {(False, 90), (True, 270)}  # towards the commander at x -1.5
 
 
 @pytest.mark.parametrize("latency", [0, 2])
