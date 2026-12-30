@@ -336,6 +336,22 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
     assert searches.count(False) == 1
 
 
+def test_looks_around_again_before_it_gives_up(world, server, monkeypatch):
+    """A tree has grown, or has come into sight, while the bot was looking for a way to another one."""
+    fill(world.grid, (3, 8, 3), (5, 10, 5), "oak_leaves", distance="1", persistent="false")
+    fill(world.grid, (4, 9, 4), (4, 11, 4), "oak_log", axis="y")
+    search = AStar.__iter__
+
+    def search_and_grow(self):
+        yield from search(self)
+        if self.path is None:
+            tree(world.grid, -6, 6)
+    monkeypatch.setattr(AStar, "__iter__", search_and_grow)
+    world.chat.process_command_line("bring 3 logs")
+    play(world, server, 4000)
+    assert "bring 3 logs finished" in said(world)
+
+
 def test_uses_an_axe(world, server):
     tree(world.grid, 5, 5)
     world.inventory.set_slot(0, 1, 20, stack("iron_axe"))

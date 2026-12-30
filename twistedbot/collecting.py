@@ -144,7 +144,7 @@ class Blocks:
     def __init__(self, job, wanted):
         self.job = job
         self.wanted = wanted
-        self.found = None
+        self.found = set()
         self.unreachable = set()
         self.reachable = set()  # cells, known after a search without a result; another one would take as long
         self.avoid = set()
@@ -158,11 +158,14 @@ class Blocks:
         return sorted(self.found, key=lambda c: (c.offset(0.5, 0.5, 0.5) - eyes).size)
 
     async def dig_next(self):
-        """Returns False when there is nothing more to dig."""
-        if self.found is None or not self.remaining():
-            self.found = set().union(*await find_trees(self.job, self.wanted))
-            self.reachable.clear()
-        while nearest := self.remaining():
+        """Returns False when there is nothing more to dig, not even after another look around."""
+        while True:
+            if not self.remaining():
+                self.found = set().union(*await find_trees(self.job, self.wanted))
+                self.reachable.clear()
+            nearest = self.remaining()
+            if not nearest:
+                return False
             cells = await self.cells_near(nearest)
             if not cells:
                 continue  # all of them were unreachable
@@ -176,7 +179,6 @@ class Blocks:
                 continue
             await self.dig_one_of(cells)
             return True
-        return False
 
     async def cells_near(self, nearest):
         """From where the bot can dig some of the nearest ones."""
