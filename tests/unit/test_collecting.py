@@ -946,18 +946,48 @@ def test_goes_to_where_a_log_falls(world, server, chosen, number, delay):
     assert pick_up_falling(world, chosen, log, delay) == (log["scene"] != "leaves")
 
 
-def test_does_not_follow_for_ever_what_moves(world, server, chosen):
-    """Such as in a stream that goes around."""
-    item = Entity(1, gamedata.ENTITIES.index("item"), Vector(8, 5, 0))
+def item_at(world, *place):
+    item = Entity(1, gamedata.ENTITIES.index("item"), Vector(*place))
     item.data["item"] = stack("oak_log")
     world.entities.add(item)
-    action = collecting.pick_up(chosen.job, item)
-    with pytest.raises(Failed) as failure:
-        for tick in range(2000):
-            item.position = Vector(8 + tick % 2, 5, 0)
-            action.send(None)
-            world.game_ticks += 1
-    assert failure.value.reason is Reason.REFUSED
+    return item
+
+
+def follow(world, chosen, item, place_in):
+    """The place in each tick; nobody picks it up. Returns how it ended and after how many ticks."""
+    body, job = world.bot.bot_object, chosen.job
+    job.running = collecting.pick_up(job, item)
+    for tick in range(2000):
+        item.position = place_in(tick)
+        world.bot.is_holding_position = True
+        job.start_tick()
+        try:
+            job.running.send(None)
+        except Failed as e:
+            return e, tick
+        if world.bot.is_holding_position:
+            world.bot.hold_position(body)
+        Physics(world.grid).tick(body)
+        body.direction, body.is_jumping, body.is_sneaking = utils.Vector2D(0, 0), False, False
+        world.game_ticks += 1
+    raise AssertionError("it has not ended")
+
+
+@pytest.mark.parametrize("height", [1, 6])
+def test_does_not_follow_for_ever_what_moves(world, server, chosen, height):
+    """Such as in a stream that goes around, where the bot can get to and where it cannot."""
+    def place_in(tick):
+        turn = tick // 20 * 20 * 0.03
+        return Vector(10 * math.cos(turn), height, 10 * math.sin(turn))
+    failure, ticks = follow(world, chosen, item_at(world, *place_in(0).tuple), place_in)
+    assert failure.reason in (Reason.REFUSED, Reason.NO_PATH) and ticks < collecting.MAX_CHASE_TICKS + 100
+
+
+def test_log_that_ends_just_out_of_reach_from_the_cell(world, server, chosen):
+    """It moves by less than a fifth of a block, but the bot has to go one cell further."""
+    world.bot.bot_object.set_xyz(0.31, 1, 0.5)
+    follow(world, chosen, item_at(world, 1.68, 1, 0.5), lambda tick: Vector(1.68 if tick < 12 else 1.86, 1, 0.5))
+    assert world.bot.bot_object.x > 0.6
 
 
 def test_place_that_was_no_good_is_not_tried_again(world, server, chosen):

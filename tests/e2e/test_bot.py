@@ -951,6 +951,16 @@ def test_picks_up_a_log_that_still_flies(bot, arena, commander, speed):
     wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
 
 
+def test_picks_up_a_log_that_ends_just_out_of_reach(bot, arena, commander):
+    """It slides less than a fifth of a block, away from where the bot could have picked it up."""
+    bot.teleports += 1
+    arena(f"clear {COMMANDER}", f"tp {BOT} ~0.31 {FLOOR} 0.5")
+    time.sleep(0.5)
+    arena(f"summon item ~1.68 {FLOOR} 0.5 {{Item:{{id:oak_log}},PickupDelay:10,Motion:[0.015d,0.18d,0d]}}")
+    answer(commander, commander.say("bring 1 logs"), "bring 1 logs finished", 30)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
+
+
 def test_log_that_was_replaced_on_the_way(bot, arena, commander):
     y = FLOOR
     arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
