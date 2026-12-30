@@ -154,11 +154,8 @@ async def find_trees(job, wanted):
     grid = job.world.grid
     state_ids, log_ids, logs = wanted.state_ids(), Wanted(job.world, "logs").state_ids(), set()
     for chunk in list(grid.chunks.values()):
-        for number, section in enumerate(chunk.sections):
-            for i in section.find(state_ids):
-                logs.add(Vector(chunk.x * 16 + (i & 15), chunk.min_y + number * 16 + (i >> 8),
-                                chunk.z * 16 + (i >> 4 & 15)))
-            await job.pause()
+        logs.update(chunk.find(state_ids))
+        await job.pause()
     with grid.watching() as trees:
         while logs:
             tree = {}

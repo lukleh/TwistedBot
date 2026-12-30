@@ -17,6 +17,7 @@ class Status:
         self.level_progress = None  # from 0 to 1
         self.game_mode = None
         self.effects = {}  # name -> strength from 0, for example {"haste": 1} for haste II
+        self.overlay = None  # the last text over the hotbar, such as why the bot cannot sleep
         self.data = {}  # fields of the entity, see gamedata.ENTITY_FIELDS
 
     @property

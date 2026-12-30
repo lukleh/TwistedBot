@@ -129,6 +129,7 @@ class Job:
         self.order = order
         self.title = order.title
         self.interruptions = 0  # by what goes before everything else; the bot is somewhere else after each
+        self.is_busy_with_itself = False
         self.ticks = 0
         self.place = None  # dimension and position in the last tick
         self.start_tick()
@@ -155,13 +156,18 @@ class Job:
 
     async def look_after_itself(self):
         """What cannot be done now is tried again later. It does not end the job."""
+        if self.is_busy_with_itself:  # the bot walks somewhere because of a need
+            return
         for check in NEEDS:
             if self.bot.unmet.get(check, 0) <= self.world.game_ticks and (act := check(self.world)) is not None:
+                self.is_busy_with_itself = True
                 try:
                     await act(self)
                 except Failed as e:
                     log.msg(e.detail)
                     self.bot.unmet[check] = self.world.game_ticks + PATIENCE
+                finally:
+                    self.is_busy_with_itself = False
 
     async def wait(self, ticks):
         for _ in range(ticks):

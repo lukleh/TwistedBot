@@ -546,6 +546,52 @@ def food_of(arena):
     return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
 
 
+# ---- sleep
+
+def is_asleep(arena):
+    return "Found no elements" not in arena(f"data get entity {BOT} sleeping_pos")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("is_own", [False, True])
+def test_sleeps_at_night_until_an_order_comes(bot, arena, commander, is_own):
+    """The commander is awake, so the night goes on."""
+    y = FLOOR
+    bot.teleports += 2  # to bed and out of it
+    arena(f"clear {BOT}")
+    if is_own:
+        arena(f"give {BOT} red_bed")
+    else:
+        arena(f"setblock ~-6 {y} 6 blue_bed[facing=east,part=foot]",
+              f"setblock ~-5 {y} 6 blue_bed[facing=east,part=head]")
+    arena.sign(0, y, 9, "waypoint", BASE)
+    time.sleep(2)
+    assert not is_asleep(arena)
+    arena("time set midnight")
+    try:
+        wait_until(lambda: is_asleep(arena), 20, "the bot sleeps")
+        time.sleep(3)
+        assert is_asleep(arena)
+        go(arena, commander, 0, y, 9)
+        assert not is_asleep(arena)
+        assert "pos: [I;" in arena(f"data get entity {BOT} respawn")
+    finally:
+        arena("time set noon")
+
+
+@pytest.mark.alone
+def test_sleeping_skips_the_night(bot, arena, commander):
+    bot.teleports += 2
+    arena(f"clear {BOT}", f"give {BOT} red_bed", "gamerule players_sleeping_percentage 50",
+          "gamerule advance_time true", "time set midnight")
+    try:
+        wait_until(lambda: is_asleep(arena), 20, "the bot sleeps")
+        wait_until(lambda: not is_asleep(arena), 10, "the bot has got up")
+        assert int(re.search(r"at (\d+) tick", arena("time query day"))[1]) % 24000 < 1000
+    finally:
+        arena("gamerule advance_time false", "gamerule players_sleeping_percentage 100", "time set noon")
+
+
 # ---- danger
 
 @pytest.fixture

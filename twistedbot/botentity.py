@@ -4,6 +4,7 @@ from . import (  # noqa: F401, they register what the bot can do
     logbot,
     packets,
     skills,
+    sleeping,
     using,
     utils,
 )

@@ -18,6 +18,7 @@ from .jobs import Failed, alarm, skill
 from .moving import find_path, walk
 from .pathfinding import AStar, edge_cost
 from .skills import hold_item
+from .sleeping import get_up
 
 log = logbot.getlogger("DANGER")
 
@@ -154,6 +155,7 @@ def mobs(world):
 @skill("defend", title=lambda world: "defend myself")
 async def defend(job):
     """Until there is no danger any more."""
+    get_up(job.world)
     for _ in range(MAX_TICKS):
         enemies = threats(job.world, extra=2)
         if enemies and await cannot_come(job, *enemies[0]):
