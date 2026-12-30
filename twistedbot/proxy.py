@@ -18,7 +18,7 @@ log = logbot.getlogger("PROXY")
 INTENTIONS = {1: "status", 2: "login", 3: "login"}
 COMPRESSION = 2
 READ_SIZE = 65536
-MAX_EARLY = 1024 * 1024  # a client sends only a few bytes before the server answers
+CONNECT_TIMEOUT = 30  # seconds
 
 
 class Session:
@@ -105,52 +105,20 @@ async def pass_on(session, source, reader, target, writer):
     return side, "closed"
 
 
-async def connect_for(client_reader, host, port):
-    """Connects to the server for a client. Returns also what the client has sent before that.
-
-    None when the client leaves earlier or sends too much.
-    """
-    connecting = asyncio.create_task(asyncio.open_connection(host, port))
-    sent = b""
-    try:
-        while not connecting.done():
-            reading = asyncio.create_task(client_reader.read(READ_SIZE))
-            await asyncio.wait([connecting, reading], return_when=asyncio.FIRST_COMPLETED)
-            if connecting.done() and not reading.done():
-                reading.cancel()
-                await asyncio.wait([reading])  # only one can read at a time
-            elif reading.exception() is None and (data := reading.result()):
-                sent += data
-                if len(sent) > MAX_EARLY:
-                    log.msg("The client sends too much before there is a connection to the server")
-                    return None
-            elif not connecting.done():
-                return None
-        return *await connecting, sent
-    finally:
-        connecting.cancel()
-
-
 async def serve_client(args, client_reader, client_writer):
     """A client of the proxy gets a connection to the server of its own."""
     log.msg("Received connection from client")
     writers, tasks = [client_writer], []
     try:
         try:
-            server = await connect_for(client_reader, args.serverhost, args.serverport)
+            async with asyncio.timeout(CONNECT_TIMEOUT):  # until then nobody notices that the client has left
+                server_reader, server_writer = await asyncio.open_connection(args.serverhost, args.serverport)
         except OSError as e:
-            log.msg(f"Server connection failed: {e}")
-            return
-        if server is None:
-            log.msg("Lost connection from client before there was one to the server")
+            log.msg(f"Server connection failed: {str(e) or 'no answer'}")
             return
         log.msg("Made connection to server")
-        server_reader, server_writer, sent = server
         writers.append(server_writer)
         session = Session(args.processor)
-        if sent:
-            server_writer.write(sent)
-            session.received("CLIENT", sent)
         tasks = [asyncio.create_task(pass_on(session, "CLIENT", client_reader, "SERVER", server_writer)),
                  asyncio.create_task(pass_on(session, "SERVER", server_reader, "CLIENT", client_writer))]
         ended, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
