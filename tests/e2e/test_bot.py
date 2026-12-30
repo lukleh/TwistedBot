@@ -773,6 +773,72 @@ def test_hold_item_on_a_slow_connection(arena, commander):
         wait_until(lambda: BOT not in arena.players())
 
 
+# ---- fire, lava and water
+
+@pytest.fixture
+def healthy(bot, arena):
+    """The one before can have left it half dead."""
+    arena(f"effect give {BOT} instant_health 1 9")
+    wait_until(lambda: arena.health() == 20)
+    return bot
+
+
+def lowest_health(arena, seconds):
+    end, least = time.monotonic() + seconds, 20
+    while time.monotonic() < end:
+        least = min(least, arena.health())
+        time.sleep(0.1)
+    return least
+
+
+def is_burning(arena):
+    return int(re.search(r"(-?\d+)s", arena.data(BOT, "Fire"))[1]) > 0
+
+
+def test_steps_out_of_fire(healthy, arena):
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x} {y - 1} {z} netherrack", f"setblock ~{x} {y} {z} fire")
+    assert lowest_health(arena, 4) >= 14
+    assert arena.cell() != (x, y, z)
+
+
+def test_puts_out_the_flames(healthy, arena):
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 5} {y - 1} {z} water", f"setblock ~{x} {y - 1} {z} netherrack",
+          f"setblock ~{x} {y} {z} fire")
+    time.sleep(4)
+    assert not is_burning(arena) and arena.health() >= 13
+
+
+def test_climbs_out_of_lava(healthy, arena):
+    """With water near. It would be dead after two and a half seconds."""
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 5} {y - 1} {z} water", f"fill ~{x - 1} {y - 1} {z - 1} ~{x + 1} {y - 1} {z + 1} lava")
+    assert lowest_health(arena, 6) > 0
+    assert not is_burning(arena) and arena.cell()[1] >= y - 1
+
+
+def test_leaves_before_lava_comes(healthy, arena):
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 4} {y} {z} lava")
+    assert lowest_health(arena, 12) == 20
+    assert arena.cell() != (x, y, z)
+
+
+def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
+    """There is no air above it, only at the end of a passage."""
+    x, y, z = arena.cell()
+    healthy.teleports += 1
+    arena(f"fill ~{x - 1} {y} {z - 1} ~{x + 7} {y + 6} {z + 1} glass",
+          f"fill ~{x} {y + 1} {z} ~{x + 6} {y + 2} {z} water",
+          f"fill ~{x + 6} {y + 3} {z} ~{x + 6} {y + 4} {z} water",
+          f"fill ~{x + 6} {y + 5} {z} ~{x + 6} {y + 6} {z} air",
+          f"tp {BOT} ~{x}.5 {y + 1} {z}.5")
+    assert lowest_health(arena, 22) == 20
+    air = int(re.search(r"(-?\d+)s", arena.data(BOT, "Air"))[1])
+    assert air > 200 and arena.cell()[0] == x + 6
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
