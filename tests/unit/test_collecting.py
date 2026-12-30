@@ -979,8 +979,10 @@ def test_hands_over_around_a_corner(world, server):
     fill(world.grid, (-4, 1, 1), (-4, 3, 1), "air")
     world.commander.entity.position = Vector(-4.5, 1, 0.3)
     world.inventory.set_slot(0, 20, stack("oak_log", 3))
+    start = world.bot.bot_object.position_eyelevel
+    assert not collecting.comes_to(world.grid, start, world.commander.entity.position)
     assert bring(world, server, 3).reason is None
-    assert world.bot.bot_object.x < -4
+    assert collecting.comes_to(world.grid, world.bot.bot_object.position_eyelevel, world.commander.entity.position)
 
 
 @pytest.mark.parametrize("distance", [0, 0.8, 1.9, 3, 3.9])
