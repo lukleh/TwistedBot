@@ -285,7 +285,7 @@ def test_watches_the_credits(programs, listener):
     assert server.expect("client_command") == b"\0"
 
 
-@pytest.mark.parametrize("place", ["botentity.BotEntity.tick", "behavior_tree.BehaviorTree.check_new_command"])
+@pytest.mark.parametrize("place", ["botentity.BotEntity.tick", "jobs.Jobs.choose"])
 def test_error_in_the_game_is_a_failure(programs, listener, place):
     """Whoever starts the bot can see that it has not ended on its own."""
     code = f"""
@@ -300,29 +300,6 @@ twistedbot.cli.main()"""
     enter_game(server, ticks=False)
     assert bot.process.wait(10) == 1
     assert "ValueError: mine" in bot.log
-
-
-def test_error_of_a_behaviour_is_not_the_fault_of_a_packet(programs, listener):
-    """The bot cancels what it does when the server sends it elsewhere."""
-    code = """
-import twistedbot.behavior_tree as t, twistedbot.cli
-class Broken(t.Idle):
-    def cancel(self):
-        raise ValueError("mine")
-t.BehaviorTree.check_new_command = lambda self: None
-t.BehaviorTree.tick = lambda self: None
-prepare = t.BehaviorTree.__init__
-def init(self, world, bot):
-    prepare(self, world, bot)
-    world.bot = bot
-    self.bqueue.append(Broken(world))
-t.BehaviorTree.__init__ = init
-twistedbot.cli.main()"""
-    bot = programs("-c", code, "--serverport", str(listener.getsockname()[1]))
-    enter_game(accept(listener), ticks=False)
-    assert bot.process.wait(10) == 1
-    assert "ValueError: mine" in bot.log
-    assert "cannot process" not in bot.log
 
 
 def test_interrupted_bot_has_not_failed(programs, listener):

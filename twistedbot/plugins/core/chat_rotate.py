@@ -1,4 +1,3 @@
-from twistedbot.behavior_tree import WalkSigns
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -19,7 +18,7 @@ class Rotate(PluginChatBase):
 
     def command(self, verb, args):
         if args:
-            self.world.bot.behavior_tree.new_command(WalkSigns, group=" ".join(args), walk_type=verb)
+            self.world.bot.jobs.order("walk signs", group=" ".join(args), walk_type=verb)
         else:
             self.send_chat_message(f"which sign group to {verb}?")
 

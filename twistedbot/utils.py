@@ -21,11 +21,6 @@ def spawn(coroutine):
     return task
 
 
-def fail(error, message):
-    """The same as an error in a task: the program ends."""
-    asyncio.get_running_loop().call_exception_handler({"message": message, "exception": error})
-
-
 def stop_on_signals(stop):
     for number in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(number, stop.set)

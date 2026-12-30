@@ -1,4 +1,3 @@
-from twistedbot.behavior_tree import GoToSign
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -13,7 +12,7 @@ class Go(PluginChatBase):
 
     def command(self, verb, args):
         if args:
-            self.world.bot.behavior_tree.new_command(GoToSign, sign_name=" ".join(args))
+            self.world.bot.jobs.order("go to sign", sign_name=" ".join(args))
         else:
             self.send_chat_message("go where?")
 

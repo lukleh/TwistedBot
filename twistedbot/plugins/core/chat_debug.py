@@ -1,5 +1,4 @@
 from twistedbot import gamedata
-from twistedbot.behavior_tree import InventorySelectActive
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -22,7 +21,7 @@ class Debug(PluginChatBase):
         else:
             item_name = "_".join(args[1:]).removeprefix("minecraft:")
             if item_name in gamedata.ITEM_IDS:
-                self.world.bot.behavior_tree.new_command(InventorySelectActive, item_name=item_name)
+                self.world.bot.jobs.order("hold item", item_name=item_name)
             else:
                 self.send_chat_message(f"unknown item {item_name}")
 

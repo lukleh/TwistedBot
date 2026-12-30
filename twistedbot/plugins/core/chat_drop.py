@@ -1,4 +1,3 @@
-from twistedbot.behavior_tree import DropInventory
 from twistedbot.plugins.base import PluginChatBase
 
 
@@ -15,7 +14,7 @@ class Drop(PluginChatBase):
         if args:
             what = args[0]
             if what == "inventory":
-                self.world.bot.behavior_tree.new_command(DropInventory)
+                self.world.bot.jobs.order("drop inventory")
             else:
                 self.send_chat_message("unknown subject")
         else:

@@ -1,0 +1,241 @@
+"""What the bot does: one job at a time, and only the job that runs may move the bot, look around or use its hands.
+
+A job runs a skill, an async function that gets the job first and then what it was asked for:
+
+    @skill("wave", title=lambda world, name: f"wave at {name}")
+    async def wave(job, name): ...
+
+It runs inside the tick of the game and waits only through the job: tick(), wait() and until(). It is not a task of
+asyncio, so nothing happens between the ticks, and a job that was replaced has really ended. A skill that cannot do what
+it was asked for raises Failed, any other exception is an error of the bot.
+"""
+
+import asyncio
+import enum
+import inspect
+import types
+from collections import deque
+from dataclasses import dataclass, field
+
+from . import logbot
+
+log = logbot.getlogger("JOBS")
+
+ARRIVAL_TICKS = 20  # until the bot has also received the players and signs around it
+MAX_DEATHS, DEATHS_TICKS = 3, 6000  # who dies so many times in five minutes does not try it again
+HISTORY = 50
+TICK = object()
+
+
+class Reason(enum.Enum):
+    """Why something has not been done. What decides about the next step reads this and not the text."""
+
+    NOT_FOUND = "not found"  # the player, sign, block... is not there or not known
+    MISSING = "missing"  # the bot does not have an item that it needs
+    NO_PATH = "no path"
+    BLOCKED = "blocked"  # the way has changed
+    STUCK = "stuck"  # the way looks free, but the bot does not get there
+    MOVED = "moved"  # the bot is not where it was when it has decided
+    REFUSED = "refused"  # the server has not done it, or has not answered
+    DIED = "died"
+    CANCELLED = "cancelled"  # by another command, or because the bot is somewhere else
+
+
+class Failed(Exception):
+    def __init__(self, reason, detail):
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    run: object
+    title: object
+    needs_commander: bool  # nothing to do when they are not around
+
+
+SKILLS = {}
+
+
+def skill(name, title, needs_commander=False):
+    """Registers a skill. Title gets the world and the arguments, and says what the bot is doing."""
+    def register(run):
+        if name in SKILLS:
+            raise ValueError(f"there already is a skill {name}")
+        SKILLS[name] = Skill(name, run, title, needs_commander)
+        return run
+    return register
+
+
+@dataclass(eq=False)
+class Order:
+    skill: Skill
+    args: dict
+    title: str
+    is_command: bool
+    is_resuming: bool = False  # it was given before the bot has died, reconnected...
+    deaths: list = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    title: str
+    skill: str
+    args: dict
+    reason: Reason | None  # None when it was done
+    detail: str
+    ticks: int
+
+
+@types.coroutine
+def next_tick():
+    yield TICK
+
+
+class Job:
+    def __init__(self, world, order):
+        self.world = world
+        self.order = order
+        self.title = order.title
+        self.ticks = 0
+        self.running = order.skill.run(self, **order.args)
+
+    @property
+    def bot(self):
+        return self.world.bot
+
+    @property
+    def body(self):
+        return self.world.bot.bot_object
+
+    def say(self, text, **kwargs):
+        self.world.chat.send_chat_message(text, **kwargs)
+
+    async def tick(self):
+        """Until the next tick. The keys pressed before it have moved the bot."""
+        await next_tick()
+
+    async def wait(self, ticks):
+        for _ in range(ticks):
+            await next_tick()
+
+    async def until(self, condition, limit, reason, detail):
+        """The first true value of the condition. Fails when there is none in so many ticks."""
+        for _ in range(limit):
+            if value := condition():
+                return value
+            await next_tick()
+        if value := condition():
+            return value
+        raise Failed(reason, detail)
+
+
+class Jobs:
+    """Decides which job runs. A command goes before what the bot does on its own."""
+
+    def __init__(self, world):
+        self.world = world
+        self.command = None  # the order that has not ended yet
+        self.job = None
+        self.cancel_reason = None
+        self.sleep_until = 0
+        self.is_death_counted = False  # the server says again after every connection that the bot is dead
+        self.history = deque(maxlen=HISTORY)
+
+    # ---- from outside, at any time; it takes effect in the next tick
+
+    def order(self, name, /, **args):
+        self.command = self.make_order(name, args, is_command=True)
+
+    def make_order(self, name, args, is_command):
+        """An error here is of the one who asks, not of the skill."""
+        skill = SKILLS[name]
+        inspect.signature(skill.run).bind(None, **args)
+        return Order(skill, args, skill.title(self.world, **args), is_command)
+
+    def stop(self):
+        self.command = None
+        self.cancel_reason = Reason.CANCELLED
+
+    def restart(self):
+        """The bot is somewhere else, so paths are not valid any more. Whatever it was told to do starts again."""
+        if self.command is not None:
+            self.command.is_resuming = True
+        self.cancel_reason = self.cancel_reason or Reason.CANCELLED
+        self.sleep_until = self.world.game_ticks + ARRIVAL_TICKS
+
+    def on_death(self):
+        """Also when the command waits for its next start: the bot can be killed where it comes back to life."""
+        order = self.command
+        if self.is_death_counted:
+            return
+        self.is_death_counted = True
+        if order is None:
+            return
+        now = self.world.game_ticks
+        order.deaths = [tick for tick in order.deaths if now - tick < DEATHS_TICKS] + [now]
+        if len(order.deaths) >= MAX_DEATHS:
+            self.command = None
+            self.cancel_reason = Reason.DIED
+            self.world.chat.send_chat_message(f"I have died {MAX_DEATHS} times, no more {order.title}")
+
+    def on_alive(self):
+        self.is_death_counted = False
+
+    # ---- in every tick
+
+    def step(self):
+        try:
+            self.run_job()
+        except asyncio.CancelledError as e:  # of a skill; it would end the clock of the game as if it was asked to end
+            raise RuntimeError(f"a skill was cancelled from outside: {e!r}") from e
+
+    def run_job(self):
+        if self.cancel_reason is not None:
+            self.cancel(self.cancel_reason)
+            self.cancel_reason = None
+        if self.sleep_until > self.world.game_ticks:
+            return
+        self.choose()
+        try:
+            waits_for = self.job.running.send(None)
+        except StopIteration:
+            self.end()
+        except Failed as e:
+            self.end(e.reason, e.detail)
+        else:
+            if waits_for is not TICK:
+                raise TypeError(f"{self.job.title} waits for {waits_for!r} and not for a tick")
+            self.job.ticks += 1
+
+    def choose(self):
+        order = self.command
+        if order is not None and (self.job is None or self.job.order is not order):
+            if not (order.is_resuming and order.skill.needs_commander and not self.world.commander.in_game):
+                self.start(order)
+                return
+        if self.job is None or not self.job.order.is_command:
+            name = "look at player" if self.world.commander.in_game else "nothing"
+            if self.job is None or self.job.order.skill.name != name:
+                self.start(self.make_order(name, {}, is_command=False))
+
+    def start(self, order):
+        self.cancel(Reason.CANCELLED)
+        self.job = Job(self.world, order)
+        log.msg(f"start: {self.job.title}")
+        self.job.say(f"new goal behavior is {self.job.title}")
+
+    def cancel(self, reason):
+        if self.job is not None:
+            self.job.running.close()
+            self.end(reason)
+
+    def end(self, reason=None, detail=""):
+        job, self.job = self.job, None
+        self.history.append(Outcome(job.title, job.order.skill.name, job.order.args, reason, detail, job.ticks))
+        log.msg(f"{'done' if reason is None else reason.value}: {job.title} after {job.ticks} ticks. {detail}")
+        if job.order is self.command and reason not in (Reason.CANCELLED, Reason.DIED):
+            self.command = None
+            job.say(detail or f"{job.title} finished")
