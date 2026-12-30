@@ -748,6 +748,28 @@ def test_opens_and_closes(bot, arena, commander, kind):
         assert "Test passed" in arena(f"execute if block ~5 {y} 5 oak_{name}[open={state}]")
 
 
+def test_does_not_change_another_block(bot, arena, commander):
+    """Snow of more layers is not replaced, and a slab on a slab makes one block of them."""
+    y = FLOOR
+    arena(f"setblock ~4 {y} 4 snow[layers=3]", f"setblock ~4 {y} -4 oak_slab[type=bottom]",
+          f"give {BOT} cobblestone", f"give {BOT} oak_slab")
+    ask(commander, f"debug place cobblestone {MIDDLE + 4} {y} 4", "there is snow")
+    ask(commander, f"debug place oak_slab {MIDDLE + 4} {y + 1} -4", "no place from which")
+    for block in (f"~4 {y} 4 snow[layers=3]", f"~4 {y + 1} 4 air", f"~4 {y} -4 oak_slab[type=bottom]"):
+        assert "Test passed" in arena(f"execute if block {block}")
+    assert arena.data(BOT, "Inventory").count("count: 1") == 2
+
+
+def test_does_not_place_what_it_holds_when_it_uses_a_block(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 iron_door[half=lower]", f"setblock ~5 {y + 1} 5 iron_door[half=upper]",
+          f"setblock ~5 {y} -5 stone", *[f"item replace entity {BOT} hotbar.{i} with cobblestone" for i in range(9)])
+    ask(commander, f"debug open {MIDDLE + 5} {y} 5", "does not open")
+    ask(commander, f"debug use {MIDDLE + 5} {y} -5")
+    assert arena.data(BOT, "Inventory").count("cobblestone") == 9
+    ask(commander, f"debug break {MIDDLE + 5} {y} -5")
+
+
 def test_iron_door_does_not_open(bot, arena, commander):
     y = FLOOR
     arena(f"setblock ~5 {y} 5 iron_door[half=lower]", f"setblock ~5 {y + 1} 5 iron_door[half=upper]")

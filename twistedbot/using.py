@@ -11,6 +11,7 @@ from . import gamedata, logbot, packets, utils
 from .axisbox import AABB
 from .digging import DOWN, EAST, NORTH, REACH, SOUTH, UP, WEST, cells_around, dig, eyes_in, face_of, stand_still
 from .digging import aim_at as aim_at_block
+from .inventory import FIRST_ACTIVE_SLOT, MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
 from .moving import travel
 from .skills import hold_item
@@ -21,6 +22,8 @@ MAX_ATTEMPTS = 5
 MAX_ANSWER_TICKS = 100
 PAUSE = 5  # ticks between two clicks, or after one that has not worked
 BLOCK_NAMES = {block["name"] for block in gamedata.BLOCKS}
+MERGING = {"snow", "scaffolding", "vine", "glow_lichen", "sculk_vein", "resin_clump"}  # with more of the same
+ONLY_BY_REDSTONE = {"iron_door", "iron_trapdoor"}
 INSIDE = 0.001  # of the block, so that the ray does not end just before it
 
 NORMALS = {UP: (0, 1, 0), NORTH: (0, 0, -1), SOUTH: (0, 0, 1), WEST: (-1, 0, 0), EAST: (1, 0, 0), DOWN: (0, -1, 0)}
@@ -41,16 +44,27 @@ def click_on(grid, eyes, coords):
     return None if aim is None else Click(coords, face_of(eyes, coords), aim[1])
 
 
-def is_replaceable(world, state):
-    """Whether a block can be placed there, instead of what is there now."""
-    return state.is_air or state.block_id is not None and world.is_in_tag("block", state.block_id, "replaceable")
+def is_replaceable(world, state, item_name=None):
+    """Whether the block from the item can be placed there, instead of what is there now. By canBeReplaced of Block and
+    SnowLayerBlock."""
+    if state.is_air:
+        return True
+    return (state.block_id is not None and world.is_in_tag("block", state.block_id, "replaceable")
+            and state.name != item_name and state.properties.get("layers", "1") == "1")
 
 
-def click_to_place(world, eyes, cell):
+def takes_it_in(state, face, item_name):
+    """Whether a block of the same kind gets bigger, instead of a new one beside it."""
+    if state.name != item_name:
+        return False
+    return state.name in MERGING or (state.properties.get("type"), face) in (("bottom", UP), ("top", DOWN))
+
+
+def click_to_place(world, eyes, cell, item_name):
     """A side of a neighbouring block, or the grass that is there. None when the bot sees nothing that would do."""
     grid = world.grid
     state = grid.get_state(*cell.tuple)
-    if not is_replaceable(world, state):
+    if not is_replaceable(world, state, item_name):
         return None
     if state.outline:  # it is in the way of all others
         click = click_on(grid, eyes, cell)
@@ -58,7 +72,7 @@ def click_to_place(world, eyes, cell):
     for face, normal in NORMALS.items():
         coords = cell - utils.Vector(*normal)
         neighbour = grid.get_state(*coords.tuple)
-        if is_replaceable(world, neighbour):
+        if is_replaceable(world, neighbour, item_name) or takes_it_in(neighbour, face, item_name):
             continue  # it would be placed there and not beside it
         for box in neighbour.outline:
             point = middle_of_side(coords, box, normal)
@@ -165,11 +179,11 @@ async def place(job, item_name, coords):
     world, grid = job.world, job.world.grid
 
     def find(eyes):
-        return click_to_place(world, eyes, coords)
+        return click_to_place(world, eyes, coords, item_name)
 
     async def act():
         before = grid.get_state(*coords.tuple)
-        if not is_replaceable(world, before):
+        if not is_replaceable(world, before, item_name):
             raise Failed(Reason.BLOCKED, f"there is {before.name} at {coords}")
         if world.inventory.find_item(item_name) is None:
             raise Failed(Reason.MISSING, f"don't have {item_name} in my inventory")
@@ -182,12 +196,35 @@ async def place(job, item_name, coords):
     await job.wait(PAUSE)
 
 
+def is_harmless(item):
+    """A click with it on a block does nothing by itself."""
+    return item is None or item.name.endswith(("_pickaxe", "_sword"))
+
+
+async def free_hand(job):
+    """A block that does nothing with the click leaves it to the item, which would be placed there or used."""
+    inventory = job.world.inventory
+    if is_harmless(inventory.held_item):
+        return
+    row = inventory.slots[FIRST_ACTIVE_SLOT:OFFHAND_SLOT]
+    slot = next((i for i, item in enumerate(row) if is_harmless(item)), None)
+    if slot is not None:
+        inventory.hold_slot(FIRST_ACTIVE_SLOT + slot)
+        return
+    if None not in inventory.slots[MAIN_SLOT:FIRST_ACTIVE_SLOT]:
+        raise Failed(Reason.REFUSED, "I have no free hand and no room for what I hold")
+    inventory.hold_slot(inventory.slots.index(None, MAIN_SLOT))
+    await job.until(lambda: is_harmless(inventory.held_item), MAX_ANSWER_TICKS, Reason.REFUSED,
+                    "the server did not let me free my hand")
+
+
 @skill("use block", title=lambda world, coords: f"use the block at {coords}")
 async def use_block(job, coords):
     find = functools.partial(click_on, job.world.grid, coords=coords)
 
     async def act():
         await reach(job, coords, find)
+        await free_hand(job)
         await click(job, find)
     await repeat(job, act)
     await job.wait(PAUSE)
@@ -195,19 +232,30 @@ async def use_block(job, coords):
 
 @skill("open", title=lambda world, coords, is_open=True: f"{'open' if is_open else 'close'} the door at {coords}")
 async def set_open(job, coords, is_open=True):
-    """A door, a gate or a trapdoor."""
-    wanted = "true" if is_open else "false"
+    """A door, a gate or a trapdoor. They take the click whatever the bot holds."""
+    grid, wanted = job.world.grid, "true" if is_open else "false"
+    verb = "open" if is_open else "close"
 
     def is_done():
-        state = job.world.grid.get_state(*coords.tuple)
+        state = grid.get_state(*coords.tuple)
         if "open" not in state.properties or state.name == "barrel":
             raise Failed(Reason.NOT_FOUND, f"there is no door at {coords}, but {state.name}")
         return state.properties["open"] == wanted
-    if is_done():
-        return
-    await use_block(job, coords)
-    if not is_done():
-        raise Failed(Reason.REFUSED, f"the door at {coords} does not {'open' if is_open else 'close'}")
+
+    def find(eyes):  # somebody else can have done it, then a click would undo it
+        return None if is_done() else click_on(grid, eyes, coords)
+
+    async def act():
+        if is_done():
+            return
+        if grid.get_state(*coords.tuple).name in ONLY_BY_REDSTONE:
+            raise Failed(Reason.REFUSED, f"the door at {coords} does not {verb} by hand")
+        await reach(job, coords, functools.partial(click_on, grid, coords=coords))
+        await click(job, find)
+        if not is_done():
+            raise Failed(Reason.REFUSED, f"the door at {coords} does not {verb}")
+    await repeat(job, act)
+    await job.wait(PAUSE)
 
 
 @skill("break", title=lambda world, coords: f"break the block at {coords}")
