@@ -8,14 +8,14 @@ Done means that a test on the official server shows it. Things that work alike s
 |---|---:|---:|---:|
 | Breaking blocks, by the tool | 6 | 3 | 1 |
 | Placing blocks, by how they turn and join | 9 | 87 | 9 |
-| Using a block | 5 | 40 | 7 |
+| Using a block | 6 | 39 | 7 |
 | Using an item on a block | 0 | 44 | 2 |
 | Using an item | 0 | 25 | 2 |
 | What else items do, by their data | 3 | 46 | 7 |
 | Using an entity | 0 | 51 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
-| Windows | 3 | 23 | 0 |
-| Recipes, by type | 1 | 21 | 0 |
+| Windows | 4 | 22 | 0 |
+| Recipes, by type | 3 | 19 | 0 |
 | Blocks that act on who touches them | 2 | 34 | 0 |
 | Blocks that react to a hit or a projectile | 0 | 14 | 0 |
 | Blocks that give a redstone signal | 0 | 17 | 0 |
@@ -23,7 +23,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 11 | 39 | 19 |
-| **All** | **40** | **583** | **53** |
+| **All** | **44** | **579** | **53** |
 
 ## Breaking blocks, by the tool
 
@@ -166,7 +166,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] comparator
 - [ ] composter
 - [ ] crafter
-- [ ] crafting table: crafting_table *first*
+- [x] crafting table: crafting_table *first*
 - [ ] daylight detector: daylight_detector
 - [ ] decorated pot: decorated_pot
 - [ ] dispenser: dispenser, dropper
@@ -414,7 +414,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] brewing stand
 - [ ] cartography table
 - [ ] crafter 3x3
-- [ ] crafting *first*
+- [x] crafting *first*
 - [ ] enchantment
 - [x] furnace *first*
 - [ ] generic 3x3
@@ -443,8 +443,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] crafting decorated pot: decorated_pot
 - [ ] crafting dye: leather_boots_dyed, leather_chestplate_dyed, leather_helmet_dyed, leather_horse_armor_dyed and 2 more
 - [ ] crafting imbue: tipped_arrow
-- [ ] crafting shaped: acacia_boat, acacia_door, acacia_fence, acacia_fence_gate and 844 more *first*
-- [ ] crafting shapeless: acacia_button, acacia_chest_boat, acacia_planks, andesite and 371 more *first*
+- [x] crafting shaped: acacia_boat, acacia_door, acacia_fence, acacia_fence_gate and 844 more *first*
+- [x] crafting shapeless: acacia_button, acacia_chest_boat, acacia_planks, andesite and 371 more *first*
 - [ ] crafting special bannerduplicate: black_banner_duplicate, blue_banner_duplicate, brown_banner_duplicate, cyan_banner_duplicate and 12 more
 - [ ] crafting special bookcloning: book_cloning
 - [ ] crafting special firework rocket: firework_rocket
