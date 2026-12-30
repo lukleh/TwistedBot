@@ -23,6 +23,8 @@ MAX_ANSWER_TICKS = 100
 PAUSE = 5  # ticks between two clicks, or after one that has not worked
 BLOCK_NAMES = {block["name"] for block in gamedata.BLOCKS}
 MERGING = {"snow", "scaffolding", "vine", "glow_lichen", "sculk_vein", "resin_clump"}  # with more of the same
+WITH_WINDOW = {"chest", "trapped_chest", "ender_chest", "barrel", "furnace", "blast_furnace", "smoker",
+               "crafting_table"}  # they take the click whatever the bot holds
 ONLY_BY_REDSTONE = {"iron_door", "iron_trapdoor"}
 INSIDE = 0.001  # of the block, so that the ray does not end just before it
 
@@ -224,7 +226,8 @@ async def use_block(job, coords):
 
     async def act():
         await reach(job, coords, find)
-        await free_hand(job)
+        if job.world.grid.get_state(*coords.tuple).name not in WITH_WINDOW:
+            await free_hand(job)
         await click(job, find)
     await repeat(job, act)
     await job.wait(PAUSE)

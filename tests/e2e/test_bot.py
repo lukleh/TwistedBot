@@ -752,6 +752,14 @@ def test_puts_to_a_chest_and_takes(bot, arena, commander):
     assert held(arena, "stick") == 8 and held(arena, "cobblestone") == 93
 
 
+def test_chest_with_a_full_inventory(bot, arena, commander):
+    """It has no free hand, and no room for what it holds."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"give {BOT} cobblestone {36 * 64}")
+    ask(commander, f"debug put 70 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 36 * 64 - 70
+
+
 def test_large_chest(bot, arena, commander):
     """The first half is full, so everything goes to the other one."""
     y = FLOOR
