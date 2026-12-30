@@ -632,8 +632,9 @@ def test_waits_for_what_has_just_become_a_part_of_a_stack(world):
     def tick():
         old()
         if server.flying and not gone_at:
-            lie(world, 1, 4, is_thrown=False)
-            world.updates.packet("remove_entities", {"eids": [server.flying.pop()[0].eid]})
+            thrown = server.flying.pop()[0]
+            lie(world, 1, 4, is_thrown=False).position = thrown.position
+            world.updates.packet("remove_entities", {"eids": [thrown.eid]})
             gone_at.append(server.now)
         elif gone_at and server.now == gone_at[0] + 3:
             grow(world, 1, 5)
@@ -643,6 +644,17 @@ def test_waits_for_what_has_just_become_a_part_of_a_stack(world):
     server.tick = tick
     outcome = server.bring(1)
     assert outcome.reason is None, outcome
+
+
+def test_stack_that_grows_far_away_at_the_same_time(world):
+    """Another bot throws there."""
+    LateServer(world, {})
+    near, far = lie(world, 1, 1, is_thrown=False), lie(world, 200, 1, is_thrown=False)
+    lie(world, 2, 1, is_thrown=True)
+    world.updates.packet("remove_entities", {"eids": [2]})
+    grow(world, far.eid, 2)
+    grow(world, near.eid, 2)
+    assert world.entities.thrown.still_lying(world.entities) == [(near.position, 1)]
 
 
 def test_what_goes_away_while_something_else_grows(world):
