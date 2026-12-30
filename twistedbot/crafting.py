@@ -189,7 +189,7 @@ async def craft(job, item_name, count, coords=None):
     if coords is not None and (name := job.world.grid.get_state(*coords.tuple).name) != TABLE:
         raise Failed(Reason.NOT_FOUND, f"there is no crafting table at {coords}, but {name}")
     async with window_of(job, coords) if coords is not None else inventory_window(job) as window:
-        made = 0
+        before, made = window.held(item_name), 0
         while made < count:
             try:
                 best = plan(recipes, count - made, *stock_of(window), room_for(item_name, window))
@@ -197,4 +197,5 @@ async def craft(job, item_name, count, coords=None):
                     raise Failed(Reason.MISSING, f"I do not have what {item_name} is made of")
                 made += await craft_once(window, size, item_name, *best)
             except Failed as e:
+                made = window.held(item_name) - before  # the table can be gone right after the last ones came
                 raise Failed(e.reason, f"{e.detail}, I made only {made}" if made else e.detail) from e

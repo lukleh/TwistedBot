@@ -245,14 +245,16 @@ def test_keeps_what_has_a_name_or_an_enchantment(world, server):  # noqa: F811
     assert outcome.reason is Reason.MISSING and held == {"oak_planks": 11}
 
 
-@pytest.mark.parametrize("tick", range(1, 16))
-def test_table_that_is_closed_meanwhile(world, server, tick):  # noqa: F811
+@pytest.mark.parametrize("latency", [0, 1, 3])
+@pytest.mark.parametrize("tick", range(1, 90))
+def test_table_that_is_closed_meanwhile(world, server, tick, latency):  # noqa: F811
     give(world, (20, stack("cobblestone", 64)))
-    server = CraftingServer(world, latency=1)
+    server = CraftingServer(world, latency=latency)
     server.at[tick] = lambda: server.close(tell=True)
     outcome, held = craft(world, server, "furnace", 5)
     assert held["cobblestone"] + 8 * held["furnace"] == 64
-    assert (outcome.reason is None) == (held["furnace"] == 5)
+    assert outcome.reason is None and held["furnace"] == 5 or outcome.reason is not None and (
+        not held["furnace"] or f"I made only {held['furnace']}" in outcome.detail)
     assert world.inventory.opened_window is None
 
 
