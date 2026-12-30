@@ -2,7 +2,7 @@
 
 import pytest
 from builder import fill, make_grid
-from fakes import came, stack
+from fakes import came, said, stack
 
 from twistedbot import danger, gamedata
 from twistedbot.entities import Entity
@@ -53,6 +53,53 @@ def test_mob_behind_a_wall_is_no_danger(field):
     mob(field, "zombie", 4.5)
     fill(field.grid, (2, 1, -3), (2, 4, 3), "stone")
     assert names(field) == []
+
+
+@pytest.mark.parametrize("name", ["short_grass", "torch", "cobweb", "tall_grass"])
+def test_plants_do_not_hide_a_mob(field, name):
+    """Neither those between them, nor those where the bot stands."""
+    mob(field, "zombie", 4.5)
+    fill(field.grid, (0, 1, 0), (3, 2, 0), name, **({"half": "upper"} if name == "tall_grass" else {}))
+    assert names(field) == ["zombie"]
+
+
+@pytest.mark.parametrize("item", ["iron_sword", "oak_log"])
+@pytest.mark.parametrize("ground", ["fence", "cliff"])
+def test_goes_on_when_the_mob_cannot_come(field, item, ground):
+    """The bot does not wait for it, and does not run away from it all the time."""
+    if ground == "fence":
+        fill(field.grid, (4, 1, -1), (6, 1, 1), "oak_fence")
+        fill(field.grid, (5, 1, 0), (5, 1, 0), "air")
+        mob(field, "zombie", 5.5)
+    else:
+        fill(field.grid, (-48, 0, -48), (47, 0, 47), "air")
+        fill(field.grid, (-3, 0, -3), (3, 0, 3), "stone")
+        fill(field.grid, (-48, -4, -48), (47, -4, 47), "stone")
+        mob(field, "zombie", 5.5, y=-3.0)
+    field.inventory.set_slot(0, 36, stack(item))
+    run(field, 3)
+    assert field.bot.jobs.urgent is None
+    busy = 0
+    for _ in range(300):
+        run(field, 1)
+        busy += field.bot.jobs.urgent is not None
+    assert busy < 15
+
+
+def test_a_way_goes_on_after_every_flight(field):
+    """The order takes only the time, it does not fail because the bot is somewhere else."""
+    fill(field.grid, (12, 1, 0), (12, 1, 0), "oak_sign")
+    field.sign_waypoints.update_sign(Vector(12, 1, 0), ["waypoint", "base", "", ""])
+    field.bot.jobs.order("go to sign", sign_name="base")
+    for _ in range(8):
+        run(field, 15)
+        zombie = mob(field, "zombie", field.bot.bot_object.position.x + 3)
+        run(field, 60)
+        field.entities.remove([zombie.eid])
+    run(field, 400)
+    assert field.bot.jobs.history[-1].skill == "go to sign" and field.bot.jobs.history[-1].reason is None
+    assert field.bot.bot_object.position.x == pytest.approx(12.5, abs=0.5)
+    assert sum("first I" in line for line in said(field)) == 1
 
 
 def test_who_hit_the_bot_is_a_danger_for_a_while(field):

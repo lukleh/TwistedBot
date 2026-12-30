@@ -589,6 +589,44 @@ def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("name", ["zombie", "creeper"])
+def test_sees_a_mob_in_tall_grass(bot, arena, commander, night, name):
+    y = FLOOR
+    arena(f"clear {BOT}", f"fill ~-20 {y - 1} -20 ~20 {y - 1} 20 grass_block",
+          f"fill ~-20 {y} -20 ~20 {y} 20 tall_grass[half=lower] strict",
+          f"fill ~-20 {y + 1} -20 ~20 {y + 1} 20 tall_grass[half=upper] strict")
+    summon(arena, name, 7.5, 0.5)
+    end = time.monotonic() + 12
+    while time.monotonic() < end:
+        assert arena.health() == 20
+        time.sleep(0.5)
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("item", ["iron_sword", "oak_log"])
+def test_brings_logs_although_a_mob_waits_behind_a_fence(bot, arena, commander, night, item):
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"clear {BOT}", f"give {BOT} iron_axe", f"give {BOT} {item}",
+          f"fill ~-1 {y} 5 ~1 {y} 7 oak_fence", f"setblock ~0 {y} 6 air")
+    summon(arena, "zombie", 0.5, 6.5)
+    grow(arena, (6, 6), kind="birch")
+    answer(commander, commander.say("bring 2 birch logs"), "bring 2 birch log finished", 60)
+
+
+@pytest.mark.alone
+def test_order_survives_many_flights(bot, arena, commander, night):
+    """A zombie is after the bot, which has no weapon, for a while."""
+    arena(f"clear {COMMANDER}", f"clear {BOT}")
+    grow(arena, (6, 6), kind="birch")
+    before = commander.say("bring 2 birch logs")
+    summon(arena, "zombie", 5.5, 9.5)
+    time.sleep(25)
+    assert arena.health() == 20
+    arena("kill @e[tag=mob]")
+    answer(commander, before, "bring 2 birch log finished", 60)
+
+
+@pytest.mark.alone
 def test_goes_on_with_the_order_after_a_fight(bot, arena, commander, night):
     """A zombie comes while it chops the first tree, another while it carries the logs."""
     arena(f"clear {COMMANDER}", f"clear {BOT}", f"give {BOT} iron_axe", f"give {BOT} iron_sword")

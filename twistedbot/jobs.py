@@ -64,6 +64,7 @@ class Skill:
 SKILLS = {}
 NEEDS = []
 ALARMS = []
+QUIET = 600  # ticks
 PATIENCE = 200  # ticks after a need that could not be met
 
 
@@ -127,6 +128,7 @@ class Job:
         self.world = world
         self.order = order
         self.title = order.title
+        self.interruptions = 0  # by what goes before everything else; the bot is somewhere else after each
         self.ticks = 0
         self.place = None  # dimension and position in the last tick
         self.start_tick()
@@ -191,6 +193,7 @@ class Jobs:
         self.command = None  # the order that has not ended yet
         self.job = None
         self.urgent = None  # the job that runs before it
+        self.quiet_until = 0  # it does not say each time that something goes before the order
         self.cancel_reason = None
         self.sleep_until = 0
         self.is_death_counted = False  # the server says again after every connection that the bot is dead
@@ -288,14 +291,17 @@ class Jobs:
                 return False
             self.urgent = Job(self.world, self.make_order(name, {}, is_command=False))
             log.msg(f"before everything else: {self.urgent.title}")
-            if self.job is not None and self.job.order.is_command:
+            if self.job is not None and self.job.order.is_command and self.world.game_ticks >= self.quiet_until:
                 self.urgent.say(f"first I {self.urgent.title}")
+                self.quiet_until = self.world.game_ticks + QUIET
         job = self.urgent
         job.start_tick()
         try:
             job.running.send(None)
         except (StopIteration, Failed) as e:
             self.urgent = None
+            if self.job is not None:
+                self.job.interruptions += 1
             self.record(job.order, getattr(e, "reason", None), str(e), job.ticks, job.place)
         else:
             job.ticks += 1

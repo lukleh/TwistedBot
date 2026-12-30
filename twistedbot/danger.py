@@ -9,13 +9,14 @@ import heapq
 import itertools
 import math
 from dataclasses import dataclass
+from weakref import WeakKeyDictionary
 
 from . import logbot, packets
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, alarm, skill
 from .moving import find_path, walk
-from .pathfinding import edge_cost
+from .pathfinding import AStar, edge_cost
 from .skills import hold_item
 
 log = logbot.getlogger("DANGER")
@@ -30,6 +31,8 @@ TOO_NEAR = 3  # blocks from a mob, not to run past it
 SAFE_STEPS = 6  # of a way before it looks around again
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
+CHECK_TICKS = 20
+HARMLESS_TICKS = 100
 SEEN_TICKS = 100  # so long it is afraid of who has hit it
 
 
@@ -43,19 +46,20 @@ class Mob:
     notice: float = 6
     safe: float = 12
     can_fight: bool = True
+    from_afar: float = 2  # what cannot come nearer than this to the bot is harmless
     is_neutral: bool = False  # until somebody hits it, or in the light
 
 
 ZOMBIE = Mob(3)
 SPIDER = Mob(2, health=16, height=0.9, width=1.4, is_neutral=True)
-ARCHER = Mob(4, height=1.99, notice=15, safe=20)
+ARCHER = Mob(4, height=1.99, notice=15, safe=20, from_afar=15)
 MOBS = {
     "zombie": ZOMBIE, "husk": ZOMBIE, "zombie_villager": ZOMBIE, "drowned": ZOMBIE,
     "spider": SPIDER, "cave_spider": Mob(5, health=12, height=0.5, width=0.7),
     "silverfish": Mob(1, health=8, height=0.3, width=0.4),
     "skeleton": ARCHER, "stray": ARCHER, "bogged": ARCHER, "pillager": ARCHER,
-    "creeper": Mob(43, height=1.7, notice=7, safe=11, can_fight=False),
-    "witch": Mob(6, health=26, notice=11, safe=16, can_fight=False),
+    "creeper": Mob(43, height=1.7, notice=7, safe=11, can_fight=False, from_afar=5),
+    "witch": Mob(6, health=26, notice=11, safe=16, can_fight=False, from_afar=11),
     "vindicator": Mob(13, health=24, notice=14, safe=20, can_fight=False),
     "wither_skeleton": Mob(8, height=2.4, notice=10, safe=16, can_fight=False),
     "enderman": Mob(7, health=40, height=2.9, is_neutral=True, can_fight=False),
@@ -66,12 +70,17 @@ class Dangers:
     """What the bot remembers about those who hit it."""
 
     def __init__(self):
-        self.attackers = {}  # entity: the last tick
+        self.attackers = WeakKeyDictionary()  # entity: the last tick
+        self.checked = WeakKeyDictionary()  # entity: when to look again whether it can come
+        self.harmless = WeakKeyDictionary()  # entity: until which tick, because it cannot come to the bot
         self.last_blow = -100  # tick of the bot, for the strength of the next one
 
     def on_hit(self, attacker, now):
         if attacker is not None:
             self.attackers[attacker] = now
+
+    def is_harmless(self, entity, now):
+        return self.harmless.get(entity, 0) > now and not self.has_hit(entity, now)
 
     def has_hit(self, entity, now):
         return now - self.attackers.get(entity, -SEEN_TICKS) < SEEN_TICKS
@@ -90,6 +99,8 @@ def threats(world, extra=0):
         distance = entity.position.distance(body.position)
         if distance > max(mob.notice, 16 * has_hit) + extra or mob.is_neutral and not has_hit:
             continue
+        if distance > mob.from_afar and world.bot.dangers.is_harmless(entity, now):
+            continue
         if has_hit or sees(world.grid, body.position_eyelevel, entity, mob):
             found.append((distance, entity, mob))
     return [(entity, mob) for _, entity, mob in sorted(found, key=lambda threat: threat[0])]
@@ -97,9 +108,7 @@ def threats(world, extra=0):
 
 def sees(grid, eyes, entity, mob):
     way = entity.position.offset(dy=mob.height * 0.8) - eyes
-    distance = way.size
-    hit = grid.raycast_to_block(eyes, way, max_distance=1)
-    return distance == 0 or hit is None
+    return way.size == 0 or grid.raycast_to_block(eyes, way, max_distance=1, sees_through_plants=True) is None
 
 
 def weapon(items):
@@ -147,6 +156,8 @@ async def defend(job):
     """Until there is no danger any more."""
     for _ in range(MAX_TICKS):
         enemies = threats(job.world, extra=2)
+        if enemies and await cannot_come(job, *enemies[0]):
+            continue
         if not enemies:
             return
         if can_win(job.world, enemies):
@@ -154,6 +165,35 @@ async def defend(job):
         else:
             await get_away(job, enemies)
         await job.tick()
+
+
+async def cannot_come(job, entity, mob):
+    """It is behind a fence or has a long way. A spider climbs over everything."""
+    grid, dangers, now = job.world.grid, job.bot.dangers, job.world.game_ticks
+    is_near = entity.position.distance(job.body.position) <= mob.from_afar
+    if (is_near or entity.name.endswith("spider") or dangers.checked.get(entity, 0) > now
+            or dangers.has_hit(entity, now)):
+        return False
+    dangers.checked[entity] = now + CHECK_TICKS
+    start, goal = cell_of(grid, entity, mob), grid.standing_on(job.body.aabb)
+    if start is None or goal is None:
+        return False
+    way = AStar(grid, start, [goal])
+    for _ in way:
+        if len(way.closed) >= MAX_CELLS:
+            break
+        await job.pause()
+    if way.path is not None:
+        return False
+    dangers.harmless[entity] = now + HARMLESS_TICKS
+    log.msg(f"{entity.name} cannot come to me")
+    return True
+
+
+def cell_of(grid, entity, mob):
+    x, y, z = entity.position.tuple
+    half = mob.width / 2
+    return grid.standing_on(AABB(x - half, y, z - half, x + half, y + mob.height, z + half))
 
 
 async def fight(job, entity, mob, enemies):
@@ -193,9 +233,7 @@ def distance_to_mob(eyes, entity, mob):
 async def go_nearer(job, entity, mob):
     """Returns whether there is a way."""
     grid = job.world.grid
-    x, y, z = entity.position.tuple
-    half = mob.width / 2
-    goal = grid.standing_on(AABB(x - half, y, z - half, x + half, y + mob.height, z + half))
+    goal = cell_of(grid, entity, mob)
     start = grid.standing_on(job.body.aabb)
     if start is None:
         return True
