@@ -184,7 +184,7 @@ def parse_entities(lines, entities):
     return {"particles_with_data": particles, "entity_value_kinds": kinds, "entity_fields": list(fields.values())}
 
 
-def build(version, work):
+def download_server(version):
     manifest = json.loads(fetch(MANIFEST))
     if version == "latest":
         version = manifest["latest"]["release"]
@@ -192,6 +192,11 @@ def build(version, work):
     server = fetch(release["downloads"]["server"]["url"])
     if hashlib.sha1(server).hexdigest() != release["downloads"]["server"]["sha1"]:
         raise SystemExit("the downloaded server does not match its checksum")
+    return release, server
+
+
+def build(version, work):
+    release, server = download_server(version)
     (work / "server.jar").write_bytes(server)
     run_generators(work / "server.jar", release["javaVersion"]["majorVersion"], work)
 
