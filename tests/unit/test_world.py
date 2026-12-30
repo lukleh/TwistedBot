@@ -557,11 +557,17 @@ def test_plugin_gets_the_arguments_that_it_has(world):
         def on_open_screen(self, **fields):
             seen.append(sorted(fields))
 
-    for plugin in (Old, All):
+    class BuiltIn(PluginEventHandlerBase):
+        """Python does not know the arguments of dict.update."""
+        latest = {}
+        on_open_screen = latest.update
+
+    for plugin in (Old, All, BuiltIn):
         world.eventregister.register_plugin(plugin)
     world.updates.packet("set_entity_data", packets.set_entity_data(wire.Reader(bytes.fromhex("ac02000002061405ff"))))
     world.eventregister.fire("on_open_screen", window_id=2, menu=3, title="")
     assert seen == [(300, 5), 2, ["menu", "title", "window_id"]]
+    assert BuiltIn.latest == {"window_id": 2, "menu": 3, "title": ""}
 
 
 def test_error_in_a_plugin_does_not_stop_the_others(world):
