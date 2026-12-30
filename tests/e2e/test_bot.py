@@ -930,14 +930,13 @@ def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
 
 
 def test_never_gives_more_than_was_asked_for(bot, arena, commander):
-    """Also when somebody gives the bot another one in the middle of throwing. It may then say that it is not sure."""
+    """Also when somebody gives the bot another one in the middle of throwing."""
     arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.7 with oak_log 32")
     time.sleep(0.5)
     before = commander.say("bring 20 logs")
     wait_until(lambda: logs_of(arena, BOT) < 32)
     arena(f"give {BOT} oak_log")
-    ends = "bring 20 logs finished", "1 logs may be missing"
-    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    answer(commander, before, "bring 20 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
     assert logs_of(arena, BOT) == 13
 
@@ -1009,8 +1008,7 @@ def test_gets_logs_in_the_moment_of_throwing(bot, arena, commander, command, del
     before = commander.say("bring 1 logs")
     time.sleep(delay)
     arena(command.format(BOT))
-    ends = "bring 1 logs finished", "1 logs may be missing"
-    wait_until(lambda: any(name == BOT and m.startswith(ends) for name, m in commander.chat[before:]), 60)
+    answer(commander, before, "bring 1 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) > 0, 5, "the commander has picked up something")
     time.sleep(0.5)
     assert logs_of(arena, COMMANDER) == 1
