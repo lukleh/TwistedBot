@@ -41,18 +41,19 @@ def cell_at_sign(grid, sign):
     return sign.coords
 
 
-async def travel(job, coords, near=None, avoid=None):
+async def travel(job, coords, near=None, avoid=None, reachable=None):
     """Goes to the cell, or to the easiest one of more cells.
 
     Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
-    is a set of pairs of cells between which the bot could not get, kept for the next attempt.
+    is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
+    the cells that the bot can get to are added to reachable.
     """
     avoid = set() if avoid is None else avoid
     grid = job.world.grid
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid)
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, reachable)
     if path is None:
         avoid.clear()
         raise Failed(Reason.NO_PATH, "no path")
@@ -75,11 +76,13 @@ class Slices:
             self.pause_at = time.perf_counter() + SEARCH_TIME
 
 
-async def find_path(job, start, goals, avoid):
+async def find_path(job, start, goals, avoid, reachable=None):
     astar = AStar(job.world.grid, start, goals, avoid)
     slices = Slices(job)
     for _ in astar:
         await slices.pause()
+    if astar.path is None and reachable is not None:
+        reachable |= astar.closed
     return astar.path
 
 

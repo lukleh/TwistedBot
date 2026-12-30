@@ -13,6 +13,7 @@ from twistedbot.collecting import Wanted, cells_to_pick_up_from, find_trees
 from twistedbot.digging import best_tool, cells_to_dig_from, progress_per_tick
 from twistedbot.entities import Entity
 from twistedbot.jobs import Reason
+from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
 from twistedbot.utils import Vector
 
@@ -314,6 +315,25 @@ def test_abort_is_not_sent_to_another_connection(world, server):
     world.bot.jobs.restart()
     world.bot.jobs.step()
     assert new.sent == [] and packets.DIG_ABORT not in [body[0] for name, body in old.sent if name == "player_action"]
+
+
+def test_searches_the_whole_area_only_once(world, server, monkeypatch):
+    """Of the trees near the bot only the tops are left, and it cannot get there. One further away is whole."""
+    for x, z in ((4, 4), (4, -4), (-4, 4), (-4, -4), (8, 0)):
+        fill(world.grid, (x - 1, 8, z - 1), (x + 1, 10, z + 1), "oak_leaves", distance="1", persistent="false")
+        fill(world.grid, (x, 9, z), (x, 11, z), "oak_log", axis="y")
+    tree(world.grid, -20, 20)
+    searches = []
+    search = AStar.__iter__
+
+    def count_search(self):
+        yield from search(self)
+        searches.append(self.path is not None)
+    monkeypatch.setattr(AStar, "__iter__", count_search)
+    world.chat.process_command_line("bring 5 logs")
+    play(world, server, 6000)
+    assert "bring 5 logs finished" in said(world)
+    assert searches.count(False) == 1
 
 
 def test_uses_an_axe(world, server):

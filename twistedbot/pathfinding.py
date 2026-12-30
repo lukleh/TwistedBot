@@ -32,7 +32,8 @@ def edge_cost(a, b):
 class AStar:
     """Iterate over it to search, others can run between the steps.
 
-    After that `path` holds the coordinates from start to goal, or None.
+    After that `path` holds the coordinates from start to goal, or None. `closed` are the cells it has gone through;
+    when there is no path these are all that the bot can get to, up to the limits.
     """
 
     def __init__(self, grid, start, goals, avoid=()):
@@ -45,6 +46,7 @@ class AStar:
         self.max_cost = max(config.PATHFIND_MIN_LIMIT, min(
             max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
         self.path = None
+        self.closed = set()
 
     def _estimate(self, coords):
         return min(heuristics(coords, goal) for goal in self.goals)
@@ -54,7 +56,7 @@ class AStar:
         order = itertools.count()  # breaks ties, coordinates cannot be compared
         came_from = {self.start: None}
         costs = {self.start: 0}
-        closed = set()
+        closed = self.closed
         heap = [(self._estimate(self.start), next(order), self.start)]
         while heap:
             _, _, current = heapq.heappop(heap)

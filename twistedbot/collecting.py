@@ -146,6 +146,7 @@ class Blocks:
         self.wanted = wanted
         self.found = None
         self.unreachable = set()
+        self.reachable = set()  # cells, known after a search without a result; another one would take as long
         self.avoid = set()
 
     def may_break(self, state):
@@ -160,12 +161,14 @@ class Blocks:
         """Returns False when there is nothing more to dig."""
         if self.found is None or not self.remaining():
             self.found = set().union(*await find_trees(self.job, self.wanted))
+            self.reachable.clear()
         while nearest := self.remaining():
             cells = await self.cells_near(nearest)
             if not cells:
                 continue  # all of them were unreachable
             try:
-                await travel(self.job, set().union(*cells.values()), avoid=self.avoid)
+                await travel(self.job, set().union(*cells.values()), avoid=self.avoid,
+                             reachable=self.reachable)
             except Failed as e:
                 if e.reason is not Reason.NO_PATH:
                     raise
@@ -180,6 +183,8 @@ class Blocks:
         cells, slices = {}, Slices(self.job)
         for coords in nearest:
             found = set(cells_to_dig_from(self.job.world.grid, coords, self.may_break))
+            if self.reachable:
+                found &= self.reachable
             if found:
                 cells[coords] = found
             else:
