@@ -18,6 +18,7 @@ log = logbot.getlogger("PROXY")
 INTENTIONS = {1: "status", 2: "login", 3: "login"}
 COMPRESSION = 2
 READ_SIZE = 65536
+MAX_EARLY = 1024 * 1024  # a client sends only a few bytes before the server answers
 
 
 class Session:
@@ -107,12 +108,12 @@ async def pass_on(session, source, reader, target, writer):
 async def connect_for(client_reader, host, port):
     """Connects to the server for a client. Returns also what the client has sent before that.
 
-    None when the client leaves earlier.
+    None when the client leaves earlier or sends too much.
     """
     connecting = asyncio.create_task(asyncio.open_connection(host, port))
     sent = b""
     try:
-        while len(sent) < READ_SIZE and not connecting.done():
+        while not connecting.done():
             reading = asyncio.create_task(client_reader.read(READ_SIZE))
             await asyncio.wait([connecting, reading], return_when=asyncio.FIRST_COMPLETED)
             if connecting.done() and not reading.done():
@@ -120,6 +121,9 @@ async def connect_for(client_reader, host, port):
                 await asyncio.wait([reading])  # only one can read at a time
             elif reading.exception() is None and (data := reading.result()):
                 sent += data
+                if len(sent) > MAX_EARLY:
+                    log.msg("The client sends too much before there is a connection to the server")
+                    return None
             elif not connecting.done():
                 return None
         return *await connecting, sent

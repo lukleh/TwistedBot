@@ -4,6 +4,7 @@ The packets sent here have the layout of the official server.
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import random
@@ -542,7 +543,7 @@ def waiting_proxy(programs, listener, tmp_path):
     return proxy, Peer(socket.create_connection((HOST, port), timeout=15), "clientbound"), file
 
 
-@pytest.mark.parametrize("sent", [b"", b"\x01\x00"])
+@pytest.mark.parametrize("sent", [b"", b"\x01\x00", bytes(65535), bytes(65536), bytes(200_000)], ids=len)
 @pytest.mark.parametrize("way", ["closes", "only stops sending", "resets"])
 def test_proxy_when_the_client_leaves_early(waiting_proxy, sent, way):
     proxy, client, _ = waiting_proxy
@@ -568,11 +569,22 @@ def test_proxy_keeps_what_the_client_sends_early(waiting_proxy, listener):
     time.sleep(0.2)
     file.touch()
     server = listener.accept()[0]
+    server.settimeout(10)
     received = b""
     while len(received) < len(data):
-        received += server.recv(65536)
-    sender.join()
+        part = server.recv(65536)
+        assert part, f"closed after {len(received)} bytes"
+        received += part
+    sender.join(10)
     assert received == data
+
+
+def test_proxy_when_the_client_sends_too_much_early(waiting_proxy):
+    proxy, client, _ = waiting_proxy
+    with contextlib.suppress(OSError):  # it is closed in the middle
+        client.socket.sendall(bytes(5_000_000))
+    proxy.wait_for("sends too much")
+    proxy.wait_for("gave up")
 
 
 def test_proxy_start_mistakes(programs, listener):
