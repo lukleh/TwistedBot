@@ -890,6 +890,14 @@ def test_takes_a_result_with_little_room(bot, arena, commander, free, got):
     assert content(arena, 5, y, 5) == ({2: ("iron_ingot", 9 - got)} if free else {})
 
 
+def test_puts_what_also_is_a_result(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"item replace block ~5 {y} 5 container.2 with iron_ingot 3",
+          f"give {BOT} iron_ingot 20")
+    ask(commander, f"debug put 5 iron ingot {MIDDLE + 5} {y} 5")
+    assert content(arena, 5, y, 5) == {0: ("iron_ingot", 5), 2: ("iron_ingot", 3)} and held(arena, "iron_ingot") == 15
+
+
 def test_smelts_with_lava(bot, arena, commander):
     y = FLOOR
     arena(f"setblock ~5 {y} 5 blast_furnace", f"give {BOT} raw_iron 2", f"give {BOT} lava_bucket")
