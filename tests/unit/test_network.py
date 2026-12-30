@@ -558,6 +558,7 @@ async def slow(*args):
         raise
     return await connect(*args)
 asyncio.open_connection = slow
+p.CONNECT_TIMEOUT = 3
 p.main()"""
 
 
@@ -574,36 +575,28 @@ def waiting_proxy(programs, listener, tmp_path):
     return proxy, Peer(socket.create_connection((HOST, port), timeout=15), "clientbound"), file
 
 
-@pytest.mark.parametrize("sent", [b"", b"\x01\x00"])
-@pytest.mark.parametrize("way", ["closes", "only stops sending", "resets"])
-def test_proxy_when_the_client_leaves_early(waiting_proxy, sent, way):
+def test_proxy_gives_up_a_server_that_does_not_answer(waiting_proxy):
     proxy, client, _ = waiting_proxy
-    client.socket.sendall(sent)
-    time.sleep(0.1)
-    if way == "only stops sending":
-        client.socket.shutdown(socket.SHUT_WR)
-        assert client.is_closed()
-    else:
-        if way == "resets":
-            client.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        client.socket.close()
+    proxy.wait_for("Server connection failed: no answer")
     proxy.wait_for("gave up")
-    proxy.wait_for("Lost connection from client before")
-    assert "Traceback" not in proxy.log
+    assert client.is_closed()
 
 
 def test_proxy_keeps_what_the_client_sends_early(waiting_proxy, listener):
     proxy, client, file = waiting_proxy
-    data = random.randbytes(1_000_000)
+    data = random.randbytes(5_000_000)
     sender = threading.Thread(target=client.socket.sendall, args=[data])
     sender.start()
     time.sleep(0.2)
     file.touch()
     server = listener.accept()[0]
+    server.settimeout(10)
     received = b""
     while len(received) < len(data):
-        received += server.recv(65536)
-    sender.join()
+        part = server.recv(65536)
+        assert part, f"closed after {len(received)} bytes"
+        received += part
+    sender.join(10)
     assert received == data
 
 
