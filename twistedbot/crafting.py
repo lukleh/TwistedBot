@@ -14,6 +14,8 @@ log = logbot.getlogger("CRAFTING")
 TABLE = "crafting_table"
 SMALL, LARGE = 2, 3  # places in a row
 MAX_STACK = 64
+LEFT_BEHIND = {"milk_bucket": "bucket", "water_bucket": "bucket", "lava_bucket": "bucket",
+               "honey_bottle": "glass_bottle", "dragon_breath": "glass_bottle"}  # by craftRemainder in Items
 
 
 class InventoryWindow(Window):
@@ -107,22 +109,35 @@ def plan(recipes, count, stock, stacks, room):
     return best
 
 
+def stack_size(item_name):
+    return ItemStack(gamedata.ITEM_IDS[item_name], 1).get("max_stack_size", 1)
+
+
 def room_for(item_name, window):
-    content, room = window.content(), 0
-    most = ItemStack(gamedata.ITEM_IDS[item_name], 1).get("max_stack_size", 1)
-    for slot in window.shared_slots():
-        item = content[slot]
-        if item is None:
-            room += most
-        elif is_plain(item) and item.name == item_name:
-            room += most - item.count
-    return room
+    content = window.content()
+    return room_beside(item_name, window) + stack_size(item_name) * sum(
+        content[slot] is None for slot in window.shared_slots())
+
+
+def room_beside(item_name, window):
+    """In the stacks that are there already."""
+    items = [window.content()[slot] for slot in window.shared_slots()]
+    return sum(stack_size(item_name) - item.count for item in items if is_plain(item) and item.name == item_name)
+
+
+def have_room(items, window):
+    """Whether all of them fit, {name: count}."""
+    content = window.content()
+    needed = sum(-(-max(0, count - room_beside(name, window)) // stack_size(name)) for name, count in items.items())
+    return needed <= sum(content[slot] is None for slot in window.shared_slots())
 
 
 async def fill(window, slot, name, count):
     """Puts so many to one place, from more stacks when needed."""
     while True:
         content = window.content()
+        if content[slot] is not None and content[slot].name != name:
+            raise Failed(Reason.REFUSED, f"there is still {content[slot]} in {window.title}")
         there = content[slot].count if content[slot] is not None else 0
         if there >= count:
             return
@@ -142,7 +157,11 @@ async def craft_once(window, size, item_name, each, times, chosen):
     made = window.content()[CRAFTED_SLOT]
     if made is None or (made.name, made.count) != (item_name, each):
         raise Failed(Reason.REFUSED, f"the server makes {made or 'nothing'} of it")
-    if room_for(item_name, window) < each * times:  # the rest would fall to the ground
+    comes = Counter({item_name: each * times})
+    for name in chosen.values():
+        if name in LEFT_BEHIND:
+            comes[LEFT_BEHIND[name]] += times
+    if not have_room(comes, window):  # the rest would fall to the ground
         raise Failed(Reason.REFUSED, f"I have no room for {item_name}")
     before = window.held(item_name)
     window.click(CRAFTED_SLOT, LEFT, QUICK_MOVE)  # makes it until something is used up
@@ -172,8 +191,10 @@ async def craft(job, item_name, count, coords=None):
     async with window_of(job, coords) if coords is not None else inventory_window(job) as window:
         made = 0
         while made < count:
-            best = plan(recipes, count - made, *stock_of(window), room_for(item_name, window))
-            if best is None:
-                raise Failed(Reason.MISSING, f"I do not have what {item_name} is made of"
-                             + (f", I made only {made}" if made else ""))
-            made += await craft_once(window, size, item_name, *best)
+            try:
+                best = plan(recipes, count - made, *stock_of(window), room_for(item_name, window))
+                if best is None:
+                    raise Failed(Reason.MISSING, f"I do not have what {item_name} is made of")
+                made += await craft_once(window, size, item_name, *best)
+            except Failed as e:
+                raise Failed(e.reason, f"{e.detail}, I made only {made}" if made else e.detail) from e

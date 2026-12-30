@@ -1498,6 +1498,10 @@ def test_crafts_nothing_that_would_fall_to_the_ground(bot, arena, commander):
     ask(commander, "debug craft 4 oak planks", end="no room")
     time.sleep(0.5)
     assert (held(arena, "oak_log"), held(arena, "oak_planks")) == (2, 0)
+    arena(f"item replace entity {BOT} hotbar.8 with honey_bottle 4")  # the empty bottles come back
+    ask(commander, "debug craft 1 honey block", end="no room")
+    time.sleep(0.5)
+    assert (held(arena, "honey_bottle"), held(arena, "honey_block")) == (4, 0)
     assert "Test failed" in arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 if entity @e[type=item,distance=..9]")
 
 

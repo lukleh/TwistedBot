@@ -114,8 +114,13 @@ class CraftingServer(WindowServer):
         item = self.own[place]
         if item is None:
             return
-        left = "bucket" if item.name.endswith("_bucket") else None
-        self.own[place] = stack(item.name, item.count - 1) if item.count > 1 else left and stack(left)
+        left = "bucket" if item.name.endswith("_bucket") else "glass_bottle" if item.name == "honey_bottle" else None
+        if item.count > 1:
+            self.own[place] = stack(item.name, item.count - 1)
+            if left:
+                self.on_ground[left] += self.put_back(stack(left))
+        else:
+            self.own[place] = left and stack(left)
 
     def click_slot(self, number, slot, button):
         send, self.send_content = self.send_content, lambda: None
@@ -181,6 +186,22 @@ def test_what_stays_in_the_places_comes_back(world, server):  # noqa: F811
          (22, stack("egg", 2)))
     outcome, held = craft(world, CraftingServer(world), "cake", 2)
     assert outcome.reason is None and held == {"cake": 2, "bucket": 6}
+
+
+@pytest.mark.parametrize("bottles,free,count,made", [
+    (4, 0, 1, False), (4, 1, 1, True), (9, 0, 2, False), (9, 1, 2, False), (8, 1, 2, True), (8, 0, 2, False)])
+def test_empty_bottles_need_room_too(world, server, bottles, free, count, made):  # noqa: F811
+    give(world, *((slot, stack("dirt", 64)) for slot in range(9, 44 - free)), (44, stack("honey_bottle", bottles)))
+    outcome, held = craft(world, CraftingServer(world, "stone"), "honey_block", count, table=False)
+    assert (outcome.reason is None) == made and held["honey_block"] == count * made
+    assert held["glass_bottle"] == 4 * count * made and held["honey_bottle"] == bottles - 4 * count * made
+
+
+def test_says_how_many_it_made_when_there_is_no_more_room(world, server):  # noqa: F811
+    give(world, *((slot, stack("dirt", 64)) for slot in range(9, 43)), (44, stack("oak_log", 20)))
+    outcome, held = craft(world, CraftingServer(world, "stone"), "oak_planks", 100, table=False)
+    assert outcome.reason is Reason.REFUSED and "no room for oak_planks, I made only 64" in outcome.detail
+    assert held["oak_planks"] == 64 and held["oak_log"] == 4
 
 
 def test_only_a_part(world, server):  # noqa: F811
