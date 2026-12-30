@@ -916,6 +916,20 @@ def test_leaves_a_wall_at_a_tree_alone(bot, arena, commander):
     assert "Test passed" in arena(f"execute if block ~6 {y} 5 birch_log")
 
 
+@pytest.mark.parametrize("kind,axis", [("birch", "x"), ("jungle", "y")])
+def test_leaves_a_wall_under_another_tree_alone(bot, arena, commander, kind, axis):
+    """The lowest leaves of a grown oak are right above it. A bush in the jungle has such leaves, but only one log."""
+    y, log = FLOOR, f"{kind}_log[axis={axis}]"
+    arena(f"clear {COMMANDER}", f"item replace entity {BOT} inventory.5 with iron_axe",
+          f"fill ~7 {y} 0 ~7 {y + 3} 0 dirt")
+    wait_until(lambda: "Placed" in arena(f"place feature minecraft:oak ~7 {y + 4} 0"), 5, "a tree has grown")
+    low = next(h for h in range(y + 4, y + 12) if "Test passed" in arena(f"execute if block ~5 {h} 0 oak_leaves"))
+    arena(f"fill ~4 {y} 0 ~5 {low - 1} 0 {log}")
+    grow(arena, (-7, 7), kind="birch" if kind == "birch" else "jungle_tree_no_vine")
+    answer(commander, commander.say(f"bring 3 {kind} logs"), f"bring 3 {kind} log finished", 60)
+    assert is_whole(arena, log, (4, y, 0), (5, low - 1, 0))
+
+
 @pytest.mark.parametrize("distance", [0, 0.5, 1])
 def test_does_not_pick_up_what_it_has_thrown(bot, arena, commander, distance):
     """When the commander stands so near that it would get it sooner than they do."""
@@ -950,6 +964,22 @@ def test_log_that_was_replaced_on_the_way(bot, arena, commander):
     arena(f"fill ~12 {y} 5 ~12 {y + 4} 5 stripped_birch_log")
     answer(commander, before, "I have 0", 90)
     assert is_whole(arena, "stripped_birch_log", (12, y, 5), (12, y + 4, 5))
+
+
+def test_wall_that_comes_before_the_log_while_it_digs(bot, arena, commander):
+    """Without an axe a log takes three seconds."""
+    y = FLOOR
+    arena(f"clear {COMMANDER}", f"fill ~3 {y + 3} -1 ~5 {y + 5} 1 oak_leaves[distance=1]",
+          f"fill ~4 {y} 0 ~4 {y + 4} 0 oak_log")
+    time.sleep(0.3)
+    logs = [f"execute if block ~4 {y + h} 0 oak_log" for h in range(5)]
+    commander.say("bring 1 logs")
+    time.sleep(1.3)
+    left = sum("Test passed" in arena(log) for log in logs)
+    arena(f"fill ~2 {y} -3 ~2 {y + 6} 3 stone")
+    time.sleep(3)
+    assert left == 5 and sum("Test passed" in arena(log) for log in logs) == 5
+    assert is_whole(arena, "stone", (2, y, -3), (2, y + 6, 3))
 
 
 def test_wall_of_the_same_logs_instead_of_the_tree(bot, arena, commander):
