@@ -4,6 +4,7 @@ import math
 
 from . import blocks, fops, logbot, utils
 from .axisbox import AABB
+from .chunk import UNREADABLE
 
 log = logbot.getlogger("GRID")
 
@@ -46,7 +47,8 @@ class Grid:
 
     def get_state(self, x, y, z):
         chunk = self.chunks.get((x >> 4, z >> 4))
-        return blocks.UNKNOWN if chunk is None else blocks.state(chunk.get(x, y, z))
+        state_id = UNREADABLE if chunk is None else chunk.get(x, y, z)
+        return blocks.UNKNOWN if state_id == UNREADABLE else blocks.state(state_id)
 
     def get_block(self, x, y, z):
         return Block(x, y, z, self.get_state(x, y, z))

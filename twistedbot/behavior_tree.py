@@ -105,12 +105,15 @@ class BehaviorTree:
         if not self.bqueue:
             return
         log.msg(f"cancelling {self.bqueue[0]}")
+        self.cancel_behaviors()
+        self.bqueue = []
+
+    def cancel_behaviors(self):
         for b in reversed(self.bqueue):
             try:
                 b.cancel()
             except Exception as e:  # not the fault of what has caused this, for example a message of the server
                 utils.fail(e, f"cannot cancel {b}")
-        self.bqueue = []
 
     def check_new_command(self):
         if self.user_command is None:
@@ -132,8 +135,7 @@ class BehaviorTree:
     def new_command(self, behavior, **kwargs):
         self.user_command = (behavior, kwargs)
         self.is_resuming = False
-        for b in self.bqueue:  # so that the command does not wait until a path is found
-            b.cancel()
+        self.cancel_behaviors()  # so that the command does not wait until a path is found
 
     def stop(self):
         self.user_command = None

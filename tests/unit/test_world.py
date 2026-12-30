@@ -572,6 +572,27 @@ def test_death(world):
     assert world.bot.i_am_dead and heard == ["death"]
 
 
+@pytest.mark.parametrize("cause", ["restart", "stop", "new_command"])
+def test_behaviour_that_cannot_be_cancelled(world, cause):
+    """It is an error of the bot, not of the command or the message that has caused it, and the program ends."""
+    class Broken:
+        priority = None
+
+        def cancel(self):
+            raise ValueError("mine")
+    tree, errors = world.bot.behavior_tree, []
+
+    async def run():
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: errors.append(context["exception"]))
+        tree.bqueue = [Broken()]
+        if cause == "new_command":
+            world.chat.process_command_line("follow")
+        else:
+            getattr(tree, cause)()
+    asyncio.run(run())
+    assert [str(e) for e in errors] == ["mine"]
+
+
 def test_error_in_an_update_is_not_hidden(world):
     with pytest.raises(KeyError):
         came(world, "respawn", dimension_type=0, dimension="minecraft:the_end", game_mode=0, keep_attributes=True)
