@@ -4,6 +4,7 @@ The order inside a tick is that of ServerPlayer: first it sends the slots that h
 pick up, then it does what the client has sent. What is picked up goes first where the same item is in the bottom row.
 """
 
+import itertools
 import random
 from collections import Counter
 from types import SimpleNamespace
@@ -240,12 +241,13 @@ def test_random(world, seed):
 @pytest.mark.parametrize("ready", range(1, 25))
 @pytest.mark.parametrize("slot", [20, 21])
 def test_somebody_gives_it_more_while_it_throws(world, latency, ready, slot):
-    """The server does not say where that has come from, so it looks as if a throw was refused. None is repeated."""
+    """The server does not say where that has come from, so it looks as if a throw was refused. None is repeated. Then
+    it says that the commander has got them all."""
     server = LateServer(world, {20: stack("oak_log", 32)}, latency, seed=ready)
     server.gifts[ready] = slot, "oak_log"
     outcome = server.bring(20)
-    assert server.thrown == {"oak_log": 20}
-    assert outcome.reason is None or outcome.detail.startswith("1 logs may be missing")
+    assert server.thrown == {"oak_log": 20} and server.got == 20
+    assert outcome.reason is None, outcome
 
 
 @pytest.mark.parametrize("latency", range(4))
@@ -286,7 +288,7 @@ def test_as_many_come_as_it_throws(world, latency, ready, count):
         server.gifts[ready + i] = 20, "oak_log"
     outcome = server.bring(count)
     assert server.thrown == {"oak_log": count}
-    assert outcome.reason is None or "may be missing" in outcome.detail
+    assert outcome.reason is None, outcome
 
 
 @pytest.mark.parametrize("ticks", range(1, 12))
@@ -678,6 +680,23 @@ def test_commander_with_room_for_a_part(world):
     world.updates.packet("take_item_entity", {"eid": 70, "taker": world.commander.entity.eid, "count": 6})
     world.updates.packet("remove_entities", {"eids": [70]})
     assert thrown.delivered() == 10 and not thrown.still_lying(world.entities)
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations((13, 14, 15))))
+def test_more_stacks_that_grow_in_the_same_tick(world, order):
+    """Of 2, 2 and 3 the first two go to one stack and the last one to another."""
+    LateServer(world, {})
+    thrown, sizes = world.entities.thrown, {11: 4, 12: 4, 13: 2, 14: 2, 15: 3}
+    for eid, size in sizes.items():
+        thrown.lying[lie(world, eid, size, is_thrown=True)] = size
+    world.updates.packet("remove_entities", {"eids": list(order)})
+    grow(world, 11, 8)
+    grow(world, 12, 7)
+    assert [count for _, count in thrown.still_lying(world.entities)] == [8, 7] and not thrown.gone
+    for eid, count in ((11, 8), (12, 7)):
+        world.updates.packet("take_item_entity", {"eid": eid, "taker": world.commander.entity.eid, "count": count})
+        world.updates.packet("remove_entities", {"eids": [eid]})
+    assert thrown.delivered() == 15
 
 
 @pytest.mark.parametrize("ticks", [0, 1, 20])

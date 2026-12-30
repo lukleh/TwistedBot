@@ -45,12 +45,15 @@ class Thrown:
             self.gone.append((entity, count, 0))
 
     def on_grown(self, entity, by):
-        for lost in sorted(self.gone, key=lambda lost: -lost[1]):
-            other, count, _ = lost
-            if count <= by and is_same(entity, other) and entity.position.distance(other.position) < MAX_WAY:
-                self.gone.remove(lost)
-                self.lying[entity] = self.lying.get(entity, 0) + count
-                by -= count
+        """Which one became a part of which does not matter, only how many. More stacks can come together at once."""
+        gone, self.gone, whole = self.gone, [], by
+        for other, count, ticks in gone:
+            if by and count <= whole and is_same(entity, other) and entity.position.distance(other.position) < MAX_WAY:
+                joined = min(count, by)
+                self.lying[entity] = self.lying.get(entity, 0) + joined
+                by, count = by - joined, count - joined
+            if count:
+                self.gone.append((other, count, ticks))
 
     def still_lying(self, entities):
         """The position and how many, for each stack that the bot sees. After its death it sees other entities."""
