@@ -31,6 +31,7 @@ ATTRIBUTES = _data["attributes"]
 EFFECTS = _data["effects"]
 MENUS = _data["menus"]
 PARTICLES = _data["particles"]
+PARTICLES_WITH_DATA = _data["particles_with_data"]
 COMPONENT_VALUES = _data["component_values"]  # in hex, as on the wire
 ITEM_COMPONENTS = _data["item_components"]  # for each item indexes of what it has from the start
 ENTITY_VALUE_KINDS = _data["entity_value_kinds"]

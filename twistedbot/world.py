@@ -4,6 +4,7 @@ import time
 from . import config, logbot
 from .botentity import BotEntity
 from .chat import Chat
+from .dayclock import DayClock
 from .entities import Entities
 from .eventregister import EventRegister
 from .grid import Grid
@@ -42,7 +43,7 @@ class World:
         self.bot = BotEntity(self, bot_name, attempts)
         self.game_ticks = 0
         self.game_time = None  # ticks since the world began, by the last message of the server
-        self.day_time = None  # ticks since the first morning, a day has 24000
+        self.day_clock = DayClock()
         self.logged_in = False
         self.protocol = None  # the connection
         self.updates = Updates(self)
@@ -51,6 +52,11 @@ class World:
     def is_in_tag(self, registry, number, tag):
         """Whether the server counts the block, item... among those with the tag, for example logs."""
         return number in self.protocol.tags.get(f"minecraft:{registry}", {}).get(f"minecraft:{tag}", ())
+
+    @property
+    def day_time(self):
+        """Ticks since the first morning, a day has 24000. None when the server has not said it."""
+        return self.day_clock.ticks
 
     @property
     def grid(self):

@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from builder import NO_LIGHT
 
 from twistedbot import connection, gamedata, proxy, proxy_processors, wire
 from twistedbot.frames import FrameDecoder
@@ -144,7 +145,7 @@ def chunk_with(number):
     """A chunk with one section and two kinds of blocks, 0 and 1. The last block is the number."""
     longs = struct.pack(">256Q", *[0x1111111111111111] * 255, number << 60 | 0x111111111111111)
     section = b"\0\1\0\0" + b"\x04\x02\x00\x01" + longs + b"\0\0"
-    return struct.pack(">ii", 0, 0) + b"\0" + wire.varint(len(section)) + section + b"\0" + b"light"
+    return struct.pack(">ii", 0, 0) + b"\0" + wire.varint(len(section)) + section + b"\0" + NO_LIGHT
 
 
 def start_bot(programs, listener, *args, **kwargs):

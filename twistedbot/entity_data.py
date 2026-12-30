@@ -9,11 +9,14 @@ from .components import f32, f64, holder, i32, item_stack, lst, opt, patch, prof
 from .wire import Reader, WireError
 
 END = 0xFF
+POSE = 6  # the number of the field, the same for every entity
 position = Reader.position
 
 PARTICLES = {  # the others have nothing but the kind
     "block": v,
     "block_marker": v,
+    "dust_pillar": v,
+    "block_crumble": v,
     "geyser": i32,
     "geyser_base": rec(i32, f32),
     "geyser_poof": rec(i32, f32),
@@ -35,6 +38,9 @@ PARTICLES = {  # the others have nothing but the kind
     "bubble_column_up": f32,
     "shriek": v,
 }
+
+if different := PARTICLES.keys() ^ set(gamedata.PARTICLES_WITH_DATA):
+    raise ImportError(f"entity_data.py and the data file differ in particles: {', '.join(sorted(different))}")
 
 
 def particle(r):

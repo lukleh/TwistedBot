@@ -134,6 +134,39 @@ def test_bytes_that_are_left():
     assert session.receiver.seen[-1] != ("set_held_slot", {"active_slot": 1})
 
 
+@pytest.mark.parametrize("name,body", [
+    ("update_tags", b"\0"), ("keep_alive", bytes(8)), ("ping", bytes(4)), ("chunk_batch_finished", b"\1"),
+    ("resource_pack_push", bytes(16) + b"\0\0\0\0"), ("cookie_request", b"\1a"), ("start_configuration", b""),
+])
+def test_bytes_that_are_left_for_the_connection(name, body):
+    """Also in what the connection answers itself."""
+    @in_loop
+    def test():
+        session = Session().play()
+        session.send(name, body)
+        assert not session.transport.closing
+        session = Session().play()
+        session.send(name, body + b"\xff")
+        assert session.transport.closing
+    test()
+
+
+@pytest.mark.parametrize("name,body", [
+    ("select_known_packs", b"\1\1a\1b\1c"), ("code_of_conduct", b"\1a"), ("update_tags", b"\0"),
+    ("registry_data", wire.string("minecraft:dimension_type") + b"\1\1a\0"),
+])
+def test_bytes_that_are_left_before_the_game(name, body):
+    @in_loop
+    def test():
+        for more in (b"", b"\xff"):
+            session = Session()
+            session.sent()
+            session.send("login_finished", bytes(16) + wire.string("bot") + b"\0" + bytes(16) + b"\0")
+            session.send(name, body + more)
+            assert session.transport.closing == bool(more)
+    test()
+
+
 @in_loop
 def test_the_game_goes_on_after_a_new_configuration():
     login = (b"\0\0\0\1" + b"\0" + b"\0" + b"\1\1\1" + b"\0\0\0" + b"\0" + wire.string("minecraft:overworld")

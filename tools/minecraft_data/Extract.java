@@ -13,6 +13,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.TypedDataComponent;
+import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -46,7 +47,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * them, with the number of the kind.
  *
  * The third file has what the server says about entities: "S name" for the kinds of values in the order of their numbers
- * and "E entity index name" for the fields of each entity.
+ * and "E entity index name" for the fields of each entity, and "P name" for the particles that are sent with more than
+ * their kind.
  */
 public class Extract {
     static String boxes(VoxelShape shape) {
@@ -92,6 +94,11 @@ public class Extract {
             }
         }
         kinds.forEach((id, name) -> w.println("S " + id + " " + name));
+        for (var particle : BuiltInRegistries.PARTICLE_TYPE) {
+            if (!(particle instanceof SimpleParticleType)) {
+                w.println("P " + BuiltInRegistries.PARTICLE_TYPE.getKey(particle).getPath());
+            }
+        }
         for (Field type : EntityTypes.class.getFields()) {
             if (!(type.get(null) instanceof EntityType<?> t)) {
                 continue;
