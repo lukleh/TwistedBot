@@ -26,11 +26,12 @@ class WindowServer(UsingServer):
             self.own[slot] = item
         self.shared = list(world.inventory.slots[9:45])
         self.cursor, self.number, self.is_open = None, 0, False
+        self.on_ground = []
         self.latency, self.random = latency, random.Random(seed)
         self.now, self.queue = 0, []
         self.opens = True
         self.lit = self.cooked = 0
-        self.burns = {"coal": 1600, "stick": 100}
+        self.burns = {"coal": 1600, "stick": 100, "lava_bucket": 20000}
         self.smelts = {"raw_iron": "iron_ingot"}
         self.at = {}  # tick after the opening: what happens then
         self.opened_at = None
@@ -74,16 +75,34 @@ class WindowServer(UsingServer):
     def close(self, tell=False):
         self.is_open = False
         if self.cursor is not None:
-            self.shared[self.shared.index(None)], self.cursor = self.cursor, None
+            if None in self.shared:
+                self.shared[self.shared.index(None)] = self.cursor
+            else:
+                self.on_ground.append(self.cursor)
+            self.cursor = None
         if tell:
             self.send("container_close", window_id=self.number)
 
     def window_click(self, r):
         number, _, slot, button, mode = r.varint(), r.varint(), r.i16(), r.i8(), r.varint()
-        assert (number, mode) == (self.number, 0)
+        if number != self.number:
+            return
+        assert mode in (0, 1)
         place, at = (self.own, slot) if slot < len(self.own) else (self.shared, slot - len(self.own))
         item, held = place[at], self.cursor
         is_result = self.block == "furnace" and slot == 2
+        if mode == 1:
+            assert is_result and held is None
+            for i in sorted(range(36), key=lambda i: self.shared[i] is None):
+                other = self.shared[i]
+                if item is not None and (other is None or other.name == item.name):
+                    n = min(item.count, 64 - (other.count if other else 0))
+                    if n:
+                        self.shared[i] = stack(item.name, n + (other.count if other else 0))
+                        item = stack(item.name, item.count - n) if item.count > n else None
+            place[at] = item
+            self.send_content()
+            return
         if held is None:
             place[at], self.cursor = None, item
         elif is_result:
@@ -105,7 +124,8 @@ class WindowServer(UsingServer):
         if raw is not None and raw.name in self.smelts:
             if not self.lit and fuel is not None and fuel.name in self.burns:
                 self.lit = self.burns[fuel.name]
-                self.own[1] = stack(fuel.name, fuel.count - 1) if fuel.count > 1 else None
+                rest = stack("bucket") if fuel.name == "lava_bucket" else None
+                self.own[1] = stack(fuel.name, fuel.count - 1) if fuel.count > 1 else rest
             if self.lit:
                 self.cooked += 1
                 if self.cooked == 200:
@@ -247,6 +267,105 @@ def test_does_not_smelt(world, server, item, fuel, given, text):  # noqa: F811
     do(world, server, "smelt", ticks=4000, item_name=item, count=5, fuel=fuel, coords=PLACE)
     assert text in result(world).detail
     assert server.count(item) + server.count("iron_ingot") == 5 and server.own == [None] * 3
+
+
+def test_what_was_picked_up_counts(world, server):  # noqa: F811
+    """count_items leaves it out, for the search for what falls."""
+    give(world, (20, stack("cobblestone", 5)))
+    world.inventory.picked_up["cobblestone"] = 5
+    server = WindowServer(world)
+    do(world, server, "put", item_name="cobblestone", count=5, coords=PLACE)
+    assert result(world).reason is None and server.count("cobblestone", server.own) == 5
+
+
+def test_other_hand_does_not_count(world, server):  # noqa: F811
+    give(world)
+    world.inventory.slots[45] = stack("cobblestone", 5)
+    do(world, WindowServer(world), "put", item_name="cobblestone", count=5, coords=PLACE)
+    assert result(world).reason is Reason.MISSING and "I have only 0" in result(world).detail
+
+
+@pytest.mark.parametrize("room,got", [(4, 4), (0, 0), (64, 9)])
+def test_takes_a_result(world, server, room, got):  # noqa: F811
+    """What has no room stays in the furnace. It cannot be put back there."""
+    give(world, *((slot, stack("dirt", 64)) for slot in range(9, 44)),
+         (44, stack("iron_ingot", 64 - room) if room < 64 else None))
+    server = WindowServer(world, "furnace", own={2: stack("iron_ingot", 9)}, size=3)
+    do(world, server, "take", item_name="iron_ingot", count=9, coords=PLACE)
+    assert (result(world).reason is None) == (got == 9) and (got == 9 or f"I got only {got}" in result(world).detail)
+    assert server.count("iron_ingot") == 64 * (room < 64) - room * (room < 64) + got and not server.on_ground
+    assert server.count("iron_ingot", server.own) == 9 - got
+
+
+def test_takes_a_part_of_a_result(world, server):  # noqa: F811
+    """The server gives only all of it."""
+    give(world, (20, stack("iron_ingot", 60)))
+    server = WindowServer(world, "furnace", own={2: stack("iron_ingot", 9)}, size=3)
+    do(world, server, "take", item_name="iron_ingot", count=5, coords=PLACE)
+    assert result(world).reason is None and server.count("iron_ingot") == 69 and server.own[2] is None
+
+
+def test_smelts_beside_a_stack_that_is_nearly_full(world, server):  # noqa: F811
+    give(world, (20, stack("raw_iron", 9)), (21, stack("coal", 3)), (22, stack("iron_ingot", 60)))
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel="coal", coords=PLACE)
+    assert result(world).reason is None and server.count("iron_ingot") == 69
+
+
+@pytest.mark.parametrize("room", [0, 4])
+def test_smelts_without_room(world, server, room):  # noqa: F811
+    give(world, *((slot, stack("dirt", 64)) for slot in range(9, 42)), (42, stack("iron_ingot", 64 - room)),
+         (43, stack("raw_iron", 15)), (44, stack("coal", 10)))
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel="coal", coords=PLACE)
+    assert result(world).reason is Reason.REFUSED and "no room for iron_ingot" in result(world).detail
+    assert not server.on_ground and server.count("iron_ingot") == 64
+    assert server.own[2].count == 9 - room
+
+
+def test_bucket_of_the_lava_comes_back(world, server):  # noqa: F811
+    give(world, (20, stack("raw_iron", 64)), (22, stack("raw_iron", 46)), (30, stack("lava_bucket")),
+         (31, stack("lava_bucket")))
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=26000, item_name="raw_iron", count=110, fuel="lava_bucket", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert server.count("iron_ingot") == 110 and server.count("bucket") == 2 and server.own == [None] * 3
+
+
+def test_leaves_the_fuel_of_somebody_else(world, server):  # noqa: F811
+    give(world, (20, stack("dirt", 2)), (21, stack("stick", 2)))
+    server = WindowServer(world, "furnace", own={1: stack("coal", 10)}, size=3)
+    do(world, server, "smelt", item_name="dirt", count=2, fuel="stick", coords=PLACE)
+    assert result(world).reason is Reason.BLOCKED and server.own[1].count == 10 and server.count("coal") == 0
+
+
+@pytest.mark.parametrize("latency", [0, 5, 12])
+@pytest.mark.parametrize("tick", range(1, 16))
+def test_stopped_in_the_middle(world, server, tick, latency):  # noqa: F811
+    """The server does not send the inventory again after the window is closed. What it has sent before still counts."""
+    give(world, (20, stack("bread", 10)))
+    server = WindowServer(world, own={0: stack("bread", 64)}, latency=latency)
+
+    def stop():
+        if server.opened_at is not None and server.now - server.opened_at == tick:
+            world.bot.jobs.stop()
+            world.bot.jobs.step()
+    do(world, server, "take", ticks=100, during=stop, item_name="bread", count=64, coords=PLACE)
+    for _ in range(20):
+        server.tick()
+    inventory = world.inventory
+    assert [i and (i.name, i.count) for i in inventory.slots[9:45]] == [i and (i.name, i.count) for i in server.shared]
+    assert not server.is_open and inventory.opened_window is None and inventory.cursor_item is None
+
+
+def test_window_without_the_inventory_is_closed(world, server):  # noqa: F811
+    """A lectern has only its book."""
+    give(world)
+    server = WindowServer(world)
+    server.send_content = lambda: server.send("container_set_content", window_id=server.number, state_id=1,
+                                              slots=[None], carried=None)
+    do(world, server, "take", item_name="book", count=1, coords=PLACE)
+    assert "does not open" in result(world).detail and not server.is_open and world.inventory.opened_window is None
 
 
 def test_furnace_of_somebody_else(world, server):  # noqa: F811

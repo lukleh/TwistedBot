@@ -38,6 +38,8 @@ class Inventory:
         self.active_slot = 0
         self.cursor_item = None
         self.opened_window = None
+        self.unwanted_until = 0  # tick; who has clicked on the block is gone before the window is open
+        self.closed_window = None  # the last one; answers for it can still come
         self.first_shared = None  # number of the first shared slot in the opened window
         self.slots_after = 0
         self.window_slots = None  # what is in the opened window without the shared ones, when the server has sent it
@@ -49,35 +51,49 @@ class Inventory:
         self.opened_window = window_id
         self.first_shared = self.window_slots = None
         self.window_data = {}
+        self.unanswered = 0  # the server ignores clicks to another window
         self.slots_after = SLOTS_AFTER_SHARED.get(menu, 0)
+        if self.world.game_ticks < self.unwanted_until:
+            self.close_window()
 
     def window_closed(self):
         """What was on the cursor goes back to the inventory or falls to the ground."""
+        if self.opened_window is not None:
+            self.closed_window = self.opened_window
         self.opened_window = self.window_slots = None
         self.cursor_item = None
         self.unanswered = 0  # the server says nothing to clicks in a window that is not there
 
     def set_slots(self, window_id, slots, carried):
-        self.cursor_item = carried
+        """The server does not send the shared slots again after a window is closed. So they count from that one too."""
+        first = len(slots) - self.slots_after - SHARED_SLOTS
         if window_id == PLAYER_WINDOW:
+            self.cursor_item = carried
             self.slots = slots
             self.unanswered = max(0, self.unanswered - 1)
             if self.unanswered == 0:
                 self.answer = self.count_items()
-        elif window_id == self.opened_window and (first := len(slots) - self.slots_after - SHARED_SLOTS) >= 0:
+        elif window_id == self.opened_window and first >= 0:
+            self.cursor_item = carried
             self.first_shared = first
             self.slots[MAIN_SLOT:OFFHAND_SLOT] = slots[first:first + SHARED_SLOTS]
             self.window_slots = slots[:first] + slots[first + SHARED_SLOTS:]
             self.unanswered = max(0, self.unanswered - 1)
+        elif self.is_just_closed(window_id) and first >= 0:
+            self.first_shared = first
+            self.slots[MAIN_SLOT:OFFHAND_SLOT] = slots[first:first + SHARED_SLOTS]
+
+    def is_just_closed(self, window_id):
+        return self.opened_window is None and window_id == self.closed_window
 
     def set_slot(self, window_id, slot, itemstack):
         if window_id == PLAYER_WINDOW:
             self.slots[slot] = itemstack
-        elif window_id == self.opened_window and self.first_shared is not None:
+        elif (window_id == self.opened_window or self.is_just_closed(window_id)) and self.first_shared is not None:
             place = slot - self.first_shared
             if 0 <= place < SHARED_SLOTS:
                 self.slots[MAIN_SLOT + place] = itemstack
-            else:
+            elif self.window_slots is not None:
                 self.window_slots[slot if place < 0 else slot - SHARED_SLOTS] = itemstack
 
     def set_window_data(self, window_id, index, value):
@@ -115,6 +131,10 @@ class Inventory:
                 counts[item.name] += item.count
         counts.subtract(self.picked_up)
         return counts
+
+    def count_shared(self, name):
+        """How many of them the bot can put somewhere, without armour and the other hand."""
+        return sum(item.count for item in self.slots[MAIN_SLOT:OFFHAND_SLOT] if item is not None and item.name == name)
 
     @staticmethod
     def is_active(slot):

@@ -857,6 +857,54 @@ def test_chest_with_a_full_inventory(bot, arena, commander):
     assert held(arena, "cobblestone") == 36 * 64 - 70
 
 
+def test_copper_chest_with_a_full_inventory(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 exposed_copper_chest", f"give {BOT} cobblestone {36 * 64}")
+    ask(commander, f"debug put 70 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 36 * 64 - 70
+
+
+def test_puts_what_it_has_picked_up(bot, arena, commander):
+    y = FLOOR
+    x, _, z = arena.cell()
+    arena(f"setblock ~5 {y} 5 chest", f"summon item ~{x} {y} {z} {{Item:{{id:cobblestone,count:5}},PickupDelay:0}}")
+    wait_until(lambda: held(arena, "cobblestone") == 5)
+    ask(commander, f"debug put 5 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 0
+
+
+def on_the_ground(arena):
+    return "Test passed" in arena("execute if entity @e[type=item,distance=..32]")
+
+
+@pytest.mark.parametrize(("free", "got"), [(4, 4), (None, 9)])
+def test_takes_a_result_with_little_room(bot, arena, commander, free, got):
+    """The server does not take it back. What has no room stays in the furnace."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"item replace block ~5 {y} 5 container.2 with iron_ingot 9")
+    if free:
+        arena(f"give {BOT} dirt {35 * 64}", f"give {BOT} iron_ingot {64 - free}")
+    ask(commander, f"debug take 9 iron ingot {MIDDLE + 5} {y} 5", end=f"I got only {got}" if free else "finished")
+    time.sleep(0.5)
+    assert held(arena, "iron_ingot") == got + (64 - free if free else 0) and not on_the_ground(arena)
+    assert content(arena, 5, y, 5) == ({2: ("iron_ingot", 9 - got)} if free else {})
+
+
+def test_smelts_with_lava(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 blast_furnace", f"give {BOT} raw_iron 2", f"give {BOT} lava_bucket")
+    ask(commander, f"debug smelt 2 raw iron with lava bucket {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "iron_ingot"), held(arena, "bucket")) == (2, 1) and content(arena, 5, y, 5) == {}
+
+
+def test_does_not_touch_the_fuel_of_somebody_else(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"item replace block ~5 {y} 5 container.1 with coal 10",
+          f"give {BOT} dirt 2", f"give {BOT} stick 2")
+    ask(commander, f"debug smelt 2 dirt with stick {MIDDLE + 5} {y} 5", "is not empty")
+    assert content(arena, 5, y, 5) == {1: ("coal", 10)} and held(arena, "coal") == 0
+
+
 def test_large_chest(bot, arena, commander):
     """The first half is full, so everything goes to the other one."""
     y = FLOOR
