@@ -422,6 +422,54 @@ def test_show_cursor_of_a_player_who_turns_and_sneaks(bot, arena, commander):
     answer(commander, before, f"cursor at gold block at <{MIDDLE} -59 -4>")
 
 
+# ---- what the bot knows
+
+def test_status(bot, arena, commander):
+    arena(f"effect give {BOT} haste 100 1", f"effect give {BOT} speed 100", f"effect clear {BOT} speed",
+          f"xp set {BOT} 7 levels", f"damage {BOT} 3 generic")
+    time.sleep(0.5)
+    health = arena.health()
+    assert health < 20
+    before = commander.say("show status")
+    text = answer(commander, before, f"survival, health {health:g}, food 20, air 300, level 7, haste 2, day ")
+    assert "speed" not in text
+    arena(f"gamemode creative {BOT}")
+    time.sleep(0.5)
+    answer(commander, commander.say("show status"), "creative, health")
+
+
+def test_status_in_another_dimension(bot, arena, commander):
+    """The server sends the effects again."""
+    arena(f"effect give {BOT} haste 100 1")
+    before = bot.count("dimension the_end")
+    arena.rcon(f"execute in the_end run tp {BOT} 100.5 49 0.5")
+    wait_until(lambda: bot.count("dimension the_end") > before)
+    time.sleep(1)
+    bot.teleports += 1
+    bot.write("show status")
+    bot.wait_for("haste 2")
+
+
+def test_air_under_water(bot, arena, commander):
+    arena(f"fill ~-1 {FLOOR} -1 ~1 {FLOOR + 5} 1 glass", f"fill ~ {FLOOR} 0 ~ {FLOOR + 4} 0 water",
+          f"attribute {BOT} gravity base set 0", f"attribute {BOT} oxygen_bonus base set 0")
+    wait_until(lambda: int(arena.data(BOT, "Air").rstrip("s")) < 200)
+    text = answer(commander, commander.say("show status"), "air ")
+    assert abs(int(re.search(r"air (\d+)", text)[1]) - int(arena.data(BOT, "Air").rstrip("s"))) < 60
+
+
+def test_nearby(bot, arena, commander):
+    arena(f"summon item ~3.5 {FLOOR} 0.5 {{Item:{{id:diamond,count:5}},PickupDelay:32767}}",
+          f"summon pig ~5.5 {FLOOR} 0.5 {{NoAI:1b,Age:-24000,Health:7f,"
+          f"equipment:{{mainhand:{{id:iron_sword}},head:{{id:iron_helmet}}}}}}",
+          f"summon cow ~30.5 {FLOOR} 0.5 {{NoAI:1b}}")
+    time.sleep(1)
+    text = answer(commander, commander.say("show nearby"), "item 5x diamond")
+    assert f"item 5x diamond at <{MIDDLE + 3} {FLOOR} 0>" in text
+    assert f"pig health 7 baby holding 1x iron_sword at <{MIDDLE + 5} {FLOOR} 0>" in text
+    assert "cow" not in text
+
+
 # ---- inventory
 
 ITEMS = [

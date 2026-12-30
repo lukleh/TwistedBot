@@ -1,4 +1,6 @@
 import java.io.PrintWriter;
+import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +15,8 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.TypedDataComponent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.RegistryLayer;
@@ -21,6 +25,8 @@ import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.tags.TagLoader;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
@@ -33,11 +39,14 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * Prints the block facts that Mojang's own "--reports" generator leaves out: collision and outline
  * boxes, fluids, friction. Run through update.py, never by hand.
  *
- * Line format: "B name friction speedFactor jumpFactor", followed by one
+ * Line format: "B name friction speedFactor jumpFactor hardness needsTool", followed by one
  * "S id collisionBoxes | outlineBoxes | fluid amount height" line for each state of that block.
  *
- * The second file has examples of the data components that items have from the start, for the tests: "name hex",
- * the shortest and the longest value of each kind as the server sends it, with the number of the kind.
+ * The second file has the data components that items have from the start: "item component hex", as the server sends
+ * them, with the number of the kind.
+ *
+ * The third file has what the server says about entities: "S name" for the kinds of values in the order of their numbers
+ * and "E entity index name" for the fields of each entity.
  */
 public class Extract {
     static String boxes(VoxelShape shape) {
@@ -64,19 +73,54 @@ public class Extract {
     static void components(PrintWriter w) throws Exception {
         RegistryAccess registries = registries();
         BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(registries).forEach(p -> p.apply());
-        Map<String, String> shortest = new TreeMap<>(), longest = new TreeMap<>();
         for (Item item : BuiltInRegistries.ITEM) {
+            String itemName = BuiltInRegistries.ITEM.getKey(item).getPath();
             for (TypedDataComponent<?> component : item.components()) {
                 var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
                 TypedDataComponent.STREAM_CODEC.encode(buffer, component);
-                String hex = ByteBufUtil.hexDump(buffer);
-                String name = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(component.type()).getPath();
-                shortest.merge(name, hex, (a, b) -> b.length() < a.length() ? b : a);
-                longest.merge(name, hex, (a, b) -> b.length() > a.length() ? b : a);
+                w.println(itemName + " " + BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(component.type()).getPath() + " "
+                        + ByteBufUtil.hexDump(buffer));
             }
         }
-        shortest.forEach((name, hex) -> w.println(name + " " + hex));
-        longest.forEach((name, hex) -> w.println(name + " " + hex));
+    }
+
+    static void entities(PrintWriter w) throws Exception {
+        Map<Integer, String> kinds = new TreeMap<>();
+        for (Field f : EntityDataSerializers.class.getFields()) {
+            if (f.get(null) instanceof net.minecraft.network.syncher.EntityDataSerializer<?> s) {
+                kinds.put(EntityDataSerializers.getSerializedId(s), f.getName());
+            }
+        }
+        kinds.forEach((id, name) -> w.println("S " + id + " " + name));
+        for (Field type : EntityTypes.class.getFields()) {
+            if (!(type.get(null) instanceof EntityType<?> t)) {
+                continue;
+            }
+            var argument = ((ParameterizedType) type.getGenericType()).getActualTypeArguments()[0];
+            Map<Integer, String> fields = new TreeMap<>();
+            for (Class<?> c = (Class<?>) argument; c != null; c = c.getSuperclass()) {
+                for (Field f : c.getDeclaredFields()) {
+                    if (f.getType() == EntityDataAccessor.class) {
+                        f.setAccessible(true);
+                        fields.put(((EntityDataAccessor<?>) f.get(null)).id(), f.getName());
+                    }
+                }
+            }
+            String name = BuiltInRegistries.ENTITY_TYPE.getKey(t).getPath();
+            fields.forEach((id, field) -> w.println("E " + name + " " + id + " " + field));
+        }
+    }
+
+    /** The same for all states of the block. */
+    static float hardness(Block block) {
+        float hardness = block.defaultBlockState().getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        for (BlockState s : block.getStateDefinition().getPossibleStates()) {
+            if (s.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) != hardness
+                    || s.requiresCorrectToolForDrops() != block.defaultBlockState().requiresCorrectToolForDrops()) {
+                throw new IllegalStateException("the hardness depends on the state: " + s);
+            }
+        }
+        return hardness;
     }
 
     public static void main(String[] args) throws Exception {
@@ -85,7 +129,8 @@ public class Extract {
         try (PrintWriter w = new PrintWriter(args[0], "UTF-8")) {
             for (Block block : BuiltInRegistries.BLOCK) {
                 w.println("B " + BuiltInRegistries.BLOCK.getKey(block).getPath() + " " + block.getFriction() + " "
-                        + block.getSpeedFactor() + " " + block.getJumpFactor());
+                        + block.getSpeedFactor() + " " + block.getJumpFactor()
+                        + " " + hardness(block) + " " + block.defaultBlockState().requiresCorrectToolForDrops());
                 for (BlockState s : block.getStateDefinition().getPossibleStates()) {
                     FluidState f = s.getFluidState();
                     w.println("S " + Block.getId(s) + " " + boxes(s.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
@@ -97,6 +142,9 @@ public class Extract {
         }
         try (PrintWriter w = new PrintWriter(args[1], "UTF-8")) {
             components(w);
+        }
+        try (PrintWriter w = new PrintWriter(args[2], "UTF-8")) {
+            entities(w);
         }
         System.exit(0);
     }

@@ -27,7 +27,8 @@ STABLE_AFTER = 30  # seconds in the game, after which the next reconnection does
 WIN_GAME = 4  # among the types of game_event
 COMPRESSION = 2  # among the options of login_finished
 CHUNKS_PER_TICK = 9.0
-REGISTRIES = {"minecraft:dimension_type", "minecraft:chat_type"}  # the others are not needed yet
+# the others are not needed yet
+REGISTRIES = {"minecraft:dimension_type", "minecraft:chat_type", "minecraft:world_clock"}
 UNREPORTED_MESSAGES = 64  # signed messages received, after which the server wants to know about them
 # answers to a resource pack: accepted, downloaded, loaded
 RESOURCE_PACK_ANSWERS = (3, 4, 0)
@@ -64,6 +65,7 @@ class Connection(asyncio.Protocol):
         self.threshold = None  # not None when the compression is on
         self.uuid = None
         self.registries = {}  # name -> [(name of the entry, its data)]
+        self.tags = {}  # registry -> name of the tag -> numbers of what is in it
         self.signed_messages = 0
 
     # ---- connection
@@ -127,11 +129,15 @@ class Connection(asyncio.Protocol):
             if name not in packets.CLIENTBOUND:
                 return
             fields = packets.CLIENTBOUND[name](reader)
+            if reader.remaining:
+                raise wire.WireError(f"{reader.remaining} bytes are left")
             if name == "login":
                 self.signed_messages = 0
                 self.playing_since = self.playing_since or time.monotonic()
             elif name == "player_chat" and fields["signed"]:
                 self.count_signed_message()
+            elif name == "game_event" and fields["kind"] == WIN_GAME:
+                self.send("client_command", b"\x00")  # the server waits until the player has seen the credits
             self.receiver.packet(name, fields)
         except Exception as e:
             log.err(e, f"cannot process {name}")
@@ -200,6 +206,12 @@ class Connection(asyncio.Protocol):
 
     # ---- configuration and play
 
+    def common_update_tags(self, r):
+        """All tags of some registries, for example which blocks an axe is good for."""
+        for _ in range(r.varint()):
+            registry = r.string()
+            self.tags[registry] = {r.string(): frozenset(r.list(r.varint)) for _ in range(r.varint())}
+
     def common_keep_alive(self, r):
         self.send("keep_alive", r.rest())
 
@@ -227,11 +239,6 @@ class Connection(asyncio.Protocol):
         self.receiver.game_left()
         self.send("configuration_acknowledged")
         self.state = "configuration"
-
-    def play_game_event(self, r):
-        """After the first way out of the End the server waits until the player has seen the credits."""
-        if r.u8() == WIN_GAME:
-            self.send("client_command", b"\x00")
 
     def play_chunk_batch_finished(self, r):
         self.send("chunk_batch_received", struct.pack(">f", CHUNKS_PER_TICK))

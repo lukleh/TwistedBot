@@ -2,12 +2,14 @@
 
 import math
 
-from . import gamedata, logbot, packets, utils
+from . import entity_data, gamedata, logbot, packets, utils
 from .entities import PLAYER, Entity, EntityPlayer
 from .physics import ATTRIBUTE_RANGES
+from .status import Status
 
 log = logbot.getlogger("UPDATES")
 
+DAY_CLOCK = "minecraft:overworld"
 CHAT_TYPES = {"minecraft:chat", "minecraft:msg_command_incoming"}
 
 
@@ -43,14 +45,18 @@ class Updates:
     def on_login(self, eid, dimension_type, dimension, game_mode):
         log.msg(f"logged in, eid {eid}, game mode {game_mode}")
         self.world.bot.eid = eid
+        self.world.bot.status = Status()
+        self.world.bot.status.set_game_mode(game_mode)
         self.world.logged_in = True
         self.world.players.clear()
         self.world.inventory.clear()
         self.new_dimension(dimension_type, dimension)
 
-    def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes):
+    def on_respawn(self, dimension_type, dimension, game_mode, keep_attributes, keep_data):
         attributes = self.world.bot.bot_object.attributes
         self.new_dimension(dimension_type, dimension)
+        self.world.bot.status.set_game_mode(game_mode)
+        self.world.bot.status.respawned(keep_data)
         if keep_attributes:  # the server does not send them again
             self.world.bot.bot_object.attributes = attributes
         self.world.inventory.send_active_slot()  # after a death the server does not say which one it is
@@ -82,7 +88,31 @@ class Updates:
         b_obj.yaw = yaw + (b_obj.yaw if relative_yaw else 0)
         b_obj.pitch = max(-90.0, min(90.0, pitch + (b_obj.pitch if relative_pitch else 0)))
 
+    def on_game_event(self, kind, value):
+        if kind == packets.GAME_MODE_CHANGED:
+            self.world.bot.status.set_game_mode(int(value))
+
+    def on_set_time(self, game_time, clocks):
+        self.world.game_time = game_time
+        for clock, ticks in clocks.items():
+            if self.world.protocol.registries["minecraft:world_clock"][clock][0] == DAY_CLOCK:
+                self.world.day_time = ticks
+
+    def on_set_experience(self, progress, level, total):
+        self.world.bot.status.level = level
+        self.world.bot.status.level_progress = progress
+
+    def on_update_mob_effect(self, eid, effect, strength, duration):
+        if eid == self.world.bot.eid:
+            self.world.bot.status.add_effect(effect, strength)
+
+    def on_remove_mob_effect(self, eid, effect):
+        if eid == self.world.bot.eid:
+            self.world.bot.status.remove_effect(effect)
+
     def on_set_health(self, health, food, saturation):
+        status = self.world.bot.status
+        status.health, status.food, status.saturation = health, food, saturation
         if health <= 0:
             self.world.bot.on_death()
             self.world.eventregister.fire("on_death")
@@ -138,8 +168,9 @@ class Updates:
 
     # ---- entities
 
-    def on_add_entity(self, eid, uuid, etype, position, velocity, yaw, pitch, head_yaw):
-        kwargs = {"eid": eid, "etype": etype, "position": position, "yaw": yaw, "pitch": pitch, "head_yaw": head_yaw}
+    def on_add_entity(self, eid, uuid, etype, position, velocity, yaw, pitch, head_yaw, extra):
+        kwargs = {"eid": eid, "etype": etype, "position": position, "velocity": velocity,
+                  "yaw": yaw, "pitch": pitch, "head_yaw": head_yaw}
         if etype == PLAYER:
             self.world.entities.add(EntityPlayer(username=self.world.players.get(uuid, ""), **kwargs))
         else:
@@ -179,16 +210,25 @@ class Updates:
     def on_set_entity_motion(self, eid, velocity):
         if eid == self.world.bot.eid:
             self.world.bot.bot_object.velocities = velocity
+        elif (entity := self.world.entities.get_entity(eid)) is not None:
+            entity.velocity = velocity
 
     def on_add_entity_motion(self, eid, velocity):
         if eid == self.world.bot.eid:
             b_obj = self.world.bot.bot_object
             b_obj.velocities = b_obj.velocities + velocity
 
-    def on_set_entity_data(self, eid, pose):
+    def on_set_entity_data(self, eid, data):
         entity = self.world.entities.get_entity(eid)
-        if isinstance(entity, EntityPlayer) and pose is not None:
-            entity.is_sneaking = pose == packets.POSE_CROUCHING
+        if eid == self.world.bot.eid:
+            self.world.bot.status.data.update(entity_data.named(PLAYER, data))
+        elif entity is not None:
+            entity.data.update(entity_data.named(entity.etype, data))
+
+    def on_set_equipment(self, eid, equipment):
+        entity = self.world.entities.get_entity(eid)
+        if entity is not None:
+            entity.equipment.update(equipment)
 
     # ---- inventory
 
@@ -207,11 +247,15 @@ class Updates:
     def on_set_held_slot(self, active_slot):
         self.world.inventory.active_slot = active_slot
 
-    def on_open_screen(self, window_id):
+    def on_open_screen(self, window_id, menu, title):
+        self.window_opened(window_id)
+
+    def on_mount_screen_open(self, window_id, columns, eid):
+        self.window_opened(window_id)
+
+    def window_opened(self, window_id):
         self.world.inventory.opened_window = window_id
         self.world.inventory.opened_window_size = 0
-
-    on_mount_screen_open = on_open_screen
 
     def on_container_close(self, window_id):
         self.world.inventory.opened_window = None

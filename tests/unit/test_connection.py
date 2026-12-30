@@ -114,9 +114,30 @@ def test_passes_the_game_on():
 
 
 @in_loop
+def test_tags():
+    """They can change during the game; only the registries that come do."""
+    def tags(registry, name, *ids):
+        return wire.string(registry) + b"\1" + wire.string(name) + bytes([len(ids), *ids])
+    session = Session().play()
+    logs, items = tags("minecraft:block", "minecraft:logs", 5, 6), tags("minecraft:item", "a", 1)
+    session.send("update_tags", b"\2" + logs + items)
+    session.send("update_tags", b"\1" + tags("minecraft:block", "minecraft:logs", 7))
+    assert session.connection.tags == {"minecraft:block": {"minecraft:logs": {7}}, "minecraft:item": {"a": {1}}}
+
+
+@in_loop
+def test_bytes_that_are_left():
+    """The bot would think that it has understood."""
+    session = Session().play()
+    session.send("set_held_slot", b"\1\0")
+    assert session.transport.closing
+    assert session.receiver.seen[-1] != ("set_held_slot", {"active_slot": 1})
+
+
+@in_loop
 def test_the_game_goes_on_after_a_new_configuration():
     login = (b"\0\0\0\1" + b"\0" + b"\0" + b"\1\1\1" + b"\0\0\0" + b"\0" + wire.string("minecraft:overworld")
-             + b"\0\0\0\0\0\0")
+             + b"\0\0\0\0\0\0" + b"\0\0")
     session = Session().play()
     before = time.monotonic()
     session.send("login", login)

@@ -41,6 +41,8 @@ class World:
         self.players = {}  # uuid -> name
         self.bot = BotEntity(self, bot_name)
         self.game_ticks = 0
+        self.game_time = None  # ticks since the world began, by the last message of the server
+        self.day_time = None  # ticks since the first morning, a day has 24000
         self.logged_in = False
         self.protocol = None  # the connection
         self.updates = Updates(self)

@@ -135,7 +135,7 @@ def enter_game(server, ticks=True):
     server.expect("finish_configuration")
     server.state = "play"
     server.send("login", struct.pack(">i", 1) + b"\0" + b"\0" + b"\x01\x01\x01" + b"\0\0\0" + dimension
-                + b"\0\0\0\0\0\0")
+                + b"\0\0\0\0\0\0" + b"\0\0")
     if ticks:
         server.expect("client_tick_end")
 

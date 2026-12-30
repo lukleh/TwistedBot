@@ -2,6 +2,7 @@ from . import logbot, packets, utils
 from .behavior_tree import BehaviorTree
 from .gridspace import SLIPPERY
 from .physics import BotObject, Physics
+from .status import Status
 
 log = logbot.getlogger("BOT_ENTITY")
 
@@ -14,6 +15,7 @@ class BotEntity:
         self.name = name
         self.bot_object = BotObject()
         self.eid = None
+        self.status = Status()
         self.i_am_dead = False
         self.location_received = False
         self.last_input = None
