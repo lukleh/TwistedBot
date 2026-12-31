@@ -52,8 +52,7 @@ type Trip struct {
 func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
-	// From where it begins: with the distance from where it is, each step away from the goal would allow the next one.
-	t.looked, t.detour = nil, mostExtra+extraPerBlock*distanceToNearest(j.Bot.Body.Position.Cell(), t.Goals)
+	t.looked = nil
 	for hasGotOut := false; ; {
 		interruptions, start := j.Interruptions, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
@@ -132,6 +131,9 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		return nil
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()
+	if len(t.looked) == 0 { // for all of them together: else each step away from the goal would allow the next one
+		t.detour = mostExtra + extraPerBlock*distanceToNearest(from, t.Goals)
+	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price = priceOfDangers(j.Bot, view)
 	goals, detour := t.Goals, t.detour
