@@ -19,7 +19,7 @@ A goal gets only what the goals before it do not need.
 - [~] torches: 16
 - [~] stock: food that fills 60, 32 logs, 64 cobblestone
 - [~] iron tools: pickaxe, sword, axe
-- [~] armor: of iron, or better
+- [~] armor: of iron, or better, and it wears the best that it has
 - [ ] shield, bucket, shears, bow and arrows
 - [ ] cooked food, a field with wheat, animals to breed
 - [ ] places that it knows, such as home, chest and mine, and the ways between them; chests for what it does not carry
