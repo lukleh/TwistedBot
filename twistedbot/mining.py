@@ -17,10 +17,11 @@ from .collecting import SPECIAL, Blocks, Wanted, is_plain_log, pick_up
 from .digging import aim_at, dig, stand_still, tool_rules
 from .grid import Grid
 from .gridspace import MAX_FALL, GridSpace
-from .jobs import Failed, Reason
+from .jobs import Failed, Reason, is_alone
 from .leaves import is_grown_leaf
 from .moving import find_path, travel
 from .pathfinding import AStar
+from .places import go_far
 from .utils import Vector
 
 log = logbot.getlogger("MINING")
@@ -55,6 +56,7 @@ NEAR = 6  # blocks, in which the bot looks for what is everywhere
 MAX_STEPS = 60
 MIN_ABOVE_GROUND = 6  # above the lowest block of the world, there is bedrock below
 MAX_WAY_BACK = 3000  # cells of the search for it
+WAY_TO_MINE = 128  # blocks
 MAX_PLACES = 3  # to which there is a way, but none back
 MAX_DETOUR = 300  # cells of the search for a way around a block
 AROUND = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if x or z]
@@ -109,6 +111,7 @@ class Ground(Blocks):
         super().__init__(job, wanted)
         self.way_back = job.world.dimension.way_back
         self.steps = 0
+        self.has_gone_to_mine = False
         self.direction = DIRECTIONS[0]
         self.failed = set()  # steps that did not work
         self.has_looked_everywhere = False
@@ -248,6 +251,8 @@ class Ground(Blocks):
         cell = grid.standing_on(self.job.body.aabb)
         if cell is None:
             raise Failed(Reason.MOVED, "in the air")
+        if await self.goes_to_mine(cell):
+            return True
         first = DIRECTIONS.index(self.direction)
         for way in DIRECTIONS[first:] + DIRECTIONS[:first]:
             if (self.steps < MAX_STEPS and (cell, way) not in self.failed and self.is_good_step(cell, way)
@@ -266,7 +271,28 @@ class Ground(Blocks):
             self.failed.add((cell, way))
             raise
         self.steps += 1
+        self.job.bot.places.dug_stairs(self.job.world, cell, to)
         self.unreachable = {coords for coords in self.unreachable if coords.distance(to) > 2 * NEAR}
+        return True
+
+    async def goes_to_mine(self, cell):
+        """When it lives on its own it does not dig new stairs, but goes to the end of those that it has. Once in an
+        order."""
+        if self.steps or self.has_gone_to_mine or not is_alone(self.job.world):
+            return False
+        self.has_gone_to_mine = True
+        world, places = self.job.world, self.job.bot.places
+        mine = places.mine_near(world, WAY_TO_MINE)
+        if mine is None or mine.distance(cell) <= NEAR:
+            return False
+        try:
+            await go_far(self.job, mine)
+        except Failed as e:
+            log.msg(f"I do not get to my mine at {mine}: {e.detail}")
+            if e.reason is Reason.NO_PATH:
+                places.forget_mine(world, mine)
+            return False
+        self.forget_area()
         return True
 
     def end_of_step(self, cell, way):

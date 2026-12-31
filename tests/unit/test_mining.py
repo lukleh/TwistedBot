@@ -485,3 +485,31 @@ def test_leaves_all_places_without_a_way_back_at_once(world, ground, monkeypatch
         play(world, ground, 100)
         assert found.pop() == result
         assert len(searches) <= 2
+
+
+@pytest.mark.parametrize("is_alone,returns", [(True, True), (False, False)])
+def test_goes_back_to_its_mine(world, ground, monkeypatch, is_alone, returns):
+    """And digs on there. When a player has asked, it digs where it is."""
+    monkeypatch.setattr(mining, "is_alone", lambda world: is_alone)
+    assert get(world, ground, "cobblestone", 3).reason is None
+    mine, = world.bot.places.mines["overworld"]
+    assert mine.y < -3
+    comes_up(world, ground)
+    away = Vector(20, 1, 12)
+    comes_up(world, ground, to=away)
+    ground.broken.clear()
+    assert get(world, ground, "cobblestone", 6).reason is None
+    near = mine if returns else away
+    assert all(Vector(*coords).distance(near) < 12 for _, coords in ground.broken)
+    assert len(world.bot.places.mines["overworld"]) == (1 if returns else 2)
+
+
+def test_digs_new_stairs_when_the_old_ones_are_gone(world, ground, monkeypatch):
+    monkeypatch.setattr(mining, "is_alone", lambda world: True)
+    assert get(world, ground, "cobblestone", 3).reason is None
+    mine, = world.bot.places.mines["overworld"]
+    comes_up(world, ground)
+    comes_up(world, ground, to=Vector(20, 1, 12))
+    fill(world.grid, (-12, -12, -12), (12, 0, 12), "stone")
+    assert get(world, ground, "cobblestone", 9).reason is None
+    assert mine not in world.bot.places.mines["overworld"]

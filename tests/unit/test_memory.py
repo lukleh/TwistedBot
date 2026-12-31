@@ -18,6 +18,7 @@ def walked():
     for x in range(0, 50, 2):
         trails.step(Vector(x, 64, x // 4))
     places.trails["the_nether"] = type(trails)()
+    places.mines["overworld"] = [Vector(5, 40, 5), Vector(9, 12, -3)]
     places.home = Home("overworld", Vector(1, 64, 2), (0, 1))
     return places
 
@@ -37,7 +38,7 @@ def test_remembers_everything(memory):
     memory.save(before)
     after = Places()
     Memory(memory.path).load(after)
-    assert (after.named, after.home) == (before.named, before.home)
+    assert (after.named, after.home, after.mines) == (before.named, before.home, before.mines)
     a, b = before.trails["overworld"], after.trails["overworld"]
     assert len(b.links) > 4 and a.links == b.links and a.squares == b.squares
     assert b.route(Vector(1, 64, 1), Vector(46, 64, 11)) == a.route(Vector(1, 64, 1), Vector(46, 64, 11)) is not None
@@ -73,6 +74,16 @@ def test_a_damaged_file_is_kept_and_does_not_stop_it(memory, content):
     assert memory.path.with_suffix(".damaged").read_bytes() == content
     memory.save(walked())
     assert json.loads(memory.path.read_text())["version"] == 1
+
+
+def test_a_file_from_before_there_were_mines(memory):
+    memory.save(walked())
+    data = json.loads(memory.path.read_text())
+    del data["mines"]
+    memory.path.write_text(json.dumps(data))
+    places = Places()
+    memory.load(places)
+    assert places.home and places.mines == {}
 
 
 def test_one_file_for_each_server_and_bot(tmp_path):

@@ -28,6 +28,8 @@ AROUND_POINT = 2  # blocks
 LOADING_TICKS = 100
 MAX_BROKEN = 10  # parts of the trails that it finds broken on one way
 
+MAX_MINES = 20
+
 DIED = "where I died"
 DROPS_NEAR = 6  # blocks
 
@@ -134,6 +136,7 @@ class Places:
         self.named = {}  # {name: (name of the dimension, coords)}
         self.trails = {}  # by the name of the dimension
         self.home = None  # the house that it has built, see home.py
+        self.mines = {}  # the ends of the stairs that it has dug, by the name of the dimension
         self.had_things_at = None  # tick
 
     def trails_of(self, world):
@@ -163,6 +166,20 @@ class Places:
     def remember(self, world, name, coords):
         self.named[name] = world.dimension.name, coords
         log.msg(f"{name} is at {coords}")
+
+    def dug_stairs(self, world, start, end):
+        """The end of a mine takes the place of the one from which the bot has dug on."""
+        mines = self.mines.setdefault(world.dimension.name, [])
+        mines[:] = [mine for mine in mines if mine != start][1 - MAX_MINES:] + [end]
+
+    def mine_near(self, world, most):
+        """The nearest one, for who has to dig stairs, or None."""
+        here = world.bot.bot_object.position
+        mines = [mine for mine in self.mines.get(world.dimension.name, ()) if mine.distance(here) <= most]
+        return min(mines, key=lambda mine: mine.distance(here), default=None)
+
+    def forget_mine(self, world, mine):
+        self.mines[world.dimension.name].remove(mine)
 
     def find(self, world, name):
         dimension, coords = self.named.get(name, (None, None))
