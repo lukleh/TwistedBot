@@ -1,10 +1,11 @@
-"""Regenerate twistedbot/data/minecraft.json.gz and the examples for the tests from Mojang's official server jar.
+"""Regenerate the data in twistedbot/data and the examples for the tests from Mojang's official server jar.
 
     uv run tools/minecraft_data/update.py 26.4.1
 
 Needs Docker, for the Java version the server requires. Everything comes from the official jar: Mojang's own
 data generator (which does not start a server) and Extract.java, which reads the block shapes, the data
-components of the items and the fields of the entities.
+components of the items and the fields of the entities. What there is in the game and how to get it goes into
+know.json.gz, see know.py.
 """
 
 import argparse
@@ -12,11 +13,14 @@ import gzip
 import hashlib
 import itertools
 import json
+import shutil
 import subprocess
 import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+
+import know
 
 HERE = Path(__file__).resolve().parent
 OUTPUT = HERE.parent.parent / "twistedbot" / "data" / "minecraft.json.gz"
@@ -39,19 +43,23 @@ def strip(name):
 
 
 def run_generators(server_jar, java_version, out_dir):
+    for name in ("reports", "versions"):  # from the last time
+        shutil.rmtree(out_dir / name, ignore_errors=True)
     script = (
         "set -e; java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports; "
         "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java "
-        "blocks.txt components.txt entities.txt"
+        "blocks.txt components.txt entities.txt; "
+        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Know.java know.txt"
     )
     image = f"eclipse-temurin:{java_version}-jdk"
     container = docker("create", "-w", "/w", image, "sh", "-c", script)
     try:
         docker("cp", "-q", str(server_jar), f"{container}:/w/server.jar")
-        docker("cp", "-q", str(HERE / "Extract.java"), f"{container}:/w/Extract.java")
+        for name in ("Extract.java", "Know.java"):
+            docker("cp", "-q", str(HERE / name), f"{container}:/w/{name}")
         docker("start", "-a", container)
         docker("cp", "-q", f"{container}:/w/generated/reports", str(out_dir / "reports"))
-        for name in ("blocks.txt", "components.txt", "entities.txt"):
+        for name in ("blocks.txt", "components.txt", "entities.txt", "know.txt"):
             docker("cp", "-q", f"{container}:/w/{name}", str(out_dir / name))
         docker("cp", "-q", f"{container}:/w/versions", str(out_dir / "versions"))
     finally:
@@ -233,11 +241,20 @@ def download_server(version):
     return release, server
 
 
-def build(version, work):
-    release, server = download_server(version)
-    (work / "server.jar").write_bytes(server)
-    run_generators(work / "server.jar", release["javaVersion"]["majorVersion"], work)
+def prepare(version, server_jar, work):
+    """Everything that is read later, in the directory `work`: the jar of the server, its reports, what Java prints."""
+    if server_jar:
+        (work / "server.jar").write_bytes(server_jar.read_bytes())
+        with zipfile.ZipFile(work / "server.jar") as jar:
+            java_version = json.loads(jar.read("version.json"))["java_version"]
+    else:
+        release, server = download_server(version)
+        (work / "server.jar").write_bytes(server)
+        java_version = release["javaVersion"]["majorVersion"]
+    run_generators(work / "server.jar", java_version, work)
 
+
+def build(work):
     reports = {n: json.loads((work / "reports" / f"{n}.json").read_text()) for n in ("packets", "registries", "blocks")}
     with zipfile.ZipFile(next((work / "versions").glob("*/*.jar"))) as jar:
         info = json.loads(jar.read("version.json"))
@@ -272,10 +289,16 @@ def build(version, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version", help="Minecraft release, for example 26.4.1, or 'latest'")
+    parser.add_argument("--server", type=Path, help="this jar of the official server, instead of one from Mojang")
+    parser.add_argument("--work", type=Path, help="keep what the generators have written here, for know.py")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as work:
-        data = build(args.version, Path(work))
-        examples = examples_of((Path(work) / "components.txt").read_text().splitlines())
+    with tempfile.TemporaryDirectory() as temporary:
+        work = args.work or Path(temporary)
+        work.mkdir(parents=True, exist_ok=True)
+        prepare(args.version, args.server, work)
+        data = build(work)
+        examples = examples_of((work / "components.txt").read_text().splitlines())
+        know.write(work)
     OUTPUT.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=9, mtime=0))
     EXAMPLES.write_text(json.dumps(examples, indent=1) + "\n")
     print(f"{OUTPUT}: Minecraft {data['version']}, protocol {data['protocol']}, {len(data['blocks'])} blocks, "

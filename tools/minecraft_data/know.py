@@ -1,0 +1,41 @@
+"""Write twistedbot/data/know.json.gz: all ways to get the things of the game, for internal/know.
+
+    uv run tools/minecraft_data/know.py WORK
+
+WORK is a directory that `update.py --work` has filled. update.py does this too. The ways come from the data of the
+official server. What the data do not say stands in the tables that Know.java prints. Guesses are in knowledge/costs.py.
+"""
+
+import argparse
+import gzip
+import json
+from pathlib import Path
+
+from knowledge import items
+from knowledge.book import Book
+from knowledge.game import Game
+
+OUTPUT = Path(__file__).resolve().parent.parent.parent / "twistedbot" / "data" / "know.json.gz"
+
+
+def make(work):
+    game = Game(work)
+    book = Book(game.version)
+    items.add(book, game)
+    return book
+
+
+def write(work):
+    data = make(work).pack()
+    OUTPUT.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=9, mtime=0))
+    print(f"{OUTPUT}: {len(data['things'])} things, {len(data['ways'])} ways, {OUTPUT.stat().st_size} bytes")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("work", type=Path)
+    write(parser.parse_args().work)
+
+
+if __name__ == "__main__":
+    main()

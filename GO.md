@@ -60,6 +60,7 @@ The bot knows what a player would know: what was in view from where it has been.
 | Package | What |
 |---|---|
 | `geom`, `gamedata`, `blocks`, `wire`, `grid` | points, facts of the version, states, primitive types, the blocks around |
+| `know` | what there is in the game and how to get it, for whoever decides |
 | `protocol` | packets, components, the connection |
 | `physics` | the body, one tick at a time |
 | `logbook`, `routine` | the log to read and the one for debugging, a skill as a coroutine |

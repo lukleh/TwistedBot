@@ -1,0 +1,73 @@
+"""What is read: the data pack in the jar of the official server, its reports, and the tables that Know.java prints."""
+
+import collections
+import functools
+import json
+import zipfile
+
+PREFIX = "minecraft:"
+DATA = "data/minecraft/"
+
+
+def strip(name):
+    return name.removeprefix(PREFIX)
+
+
+def many(value):
+    """A list, also where the data have only the one thing itself, or nothing."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+class Game:
+    def __init__(self, work):
+        """`work` is a directory in which update.py has kept what the generators have written."""
+        self.jar = zipfile.ZipFile(next((work / "versions").glob("*/*.jar")))
+        self.names = sorted(self.jar.namelist())
+        self.reports = work / "reports"
+        self.version = json.loads(self.jar.read("version.json"))["id"]
+        registries = json.loads((self.reports / "registries.json").read_text())
+        self.registries = {strip(k): [strip(n) for n in v["entries"]] for k, v in registries.items()}
+        self.items, self.blocks = self.registries["item"], self.registries["block"]
+        self.tables = collections.defaultdict(list)  # what Know.java prints: kind -> [[name, value...], ...]
+        for line in (work / "know.txt").read_text().splitlines():
+            kind, *values = line.split(" ")
+            self.tables[kind].append(values)
+        self.components = {}
+        for item in self.items:
+            report = json.loads((self.reports / f"minecraft/components/item/{item}.json").read_text())
+            self.components[item] = {strip(k): v for k, v in report["components"].items()}
+        self.tags = {}
+        self.item_of = dict(self.tables["item"])  # block -> what places it, air for nothing
+
+    def files(self, kind):
+        """[(name, content), ...] of all files of a kind, such as recipe or worldgen/biome."""
+        start = DATA + kind + "/"
+        return [(n[len(start):-5], json.loads(self.jar.read(n))) for n in self.names
+                if n.startswith(start) and n.endswith(".json")]
+
+    @functools.cached_property
+    def loot(self):
+        return dict(self.files("loot_table"))
+
+    def tag(self, name, kind="item"):
+        """What is in a tag, with nested tags resolved, in the order of the file."""
+        if (name, kind) not in self.tags:
+            out = []
+            for value in json.loads(self.jar.read(f"{DATA}tags/{kind}/{name}.json"))["values"]:
+                value = value if isinstance(value, str) else value["id"]
+                out += self.tag(strip(value[1:]), kind) if value.startswith("#") else [strip(value)]
+            self.tags[name, kind] = list(dict.fromkeys(out))
+        return self.tags[name, kind]
+
+    def any_of(self, value, kind="item"):
+        """The names that a value stands for: one, a tag, or a list of both."""
+        out = []
+        for v in many(value):
+            if isinstance(v, dict):
+                v = v.get("item") or v.get("items") or v.get("id")
+                out += self.any_of(v, kind)
+            else:
+                out += self.tag(strip(v[1:]), kind) if v.startswith("#") else [strip(v)]
+        return list(dict.fromkeys(out))
