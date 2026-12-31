@@ -185,10 +185,10 @@ func endHome(j *bot.Job, failed *routine.Failed) {
 	if !hasName || old != nil && named == old.Entrance { // not by a player
 		places.remember(b, homeName, built.Entrance)
 	}
-	if old == nil || *old != built {
-		places.chest = nil
-	}
 	places.home = &built
+	for _, cell := range built.furniture() {
+		places.hasPlaced(b, cell)
+	}
 	homeLog.Msg("my home is at %v", built.Entrance)
 	for _, p := range plan.parts {
 		if p.isOutside && !p.isThere(&b.Grid.View) && itemFor(b, p.of) != "" {
