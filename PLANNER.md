@@ -1,7 +1,8 @@
 # What the planner knows
 
-The planner (`twistedbot/planning.py`) takes a goal apart into things to have and steps, does the first step, and plans
-again. The recipes of the game are built in, so only what comes from the world needs a method of its own.
+The planner (`twistedbot/planning.py`, in Go `internal/plan` with the goals in `internal/skills/goals.go`) takes a goal
+apart into things to have and steps, does the first step, and plans again. The recipes of the game are built in, so only
+what comes from the world needs a method of its own.
 CHECKLIST.md has all mechanics of the game, this has only what the bot plans.
 
 [x] works, [~] built but not yet tried for long on a real server, [ ] to do.
@@ -39,6 +40,7 @@ A goal gets only what the goals before it do not need.
 - [x] explore, for what it does not see
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
 - [x] smelt charcoal and iron
+- [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
 - [ ] cook meat

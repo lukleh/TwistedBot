@@ -47,6 +47,7 @@ Kept is the behaviour that was proven: the recordings of the official server, it
 | `routine`, `logbook` | a skill as a coroutine, the log |
 | `path` | steps between cells and the search for a way |
 | `bot` | the world, the tick, jobs, needs, alarms, the chat, plugins |
-| `skills` | what the bot can do, and the planner |
+| `plan` | the planner: goals taken apart into steps, which knows only the recipes |
+| `skills` | what the bot can do, its goals and the methods to reach them |
 
 A package uses only those above it in this table.
