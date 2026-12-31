@@ -4,7 +4,9 @@ import (
 	"context"
 	"math"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
 )
 
@@ -65,27 +67,36 @@ func roomFor(space *path.Space, step digStep) (out []geom.Cell) {
 
 // toDig are the blocks to dig for the step, in order. Not ok when the bot must not do it: the floor has to be firm, all
 // that is in the way has to be the bot's to take, and there has to be a way there and back when that is gone.
-func (s *soil) toDig(step digStep) (blocks []geom.Cell, ok bool) {
+func (s *soil) toDig(step digStep) (dug []geom.Cell, ok bool) {
 	floor := s.At(step.to.Offset(0, -1, 0))
-	if !floor.IsFull || s.has(floor, isFalling) || floor.IsHarmful || step.to.Y-1 < s.lowest {
+	if floor != blocks.Unseen && (!floor.IsFull || s.has(floor, isFalling) || floor.IsHarmful) || step.to.Y-1 < s.lowest {
 		return nil, false
 	}
 	space := path.NewSpace(s.View)
 	for _, cell := range roomFor(space, step) {
 		state := s.At(cell)
-		if state.IsHarmful || !s.isSafe(cell) {
+		if state.IsHarmful && state != blocks.Unseen || !s.isSafe(cell) {
 			return nil, false
 		}
 		if !isNothing(state) {
 			if !s.mayClear(cell) {
 				return nil, false
 			}
-			blocks = append(blocks, cell)
+			dug = append(dug, cell)
 		}
 	}
-	dug := path.NewSpace(s.without(blocks...))
-	here, there := dug.At(step.from), dug.At(step.to)
-	return blocks, dug.CanGo(here, there) && dug.CanGo(there, here)
+	after := path.NewSpace(s.after(step, dug))
+	here, there := after.At(step.from), after.At(step.to)
+	return dug, after.CanGo(here, there) && after.CanGo(there, here)
+}
+
+// after the step is dug. Its floor is stone when the bot does not see it yet.
+func (s *soil) after(step digStep, dug []geom.Cell) *grid.View {
+	view, floor := s.without(dug...), step.to.Offset(0, -1, 0)
+	if s.At(floor) == blocks.Unseen {
+		view = view.With(map[geom.Cell]*blocks.State{floor: stone})
+	}
+	return view
 }
 
 // digSeed is a cell from which the bot could begin, and what it costs to get there.
@@ -148,14 +159,14 @@ func (q digSearch) search(ctx context.Context, s *soil) []digStep {
 			if closed[step.to] || q.bad[step] {
 				continue
 			}
-			blocks, ok := here.soil.toDig(step)
-			if !ok || len(blocks) > 0 && closesAWay(here.soil.View, blocks) {
+			dug, ok := here.soil.toDig(step)
+			if !ok || len(dug) > 0 && closesAWay(here.soil.View, dug) {
 				continue
 			}
 			next := &dugCell{step: step, before: here, soil: here.soil, cost: here.cost + 1, steps: here.steps + 1,
 				depth: here.depth + step.from.Y - step.to.Y}
-			if len(blocks) > 0 {
-				next.soil = here.soil.in(here.soil.without(blocks...))
+			if len(dug) > 0 {
+				next.soil = here.soil.in(here.soil.after(step, dug))
 			}
 			switch {
 			case step.to.Y < step.from.Y:
@@ -166,7 +177,7 @@ func (q digSearch) search(ctx context.Context, s *soil) []digStep {
 			if direction != step.direction() {
 				next.cost += turnPrice
 			}
-			for _, cell := range blocks {
+			for _, cell := range dug {
 				if len(here.soil.At(cell).Collision) > 0 {
 					next.cost += digPrice
 				}

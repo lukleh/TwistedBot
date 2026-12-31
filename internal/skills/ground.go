@@ -704,10 +704,15 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	}
 	isGood := func() bool {
 		left, ok := soil.toDig(step)
-		return ok && !slices.ContainsFunc(left, func(c geom.Cell) bool { return !isDroppedWith(b, soil.At(c)) && !soil.has(soil.At(c), isPlant) })
+		return ok && !slices.ContainsFunc(left, func(c geom.Cell) bool {
+			return soil.At(c) != blocks.Unseen && !isDroppedWith(b, soil.At(c)) && !soil.has(soil.At(c), isPlant)
+		})
 	}
 	for _, cell := range todo {
 		state := b.Grid.At(cell)
+		if isNothing(state) { // that it did not see before
+			continue
+		}
 		_, point, ok := aimAt(&b.Grid.View, b.Body.Eyes(), cell, nil)
 		if !ok {
 			routine.Fail(routine.Blocked, "I do not see %s at %v", state.Name, cell)

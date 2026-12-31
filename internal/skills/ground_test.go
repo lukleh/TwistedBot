@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -445,6 +446,61 @@ func TestGoesBackToItsMine(t *testing.T) {
 		for _, cell := range q.cells() {
 			if cell.Distance(near) > 12 {
 				t.Error(isAlone, cell)
+			}
+		}
+	}
+}
+
+// hide all of the ground that nobody could see from above. A block shows itself when one beside it is broken.
+func (q *quarry) hide() {
+	hidden := map[geom.Cell]int{}
+	for x := -20; x < 20; x++ {
+		for z := -20; z < 20; z++ {
+			for y := -15; y < 0; y++ {
+				if cell := cellAt(x, y, z); !soilOf(q.Bot, &q.Grid.View, "coal").isOpen(cell) && len(q.Grid.At(cell).Collision) > 0 || q.Grid.At(cell).FluidAmount > 0 {
+					hidden[cell] = q.Grid.At(cell).ID
+				}
+			}
+		}
+	}
+	for cell := range hidden {
+		q.Grid.Change(cell, blocks.UnseenID)
+	}
+	known := 0
+	q.EachTick(func() {
+		for ; known < len(q.broken); known++ {
+			for _, side := range touching {
+				cell := q.broken[known].cell.Add(side)
+				if state, ok := hidden[cell]; ok {
+					q.Grid.Change(cell, state)
+					delete(hidden, cell)
+				}
+			}
+		}
+	})
+}
+
+func TestDigsDownToStoneThatItHasNotSeen(t *testing.T) {
+	q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")
+	q.hide()
+	q.wants(q.gets("cobblestone", 8, 6000), "")
+	if q.held("cobblestone") < 8 {
+		t.Error(q.held("cobblestone"))
+	}
+	q.comesUp(cellAt(0, 1, 0))
+}
+
+// It comes upon a house, lava and a cave that it did not expect.
+func TestLeavesWhatItFindsInTheGround(t *testing.T) {
+	for _, block := range []string{"oak_planks", "lava"} {
+		world := meadow()
+		fill(world, -20, -6, -20, 19, -6, 19, block)
+		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+		q.hide()
+		q.gets("cobblestone", 8, 4000)
+		for _, b := range q.broken {
+			if b.name == block || b.cell.Y <= -6 {
+				t.Error(block, b)
 			}
 		}
 	}

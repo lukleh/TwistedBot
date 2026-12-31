@@ -15,6 +15,9 @@ import (
 
 // One rule is for every block that the bot takes out of the ground: it is there by nature, and so is everything that
 // touches it; nothing flows or falls when it is gone; no way leads only over it; and the tool gets what it drops.
+//
+// What the bot has not seen it takes for stone, as a player does who digs down. Each block that it digs shows it the ones
+// behind, and it judges the next one by those.
 
 // mined is an item that comes from blocks with other names.
 type mined struct {
@@ -63,6 +66,8 @@ const (
 	mostDetour     = 300
 	mostItemFall   = 8 // blocks
 )
+
+var stone = blocks.Of(gamedata.Blocks[slices.IndexFunc(gamedata.Blocks[:], func(b gamedata.Block) bool { return b.Name == "stone" })].FirstState)
 
 var touching = [...]geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}}
 
@@ -185,6 +190,9 @@ func (s *soil) without(gone ...geom.Cell) *grid.View {
 }
 
 func (s *soil) has(state *blocks.State, t traits) bool {
+	if state == blocks.Unseen {
+		state = stone
+	}
 	return state.BlockID >= 0 && s.traits[state.BlockID]&t != 0
 }
 
@@ -226,7 +234,10 @@ func (s *soil) isAlone(cell geom.Cell) bool {
 }
 
 // mayMine a block that the bot looks for.
-func (s *soil) mayMine(cell geom.Cell) bool { return s.has(s.At(cell), isWanted) && s.isAlone(cell) }
+func (s *soil) mayMine(cell geom.Cell) bool {
+	state := s.At(cell)
+	return state != blocks.Unseen && s.has(state, isWanted) && s.isAlone(cell)
+}
 
 // mayClear a block that is only in the way.
 func (s *soil) mayClear(cell geom.Cell) bool {
@@ -245,7 +256,7 @@ func (s *soil) mayCutThrough(cell geom.Cell) bool {
 func (s *soil) isOpen(cell geom.Cell) bool {
 	return slices.ContainsFunc(touching[:], func(side geom.Cell) bool {
 		state := s.At(cell.Add(side))
-		return !state.IsFull && state != blocks.Unknown
+		return !state.IsFull && state != blocks.Unknown && state != blocks.Unseen
 	})
 }
 

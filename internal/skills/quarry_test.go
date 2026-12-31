@@ -108,7 +108,7 @@ func (q *quarry) breakBlock(cell geom.Cell, state *blocks.State) {
 		if !slices.Contains(m.from, state.Name) || !isDroppedWith(q.Bot, state) {
 			continue
 		}
-		for !q.Grid.At(cell.Offset(0, -1, 0)).IsFull {
+		for below := q.Grid.At(cell.Offset(0, -1, 0)); !below.IsFull && below != blocks.Unseen; below = q.Grid.At(cell.Offset(0, -1, 0)) {
 			cell.Y--
 		}
 		q.drop(item, cell.Vec().Offset(0.5, 0, 0.5))

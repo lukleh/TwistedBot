@@ -106,7 +106,7 @@ func digFromHere(j *bot.Job, cell geom.Cell, mayGoOn func() bool) {
 func diggableWalls(b *bot.Bot) func(view *grid.View, cell geom.Cell) bool {
 	return func(view *grid.View, cell geom.Cell) bool {
 		name := view.At(cell).Name
-		if !isEarthOrStone(name) && !isBuildingMaterial(name) {
+		if !isEarthOrStone(name) && !isBuildingMaterial(name) && view.At(cell) != blocks.Unseen {
 			return false
 		}
 		for _, way := range normals {
@@ -183,7 +183,8 @@ func dugSteps(view *grid.View, cell geom.Cell, mayDig func(*grid.View, geom.Cell
 			case -1:
 				way = append([]geom.Cell{to.Offset(0, 2, 0)}, way...)
 			}
-			step, ok := dugStep{to: to}, view.At(to.Offset(0, -1, 0)).IsFull && !view.At(to.Offset(0, -1, 0)).IsHarmful
+			floor := view.At(to.Offset(0, -1, 0))
+			step, ok := dugStep{to: to}, floor == blocks.Unseen || floor.IsFull && !floor.IsHarmful
 			for _, c := range way {
 				state := view.At(c)
 				switch {

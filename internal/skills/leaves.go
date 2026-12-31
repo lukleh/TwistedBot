@@ -84,7 +84,7 @@ func newDigger(b *bot.Bot) digger {
 func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 	state := view.At(cell)
 	log, isLog := d.logs[cell]
-	return (isGrownLeaf(state) || isLog && log == state.ID || d.isAlone && isEarth(view, cell)) &&
+	return (isGrownLeaf(state) || isLog && log == state.ID || d.isAlone && (isEarth(view, cell) || state == blocks.Unseen)) &&
 		!isHeldBy(view, d.hanging, cell)
 }
 
@@ -140,7 +140,7 @@ func (d digger) fall(view *grid.View, cell geom.Cell, most int) (landing geom.Ce
 			break
 		}
 		if floor := view.At(landing.Offset(0, -1, 0)); len(floor.Collision) > 0 {
-			return landing, !floor.IsHarmful && floor.Height <= 1
+			return landing, d.isAlone && floor == blocks.Unseen || !floor.IsHarmful && floor.Height <= 1
 		}
 	}
 	return landing, false
