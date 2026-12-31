@@ -51,7 +51,7 @@ func parse(args []string) (s settings, err error) {
 	flags.IntVar(&s.Port, "serverport", 25565, "Minecraft server `port`")
 	flags.StringVar(&s.Name, "botname", "twistedbot", "`username` that will be used by the bot")
 	flags.StringVar(&s.commander, "commandername", "lukleh", "your `username` that you use in Minecraft")
-	flags.BoolVar(&s.idle, "idle", false, "wait for your orders (it cannot live on its own yet)")
+	flags.BoolVar(&s.idle, "idle", false, "wait for your orders, otherwise the bot lives on its own until you give one")
 	flags.BoolVar(&s.whisper, "whisper", false, "answer only to you, not in the public chat")
 	flags.BoolVar(&s.logToFile, "log2file", false, "save log data to file")
 	flags.StringVar(&s.attempts, "attempts", filepath.Join(home, ".local/state/twistedbot/attempts.jsonl"),
@@ -136,6 +136,9 @@ func run(args []string) int {
 	b := bot.New(s.commander, plugins...)
 	b.Chat.Whisper = s.whisper
 	b.Jobs.Attempts = attempts
+	if !s.idle {
+		b.Jobs.Default = skills.Live
+	}
 	lines := make(chan string)
 	go readLines(ctx, os.Stdin, lines)
 	s.Log = logbook.Log("PROTOCOL").Structured()

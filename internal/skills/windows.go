@@ -26,6 +26,8 @@ const (
 	smeltingTicks = 200
 	checkTicks    = 20
 	stackSize     = 64
+
+	playerWindow = 0 // number of the one with the inventory
 )
 
 func isFurnace(name string) bool {
@@ -35,7 +37,7 @@ func isFurnace(name string) bool {
 // window that the bot has opened.
 type window struct {
 	j         *bot.Job
-	opened    *bot.Window
+	opened    *bot.Window // nil for the one with the inventory
 	title     string
 	isFurnace bool
 }
@@ -62,7 +64,35 @@ func withWindow(j *bot.Job, cell geom.Cell, do func(w *window)) {
 	do(&window{j, inventory.Window, fmt.Sprintf("%s at %v", name, cell), isFurnace(name)})
 }
 
+// withInventory uses the window with what the bot wears, which is open while no other is. At the end the server puts back
+// what is left in the places for crafting, as for a player who closes it.
+func withInventory(j *bot.Job, do func(w *window)) {
+	inventory, game := j.Bot.Inventory, j.Bot.Game
+	inventory.CloseWindow()
+	w := &window{j: j, title: "my inventory"}
+	defer func() {
+		if inventory == j.Bot.Inventory { // otherwise the bot has connected again
+			game.CloseWindow(playerWindow)
+		}
+	}()
+	if inventory.Cursor.IsEmpty() {
+		inventory.AskForContent()
+	} else {
+		inventory.PutAwayCursor()
+	}
+	w.waitForAnswers()
+	do(w)
+}
+
 func (w *window) inventory() *bot.Inventory { return w.j.Bot.Inventory }
+
+// slots with their content, by the numbers for a click. The shared ones are from first to before end.
+func (w *window) slots() (all []protocol.Stack, first, end int) {
+	if w.opened == nil {
+		return slices.Clone(w.inventory().Slots[:]), bot.MainSlot, bot.OffhandSlot
+	}
+	return w.inventory().Content()
+}
 
 // check: the server closes it when the block is broken, or when somebody pushes the bot away.
 func (w *window) check() {
@@ -73,7 +103,11 @@ func (w *window) check() {
 
 func (w *window) click(slot, button, mode int) {
 	w.check()
-	w.inventory().ClickWindow(slot, button, mode)
+	if w.opened == nil {
+		w.inventory().Click(slot, button, mode)
+	} else {
+		w.inventory().ClickWindow(slot, button, mode)
+	}
 }
 
 func (w *window) waitForAnswers() {
@@ -83,13 +117,13 @@ func (w *window) waitForAnswers() {
 
 func (w *window) content() []protocol.Stack {
 	w.check()
-	all, _, _ := w.inventory().Content()
+	all, _, _ := w.slots()
 	return all
 }
 
 // shared are the slots of the inventory, own the others.
 func (w *window) shared() (slots []int) {
-	_, first, end := w.inventory().Content()
+	_, first, end := w.slots()
 	for slot := first; slot < end; slot++ {
 		slots = append(slots, slot)
 	}
@@ -97,7 +131,7 @@ func (w *window) shared() (slots []int) {
 }
 
 func (w *window) own() (slots []int) {
-	all, first, end := w.inventory().Content()
+	all, first, end := w.slots()
 	for slot := range all {
 		if slot < first || slot >= end {
 			slots = append(slots, slot)
