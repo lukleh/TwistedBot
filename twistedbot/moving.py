@@ -15,6 +15,7 @@ RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
 MAX_DEPTH = 64  # of the ground under those who fly
 MAX_STEP_TICKS = 100  # after that the bot is stuck
+MAX_SQUEEZE_TICKS = 40
 
 
 @dataclass
@@ -94,6 +95,7 @@ async def travel(job, coords, near=None, avoid=None, area=None):
 
 async def travel_once(job, coords, near, avoid, area):
     grid = job.world.grid
+    await get_free(job)
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
@@ -105,6 +107,39 @@ async def travel_once(job, coords, near, avoid, area):
         raise Failed(Reason.MOVED, "the bot has moved during the search")
     await walk(job, path if near is None else shorten(path, near), avoid)
     avoid.clear()
+
+
+async def get_free(job):
+    """All paths go through the middle of the cells. When the bot has got to a cell with something in its middle or over
+    it, such as a vine with cocoa above, it first goes to a neighbouring one in a straight line."""
+    grid, body = job.world.grid, job.body
+    start = grid.standing_on(body.aabb)
+    if start is None or GridSpace(grid, start).get_state_coords(start).is_reachable:
+        return
+    cells = [cell for cell in cells_beside(grid, start) if is_way_free(grid, body, cell)]
+    if not cells:
+        return
+    cell = min(cells, key=lambda cell: math.hypot(cell.center_x - body.x, cell.center_z - body.z))
+    log.msg(f"get out of the cell {start} to {cell}")
+    for _ in range(MAX_SQUEEZE_TICKS):
+        if cell.base_in(body.aabb) and grid.standing_on(body.aabb):
+            return
+        job.bot.is_holding_position = False
+        body.direction = job.bot.physics.keys_to_stop_at(body, cell.center_x, cell.center_z)
+        await job.tick()
+
+
+def cells_beside(grid, coords):
+    space = GridSpace(grid)
+    states = [space.get_state_coords(coords.offset(dx, dy, dz)) for dx, dz in utils.adjacency for dy in (0, -1)]
+    return [state for state in states if state.is_reachable]
+
+
+def is_way_free(grid, body, cell):
+    """At the height of the bot, and nothing there harms it."""
+    dx, dz = cell.center_x - body.x, cell.center_z - body.z
+    way = body.aabb.extend_to(dx, 0, dz)
+    return grid.is_free(way) and not any(block.state.is_harmful for block in grid.blocks_in_aabb(way))
 
 
 async def find_path(job, start, goals, avoid, area=None):

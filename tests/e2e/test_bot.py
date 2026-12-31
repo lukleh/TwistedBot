@@ -374,6 +374,18 @@ def test_follow(bot, arena, commander):
     assert arena.position() == stopped
 
 
+def test_gets_out_of_a_vine_with_cocoa_above(bot, arena, commander):
+    """There is no room in the middle of the cell, and all ways begin there."""
+    y = FLOOR
+    arena(f"fill ~1 {y} 0 ~1 {y + 5} 0 jungle_log", f"setblock ~0 {y} 0 vine[east=true]",
+          f"setblock ~0 {y + 1} 0 cocoa[facing=east,age=1]")
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.2625 {y + 0.92} 0.5012", f"tp {COMMANDER} ~-8.5 {y} 0.5")
+    commander.say("follow")
+    wait_until(lambda: arena.distance(-8.5, 0.5) < 3.5, what="the bot is there")
+
+
 def test_follows_commander_in_a_minecart(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",
