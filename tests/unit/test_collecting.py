@@ -794,7 +794,8 @@ def test_says_that_it_cannot_get_to_the_trees(world, server, monkeypatch):
     fill(world.grid, (4, 10, 4), (4, 15, 4), "oak_log", axis="y")
     fill(world.grid, (3, 16, 3), (5, 16, 5), "oak_leaves", **LEAVES)
     searches = []
-    monkeypatch.setattr(moving, "AStar", lambda *args: searches.append(AStar(*args)) or searches[-1])
+    monkeypatch.setattr(moving, "AStar", lambda *args, **options: (
+        searches.append(AStar(*args, **options)) or searches[-1]))
     outcome = bring(world, server, 1)
     assert outcome.reason is Reason.NO_PATH and "cannot get to the other logs that I see" in outcome.detail
     assert [search.was_cut_off for search in searches
