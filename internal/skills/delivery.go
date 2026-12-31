@@ -39,10 +39,10 @@ type lostStack struct {
 
 // delivery belongs to one order, also when it starts again after a death or a new connection.
 type delivery struct {
-	given       int // what the bot has thrown, or could have
-	unconfirmed int // of them, not yet by the server
-	arrived     int // the commander has them
-	takenBack   int // by the bot
+	given       int               // what the bot has thrown, or could have
+	unconfirmed int               // of them, not yet by the server
+	arrived     int               // the commander has them
+	takenBack   int               // by the bot
 	hands       func() []geom.Vec // from where the bot throws, only while it does
 	lying       []thrownStack
 	gone        []lostStack
