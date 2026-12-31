@@ -59,6 +59,30 @@ func TestWhichAnimals(t *testing.T) {
 	}
 }
 
+// The planner knows of those that the bot can go for: not of those too far away, nor of those that it could not get to.
+func TestPlansWithTheAnimalsInSight(t *testing.T) {
+	f := newField(t)
+	if now := factsOf(f.Bot); now.seesMeat || len(now.sheep) > 0 {
+		t.Error(now.sheep)
+	}
+	f.mob(20, "sheep", seenFrom+9, 0.5)
+	if now := factsOf(f.Bot); now.seesMeat || len(now.sheep) > 0 {
+		t.Error("too far away", now.sheep)
+	}
+	near := f.mob(21, "sheep", 5.5, 0.5)
+	if now := factsOf(f.Bot); !now.seesMeat || now.sheep["white_wool"] != 1 {
+		t.Error("beside it", now.sheep)
+	}
+	dangersOf(f.Bot).of(near).outOfReachUntil = f.Ticks + 9
+	if now := factsOf(f.Bot); now.seesMeat || len(now.sheep) > 0 {
+		t.Error("it cannot get there", now.sheep)
+	}
+	f.Status.IsKnown, f.Status.GameMode, f.Status.Food = true, bot.Survival, 7
+	if now := factsOf(f.Bot); !now.isShortOfFood() {
+		t.Error("it is hungry and has nothing", now.stomach, now.food)
+	}
+}
+
 func TestRoomForMeat(t *testing.T) {
 	for _, c := range []struct {
 		empty, beef int
