@@ -1,5 +1,6 @@
 """Walking: finding a path and going along it."""
 
+import copy
 import itertools
 import math
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, Reason
 from .pathfinding import AStar
+from .physics import Physics
 
 log = logbot.getlogger("MOVING")
 
@@ -20,6 +22,7 @@ MAX_PLACES = 3  # to which there is a way, but none back
 MAX_WAY_BACK = 3000  # cells of the search for it
 MAX_POCKET = 300  # cells; who can get to more is not caught
 MAX_STEP_TICKS = 100  # after that the bot is stuck
+MAX_SQUEEZE_TICKS = 40
 
 
 @dataclass
@@ -105,6 +108,7 @@ async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False)
 
 async def travel_once(job, coords, near, avoid, area, both_ways):
     grid = job.world.grid
+    await get_free(job)
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
@@ -119,6 +123,51 @@ async def travel_once(job, coords, near, avoid, area, both_ways):
         raise Failed(Reason.MOVED, "the bot has moved during the search")
     await walk(job, path if near is None else shorten(path, near), avoid)
     avoid.clear()
+
+
+async def get_free(job):
+    """All paths go through the middle of the cells. When the bot has got to a cell with something in its middle or over
+    it, such as a vine with cocoa above, it first goes to a neighbouring one in a straight line."""
+    grid, body = job.world.grid, job.body
+    start = grid.standing_on(body.aabb)
+    if start is None or GridSpace(grid, start).get_state_coords(start).is_reachable:
+        return
+    cells = sorted(cells_beside(grid, start),
+                   key=lambda cell: math.hypot(cell.center_x - body.x, cell.center_z - body.z))
+    cell = next((cell for cell in cells if comes_to(grid, body, cell)), None)
+    if cell is None:
+        return
+    log.msg(f"get out of the cell {start} to {cell}")
+    for _ in range(MAX_SQUEEZE_TICKS):
+        if is_in(grid, body, cell):
+            return
+        job.bot.is_holding_position = False
+        body.direction = job.bot.physics.keys_to_stop_at(body, cell.center_x, cell.center_z)
+        await job.tick()
+
+
+def cells_beside(grid, coords):
+    space = GridSpace(grid)
+    states = [space.get_state_coords(coords.offset(dx, dy, dz)) for dx, dz in utils.adjacency for dy in (0, -1)]
+    return [state for state in states if state.is_reachable]
+
+
+def is_in(grid, body, cell):
+    """Not only above or below it: a fall from there could hurt."""
+    return cell.base_in(body.aabb) and grid.standing_on(body.aabb) == cell.coords
+
+
+def comes_to(grid, body, cell):
+    """Whether the bot gets to the cell in a straight line, and touches nothing on the way that harms it."""
+    physics, body = Physics(grid), copy.deepcopy(body)
+    for _ in range(MAX_SQUEEZE_TICKS):
+        if is_in(grid, body, cell):
+            return True
+        body.direction = physics.keys_to_stop_at(body, cell.center_x, cell.center_z)
+        physics.tick(body)
+        if any(block.state.is_harmful for block in grid.blocks_in_aabb(body.aabb.extend_to(dy=-0.01))):  # also under it
+            return False
+    return False
 
 
 async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None):

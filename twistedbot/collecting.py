@@ -427,6 +427,10 @@ class Blocks:
     def holds_something(self, coords):
         return holds_something(self.job.world, coords)
 
+    def is_needed(self, coords):
+        """Whether some way would be closed without the block. Asked once, right before the bot digs it."""
+        return False
+
     def may_dig(self, coords):
         """The same, and it is not what the bot stands on. True has to hold in every tick of the digging."""
         grid = self.job.world.grid
@@ -545,6 +549,9 @@ class Blocks:
             if aim is None:
                 break
             hit, point = aim
+            if self.is_needed(hit.coords):
+                self.unreachable.add(coords)
+                return
             is_ours = hit.coords in self.trees
             await dig(self.job, hit.coords, point, functools.partial(self.may_dig, hit.coords))
             self.cut += is_ours

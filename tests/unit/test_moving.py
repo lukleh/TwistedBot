@@ -423,6 +423,93 @@ def test_does_not_touch_harm_after_a_step(seed):
     Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1))
 
 
+def cocoa_over_a_vine():
+    """From a jungle: the bot hung on the vine, and there was no way from there."""
+    grid = make_grid(radius=1)
+    fill(grid, (1, 1, 0), (1, 6, 0), "jungle_log")
+    fill(grid, (0, 1, 0), (0, 1, 0), "vine", east="true")
+    fill(grid, (0, 2, 0), (0, 2, 0), "cocoa", facing="east", age="1")
+    fill(grid, (0, 1, 1), (0, 1, 1), "vine", north="true")
+    walker = Walker(grid, (-1, 1, 0))
+    walker.body.set_xyz(0.2625, 1.921, 0.5012)
+    return walker
+
+
+def test_gets_out_of_a_cell_in_which_it_does_not_fit():
+    walker = cocoa_over_a_vine()
+    walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
+    assert walker.world.grid.standing_on(walker.body.aabb).tuple == (-5, 1, 4)
+
+
+@pytest.mark.parametrize("block", ["stone", "fire"])
+def test_does_not_get_out_through_something(block):
+    walker = cocoa_over_a_vine()
+    fill(walker.world.grid, (0, 2, 0), (0, 2, 0), "cocoa", facing="east", age="0")
+    walker.body.x, walker.body.on_ground = 0.35, False  # it touches neither the cocoa nor the block
+    fill(walker.world.grid, (-1, 1, -1), (-1, 2, 1), block)
+    fill(walker.world.grid, (0, 1, -1), (0, 2, -1), "stone")
+    fill(walker.world.grid, (0, 1, 1), (0, 2, 1), "stone")
+    job = walker.job
+    job.pause_at = 0  # the search takes more than one tick
+    with pytest.raises(Failed) as failed:
+        walker.run(travel(job, utils.Vector(-5, 1, 4)))
+    assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(0.35)
+
+
+def test_does_not_fall_from_a_vine_beside_it():
+    """The only cell beside it is a vine high above the ground. On the official server this fall has cost health."""
+    grid = make_grid(radius=1)
+    fill(grid, (1, 7, 0), (1, 12, 0), "jungle_log")
+    fill(grid, (0, 7, 0), (0, 7, 0), "vine", east="true")
+    fill(grid, (0, 8, 0), (0, 8, 0), "cocoa", facing="east", age="1")
+    fill(grid, (-1, 7, -1), (-1, 7, -1), "stone")
+    fill(grid, (-1, 7, 0), (-1, 7, 0), "vine", north="true")
+    walker = Walker(grid, (-5, 1, 0))
+    walker.body.set_xyz(0.2625, 7.921, 0.5012)
+    try:
+        walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
+    except Failed:
+        pass
+    assert walker.body.y > 6
+
+
+@pytest.mark.parametrize("harm", ["fire", "lava"])
+def test_does_not_fall_into_something_while_it_gets_out(harm):
+    """It sinks on the way, and a part of it is still over its old cell. So it goes to another one first."""
+    walker = cocoa_over_a_vine()
+    grid = walker.world.grid
+    fill(grid, (-1, -1, -1), (0, -1, 1), "stone")
+    fill(grid, (-1, 0, -1), (-1, 0, 1), "air")
+    fill(grid, (0, 0, 0), (0, 0, 0), harm)
+    walker.body.on_ground = False
+    walker.run(travel(walker.job, utils.Vector(-1, 0, 0)))  # the walker looks at what it touches
+    assert grid.standing_on(walker.body.aabb).tuple == (-1, 0, 0)
+
+
+def test_gets_out_past_a_corner():
+    """The bot goes along the cocoa. A box around the whole way would touch it."""
+    walker = cocoa_over_a_vine()
+    grid = walker.world.grid
+    fill(grid, (-1, -2, -1), (-1, 0, 1), "air")
+    fill(grid, (0, 1, 1), (0, 1, 1), "air")
+    walker.body.set_xyz(0.1, 1, 0.95)
+    walker.run(travel(walker.job, utils.Vector(0, 1, 1)))
+    assert grid.standing_on(walker.body.aabb).tuple == (0, 1, 1)
+
+
+def test_does_not_step_on_magma_while_it_gets_out():
+    """The only cells to stand on are behind it."""
+    walker = cocoa_over_a_vine()
+    grid = walker.world.grid
+    fill(grid, (0, 1, 1), (0, 1, 1), "air")
+    for x, z in ((-1, 0), (0, 1), (0, -1)):
+        fill(grid, (x, 0, z), (x, 0, z), "magma_block")
+    x = walker.body.x
+    with pytest.raises(Failed) as failed:
+        walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
+    assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(x)
+
+
 @pytest.mark.parametrize("seed", [66, 120, 149, 349, 391, 410])
 def test_does_not_touch_harm_after_a_step_when_it_runs(seed):
     Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1), sprints=True)

@@ -1,7 +1,7 @@
 """Stone, ore and earth: digging what the bot sees, and stairs down when there is nothing.
 
 One rule is for every block that the bot takes away: it is in the ground by nature, and so is everything that touches
-it; nothing flows or falls when it is gone; the bot does not need it for a way back; and the tool gets what it drops.
+it; nothing flows or falls when it is gone; no way leads only over it; and the tool gets what it drops.
 Another one is for every place where the bot goes: there is a way back from it, by the same rules as every other way.
 So the stairs go one block down with each step.
 """
@@ -9,13 +9,14 @@ So the stairs go one block down with each step.
 import functools
 import itertools
 import math
+from collections import deque
 
 from . import blocks, config, logbot
 from .attached import SIDES
 from .collecting import SPECIAL, Blocks, Wanted, is_plain_log, pick_up
 from .digging import aim_at, dig, stand_still, tool_rules
 from .grid import Grid
-from .gridspace import GridSpace
+from .gridspace import MAX_FALL, GridSpace
 from .jobs import Failed, Reason
 from .leaves import is_grown_leaf
 from .moving import find_path, travel
@@ -55,6 +56,8 @@ MAX_STEPS = 60
 MIN_ABOVE_GROUND = 6  # above the lowest block of the world, there is bedrock below
 MAX_WAY_BACK = 3000  # cells of the search for it
 MAX_PLACES = 3  # to which there is a way, but none back
+MAX_DETOUR = 300  # cells of the search for a way around a block
+AROUND = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if x or z]
 
 
 class Mined(Wanted):
@@ -132,6 +135,9 @@ class Ground(Blocks):
         grid = self.job.world.grid
         return (coords in self.way_back or super().holds_something(coords) or not self.is_safe(coords)
                 or not all(self.is_nature(grid.get_state(*coords.offset(*side).tuple)) for side in SIDES))
+
+    def is_needed(self, coords):
+        return closes_a_way(self.job.world.grid, [coords])
 
     def may_dig(self, coords):
         state = self.job.world.grid.get_state(*coords.tuple)
@@ -243,7 +249,8 @@ class Ground(Blocks):
             raise Failed(Reason.MOVED, "in the air")
         first = DIRECTIONS.index(self.direction)
         for way in DIRECTIONS[first:] + DIRECTIONS[:first]:
-            if self.steps < MAX_STEPS and (cell, way) not in self.failed and self.is_good_step(cell, way):
+            if (self.steps < MAX_STEPS and (cell, way) not in self.failed and self.is_good_step(cell, way)
+                    and not closes_a_way(grid, cells_of_step(self.end_of_step(cell, way)))):
                 break
         else:
             return False
@@ -294,6 +301,42 @@ class Ground(Blocks):
         is_wanted = self.wanted.is_block(state)
         await dig(self.job, coords, aim[1], is_good)
         self.cut += is_wanted
+
+
+def closes_a_way(grid, gone):
+    """Whether somebody can get from one place to another over these blocks, and not any more when they are gone. It
+    asks only about the cells beside them, whoever has made the way and whether the bot has ever gone there."""
+    before, after = GridSpace(grid), GridSpace(Dug(grid, gone))
+    for cell in {coords.offset(dy=dy) for coords in gone for dy in (0, 1)}:  # low blocks are in the cell itself
+        middle = before.get_state_coords(cell)
+        now = after.get_state_coords(cell)
+        if not middle.is_reachable or now.is_reachable and now.platform_y == middle.platform_y:
+            continue
+        beside = [before.get_state_coords(cell.offset(dx, dy, dz)) for dx, dz in (*AROUND, (0, 0))
+                  for dy in range(-MAX_FALL, MAX_FALL + 1) if dx or dy or dz]
+        ends = {state.coords for state in beside if before.can_go(middle, state)}
+        good = set()  # from where all ends can be reached
+        for start in [state.coords for state in beside if state.is_reachable and before.can_go(state, middle)]:
+            if not reaches(after, start, ends - {start}, good):
+                return True
+            good.add(start)
+    return False
+
+
+def reaches(space, start, ends, good):
+    """Whether there is a way to all ends, soon found: they are near."""
+    seen, waiting, missing = {start}, deque([start]), set(ends)
+    while waiting and missing and len(seen) < MAX_DETOUR:
+        coords = waiting.popleft()
+        if coords in good:
+            return True
+        missing.discard(coords)
+        for state in space.neighbours_of(coords):
+            if state.coords not in seen:
+                seen.add(state.coords)
+                missing.discard(state.coords)
+                waiting.append(state.coords)
+    return not missing
 
 
 def cells_of_step(to):

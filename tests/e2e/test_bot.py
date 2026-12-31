@@ -375,6 +375,33 @@ def test_follow(bot, arena, commander):
     assert arena.position() == stopped
 
 
+def test_gets_out_of_a_vine_with_cocoa_above(bot, arena, commander):
+    """There is no room in the middle of the cell, and all ways begin there."""
+    y = FLOOR
+    arena(f"fill ~1 {y} 0 ~1 {y + 5} 0 jungle_log", f"setblock ~0 {y} 0 vine[east=true]",
+          f"setblock ~0 {y + 1} 0 cocoa[facing=east,age=1]")
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.2625 {y + 0.92} 0.5012", f"tp {COMMANDER} ~-8.5 {y} 0.5")
+    commander.say("follow")
+    wait_until(lambda: arena.distance(-8.5, 0.5) < 3.5, what="the bot is there")
+
+
+def test_does_not_fall_from_a_vine_with_cocoa_above(bot, arena, commander):
+    """Beside it is only another vine, six blocks above the ground."""
+    y = FLOOR + 6
+    arena(f"fill ~1 {y} 0 ~1 {y + 5} 0 jungle_log", f"setblock ~0 {y} 0 vine[east=true]",
+          f"setblock ~0 {y + 1} 0 cocoa[facing=east,age=1]", f"setblock ~-1 {y} -1 stone",
+          f"setblock ~-1 {y} 0 vine[north=true]", f"effect give {BOT} instant_health 1 5")
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.26249 {y + 0.921} 0.5012", f"tp {COMMANDER} ~-8.5 {FLOOR} 8.5")
+    time.sleep(0.5)  # until the bot hangs there
+    commander.say("follow")
+    time.sleep(6)
+    assert arena.position()[1] > y - 1 and arena.health() == 20
+
+
 @pytest.mark.parametrize("persistent", ["false", "true"])
 def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
     """As after cutting the trunk in the middle of a tree. It does not cut what somebody has placed."""
@@ -1441,6 +1468,18 @@ def test_comes_up_after_two_orders(bot, arena, commander, hill):
     answer(commander, before, "I have", 180)
     assert arena.cell()[1] < y
     ends_and_comes_up(arena, commander, "debug get 1 coal", y)
+
+
+@pytest.mark.alone
+def test_comes_up_out_of_a_pit(bot, arena, commander, hill):
+    """One step leads out of it, and the bot has not come there by mining."""
+    y = hill
+    arena(f"fill ~0 {y - 2} 0 ~0 {y - 1} 0 air", f"setblock ~1 {y - 1} 0 air", f"tp {BOT} ~0.5 {y - 2} 0.5",
+          f"tp {COMMANDER} ~0.5 {y} -4.5 0 0")
+    bot.teleports += 1
+    time.sleep(0.5)
+    ends_and_comes_up(arena, commander, "debug get 1 cobblestone", y)
+    assert held(arena, "cobblestone") >= 1
 
 
 @pytest.mark.alone
