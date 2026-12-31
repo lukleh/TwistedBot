@@ -45,6 +45,7 @@ class Hut:
         self.cells = cells  # on the ground, in which the bot can stand
         self.order = order  # for which it stands, or None
         self.blocks = {}  # coordinates: name
+        self.material = MATERIAL
         self.sent = {}  # coordinates: name, number and tick, of clicks without an answer
         self.retry_at = 0
         self.grid.kept.append(self.blocks)
@@ -190,12 +191,12 @@ async def take_shelter(job, length=1):
     raise reason or Failed(Reason.NOT_FOUND, "there is no place for my hut")
 
 
-async def build(job, cells):
+async def build(job, cells, material=MATERIAL):
     """The walls and the first part of the roof from the first cell. The rest of the roof needs the part before it, and
     the bot sees the side of that from below the next one."""
     world, grid, cell = job.world, job.world.grid, cells[0]
     await stand_in(job, cell)
-    needed, have = blocks_for_hut(world, *cells), sum(material_of(world).values())
+    needed, have = blocks_for_hut(world, *cells), sum(material_of(world, material).values())
     if have < needed:
         raise Failed(Reason.MISSING, f"I need {needed} blocks for my hut, such as planks, and have {have}")
     hut = job.bot.hut
@@ -204,6 +205,7 @@ async def build(job, cells):
         hut = None
     if hut is None:
         hut = job.bot.hut = Hut(world, cells, job.order)
+    hut.material = material
     hut.cells, hut.order = cells, job.order  # one that did not open is still its own
     while True:
         if grid.standing_on(job.body.aabb) not in cells:
@@ -216,7 +218,7 @@ async def build(job, cells):
             await stand_in(job, place.offset(dy=-2))
             await put(job, hut, place)
         elif place != roof:
-            name = next(iter(material_of(world)), None)
+            name = next(iter(material_of(world, material)), None)
             if name and len(cells) > 1 and click_to_place(world, job.body.position_eyelevel, place, name) is None:
                 # something hides it, such as a rock beside the room
                 await stand_in(job, min(cells, key=lambda cell: cell.offset(dy=place.y - cell.y).distance(place)))
@@ -244,12 +246,12 @@ async def stand_in(job, cell):
     raise Failed(Reason.MOVED, f"I cannot stand still at {cell}")
 
 
-def material_of(world):
+def material_of(world, material=MATERIAL):
     """How many blocks the bot has for it by their name, the best first."""
     counts = Counter()
     for _, item in world.inventory.occupied_slots():
         counts[item.name] += item.count
-    return {name: counts[name] for name in MATERIAL if name in counts}
+    return {name: counts[name] for name in material if name in counts}
 
 
 def support_for(world, roof):
@@ -275,7 +277,7 @@ async def put(job, hut, place, is_jumping=False):
         hut.sent[place] = name, job.bot.sequence, world.game_ticks
 
     for _ in range(MAX_ATTEMPTS):
-        name = next(iter(material_of(world)), None)
+        name = next(iter(material_of(world, hut.material)), None)
         if name is None:
             raise Failed(Reason.MISSING, "I have no more blocks for my hut")
         await hold_item(job, name)

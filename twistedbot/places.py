@@ -118,6 +118,7 @@ class Places:
     def __init__(self):
         self.named = {}  # {name: (name of the dimension, coords)}
         self.trails = {}  # by the name of the dimension
+        self.home = None  # the house that it has built, see home.py
         self.had_things_at = None  # tick
 
     def trails_of(self, world):

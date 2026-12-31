@@ -67,13 +67,27 @@ class UsingServer:
                 self.put(coords, "snow", layers=str(int(state.properties["layers"]) + 1))
             elif (self.world.is_in_tag("block", grid.get_state(*cell.tuple).block_id, "replaceable")
                   and not self.is_in_the_way(cell, held.name)):
-                self.put(cell, self.world.inventory.held_item.name)
+                self.put_whole(cell, held.name)
         if self.answers:
             came(self.world, "block_changed_ack", sequence=sequence)
 
     def is_in_the_way(self, cell, name):
         """The server places nothing solid into a player."""
         return blocks.state(find_state(name)).is_full and using.is_in_cell(self.world.bot.bot_object.aabb, cell)
+
+    def put_whole(self, cell, name):
+        """DoorBlock and BedBlock have two parts, and look where the player looks."""
+        look = utils.yaw_pitch_to_vector(self.world.bot.bot_object.yaw, 0)
+        ways = {"south": (0, 1), "north": (0, -1), "east": (1, 0), "west": (-1, 0)}
+        facing = max(ways, key=lambda way: ways[way][0] * look.x + ways[way][1] * look.z)
+        if name.endswith("_door"):
+            self.put(cell, name, facing=facing, half="lower")
+            self.put(cell.offset(dy=1), name, facing=facing, half="upper")
+        elif name.endswith("_bed"):
+            self.put(cell, name, facing=facing, part="foot")
+            self.put(cell.offset(ways[facing][0], 0, ways[facing][1]), name, facing=facing, part="head")
+        else:
+            self.put(cell, name)
 
     def put(self, coords, name, **properties):
         self.changed.append(coords)

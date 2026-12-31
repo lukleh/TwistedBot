@@ -24,7 +24,8 @@ A goal gets only what the goals before it do not need.
 - [ ] cooked food, a field with wheat, animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [ ] a chest at home for what it does not carry, a mine to come back to
-- [ ] a house with light, a door, chests and a furnace, also for the player
+- [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there
+- [ ] a chest in it
 - [ ] diamond tools and armor
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
 - [ ] Nether, brewing, End
@@ -63,3 +64,25 @@ A goal gets only what the goals before it do not need.
 - [ ] times from the records of what the bot has done, so that it learns
 - [ ] danger and distance as a part of the cost
 - [ ] a log of plan, step and result, one line each
+
+## Building, after the first home
+
+The first home has one fixed shape. That is to get a bot that settles, not how it should build.
+
+- [ ] a house from what it is for: rooms and things as needs (sleep, store, make, a field, animals, the player), and
+      the bot finds a shape for them
+- [ ] the site decides too: slopes, water, trees, a hill to dig into, instead of only level ground
+- [ ] material by what is there and what it is for, with a look that is the same all over the house
+- [ ] rules that every design has to pass, whoever has made it: closed, lit, all reachable, stands without help,
+      nothing of a player is changed. They are checked on the plan, before the first block
+- [ ] the same planner in space: a task such as "a house" divides into rooms, a room into walls, roof, door, light and
+      furniture (HTN). Each part has needs in space: a bed at a wall, a door that can be reached, light everywhere
+- [ ] the order of the blocks from what each needs: something that holds it, and a place to put it from (GOAP)
+- [ ] hard rules for the inside: free paths, nothing in front of the door, and every thing can be used from a cell where
+      the bot, or a player, can stand and which it can reach
+- [ ] scores for the inside: things that are used together are close (chests beside the crafting table and the furnace),
+      short ways, symmetry, materials that match, even light, no clutter
+- [ ] shape and position are a search on the real ground, which the planner asks as it asks the search for a way
+- [ ] many designs, a score, the best one: a search, so that no template is needed. Later the scores can be learned
+- [ ] to build any plan of blocks in an order in which each can be placed and reached, with scaffolding
+- [ ] to add a room to a house that stands, and to repair it

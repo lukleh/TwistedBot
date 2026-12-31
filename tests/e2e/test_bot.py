@@ -1629,6 +1629,39 @@ def test_lives_alone(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_builds_a_home_and_stays_there(arena, commander, morning):
+    """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door")))
+        bot.wait_for("my home is at", 100)
+        x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+
+        def there():
+            """How many of each are in the house, by what the server shows around it."""
+            places = [(x + dx, y + dy, z + dz) for dx in range(-4, 5) for dz in range(-4, 5) for dy in (0, 1)]
+            return {name: sum("Test passed" in arena(f"execute if block ~{a - MIDDLE} {b} {c} {name}")
+                              for a, b, c in places) for name in ("white_bed", "crafting_table", "furnace", "oak_door")}
+        whole = {"white_bed": 2, "crafting_table": 1, "furnace": 1, "oak_door": 2}
+        assert there() == whole
+        wait_until(lambda: math.dist(arena.position(), (x, y, z)) > 12, 30, "it goes on with other things")
+        arena("time set 12600")
+        bot.wait_for("sleep in the bed", 50)
+        time.sleep(1)
+        arena("time set 0")
+        wait_until(lambda: math.dist(arena.position(), (x, y, z)) > 8, 30, "it leaves the house")
+        assert there() == whole and held(arena, "white_bed") == 0
+        arena(f"give {BOT} raw_iron 3", f"give {BOT} coal 3")
+        wait_until(lambda: held(arena, "iron_ingot") == 3, 60, "it has smelted it")
+        assert there() == whole and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
     """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
     bot = join(arena, options=())
