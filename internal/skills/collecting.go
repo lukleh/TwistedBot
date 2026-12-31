@@ -23,6 +23,8 @@ const (
 	usualStack    = 64
 	givenUpTicks  = 2400 // until the bot tries again what it could not get to
 	tryAgainTicks = 100  // when something was only in the way
+
+	mostTicksAlong = 600 // for more than it needs now; something may wait for that
 )
 
 // wanted is what the bot collects: one kind of item, or some that are as good as each other.
@@ -275,7 +277,8 @@ type deposit interface {
 }
 
 // takeAlong what is right beside the bot when it has enough for the moment: it would come back for it later. Only what it
-// can use, and only when it lives on its own: somebody who asks for a number gets that. What does not work is left there.
+// can use and not for long, and only when it lives on its own: somebody who asks for a number gets that. What does not
+// work is left there.
 func takeAlong(j *bot.Job, w wanted, from source) {
 	b := j.Bot
 	more, ok := from.(deposit)
@@ -283,6 +286,7 @@ func takeAlong(j *bot.Job, w wanted, from source) {
 		return
 	}
 	defer j.Doing("take more %s along", w.name)()
+	ends := b.Ticks + mostTicksAlong
 	failed := routine.Try(func() {
 		for hasTaken := false; ; {
 			drops, _, _ := w.drops(b)
@@ -292,7 +296,7 @@ func takeAlong(j *bot.Job, w wanted, from source) {
 					giveUpDrop(b, drops[0], failed)
 					panic(failed)
 				}
-			case isOfUse(b, w.name) && more.hasMoreHere(j):
+			case b.Ticks < ends && isOfUse(b, w.name) && more.hasMoreHere(j):
 				from.get(j)
 				hasTaken = true
 			default:

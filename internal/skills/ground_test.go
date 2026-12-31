@@ -557,6 +557,21 @@ func TestTakesOreAlongThatIsRightBeside(t *testing.T) {
 	}
 }
 
+// What waits for the ore does not wait for all of a long vein.
+func TestTakesNotAllOfALongVein(t *testing.T) {
+	t.Parallel()
+	world := meadow()
+	fill(world, 3, 1, -20, 7, 3, 20, "stone")
+	fill(world, 3, 1, -20, 4, 2, 20, "coal_ore")
+	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+	order := getMore("coal", 2)
+	order.Skill = liveAlone
+	q.wants(q.ends(order, 5000), "")
+	if got := q.held("coal"); got <= 2 || q.Ticks > 2*mostTicksAlong {
+		t.Errorf("%d in %d ticks", got, q.Ticks)
+	}
+}
+
 // Of what there is enough everywhere it takes no more than it needs.
 func TestTakesNoStoneAlong(t *testing.T) {
 	t.Parallel()
