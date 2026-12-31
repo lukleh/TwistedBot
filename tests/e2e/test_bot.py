@@ -1081,6 +1081,49 @@ def test_smelts_without_enough_fuel(bot, arena, commander):
     assert content(arena, 5, y, 5) == {}
 
 
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(bot, arena, commander):
+    """A stick burns 50 ticks in a smoker, and a piece of beef needs 100."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} stick 8")
+    ask(commander, f"debug smelt 4 beef with stick {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "stick")) == (4, 0) and content(arena, 5, y, 5) == {}
+
+
+def test_fire_does_not_go_out_on_a_slow_connection(arena, commander):
+    """Bamboo burns 25 ticks in a smoker, and an answer needs 4."""
+    y, connection = FLOOR, SlowConnection(HOST, PORT, 0.1)
+    bot = join(arena, port=connection.port)
+    try:
+        time.sleep(1)
+        arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} bamboo 16")
+        time.sleep(1)
+        ask(commander, f"debug smelt 4 beef with bamboo {MIDDLE + 5} {y} 5", timeout=60)
+        assert (held(arena, "cooked_beef"), held(arena, "bamboo")) == (4, 0) and content(arena, 5, y, 5) == {}
+    finally:
+        bot.stop()
+        connection.close()
+        wait_until(lambda: BOT not in arena.players())
+
+
+def test_burns_what_it_has_picked_up(bot, arena, commander):
+    y = FLOOR
+    x, _, z = arena.cell()
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef",
+          f"summon item ~{x} {y} {z} {{Item:{{id:coal,count:2}},PickupDelay:0}}")
+    wait_until(lambda: held(arena, "coal") == 2)
+    ask(commander, f"debug smelt 1 beef with coal {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "coal")) == (1, 1) and content(arena, 5, y, 5) == {}
+
+
+def test_fuel_comes_back_to_a_full_inventory(bot, arena, commander):
+    """Its place is free only while it is in the furnace. The result does not get it."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} dirt {34 * 64}", f"give {BOT} beef 2", f"give {BOT} coal 3")
+    ask(commander, f"debug smelt 1 beef with coal {MIDDLE + 5} {y} 5", "no room for cooked_beef", timeout=60)
+    assert (held(arena, "beef"), held(arena, "coal")) == (1, 2)
+    assert content(arena, 5, y, 5) == {2: ("cooked_beef", 1)}
+
+
 def test_places_where_it_stands(bot, arena, commander):
     """It has to go away first."""
     arena(f"give {BOT} cobblestone")
