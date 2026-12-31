@@ -138,6 +138,7 @@ type Bot struct {
 	verbs    map[string]*Command
 	handlers map[reflect.Type][]func(any)
 	watchers []func()
+	states   map[reflect.Type]any
 }
 
 // New makes a bot that is not connected yet.
