@@ -36,8 +36,9 @@ type knownPlace struct {
 
 // places are what the bot remembers, also when it is started again.
 type places struct {
-	home   *home
-	things map[knownPlace]*landmark // by each cell of them
+	home    *home
+	things  map[knownPlace]*landmark // by each cell of them
+	respawn *knownPlace              // the bed where it comes back after a death
 
 	named  map[string]knownPlace
 	trails map[string]*trails     // by the dimension
