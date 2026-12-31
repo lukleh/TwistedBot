@@ -202,3 +202,109 @@ func TestHuntsWhereItDoesNotSeeTheWay(t *testing.T) {
 		}
 	}
 }
+
+// ---- out of sight
+
+// pasture is a field with a high wall to the north of the bot, up to x 40. The bot sees with its own eyes there,
+// and the server sends it all animals.
+func pasture(t *testing.T) *field {
+	world := testworld.New(4, "stone")
+	testworld.Fill(world, geom.Cell{X: -40, Y: 1, Z: 4}, geom.Cell{X: 40, Y: 5, Z: 4}, "stone")
+	f := newField(t)
+	f.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	for _, column := range world.Columns() {
+		f.Apply(protocol.LevelChunk{Chunk: world.Chunk(column)})
+	}
+	f.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.5, Y: 1, Z: 0.5}})
+	f.has(bot.FirstRowSlot, "iron_sword")
+	f.Status.GameMode, f.Status.IsKnown, f.Status.Health, f.Status.Food = bot.Survival, true, 20, 20
+	for end := f.Looks() + 3; f.Looks() < end; {
+		f.tick()
+	}
+	return f
+}
+
+// until the function says that it is enough, or so many ticks have passed.
+func (f *field) until(ticks int, isEnough func() bool) bool {
+	for range ticks {
+		if f.tick(); isEnough() {
+			return true
+		}
+	}
+	return false
+}
+
+// hunt with the herd, as one try of an order. The channel gets whether it was of use.
+func (f *field) startsToHunt(h *herd) chan bool {
+	done := make(chan bool, 1)
+	f.Jobs.Give(bot.Order{Skill: "hunt", Title: "hunt", Run: func(j *bot.Job) {
+		_, ok := h.get(j)
+		done <- ok
+	}})
+	return done
+}
+
+// The cow has gone round the end of the wall. It is out of sight for longer than the bot remembers an animal, and stands
+// behind the corner: the bot goes to where it was, sees it again and gets it.
+func TestGoesOnAfterAnAnimalOutOfSight(t *testing.T) {
+	f := pasture(t)
+	cow := f.mob(20, "cow", 44.5, 2.5)
+	f.tick()
+	done := f.startsToHunt(f.herd("beef"))
+	f.until(20, func() bool { return f.Body.Position.X > 2 })
+	f.put(cow, geom.Vec{X: 36.5, Y: 1, Z: 8.5})
+	hasForgotten := false
+	f.until(900, func() bool {
+		hasForgotten = hasForgotten || f.Entities.Get(20) == nil
+		return len(f.attacks) > 0 || len(done) > 0
+	})
+	if !hasForgotten || len(f.attacks) == 0 {
+		t.Error("forgotten:", hasForgotten, "hit:", len(f.attacks), "at", f.Body.Position)
+	}
+}
+
+// The server says where the cow is, but the bot has not seen it go there. It looks where it saw it last, and has lost it.
+func TestDoesNotKnowWhereAnAnimalHasGone(t *testing.T) {
+	f := pasture(t)
+	h, was := f.herd("beef"), geom.Vec{X: 5.5, Y: 1, Z: -14.5}
+	cow := f.mob(20, "cow", was.X, was.Z)
+	f.tick()
+	done := f.startsToHunt(h)
+	f.until(20, func() bool { return f.Body.Position.Z < -1 })
+	hidden := geom.Vec{X: -30.5, Y: 1, Z: 30.5}
+	f.put(cow, hidden)
+	nearest := was.Distance(f.Body.Position)
+	f.until(900, func() bool {
+		nearest = min(nearest, was.Distance(f.Body.Position))
+		return len(done) > 0
+	})
+	if len(done) == 0 || <-done || nearest > 1.5 || f.Body.Position.Distance(was) > 3 {
+		t.Fatal("it has not looked where the cow was:", nearest, f.Body.Position)
+	}
+	if h.next() != nil {
+		t.Error("it hunts what it does not see")
+	}
+
+	// It has not cost much yet, so the bot hunts it when it sees it again, but others go first.
+	f.put(cow, was.Offset(6, 0, 0))
+	f.until(5, func() bool { return false })
+	if h.next() != cow {
+		t.Error("it does not hunt it again")
+	}
+	other := f.mob(21, "cow", was.X-20, was.Z)
+	f.tick()
+	if h.next() != other {
+		t.Error("the one that it has lost goes first")
+	}
+	f.Apply(protocol.RemoveEntities{Entities: []int{21}})
+	h.hasLost(cow)
+	f.until(5, func() bool { return false })
+	if h.next() != nil {
+		t.Error("it starts over and over")
+	}
+	f.Ticks += unreachableTicks
+	f.until(5, func() bool { return false })
+	if h.next() != cow {
+		t.Error("that is not for ever")
+	}
+}

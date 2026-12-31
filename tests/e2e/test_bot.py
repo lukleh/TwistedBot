@@ -2068,6 +2068,21 @@ def test_hunts(bot, arena, commander, name, item, sword):
 
 
 @pytest.mark.alone
+def test_goes_on_after_an_animal_behind_a_wall(bot, arena, commander):
+    """It goes round the end of the wall after the bot has seen it, and the way there takes longer than the five seconds
+    for which the bot remembers it."""
+    y = FLOOR
+    arena(f"fill ~-20 {y} 4 ~14 {y + 4} 4 stone", f"tp {BOT} ~-17.5 {y} 0.5")
+    bot.teleports += 1
+    animal(arena, "cow", 17.5, 2.5, ",NoAI:1b")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    wait_until(lambda: arena.position()[0] > -15, 10, "it goes to the cow")
+    arena(f"tp @e[tag=mob] ~13.5 {y} 8.5")
+    answer(commander, before, "get 1 beef finished", 40)
+
+
+@pytest.mark.alone
 def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
