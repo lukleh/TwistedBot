@@ -36,22 +36,23 @@ def top_of(state, is_post_floor=False):
 class NodeState:
     """The bot with its feet in the cell x, y, z. At the start it is already there, whatever it stands on."""
 
-    def __init__(self, grid, x, y, z, is_start=False):
+    def __init__(self, space, x, y, z, is_start=False):
         self.x = x
         self.y = y
         self.z = z
         self.coords = utils.Vector(x, y, z)
         self.center_x = x + 0.5
         self.center_z = z + 0.5
-        below, self.block, above = (grid.get_state(x, y + i, z) for i in (-1, 0, 1))
+        below, self.block, above = (space.block_at(x, y + i, z) for i in (-1, 0, 1))
         self.can_hold = self.block.is_water or self.block.is_climbable
         floor = self._floor(top_of(below, is_start), top_of(self.block, is_start))
         self.platform_y = y if floor is None else floor
         harmful = self.block.is_harmful or above.is_harmful or (floor is not None and below.is_harmful)
         self.can_be = (
             not harmful  # so it is not unknown either
-            and grid.is_free(AABB(x + NEAR, self.platform_y, z + NEAR,
-                                  x + FAR, self.platform_y + config.PLAYER_HEIGHT, z + FAR), opens_doors=True)
+            and (floor is not None or self.can_hold or is_start)  # in the air it does not matter
+            and space.is_free(AABB(x + NEAR, self.platform_y, z + NEAR,
+                                   x + FAR, self.platform_y + config.PLAYER_HEIGHT, z + FAR))
         )
         self.can_stand = self.can_be and floor is not None
         jump_factor = below.jump_factor if self.block.jump_factor == 1 else self.block.jump_factor
@@ -93,7 +94,19 @@ class GridSpace:
         self.grid = grid
         self.start = start
         self.cache = {}
+        self.blocks = {}  # each block is asked for many times
         self.columns = {}  # what the bot needs free on its way is the same for most of the neighbours of a cell
+
+    def block_at(self, x, y, z):
+        key = x, y, z
+        try:
+            return self.blocks[key]
+        except KeyError:
+            state = self.blocks[key] = self.grid.get_state(x, y, z)
+            return state
+
+    def is_free(self, box):
+        return self.grid.is_free(box, True, self.block_at)  # it opens doors
 
     def get_state_coords(self, coords):
         return self.get_state(coords.x, coords.y, coords.z)
@@ -102,7 +115,7 @@ class GridSpace:
         key = (x, y, z)
         state = self.cache.get(key)
         if state is None:
-            state = NodeState(self.grid, x, y, z, is_start=key == (self.start and self.start.tuple))
+            state = NodeState(self, x, y, z, is_start=key == (self.start and self.start.tuple))
             self.cache[key] = state
         return state
 
@@ -137,8 +150,6 @@ class GridSpace:
             return False
         if dx == 0 and dz == 0:
             return self._can_go_vertically(from_state, to_state)
-        if dx != 0 and dz != 0 and not self._is_corner_harmless(from_state, to_state):
-            return False
         start, end = from_state.platform_y, to_state.platform_y
         rise = end - start
         if from_state.can_hold and not from_state.can_stand:
@@ -147,7 +158,7 @@ class GridSpace:
                 return False
         elif fops.gt(rise, from_state.max_rise):
             return False
-        if -rise > MAX_FALL:
+        if -rise > MAX_FALL or dx != 0 and dz != 0 and not self._is_corner_harmless(from_state, to_state):
             return False
         level = max(start, end)
         highest = level + config.PLAYER_HEIGHT  # what the head can touch on the way
@@ -158,10 +169,10 @@ class GridSpace:
             and self._is_harmless(to_state, highest)
             and self._is_column_free(from_state, start, level)
             and self._is_column_free(to_state, end, level)
-            and self.grid.is_free(AABB(
+            and self.is_free(AABB(
                 min(from_state.x, to_state.x) + NEAR, level, min(from_state.z, to_state.z) + NEAR,
                 max(from_state.x, to_state.x) + FAR, level + config.PLAYER_HEIGHT,
-                max(from_state.z, to_state.z) + FAR), opens_doors=True)
+                max(from_state.z, to_state.z) + FAR))
         )
 
     @staticmethod
@@ -185,7 +196,7 @@ class GridSpace:
         """Whether there is nothing harmful in the column from the feet up to the height."""
         key = state.x, state.y, state.z, top
         if key not in self.columns:
-            self.columns[key] = not any(self.grid.get_state(state.x, y, state.z).is_harmful
+            self.columns[key] = not any(self.block_at(state.x, y, state.z).is_harmful
                                         for y in range(state.y, utils.grid_shift(top - fops.TOLERANCE) + 1))
         return self.columns[key]
 
@@ -193,16 +204,16 @@ class GridSpace:
         """Room to jump up from the bottom to the level, or to fall down from it."""
         key = state.x, state.z, bottom, level, "free"
         if key not in self.columns:
-            self.columns[key] = self.grid.is_free(AABB(
+            self.columns[key] = self.is_free(AABB(
                 state.x + NEAR, bottom, state.z + NEAR,
-                state.x + FAR, level + config.PLAYER_HEIGHT, state.z + FAR), opens_doors=True)
+                state.x + FAR, level + config.PLAYER_HEIGHT, state.z + FAR))
         return self.columns[key]
 
     def is_danger_behind(self, from_state, to_state):
         """Whether the bot would touch something harmful if it went a little too far."""
         dx, dz = to_state.x - from_state.x, to_state.z - from_state.z
         return any(
-            self.grid.get_state(to_state.x + i, y, to_state.z + j).is_harmful
+            self.block_at(to_state.x + i, y, to_state.z + j).is_harmful
             for i in {0, dx} for j in {0, dz} if i or j
             for y in range(to_state.y, max(from_state.y, to_state.y) + 3))
 
@@ -216,6 +227,6 @@ class GridSpace:
         top = max(max(from_state.y, to_state.y) + 1 + rises, utils.grid_shift(head - fops.TOLERANCE))
         for x, z in ((from_state.x, to_state.z), (to_state.x, from_state.z)):
             for y in range(min(from_state.y, to_state.y) - 1, top + 1):
-                if self.grid.get_state(x, y, z).is_harmful:
+                if self.block_at(x, y, z).is_harmful:
                     return False
         return True

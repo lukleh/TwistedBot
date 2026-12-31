@@ -77,6 +77,24 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
 - [x] when a block changes, its section is forgotten, and divided again only when a search comes there
 - [ ] the ways that the bot has walked stay in the graph when the chunks are gone
 
+## The price of digging and building
+
+The search takes the world as it is. To reach ore it asks for one block after another whether there is a way, and only then digs stairs somewhere. It cannot see that three blocks of a bridge are better than eighty steps around.
+
+- [ ] one price for all: ticks. A step, a block to dig with the tool that the bot has, a block to place and to get again
+- [ ] the search from cell to cell can dig and place, and says which blocks. It goes over the areas in the same way: a wall between two areas has a price too
+- [ ] what cannot be undone or is worth something costs more: what a player has built never, its own house never, the only way back never
+- [ ] what it has placed on its way it takes with it only when it needs it. A bridge or stairs that it will use again stay, and are known as ways
+- [ ] it checks before each block that there is still a way back, by the same search
+- [ ] `tools/evaluate/search.py` gets ways that need digging or a bridge, with the best price
+
+Cases from runs that this has to solve, and that get no patch of their own:
+
+- iron in sight, 45 to 54 cells beside it, no way to any: 5 to 18 seconds for each group, 89 seconds of standing (the bot on a player's server)
+- coal everywhere in a mountain: 108 seconds of choosing among blocks that it cannot get to
+- its own stairs, closed at the top by its night room: the way out was a routine of its own
+- "there is no room for my crafting table" in a tunnel one block wide: a niche costs two blocks
+
 ## Building, after the first home
 
 The first home has one fixed shape. That is to get a bot that settles, not how it should build.
