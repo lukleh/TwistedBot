@@ -2,6 +2,7 @@
 
 import math
 
+import pytest
 from builder import fill
 from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
@@ -135,6 +136,82 @@ def test_goes_on_after_a_danger(field, monkeypatch):  # noqa: F811
     monkeypatch.setattr(exploring, "walk", interrupted)
     assert explore(field).reason is None and len(walks) == 2
     assert distance(place(field), Vector(0, 1, 0)) > 20
+
+
+def moved_while_it_searches(world, monkeypatch, *positions):
+    """A danger does it, each time that others get a chance to run."""
+    moves = iter(positions)
+
+    async def pause(job):
+        if position := next(moves, None):
+            world.bot.bot_object.set_xyz(*position)
+            job.interruptions += 1
+            await job.tick()
+    monkeypatch.setattr(jobs.Job, "pause", pause)
+
+
+def test_searches_again_when_a_danger_came_during_the_search(field, monkeypatch):  # noqa: F811
+    """The bot is on a platform two blocks high now. The way down is over the stair, not to where the bot was."""
+    fill(field.grid, (-12, 1, 1), (12, 2, 4), "stone")
+    fill(field.grid, (1, 1, 0), (1, 1, 0), "stone")
+    moved_while_it_searches(field, monkeypatch, (0.5, 3, 1.5))
+    field.bot.jobs.order("explore")
+    server, heights = DiggingServer(field), []
+    for _ in range(1500):
+        play(field, server, 1)
+        if field.bot.bot_object.on_ground:
+            heights.append(field.bot.bot_object.position.y)
+        if field.bot.jobs.command is None:
+            break
+    assert field.bot.jobs.history[-1].reason is None and distance(place(field), Vector(0, 1, 1)) > 20
+    assert 3 in heights and max(a - b for a, b in zip(heights, heights[1:], strict=False)) <= 1
+
+
+@pytest.mark.parametrize("position", [(5.5, 1, 0.5), (5.5, 4, 5.5)])
+def test_goes_from_where_a_danger_has_left_it(field, monkeypatch, position):  # noqa: F811
+    """Too far for the old way, or still in the air."""
+    moved_while_it_searches(field, monkeypatch, position)
+    assert explore(field).reason is None and distance(place(field), Vector(5, 1, 0)) > 20
+
+
+def test_is_not_closed_in_any_more(field, monkeypatch):  # noqa: F811
+    """There was no way from the old place, but the bot is outside now."""
+    corridor(field, -3, 3)
+    monkeypatch.setattr(exploring, "CELLS_AT_ONCE", 1)
+    moved_while_it_searches(field, monkeypatch, (0.5, 1, 5.5))
+    assert explore(field).reason is None and distance(place(field), Vector(0, 1, 5)) > 20
+
+
+def test_ends_when_something_moves_it_all_the_time(field, monkeypatch):  # noqa: F811
+    moved_while_it_searches(field, monkeypatch, *((x % 7 + 0.5, 1, 0.5) for x in range(1000)))
+    monkeypatch.setattr(exploring, "MAX_CELLS", 100)
+    monkeypatch.setattr(exploring, "MIN_GAIN", 3)
+    result = explore(field, 3000)
+    assert result.reason is Reason.STUCK and result.detail
+
+
+def flood_on_the_way(world, end):
+    """The end of the corridor to which the bot goes, when it is not there yet."""
+    world.bot.jobs.order("explore")
+    server = DiggingServer(world)
+    play(world, server, 1500, until=lambda: place(world) and place(world).x > 4)
+    assert place(world).x == 5
+    fill(world.grid, (end, 1, 0), (end, 1, 0), "water")
+    play(world, server, 1500)
+    return world.bot.jobs.history[-1]
+
+
+def test_goes_elsewhere_when_the_place_is_flooded(field):  # noqa: F811
+    corridor(field, -10, 13)
+    assert flood_on_the_way(field, 13).reason is None
+    assert place(field).x == -10
+
+
+def test_does_not_end_well_in_water(field):  # noqa: F811
+    """The other side is too near."""
+    corridor(field, -5, 13)
+    result = flood_on_the_way(field, 13)
+    assert result.reason is Reason.NO_PATH and result.detail
 
 
 def test_another_dimension_is_new(field):  # noqa: F811

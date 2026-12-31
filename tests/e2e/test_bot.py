@@ -1245,6 +1245,18 @@ def test_explores(bot, arena, commander):
         arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
 
 
+def test_explores_elsewhere_when_the_place_is_flooded(bot, arena, commander):
+    """In a corridor. The water comes to its longer end while the bot goes there."""
+    y = FLOOR
+    arena(f"fill ~-11 {y} -1 ~14 {y + 2} 1 glass", f"fill ~-10 {y} 0 ~13 {y + 1} 0 air")
+    time.sleep(0.3)
+    before = commander.say("debug explore")
+    wait_until(lambda: arena.position()[0] > 4)
+    arena(f"setblock ~13 {y} 0 water")
+    answer(commander, before, "explore finished", timeout=60)
+    assert arena.cell() == (-10, y, 0)
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
