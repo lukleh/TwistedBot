@@ -133,3 +133,7 @@ How good the search for a way is shows without a server, on the ground of the sa
 
 	uv run tools/evaluate/search.py --world ~/scenarios-world --source /path/to/the/version/before --save before.json
 	uv run tools/evaluate/search.py --world ~/scenarios-world --compare before.json
+
+What happened in a run is in its log. This makes one line of numbers out of each: deaths, how long the bot stood, slow searches, steps that did not work, and when it had its first tools and a house. `--compare` puts earlier logs beside them.
+
+	uv run tools/evaluate/logs.py bot_log.*.txt --why
