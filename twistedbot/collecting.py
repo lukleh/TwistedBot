@@ -13,7 +13,7 @@ from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to
 from .gridspace import GridSpace
 from .inventory import MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
-from .leaves import is_grown_leaf
+from .leaves import is_grown_leaf, remember_tree
 from .moving import Area, cell_below, find_path, go_back_along, place_of, travel
 from .skills import PAUSE, commander_entity
 from .utils import Vector, vector_to_yaw_pitch
@@ -478,6 +478,7 @@ class Blocks:
             if not nearest:
                 for tree in await self.look_around():
                     self.trees.update(tree)
+                    remember_tree(self.job.world, tree)
                 self.area = None
                 nearest = await self.remaining()
             if not nearest:

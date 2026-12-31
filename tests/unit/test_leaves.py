@@ -72,6 +72,33 @@ def test_gets_down_from_the_top(world, server):  # noqa: F811
     assert walk(world, server, (7, 1, 0)) is None and place(world) == (7, 1, 0)
 
 
+def bare_trunk(world, is_known=True):
+    """The leaves have gone while the bot was on the top."""
+    fill(world.grid, (0, 1, 0), (0, 6, 0), "oak_log", axis="y")
+    logs = {coords: world.grid.get_state(*coords.tuple) for coords in (Vector(0, y, 0) for y in range(1, 7))}
+    if is_known:
+        leaves.remember_tree(world, logs)
+    put(world, 0, 7, 0)
+
+
+def test_gets_down_from_a_bare_trunk(world, server):  # noqa: F811
+    bare_trunk(world)
+    assert walk(world, server, (7, 1, 0)) is None and place(world) == (7, 1, 0)
+    assert 2 <= 6 - count(world, "oak_log") <= 4  # the rest is low enough to jump
+
+
+@pytest.mark.parametrize("why", ["it was no tree", "another log is there now", "it holds a torch", "elsewhere"])
+def test_leaves_a_pillar_that_is_not_known_as_a_tree(world, server, why):  # noqa: F811
+    bare_trunk(world, is_known=why != "it was no tree")
+    if why == "another log is there now":
+        fill(world.grid, (0, 6, 0), (0, 6, 0), "oak_log", axis="x")
+    elif why == "it holds a torch":
+        fill(world.grid, (1, 6, 0), (1, 6, 0), "wall_torch", facing="east")
+    elif why == "elsewhere":
+        world.bot.tree_logs["the_nether"] = world.bot.tree_logs.pop(world.dimension.name)
+    assert walk(world, server, (7, 1, 0)) is Reason.NO_PATH and count(world, "oak_log") == 6
+
+
 def test_does_not_cut_when_there_is_a_way(world, server):  # noqa: F811
     crown(world)
     before = count(world)
