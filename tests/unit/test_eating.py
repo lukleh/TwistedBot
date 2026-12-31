@@ -108,6 +108,25 @@ def test_need_of_a_plugin(world, monkeypatch):
     assert done == [0, 4]
 
 
+def test_eats_in_the_middle_of_another_need(world, monkeypatch):
+    """A whole night in a hut is one need. The bot sat there hurt with meat in its pockets, and was as weak in the
+    morning. What could make it walk away from there has to wait."""
+    began = []
+
+    async def night(job):
+        began.append("night")
+        for _ in range(100):
+            await job.look_after_itself()
+            await job.tick()
+
+    async def go_away(job):
+        began.append("away")
+    monkeypatch.setattr(jobs, "NEEDS", [lambda world: night, lambda world: go_away, *NEEDS])
+    hungry(world, stack("porkchop", 3))
+    run(world, 60)
+    assert began == ["night"] and len(bites(world)) == 1
+
+
 def test_food_that_is_no_food(world):
     hungry(world, stack("oak_log"))
     world.bot.jobs.order("eat", item_name="oak_log")

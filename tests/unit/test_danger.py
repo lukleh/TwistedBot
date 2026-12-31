@@ -7,14 +7,16 @@ from builder import fill, make_grid
 from fakes import came, said, stack
 from test_moving import rough_terrain
 
-from twistedbot import danger, gamedata, packets
+from twistedbot import danger, gamedata, jobs, packets
 from twistedbot.entities import Entity
 from twistedbot.utils import Vector
 
 
 @pytest.fixture
-def field(world):
-    """A big floor in survival, the bot in the middle."""
+def field(world, monkeypatch):
+    """A big floor in survival, the bot in the middle. A search ends in the tick in which it began, however busy the
+    computer is."""
+    monkeypatch.setattr(jobs, "SEARCH_TIME", 60)
     world.dimension.grid = world.sign_waypoints.grid = make_grid(radius=3)
     world.bot.bot_object.set_xyz(0.5, 1, 0.5)
     world.bot.bot_object.on_ground = world.bot.location_received = True
@@ -356,10 +358,11 @@ def test_does_not_run_through_a_mob_in_its_own_cell(field, x):
     for z in (-1, 1):
         fill(field.grid, (-20, 1, z), (10, 3, z), "stone")
     body = field.bot.bot_object
-    body.set_xyz(3.72, 1, 0.5)
+    body.set_xyz(3.85, 1, 0.5)
     mob(field, "creeper", 6.5)
     while body.x >= 1:
         run(field, 1)
+    assert body.x > 0.95  # it can still stop
     mob(field, "creeper", x, eid=21)
     for _ in range(60):
         run(field, 1)
