@@ -453,3 +453,14 @@ def test_runs_from_a_bear_also_when_it_was_not_hit_for_long(field):
     bear.data["health"] = 30.0
     field.bot.dangers.on_hit(bear, field.game_ticks)
     assert follow(field, bear, 400) > 21
+
+
+@pytest.mark.parametrize("sees_it", [True, False])
+def test_log_says_who_hit_the_bot(field, caplog, sees_it):  # noqa: F811
+    """A death at night could not be explained: nothing said who had hit the bot, where and how often."""
+    zombie = mob(field, "zombie", 2.5, 0.5)
+    field.bot.status.health = 13
+    came(field, "damage_event", eid=field.bot.eid, kind=1, attacker=zombie.eid if sees_it else None, direct=None,
+         position=None)
+    assert ("hit by zombie at <" if sees_it else "hit by nobody that I see at ?") in caplog.text
+    assert "my health was 13" in caplog.text
