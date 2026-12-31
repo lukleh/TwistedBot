@@ -1706,6 +1706,17 @@ def is_closed_in(arena):
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
 
 
+def test_torch_beside_the_commander_in_the_evening(bot, arena, commander, morning):
+    arena(f"give {BOT} torch 4", f"gamemode survival {COMMANDER}", "time set 13000")
+    try:
+        bot.wait_for("a torch for the commander at", 20)
+        assert held(arena, "torch") == 3
+        time.sleep(5)
+        assert held(arena, "torch") == 3
+    finally:
+        arena(f"gamemode creative {COMMANDER}")
+
+
 # ---- animals
 
 def animal(arena, name, x, z, data=""):

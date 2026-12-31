@@ -7,6 +7,7 @@ from . import (  # noqa: F401, they register what the bot can do
     exploring,
     guarding,
     hunting,
+    lighting,
     living,
     logbot,
     mining,
