@@ -136,13 +136,15 @@ def test_best_weapon(items, best, damage, ticks):
 @pytest.mark.parametrize("item,mobs,health,wins", [
     ("iron_sword", ["zombie"], 20, True),
     ("iron_sword", ["zombie"], 7, False),
-    ("iron_sword", ["zombie", "zombie", "zombie"], 20, False),
+    ("iron_sword", ["zombie", "zombie", "zombie"], 20, True),  # they hit it once on a real server, and 5 three times
+    ("iron_sword", ["zombie"] * 5, 20, False),
     ("oak_log", ["zombie"], 20, False),
     ("oak_log", ["silverfish"], 20, True),
     ("iron_sword", ["creeper"], 20, False),
     ("iron_sword", ["silverfish", "creeper"], 20, False),
 ])
 def test_when_it_fights(field, item, mobs, health, wins):
+    field.entities.entities.pop(field.commander.entity.eid)  # for the commander it dares more
     field.inventory.set_slot(0, 36, stack(item))
     field.bot.status.health = health
     for eid, name in enumerate(mobs, 20):
@@ -170,6 +172,8 @@ def test_hits_before_it_swings_and_waits_between_two_blows(field):
 
 
 def test_does_not_hit_what_is_too_far(field):
+    """Alone it waits until the mob comes. With the commander near it goes there, see test_guarding.py."""
+    field.entities.entities.pop(field.commander.entity.eid)
     field.inventory.set_slot(0, 36, stack("iron_sword"))
     mob(field, "zombie", 5.5)
     run(field, 40)

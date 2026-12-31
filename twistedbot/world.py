@@ -10,6 +10,7 @@ from .eventregister import EventRegister
 from .grid import Grid
 from .inventory import Inventory
 from .signwaypoints import SignWayPoints
+from .status import GAME_MODES
 from .updates import Updates
 
 log = logbot.getlogger("WORLD")
@@ -41,6 +42,7 @@ class World:
         self.dimension = self.get_dimension("overworld")
         self.inventory = Inventory(self)
         self.players = {}  # uuid -> name
+        self.game_modes = {}  # uuid -> number of the game mode
         self.bot = BotEntity(self, bot_name, attempts)
         self.game_ticks = 0
         self.game_time = None  # ticks since the world began, by the last message of the server
@@ -105,6 +107,7 @@ class World:
         self.logged_in = False
         self.protocol = None
         self.players.clear()
+        self.game_modes.clear()
         self.chat.clear()
         self.dimension.forget()
         self.inventory.clear()
@@ -123,6 +126,13 @@ class Commander:
     def entity(self):
         """The commander, None when not near the bot."""
         return self.world.entities.find_player(self.name)
+
+    @property
+    def game_mode(self):
+        """None when the server has not said it."""
+        uuid = next((uuid for uuid, name in self.world.players.items() if self.is_name(name)), None)
+        number = self.world.game_modes.get(uuid)
+        return None if number is None else GAME_MODES[number]
 
     @property
     def in_game(self):

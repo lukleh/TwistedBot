@@ -15,20 +15,23 @@ from . import config, gamedata, logbot, packets
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, alarm, skill
-from .moving import MAX_STEP_TICKS, Step, ahead, find_path, walk
+from .moving import MAX_STEP_TICKS, Step, ahead, find_path, is_open_way, walk
 from .pathfinding import AStar, edge_cost
 from .skills import hold_item
 from .sleeping import get_up
 from .using import free_hand
-from .utils import Vector, grid_shift
+from .utils import Vector, Vector2D, grid_shift
 
 log = logbot.getlogger("DANGER")
 
 REACH = 3  # blocks, from the eyes to the body of the mob
 MOB_COOLDOWN = 10  # ticks in which a mob that was hit cannot be hit again
 MOB_ATTACK = 20  # ticks between two hits of a mob
+SHOT = 40  # and between two arrows
 FIST = 1, 4  # damage, and hits in a second
 ATTACK_DAMAGE, ATTACK_SPEED = 3, 5  # numbers of the attributes
+PUSHED_BACK, KEPT_OFF = 0.5, 0.2  # part of the time in which a mob hits: after blows, and when the bot steps back too
+WELL = 10  # health, with less it does not begin what it may not win
 RESERVE = 6  # the health with which the bot wants to come out of a fight
 TOO_NEAR = 3  # blocks from a mob, not to run past it
 STRAIGHT_AT = 0.7  # of the distance to a mob is left on a way that goes 45 degrees beside it
@@ -36,8 +39,14 @@ IN_A_HURRY = 4  # blocks from a mob
 ROOM = 6  # of the eight cells around one, that are free and level
 AROUND = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if x or z]
 LOOK_AHEAD = 6  # steps of the way that a mob must not come near
+GUARDED = 16  # blocks around the commander; most monsters see a player from there
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
+KEEP_OFF = 2.7  # blocks from the eyes to a mob while the next blow is not ready; it hits from about one
+STEP_BACK = 1.6  # blocks that have to be free behind the bot
+TURNS = (0, 45, -45, 90, -90)  # degrees, where else it can step
+APPROACH, APPROACH_TICKS = 5, 15  # cells and ticks, before it looks again where the mob is
+ANGRY_TICKS = 200  # so long a mob goes for the bot that has hit it
 CHECK_TICKS = 20
 HARMLESS_TICKS = 100
 SEEN_TICKS = 100  # so long it is afraid of who has hit it
@@ -86,6 +95,7 @@ class Dangers:
         self.attackers = WeakKeyDictionary()  # entity: the last tick
         self.checked = WeakKeyDictionary()  # entity: when to look again whether it can come
         self.harmless = WeakKeyDictionary()  # entity: until which tick, because it cannot come to the bot
+        self.provoked = WeakKeyDictionary()  # entity: tick of the last blow that it got from the bot
         self.hits = 0  # how many the bot got
         self.last_blow = -100  # tick of the bot, for the strength of the next one
 
@@ -170,15 +180,25 @@ def strength(damage, speed):
 
 
 def can_win(world, enemies):
-    """Whether the bot would have enough health left after killing all of them, one after another."""
+    """Whether the bot would have enough health left after killing all of them, one after another. For the commander it
+    begins also when that is not sure, as long as it is well itself. When it has to run then, they come after it."""
     if not all(mob.can_fight for _, mob in enemies) or world.bot.status.health is None:
         return False
-    _, damage, ticks = weapon([item for _, item in world.inventory.occupied_slots()])
-    loss, time = 0, 0
-    for _, mob in enemies:
-        time += math.ceil(mob.health / damage) * max(ticks, MOB_COOLDOWN)
-        loss += mob.damage * time / MOB_ATTACK
-    return world.bot.status.health - loss / 2 >= RESERVE  # a blow pushes them back, so they do not hit all the time
+    name, damage, ticks = weapon([item for _, item in world.inventory.occupied_slots()])
+    loss, time, can_step_back = 0, 0, name is not None and has_room(world)
+    for entity, mob in enemies:
+        time += math.ceil(entity.data.get("health", mob.health) / damage) * max(ticks, MOB_COOLDOWN)
+        part = KEPT_OFF if can_step_back and not shoots(mob) else PUSHED_BACK
+        loss += mob.damage * part * time / (SHOT if shoots(mob) else MOB_ATTACK)
+    is_brave = name is not None and any(is_near_commander(world, entity) for entity, _ in enemies)
+    return world.bot.status.health - loss >= RESERVE or is_brave and world.bot.status.health > WELL
+
+
+def has_room(world):
+    """For steps back. On open ground three zombies hit the bot once, and in a corner they would all the time."""
+    start = world.grid.standing_on(world.bot.bot_object.aabb)
+    return start is not None and sum(
+        is_open(world.grid, start, start.offset(x, 0, z)) for x, z in AROUND) >= ROOM
 
 
 # ---- what to do
@@ -202,7 +222,9 @@ async def defend(job):
         if not enemies:
             return
         if can_win(job.world, enemies):
-            await fight(job, *enemies[0], enemies)
+            entity, mob = first_to_hit(job.world, enemies)
+            if not await fight(job, entity, mob, enemies) and shoots(mob):
+                await get_away(job, enemies, set())
         else:
             followers.update(entity for entity, mob in enemies if not mob.can_fight or mob.follows_far)
             before = job.world.game_ticks
@@ -241,16 +263,72 @@ def cell_of(grid, entity, mob):
     return grid.standing_on(AABB(x - half, y, z - half, x + half, y + mob.height, z + half))
 
 
+def is_provoked(world, entity):
+    return world.game_ticks - world.bot.dangers.provoked.get(entity, -ANGRY_TICKS) < ANGRY_TICKS
+
+
+def is_near_commander(world, entity):
+    """One that mobs go for."""
+    commander = world.commander.entity
+    return (commander is not None and world.commander.game_mode not in ("creative", "spectator")
+            and entity.position.distance(commander.position) <= GUARDED)
+
+
+def first_to_hit(world, enemies):
+    """A mob goes for who has hit it. So each one that is near the commander gets a blow first, and after that the bot
+    kills them one after another. Enemies are in the order in which it would go for them."""
+    eyes = world.bot.bot_object.position_eyelevel
+    others = [enemy for enemy in enemies if is_near_commander(world, enemy[0]) and not is_provoked(world, enemy[0])]
+    return next((enemy for enemy in others if distance_to_mob(eyes, *enemy) <= REACH), (others or enemies)[0])
+
+
+def shoots(mob):
+    return mob.notice > ZOMBIE.notice
+
+
 async def fight(job, entity, mob, enemies):
-    """One look or one blow. It goes nearer only to those who shoot, the others come."""
-    if not await strike(job, entity, mob) and mob.notice > ZOMBIE.notice:
-        if not await go_nearer(job, entity, mob):
-            await get_away(job, enemies, set())
+    """One look or one blow. It goes nearer only to those who shoot, and to those near the commander, because they may
+    go there. The others come. Returns False when it should go nearer and there is no way."""
+    if await strike(job, entity, mob, provokes=True):
+        step_back(job, enemies)
+        return True
+    if shoots(mob) or is_near_commander(job.world, entity) and not is_provoked(job.world, entity):
+        return await go_nearer(job, entity, mob)
+    return True
 
 
-async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: True):
+def step_back(job, enemies):
+    """Presses the keys for this tick. A player walks twice as fast as a zombie and hits from further away, so between
+    two blows it can keep out of reach. Only over open ground, and not towards the commander. Those who shoot
+    would like it."""
+    world, body = job.world, job.body
+    ticks = weapon([world.inventory.held_item] if world.inventory.held_item else [])[2]
+    near = [entity.position for entity, mob in enemies
+            if not shoots(mob) and distance_to_mob(body.position_eyelevel, entity, mob) < KEEP_OFF]
+    if not near or world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN) - 1:
+        return
+    if world.commander.entity is not None:
+        near.append(world.commander.entity.position)
+    x = z = 0
+    for place in near:
+        way = Vector(body.x - place.x, 0, body.z - place.z)
+        x, z = x + way.x / (way.size_pow or 1), z + way.z / (way.size_pow or 1)
+    if not (size := math.hypot(x, z)):
+        return
+    space = GridSpace(world.grid)
+    for turn in map(math.radians, TURNS):
+        to_x, to_z = (x * math.cos(turn) - z * math.sin(turn)) / size, (x * math.sin(turn) + z * math.cos(turn)) / size
+        cell = Vector(grid_shift(body.x + to_x * STEP_BACK), grid_shift(body.y), grid_shift(body.z + to_z * STEP_BACK))
+        if is_open_way(space, body, cell):
+            job.bot.is_holding_position = False
+            body.direction = Vector2D(to_x, to_z)
+            return
+
+
+async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: True, provokes=False):
     """Returns whether the mob is near enough. It hits only when the blow has its full strength, and asks right before
-    it whether it may. May_hold can leave out some of the weapons."""
+    it whether it may. May_hold can leave out some of the weapons. Provokes is for a first blow that only has to make
+    the mob go for the bot and not for the commander: a weak one is enough."""
     world, body = job.world, job.body
     name, _, ticks = weapon([item for _, item in world.inventory.occupied_slots() if may_hold(item)])
     held = world.inventory.held_item
@@ -262,12 +340,13 @@ async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: T
     job.bot.turn_to_point(body, middle)
     if distance_to_mob(body.position_eyelevel, entity, mob) > REACH:
         return False
-    if world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN):
+    is_weak_enough = provokes and is_near_commander(world, entity) and not is_provoked(world, entity)
+    if is_weak_enough or world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN):
         await job.tick()  # the server has to know where the bot looks
         if world.entities.get_entity(entity.eid) is entity and may_hit():
             job.world.protocol.send("attack", packets.attack(entity.eid))
             job.world.protocol.send("punch")  # after it: a blow starts from nothing again
-            job.bot.dangers.last_blow = world.game_ticks
+            job.bot.dangers.last_blow = job.bot.dangers.provoked[entity] = world.game_ticks
     return True
 
 
@@ -279,7 +358,7 @@ def distance_to_mob(eyes, entity, mob):
 
 
 async def go_nearer(job, entity, mob):
-    """Returns whether there is a way."""
+    """Until the mob is in reach, or for some steps, because it moves too. Returns whether there is a way."""
     grid = job.world.grid
     goal = cell_of(grid, entity, mob)
     start = grid.standing_on(job.body.aabb)
@@ -288,7 +367,16 @@ async def go_nearer(job, entity, mob):
     path = goal and await find_path(job, start, [goal], ())
     if not path:
         return False
-    await take_steps(job, path[:3])
+    walking = walk(job, path[:APPROACH], set())
+    try:
+        for _ in range(APPROACH_TICKS):
+            if distance_to_mob(job.body.position_eyelevel, entity, mob) < REACH or is_at_end(walking):
+                break
+            await job.tick()
+    except Failed as e:
+        log.msg(e.detail)
+    finally:
+        walking.close()
     return True
 
 
@@ -297,6 +385,15 @@ async def take_steps(job, path):
         await walk(job, path, set())
     except Failed as e:
         log.msg(e.detail)
+
+
+def is_at_end(running):
+    """Lets it run until its next tick, which is still to be waited for."""
+    try:
+        running.send(None)
+    except StopIteration:
+        return True
+    return False
 
 
 async def get_away(job, enemies, followers):
