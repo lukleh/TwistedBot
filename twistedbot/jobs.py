@@ -217,6 +217,8 @@ class Jobs:
         self.world = world
         self.attempts = attempts
         self.command = None  # the order that has not ended yet
+        self.lives_by_default = False  # on its own, while there is no order
+        self.is_told_to_wait = False  # until the next order
         self.job = None
         self.urgent = None  # the job that runs before it
         self.urgency = 0  # of its alarm
@@ -231,7 +233,7 @@ class Jobs:
     def order(self, name, /, **args):
         order = self.make_order(name, args, is_command=True)
         self.forget_command()
-        self.command = order
+        self.command, self.is_told_to_wait = order, False
 
     def make_order(self, name, args, is_command):
         """An error here is of the one who asks, not of the skill."""
@@ -247,6 +249,7 @@ class Jobs:
 
     def stop(self):
         self.forget_command()
+        self.is_told_to_wait = True
         self.cancel_reason = self.cancel_reason or Reason.CANCELLED
 
     def close(self, detail):
@@ -346,6 +349,9 @@ class Jobs:
         return True
 
     def choose(self):
+        if (self.command is None and self.lives_by_default and not self.is_told_to_wait
+                and self.world.bot.status.game_mode == "survival"):
+            self.order(LIVE_ALONE)
         order = self.command
         if order is not None and (self.job is None or self.job.order is not order):
             if not (order.is_resuming and order.skill.needs_commander and not self.world.commander.in_game):
