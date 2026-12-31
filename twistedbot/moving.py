@@ -5,7 +5,7 @@ import itertools
 import math
 from dataclasses import dataclass, field
 
-from . import config, fops, logbot, utils
+from . import areas, config, fops, logbot, utils
 from .areas import Areas, Route
 from .axisbox import AABB
 from .gridspace import GridSpace
@@ -187,17 +187,24 @@ async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, amo
     steps = iter(astar)
     await search(job, astar, LONG_SEARCH if among is None else math.inf, steps)
     if among is None and astar.path is None and len(astar.closed) >= LONG_SEARCH:
-        route = await search_areas(job, start, goals, both_ways)
-        if route.cells is not None:
-            within = await search(job, AStar(grid, start, goals, avoid, both_ways, among=route.cells))
-            if within.path is not None:
-                return within.path
-        elif route.is_done or route.size() >= config.PATHFIND_MAX_NODES or await is_enclosed(job, astar):
-            log.msg(f"there is no way from {start} to one of {len(set(goals))} cells")  # nor would the cells show one
-            if area is not None:
-                area.cells, area.is_whole = astar.closed.union(*(there.cells for there in route.closed)), route.is_done
-            return None
-        await search(job, astar, steps=steps)
+        # What the graph knows costs nothing, but to divide the ground costs more than to search it. So it learns a part
+        # each time, and all only when the search was too long.
+        for max_new in areas.A_FEW, None:
+            route = await search_areas(job, start, goals, both_ways, max_new)
+            if route.cells is not None:
+                within = await search(job, AStar(grid, start, goals, avoid, both_ways, among=route.cells))
+                if within.path is not None:
+                    return within.path
+            elif route.is_done or max_new and await is_enclosed(job, astar):
+                log.msg(f"there is no way from {start} to one of {len(set(goals))} cells")
+                if area is not None:
+                    area.cells = astar.closed.union(*(there.cells for there in route.closed))
+                    area.is_whole = route.is_done
+                return None
+            if max_new:
+                await search(job, astar, steps=steps)
+                if astar.path is not None or not astar.was_cut_off:
+                    break
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
@@ -211,11 +218,11 @@ async def is_enclosed(job, astar):
     return astar.is_enclosed
 
 
-async def search_areas(job, start, goals, both_ways):
+async def search_areas(job, start, goals, both_ways, max_new=None):
     grid = job.world.grid
     if grid.areas is None:
         grid.areas = Areas(grid)
-    route = Route(grid.areas, start, goals, both_ways)
+    route = Route(grid.areas, start, goals, both_ways, max_new)
     for _ in route:
         await job.pause()
     return route

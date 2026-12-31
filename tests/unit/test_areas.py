@@ -145,6 +145,7 @@ def test_gives_up_and_goes_on_the_next_time(monkeypatch):
 def test_does_not_search_everything_for_a_closed_place(world, monkeypatch, is_closed):
     """Ore in the rock with a hole beside it. When the graph gives up, a look from there is enough."""
     monkeypatch.setattr(areas, "MAX_NEW", 0)
+    monkeypatch.setattr(areas, "A_FEW", 1)
     world.dimension.grid = world.sign_waypoints.grid = make_grid([
         ((-48, -20, -48), (48, 0, 48), "stone"), ((20, -9, 20), (21, -7, 20), "air"),
         *([] if is_closed else [((20 + i, -8 + i, 21), (20 + i, 4, 21), "air") for i in range(9)])], radius=3)
@@ -187,7 +188,7 @@ def test_long_search_asks_the_graph(world, monkeypatch, has_gap):
     async def go():
         found.append(await moving.find_path(job, Vector(0, 1, 0), [goal], area=area))
     asyncio.run(go())
-    assert len(asked) == 1
+    assert 1 <= len(asked) <= 2  # it learns a part of the ground before the search over cells, and then the rest
     if has_gap:
         assert found[0][-1] == goal and found[0][0] == Vector(0, 1, 0)
         assert all(GridSpace(world.grid).can_go(*(GridSpace(world.grid).get_state_coords(c) for c in pair))

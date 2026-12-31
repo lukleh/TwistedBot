@@ -5,6 +5,7 @@ import math
 
 from . import blocks, fops, logbot, utils
 from .axisbox import AABB
+from .fops import TOLERANCE
 
 log = logbot.getlogger("GRID")
 
@@ -107,19 +108,20 @@ class Grid:
                 out.append(AABB(*box).offset(blk.x, blk.y, blk.z))
         return out
 
-    def is_free(self, bb, opens_doors=False):
+    def is_free(self, bb, opens_doors=False, get_state=None):
         """The same as that nothing of collision_aabbs_in collides with it, except for closed doors when it opens them.
-        The search for a way spends most of its time here, so it makes no objects."""
-        low_y, high_y = bb.min_y, bb.max_y
-        heights = _cells(low_y + 1 - MAX_BOX_HEIGHT, high_y)
+        The search for a way spends most of its time here, so it makes no objects, and it has a quicker get_state."""
+        get_state = get_state or self.get_state
+        low_x, low_y, low_z = bb.min_x + TOLERANCE, bb.min_y + TOLERANCE, bb.min_z + TOLERANCE
+        high_x, high_y, high_z = bb.max_x - TOLERANCE, bb.max_y - TOLERANCE, bb.max_z - TOLERANCE
+        heights = _cells(bb.min_y + 1 - MAX_BOX_HEIGHT, bb.max_y)
         for x in _cells(bb.min_x, bb.max_x):
             for z in _cells(bb.min_z, bb.max_z):
                 for y in heights:
-                    state = self.get_state(x, y, z)
+                    state = get_state(x, y, z)
                     for x0, y0, z0, x1, y1, z1 in state.passage if opens_doors else state.collision:
-                        if (fops.gt(y1 + y, low_y) and fops.lt(y0 + y, high_y)
-                                and fops.gt(x1 + x, bb.min_x) and fops.lt(x0 + x, bb.max_x)
-                                and fops.gt(z1 + z, bb.min_z) and fops.lt(z0 + z, bb.max_z)):
+                        if (y1 + y > low_y and y0 + y < high_y and x1 + x > low_x and x0 + x < high_x
+                                and z1 + z > low_z and z0 + z < high_z):
                             return False
         return True
 
@@ -129,7 +131,7 @@ class Grid:
 
     def standing_on(self, bb):
         """Coordinates of the cell with the feet of a standing, climbing or swimming player; None in the air."""
-        center = utils.Vector(bb.gridpos_x, utils.grid_shift(bb.min_y + fops.TOLERANCE), bb.gridpos_z)
+        center = utils.Vector(bb.gridpos_x, utils.grid_shift(bb.min_y + TOLERANCE), bb.gridpos_z)
         best = None
         for box in self.collision_aabbs_in(bb.extend_to(dy=-0.01)):
             if not fops.eq(box.max_y, bb.min_y) or not box.collides(bb.offset(dy=-0.01)):
@@ -171,8 +173,8 @@ class Grid:
 
 
 def _cells(low, high):
-    first = utils.grid_shift(low + fops.TOLERANCE)
-    return range(first, max(first + 1, math.ceil(high - fops.TOLERANCE)))
+    first = utils.grid_shift(low + TOLERANCE)
+    return range(first, max(first + 1, math.ceil(high - TOLERANCE)))
 
 
 def _ray_hits(origin, direction, box, cell):
