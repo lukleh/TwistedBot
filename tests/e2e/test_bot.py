@@ -110,7 +110,7 @@ def show(server, bot, x, y, z):
     bot.teleports += 2
     server(f"tp {BOT} ~{x + 0.5} {y} {z + 0.5}")
     time.sleep(0.8)
-    server(f"tp {BOT} {back[0]} {back[1]} {back[2]}")
+    server(f"tp {BOT} ~{back[0]} {back[1]} {back[2]}")
     time.sleep(0.3)
 
 
@@ -130,6 +130,7 @@ def test_go_over_obstacles(bot, arena, commander):
           f"setblock ~0 {y - 1} 10 air",
           f"fill ~0 {y} 12 ~0 {y} 13 oak_stairs[facing=north]")
     arena.sign(0, y, 15, "waypoint", BASE)
+    show(arena, bot, 0, y, 15)
     go(arena, commander, 0, y, 15)
 
 
@@ -159,8 +160,10 @@ def test_go_up_and_down_a_ladder(bot, arena, commander):
     arena(f"fill ~-20 {y} 5 ~20 {y + 4} 5 stone", f"fill ~0 {y} 4 ~0 {y + 4} 4 ladder[facing=north]",
           f"fill ~0 {y} 6 ~0 {y + 4} 6 ladder[facing=south]")
     arena.sign(0, y, 9, "waypoint", BASE)
+    show(arena, bot, 0, y, 9)
     go(arena, commander, 0, y, 9)
     arena.sign(0, y, -3, "waypoint", "back")
+    show(arena, bot, 0, y, -3)
     commander.say("go back")
     arrives(arena, 0, y, -3)
 
@@ -173,6 +176,7 @@ def test_go_down_through_a_hole(bot, arena, commander):
     bot.teleports += 1
     arena.sign(0, y, 0, "waypoint", BASE)
     show(arena, bot, 0, y, 0)
+    show(arena, bot, 0, y + 2, 5)  # the ladder too, it remembers the air that was there before
     go(arena, commander, 0, y, 0)
     arena.sign(3, y + 4, 2, "waypoint", "up")
     show(arena, bot, 3, y + 4, 2)
@@ -209,6 +213,7 @@ def test_go_down_from_ice(bot, arena, commander):
           f"fill ~0 {y + 1} 2 ~0 {y + 1} 7 packed_ice", f"setblock ~0 {y} 8 stone")
     arena.sign(0, y + 1, 8, "waypoint", BASE, block="crimson_sign")
     show(arena, bot, 0, y + 1, 8)
+    show(arena, bot, 0, y + 2, 5)  # it remembers the air that was there before
     go(arena, commander, 0, y + 1, 8)
     time.sleep(2)
     assert arena.cell() == (0, y + 1, 8)
@@ -519,6 +524,7 @@ def test_show_cursor_of_a_player_who_turns_and_sneaks(bot, arena, commander):
     y = FLOOR
     arena(f"setblock ~3 {y + 1} -5 diamond_block", f"setblock ~0 {y + 1} -6 oak_slab[type=top]",
           f"setblock ~0 {y + 1} -4 gold_block")
+    show(arena, bot, -3, y, -6)  # from the middle the gold block hides the slab
     before = commander.say("show cursor")
     commander.turn(-36.87, 1.37)
     answer(commander, before, f"cursor at diamond block at <{MIDDLE + 3} -59 -5>")
@@ -535,9 +541,10 @@ def test_status(bot, arena, commander):
           f"xp set {BOT} 7 levels", f"damage {BOT} 3 generic")
     time.sleep(0.5)
     health = arena.health()
+    food = re.search(r"(\d+)$", arena.data(BOT, "foodLevel").strip())[1]  # not full after another test
     assert health < 20
     before = commander.say("show status")
-    text = answer(commander, before, f"survival, health {health:g}, food 20, air 300, level 7, haste 2, day ")
+    text = answer(commander, before, f"survival, health {health:g}, food {food}, air 300, level 7, haste 2, day ")
     assert "speed" not in text
     arena(f"gamemode creative {BOT}")
     time.sleep(0.5)

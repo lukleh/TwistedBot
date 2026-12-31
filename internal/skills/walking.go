@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -33,6 +32,7 @@ const (
 	cellsToLookFrom = 20000
 	mostDetour      = 40 // blocks, and this many times the distance to the goal
 	farthestDetour  = 3
+	mostFall        = 3
 )
 
 // Trip is a way to somewhere. It remembers between which cells the bot could not get, for the next attempt.
@@ -137,7 +137,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		best, least := []geom.Cell(nil), math.Inf(1)
 		for place, cost := range reach.All() {
 			total := cost + distanceToNearest(place.Cell, goals)
-			if total >= least || !isBeforeUnseen(view, place.Cell) ||
+			if total >= least || !path.LeadsToUnseen(view, place.Cell, -mostFall, 1) ||
 				slices.ContainsFunc(looked, func(c geom.Cell) bool { return c.Distance(place.Cell) < 1.5 }) {
 				continue
 			}
@@ -160,20 +160,6 @@ func distanceToNearest(from geom.Cell, goals []geom.Cell) float64 {
 		nearest = min(nearest, from.Distance(goal))
 	}
 	return nearest
-}
-
-// isBeforeUnseen is whether the bot does not know whether it could go on from there. That there is something unseen
-// below a wall or in it says nothing.
-func isBeforeUnseen(view *grid.View, cell geom.Cell) bool {
-	for _, side := range sidesOfCell {
-		next := cell.Offset(side.X, 0, side.Z)
-		feet, head := view.At(next), view.At(next.Offset(0, 1, 0))
-		if feet == blocks.Unseen || head == blocks.Unseen ||
-			len(feet.Passage) == 0 && len(head.Passage) == 0 && view.At(next.Offset(0, -1, 0)) == blocks.Unseen {
-			return true
-		}
-	}
-	return false
 }
 
 // Search for a way, on another thread, in the world as it is now.

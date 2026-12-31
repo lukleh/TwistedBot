@@ -281,3 +281,30 @@ func TestDoesNotLookForAWayThatCannotBe(t *testing.T) {
 		}
 	}
 }
+
+// From live runs: along a block on which it can go on, but whose neighbour it has not seen, and down a ladder.
+func TestLooksOverAnEdgeAndDownALadder(t *testing.T) {
+	over := testworld.Flat()
+	from := ground(over, 5, 2)
+	testworld.Fill(over, from.Offset(-40, -1, 2), from.Offset(40, -1, 14), "lava")
+	testworld.Put(over, from.Offset(0, 0, 1), "stone")
+	testworld.Fill(over, from.Offset(0, 1, 2), from.Offset(0, 1, 7), "stone")
+	testworld.Put(over, from.Offset(0, 0, 8), "stone")
+	down := testworld.Flat()
+	testworld.Fill(down, from.Offset(-4, 3, -3), from.Offset(4, 3, 8), "stone")
+	testworld.Fill(down, from.Offset(-4, 0, 6), from.Offset(4, 7, 6), "stone")
+	testworld.Fill(down, from.Offset(0, 0, 5), from.Offset(0, 4, 5), "ladder[facing=north]")
+	for name, c := range map[string]struct {
+		world    *grid.Grid
+		from, to geom.Cell
+	}{"over": {over, from, from.Offset(0, 1, 8)}, "down": {down, from.Offset(0, 4, 0), from}} {
+		g := joins(t, c.world, c.to) // it knows both ends, but not what is between
+		g.Apply(protocol.PlayerPosition{Position: middle(c.from)})
+		for end := g.Looks() + 3; g.Looks() < end; {
+			g.tick()
+		}
+		if outcome := g.ends(trip(c.to), 4000); outcome.Reason != "" {
+			t.Error(name, outcome)
+		}
+	}
+}

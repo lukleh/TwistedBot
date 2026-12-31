@@ -87,10 +87,11 @@ func reaches(world *grid.View, eyes, point geom.Vec, cell geom.Cell) (yes bool) 
 
 // CanSee is whether one sees some part of the block: the middle of what it consists of or of its sides, or a corner.
 func CanSee(world *grid.View, eyes geom.Vec, cell geom.Cell) bool {
-	if world.At(cell) == blocks.Unknown {
+	state := world.At(cell)
+	if state == blocks.Unknown {
 		return false
 	}
-	return eyes.Cell() == cell || canSee(world, eyes, cell, func(yield func(geom.Vec) bool) {
+	return eyes.Cell() == cell || isOpen(world, eyes, cell, state) && canSee(world, eyes, cell, func(yield func(geom.Vec) bool) {
 		for _, part := range [...]geom.Vec{{X: .5, Y: .5, Z: .5}, {X: .1, Y: .1, Z: .1}, {X: .9, Y: .1, Z: .1}, {X: .1, Y: .1, Z: .9},
 			{X: .9, Y: .1, Z: .9}, {X: .1, Y: .9, Z: .1}, {X: .9, Y: .9, Z: .1}, {X: .1, Y: .9, Z: .9}, {X: .9, Y: .9, Z: .9}} {
 			if !yield(part) {

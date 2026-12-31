@@ -155,20 +155,41 @@ func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
 	return false
 }
 
-// isBesideUnseen looks where somebody can come from: from the sides, and down from three blocks above. What is under
-// a wall does not matter.
+// isBesideUnseen is whether somebody could come there from a place that the bot has not seen.
 func isBesideUnseen(view *grid.View, c geom.Cell) bool {
-	if view.At(c) == blocks.Unseen || view.At(c.Offset(0, 1, 0)) == blocks.Unseen || view.At(c.Offset(0, -1, 0)) == blocks.Unseen {
-		return true
+	return view.At(c) == blocks.Unseen || view.At(c.Offset(0, 1, 0)) == blocks.Unseen || view.At(c.Offset(0, -1, 0)) == blocks.Unseen ||
+		LeadsToUnseen(view, c, -1, mostFall)
+}
+
+const mostFall = 3 // blocks
+
+// LeadsToUnseen is whether beside the cell, so many blocks lower to so many higher, there can be a place to stand that
+// the bot has not seen. That it has not seen what is in a wall or below one does not count.
+func LeadsToUnseen(view *grid.View, c geom.Cell, lowest, highest int) bool {
+	if here := view.At(c); here.IsClimbable || here.IsWater {
+		if view.At(c.Offset(0, -1, 0)) == blocks.Unseen || view.At(c.Offset(0, 2, 0)) == blocks.Unseen {
+			return true
+		}
 	}
+	mayBeOpen := func(state *blocks.State) bool { return state == blocks.Unseen || len(state.Passage) == 0 }
 	for _, side := range sides {
-		for up := 0; up <= 4; up++ {
-			state := view.At(c.Offset(side[0], up, side[1]))
-			if state == blocks.Unseen {
-				return true
+		at := func(up int) *blocks.State { return view.At(c.Offset(side[0], up, side[1])) }
+		for up := lowest; up <= highest; up++ {
+			feet, head, floor := at(up), at(up+1), at(up-1)
+			if !mayBeOpen(feet) || !mayBeOpen(head) || floor.IsAir ||
+				feet != blocks.Unseen && head != blocks.Unseen && floor != blocks.Unseen {
+				continue
 			}
-			if len(state.Passage) > 0 && up > 0 { // closed above
-				break
+			isConnected := true // through the air of the higher one of both columns
+			for between := min(up, 0) + 2; between <= max(up, 0)+1; between++ {
+				if up < 0 {
+					isConnected = isConnected && mayBeOpen(at(between))
+				} else {
+					isConnected = isConnected && mayBeOpen(view.At(c.Offset(0, between, 0)))
+				}
+			}
+			if isConnected {
+				return true
 			}
 		}
 	}

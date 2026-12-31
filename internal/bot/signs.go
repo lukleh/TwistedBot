@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 )
@@ -77,15 +76,18 @@ func (s *Signs) At(g *grid.Grid, cell geom.Cell) (Sign, bool) {
 	if i < 0 {
 		return Sign{}, false
 	}
-	state := g.At(cell)
-	if state == blocks.Unseen { // a player would not know it either
-		return Sign{}, false
-	}
-	if g.IsLoaded(cell.X, cell.Z) && !state.IsSign {
-		s.signs = slices.Delete(s.signs, i, i+1)
+	// The server sends the text also of a sign out of sight. So it is kept, but nobody knows of it before it is seen.
+	if g.IsLoaded(cell.X, cell.Z) && !g.At(cell).IsSign {
 		return Sign{}, false
 	}
 	return s.signs[i], true
+}
+
+// forget those that are gone, when the column goes out of range.
+func (s *Signs) forget(sent *grid.Grid, column grid.Column) {
+	s.signs = slices.DeleteFunc(s.signs, func(sign Sign) bool {
+		return grid.ColumnOf(sign.Cell.X, sign.Cell.Z) == column && !sent.At(sign.Cell).IsSign
+	})
 }
 
 func (s *Signs) existing(g *grid.Grid) (found []Sign) {

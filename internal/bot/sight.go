@@ -20,6 +20,7 @@ const (
 	ticksOfChange = 10  // when it stands and a block has changed, which it may not even see
 	ticksOfStare  = 20  // when nothing has; each look finds a little more
 	longestStare  = 160 // twice as long after each look that has found nothing
+	stepsAhead    = 3   // blocks
 	closeBlocks   = 20  // where the bot notices at once what a broken block has hidden
 	movedALittle  = 0.3
 	rememberMob   = 100 // ticks after it has gone out of sight
@@ -88,6 +89,9 @@ func (b *Bot) unloadChunk(column grid.Column) {
 	if old := b.known.Chunk(column); old != nil {
 		b.seenHere()[column] = grid.SeenOf(old)
 	}
+	if b.sent.Chunk(column) != nil {
+		b.Signs.forget(b.sent, column)
+	}
 	b.sent.Unload(column)
 	b.known.Unload(column)
 }
@@ -115,6 +119,22 @@ func (b *Bot) blocksChanged(changes []protocol.BlockChange) {
 	}
 }
 
+// watchItsStep: a whole look comes too late for what has changed out of view, such as a field behind a wall that was
+// grass before. When the bot comes round the corner, it sees at once where it is about to step.
+func (b *Bot) watchItsStep() {
+	feet, eyes := b.Body.Position.Cell(), b.Body.Eyes()
+	for x := feet.X - stepsAhead; x <= feet.X+stepsAhead; x++ {
+		for z := feet.Z - stepsAhead; z <= feet.Z+stepsAhead; z++ {
+			for y := feet.Y - 4; y <= feet.Y+3; y++ {
+				cell := geom.Cell{X: x, Y: y, Z: z}
+				if state := b.sent.At(cell); state != b.known.At(cell) && sight.CanSee(&b.sent.View, eyes, cell) {
+					b.learn(cell)
+				}
+			}
+		}
+	}
+}
+
 func (b *Bot) learn(cell geom.Cell) {
 	if state := b.sent.At(cell); state.ID >= 0 {
 		b.known.Change(cell, state.ID)
@@ -136,6 +156,7 @@ func (b *Bot) lookAround() {
 			}
 		}
 	}
+	b.watchItsStep()
 	if b.news != nil {
 		select {
 		case cells := <-b.news:

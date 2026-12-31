@@ -100,3 +100,63 @@ func TestSeesNoMobBehindAWall(t *testing.T) {
 		t.Error("it still knows where the hidden one is")
 	}
 }
+
+// Behind the wall a field has come where it has seen stone. It has to know that before it steps there, without
+// waiting for the next look.
+func TestSeesWhereItIsAboutToStep(t *testing.T) {
+	y := height()
+	s := withServer(t)
+	s.joins(geom.Vec{X: 8.5, Y: float64(y), Z: 8.5}, func(put func(x, y, z int, block string)) {})
+	field := geom.Cell{X: 8, Y: y - 1, Z: 12}
+	var wall []protocol.BlockChange
+	for x := 0; x < 16; x++ {
+		for up := range 4 {
+			wall = append(wall, protocol.BlockChange{Cell: geom.Cell{X: x, Y: y + up, Z: 10}, State: testworld.State("stone")})
+		}
+	}
+	s.apply(protocol.BlocksChanged{Changes: wall})
+	s.apply(protocol.BlocksChanged{Changes: []protocol.BlockChange{{Cell: field, State: testworld.State("lava")}}})
+	if s.Grid.At(field).IsLava {
+		t.Fatal("it sees through the wall")
+	}
+	s.apply(protocol.PlayerPosition{Position: geom.Vec{X: 8.5, Y: float64(y), Z: 11.31}})
+	s.lookAround()
+	if !s.Grid.At(field).IsLava {
+		t.Error(s.Grid.At(field).Name)
+	}
+}
+
+// The server sends the text of a sign behind a wall, where the bot has seen only air. It knows the sign when it gets
+// there, and one that is gone it does not remember when the place is out of range.
+func TestKnowsASignOnceItSeesIt(t *testing.T) {
+	y := height()
+	s := withServer(t)
+	s.joins(geom.Vec{X: 8.5, Y: float64(y), Z: 8.5}, func(put func(x, y, z int, block string)) {})
+	stone, sign := testworld.State("stone"), testworld.State("oak_sign")
+	cell := geom.Cell{X: 8, Y: y, Z: 13}
+	var wall []protocol.BlockChange
+	for x := 0; x < 16; x++ {
+		for up := range 4 {
+			wall = append(wall, protocol.BlockChange{Cell: geom.Cell{X: x, Y: y + up, Z: 10}, State: stone})
+		}
+	}
+	s.apply(protocol.BlocksChanged{Changes: wall})
+	s.apply(protocol.BlocksChanged{Changes: []protocol.BlockChange{{Cell: cell, State: sign}}})
+	s.apply(protocol.SignChanged{Sign: protocol.Sign{Cell: cell, Lines: [4]string{"waypoint", "back"}}})
+	if _, ok := s.Signs.At(s.Grid, cell); ok {
+		t.Error("it knows what is behind the wall")
+	}
+	s.apply(protocol.PlayerPosition{Position: geom.Vec{X: 8.5, Y: float64(y), Z: 11.5}})
+	s.looksAround()
+	if _, ok := s.Signs.At(s.Grid, cell); !ok {
+		t.Error("it does not know the sign that it sees")
+	}
+	s.apply(protocol.BlocksChanged{Changes: []protocol.BlockChange{{Cell: cell, State: 0}}})
+	if _, ok := s.Signs.At(s.Grid, cell); ok {
+		t.Error("the sign is gone")
+	}
+	s.apply(protocol.ForgetLevelChunk{Column: struct{ X, Z int }{0, 0}})
+	if _, ok := s.Signs.At(s.Grid, cell); ok {
+		t.Error("the sign is still gone")
+	}
+}
