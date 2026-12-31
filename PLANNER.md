@@ -87,6 +87,8 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [ ] a night without a bed is such a wait too: closed in, it can dig for stone and ore from its room, craft and smelt, instead of standing for seven minutes
+- [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
+  be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
 
 ## The price of digging and building
