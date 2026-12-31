@@ -249,11 +249,11 @@ def test_goes_back_when_the_place_is_flooded(field):  # noqa: F811
     assert place(field).x == -2
 
 
-def test_does_not_end_well_in_water(field):  # noqa: F811
-    """What is not flooded is too near."""
+def test_does_not_stay_in_the_water_when_all_that_is_dry_is_near(field):  # noqa: F811
+    """It swims a leg, and comes out where it is dry."""
     corridor(field, -2, 13)
     result = flood_on_the_way(field, (13, 13), (-2, 5))
-    assert result.reason is Reason.NO_PATH and result.detail
+    assert result.reason is None and 5 < place(field).x < 13
 
 
 def test_another_dimension_is_new(field):  # noqa: F811
@@ -274,3 +274,20 @@ def test_eats_before_it_goes(field, monkeypatch):  # noqa: F811
         eaten.append(place(field))
     monkeypatch.setattr(jobs, "NEEDS", [lambda world: eat if not eaten else None])
     assert explore(field).reason is None and eaten == [Vector(0, 1, 0)]
+
+
+@pytest.mark.parametrize("has_land", [True, False])
+def test_swims_when_there_is_only_the_sea(field, has_land):  # noqa: F811
+    """From an iceberg that it knows. The sea is deep, and land is farther away than one leg."""
+    fill(field.grid, (-48, -8, -48), (47, 0, 47), "water")
+    fill(field.grid, (-46, -8, -46), (-40, 0, -40), "packed_ice")
+    if has_land:
+        fill(field.grid, (30, -8, 30), (47, 0, 47), "stone")
+    field.bot.bot_object.set_xyz(-43.5, 1, -43.5)
+    field.bot.jobs.order("explore")
+    play(field, DiggingServer(field), 2500 if has_land else 800)
+    here = place(field)
+    if has_land:
+        assert field.bot.jobs.history[-1].reason is None and here.x >= 30 and here.z >= 30 and here.y == 1
+    else:
+        assert distance(here, Vector(-43, 1, -43)) > 20
