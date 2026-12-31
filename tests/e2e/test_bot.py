@@ -2362,11 +2362,12 @@ def test_comes_down_from_a_ledge_for_a_log_on_the_ground(bot, arena, commander):
 
 
 def test_log_that_was_replaced_on_the_way(bot, arena, commander):
+    """Of a wood that no other test has at the same time: the bot sees the trees of the other tests too."""
     y = FLOOR
-    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
-          f"fill ~12 {y} 5 ~12 {y + 4} 5 oak_log")
+    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 acacia_leaves[distance=1]",
+          f"fill ~12 {y} 5 ~12 {y + 4} 5 acacia_log")
     time.sleep(0.3)
-    before = commander.say("bring 1 oak logs")
+    before = commander.say("bring 1 acacia logs")
     wait_until(lambda: arena.position(BOT)[0] > 3)
     arena(f"fill ~12 {y} 5 ~12 {y + 4} 5 stripped_birch_log")
     answer(commander, before, "I have 0", 90)
