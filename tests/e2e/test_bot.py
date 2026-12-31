@@ -374,6 +374,37 @@ def test_follow(bot, arena, commander):
     assert arena.position() == stopped
 
 
+@pytest.mark.parametrize("persistent", ["false", "true"])
+def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
+    """As after cutting the trunk in the middle of a tree. It does not cut what somebody has placed."""
+    y, leaves = FLOOR, f"oak_leaves[persistent={persistent},distance=1]"
+    arena(f"fill ~-2 {y + 1} -2 ~2 {y + 2} 2 {leaves}", f"fill ~-1 {y + 3} -1 ~1 {y + 3} 1 {leaves}",
+          f"setblock ~0 {y} 0 oak_log", f"fill ~0 {y + 1} 0 ~0 {y + 2} 0 air",
+          f"fill ~-3 {y + 1} -3 ~-3 {y + 3} 3 oak_log")  # beside a log the leaves do not go away on their own
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.5 {y + 1} 0.5", f"tp {COMMANDER} ~8.5 {y} 0.5")
+    commander.say("follow")
+    if persistent == "false":
+        wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
+        assert "cut a way through the leaves" in bot.log
+    else:
+        time.sleep(8)
+        assert arena.distance(0.5, 0.5) < 1
+
+
+def test_goes_around_a_lake(bot, arena, commander):
+    """It is shorter through the water."""
+    arena(f"fill ~3 {FLOOR - 2} -7 ~9 {FLOOR - 1} 7 water")
+    arena(f"tp {COMMANDER} ~13.5 {FLOOR} 0.5")
+    commander.say("follow")
+    end = time.monotonic() + 20
+    while arena.position()[0] < 10:
+        assert time.monotonic() < end, "the bot is there"
+        assert arena.position()[1] >= FLOOR
+        time.sleep(0.05)
+
+
 def test_follows_commander_in_a_minecart(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",
@@ -546,6 +577,78 @@ def food_of(arena):
     return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
 
 
+# ---- sleep
+
+def is_asleep(arena):
+    return "Found no elements" not in arena(f"data get entity {BOT} sleeping_pos")
+
+
+def wait_for_sleep(bot, arena, timeout=20):
+    """When a step is still on its way as the bot lies down, the server says once more where the bed is. That is no
+    disagreement about the physics, and it is allowed only here and for the same place."""
+    wait_until(lambda: is_asleep(arena), timeout, "the bot sleeps")
+    time.sleep(0.5)
+    *_, before, last = re.findall(r"received location (<.*?>)", bot.log)
+    bot.teleports += before == last
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("is_own", [False, True])
+def test_sleeps_at_night_until_an_order_comes(bot, arena, commander, is_own):
+    """The commander is awake, so the night goes on."""
+    y = FLOOR
+    bot.teleports += 2  # to bed and out of it
+    arena(f"clear {BOT}")
+    if is_own:
+        arena(f"give {BOT} red_bed")
+    else:
+        arena(f"setblock ~-6 {y} 6 blue_bed[facing=east,part=foot]",
+              f"setblock ~-5 {y} 6 blue_bed[facing=east,part=head]")
+    arena.sign(0, y, 9, "waypoint", BASE)
+    time.sleep(2)
+    assert not is_asleep(arena)
+    arena("time set midnight")
+    try:
+        wait_for_sleep(bot, arena)
+        time.sleep(3)
+        assert is_asleep(arena)
+        go(arena, commander, 0, y, 9)
+        arena("time set noon")  # otherwise it goes to bed again
+        assert not is_asleep(arena)
+        assert "pos: [I;" in arena(f"data get entity {BOT} respawn")
+    finally:
+        arena("time set noon")
+
+
+@pytest.mark.alone
+def test_sleeping_skips_the_night(bot, arena, commander):
+    bot.teleports += 2
+    arena(f"clear {BOT}", f"give {BOT} red_bed", "gamerule players_sleeping_percentage 50",
+          "gamerule advance_time true", "time set midnight")
+    try:
+        wait_for_sleep(bot, arena)
+        wait_until(lambda: not is_asleep(arena), 10, "the bot has got up")
+        assert int(re.search(r"at (\d+) tick", arena("time query day"))[1]) % 24000 < 1000
+    finally:
+        arena("gamerule advance_time false", "gamerule players_sleeping_percentage 100", "time set noon")
+
+
+@pytest.mark.alone
+def test_own_bed_when_another_one_is_walled_in(bot, arena, commander):
+    """The program ends while the bot sleeps, without an error."""
+    y = FLOOR
+    bot.teleports += 1
+    arena(f"clear {BOT}", f"give {BOT} red_bed", f"fill ~-7 {y} 5 ~-4 {y + 2} 7 stone",
+          f"setblock ~-6 {y} 6 blue_bed[facing=east,part=foot]", f"setblock ~-5 {y} 6 blue_bed[facing=east,part=head]")
+    time.sleep(1)
+    arena("time set midnight")
+    try:
+        wait_for_sleep(bot, arena, 40)
+        bot.stop()
+    finally:
+        arena("time set noon")
+
+
 # ---- danger
 
 @pytest.fixture
@@ -586,6 +689,18 @@ def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
         time.sleep(0.5)
     assert mobs_of(arena) == 1
     assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) > 5
+
+
+@pytest.mark.alone
+def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
+    """On one side is a lake, where the bot is slower. It ran there, and only some blocks each time."""
+    arena(f"clear {BOT}", f"fill ~-16 {FLOOR - 2} -9 ~-6 {FLOOR - 1} 9 water")
+    summon(arena, "creeper", 6.5, 0.5)
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        assert arena.health() == 20 and arena.position()[1] >= FLOOR
+        time.sleep(0.2)
+    assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
 
 
 @pytest.mark.alone
@@ -1035,6 +1150,83 @@ def test_breaks(bot, arena, commander, block, tool, drops):
                         "data get entity @e[type=item,distance=..3,limit=1] Item.id")
     if drops != "by chance":  # leaves: a stick or a sapling now and then
         assert f'"minecraft:{drops}"' in fallen if drops else "No entity" in fallen
+# ---- fire, lava and water
+
+@pytest.fixture
+def healthy(bot, arena):
+    """The one before can have left it half dead."""
+    arena(f"effect give {BOT} instant_health 1 9")
+    wait_until(lambda: arena.health() == 20)
+    return bot
+
+
+def lowest_health(arena, seconds):
+    end, least = time.monotonic() + seconds, 20
+    while time.monotonic() < end:
+        least = min(least, arena.health())
+        time.sleep(0.1)
+    return least
+
+
+def is_burning(arena):
+    return int(re.search(r"(-?\d+)s", arena.data(BOT, "Fire"))[1]) > 0
+
+
+def test_steps_out_of_fire(healthy, arena):
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x} {y - 1} {z} netherrack", f"setblock ~{x} {y} {z} fire")
+    assert lowest_health(arena, 4) >= 14
+    assert arena.cell() != (x, y, z)
+
+
+def test_hits_out_the_fire_on_a_pillar(healthy, arena):
+    """There is no way down, and the next place is too far to jump there."""
+    x, y, z = arena.cell()
+    healthy.teleports += 1
+    arena(f"fill ~{x} {y} {z} ~{x} {y + 9} {z} netherrack",
+          f"fill ~{x + 5} {y + 9} {z - 1} ~{x + 7} {y + 9} {z + 1} stone",
+          f"tp {BOT} ~{x}.5 {y + 10} {z}.5")
+    time.sleep(1)
+    arena(f"setblock ~{x} {y + 10} {z} fire")
+    assert lowest_health(arena, 5) >= 14
+    assert arena.cell() == (x, y + 10, z)
+
+
+def test_puts_out_the_flames(healthy, arena):
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 5} {y - 1} {z} water", f"setblock ~{x} {y - 1} {z} netherrack",
+          f"setblock ~{x} {y} {z} fire")
+    time.sleep(4)
+    assert not is_burning(arena) and arena.health() >= 13
+
+
+def test_climbs_out_of_lava(healthy, arena):
+    """With water near. It would be dead after two and a half seconds."""
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 5} {y - 1} {z} water", f"fill ~{x - 1} {y - 1} {z - 1} ~{x + 1} {y - 1} {z + 1} lava")
+    assert lowest_health(arena, 6) > 0
+    assert not is_burning(arena) and arena.cell()[1] >= y - 1
+
+
+def test_leaves_before_lava_comes(healthy, arena):
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 4} {y} {z} lava")
+    assert lowest_health(arena, 12) == 20
+    assert arena.cell() != (x, y, z)
+
+
+def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
+    """There is no air above it, only at the end of a passage."""
+    x, y, z = arena.cell()
+    healthy.teleports += 1
+    arena(f"fill ~{x - 1} {y} {z - 1} ~{x + 7} {y + 6} {z + 1} glass",
+          f"fill ~{x} {y + 1} {z} ~{x + 6} {y + 2} {z} water",
+          f"fill ~{x + 6} {y + 3} {z} ~{x + 6} {y + 4} {z} water",
+          f"fill ~{x + 6} {y + 5} {z} ~{x + 6} {y + 6} {z} air",
+          f"tp {BOT} ~{x}.5 {y + 1} {z}.5")
+    assert lowest_health(arena, 22) == 20
+    air = int(re.search(r"(-?\d+)s", arena.data(BOT, "Air"))[1])
+    assert air > 200 and arena.cell()[0] == x + 6
 
 
 # ---- in the ground

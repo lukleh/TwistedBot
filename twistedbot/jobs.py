@@ -12,6 +12,7 @@ it was asked for raises Failed, any other exception is an error of the bot.
 
 import asyncio
 import enum
+import functools
 import inspect
 import json
 import time
@@ -85,11 +86,15 @@ def need(check):
     return check
 
 
-def alarm(check):
+def alarm(check=None, *, urgency=0):
     """Registers what goes before everything else. The function is called in every tick, so it has to be quick. It gets
     the world and returns the name of a skill without arguments, or None. The job that runs waits until it ends, and
-    then goes on from another place, as after a push."""
-    ALARMS.append(check)
+    then goes on from another place, as after a push. One with a greater urgency goes before the others, also when the
+    skill of another one runs already."""
+    if check is None:
+        return functools.partial(alarm, urgency=urgency)
+    ALARMS.append((urgency, check))
+    ALARMS.sort(key=lambda entry: -entry[0])
     return check
 
 
@@ -129,6 +134,7 @@ class Job:
         self.order = order
         self.title = order.title
         self.interruptions = 0  # by what goes before everything else; the bot is somewhere else after each
+        self.is_busy_with_itself = False
         self.ticks = 0
         self.place = None  # dimension and position in the last tick
         self.start_tick()
@@ -155,13 +161,18 @@ class Job:
 
     async def look_after_itself(self):
         """What cannot be done now is tried again later. It does not end the job."""
+        if self.is_busy_with_itself:  # the bot walks somewhere because of a need
+            return
         for check in NEEDS:
             if self.bot.unmet.get(check, 0) <= self.world.game_ticks and (act := check(self.world)) is not None:
+                self.is_busy_with_itself = True
                 try:
                     await act(self)
                 except Failed as e:
                     log.msg(e.detail)
                     self.bot.unmet[check] = self.world.game_ticks + PATIENCE
+                finally:
+                    self.is_busy_with_itself = False
 
     async def wait(self, ticks):
         for _ in range(ticks):
@@ -193,6 +204,7 @@ class Jobs:
         self.command = None  # the order that has not ended yet
         self.job = None
         self.urgent = None  # the job that runs before it
+        self.urgency = 0  # of its alarm
         self.quiet_until = 0  # it does not say each time that something goes before the order
         self.cancel_reason = None
         self.sleep_until = 0
@@ -283,13 +295,24 @@ class Jobs:
                 raise TypeError(f"{self.job.title} waits for {waits_for!r} and not for a tick")
             self.job.ticks += 1
 
+    def find_alarm(self):
+        """The skill for the greatest danger, when it is greater than the one because of which something runs now."""
+        for urgency, check in ALARMS:
+            if self.urgent is not None and urgency <= self.urgency:
+                break
+            if name := check(self.world):
+                return name, urgency
+        return None, None
+
     def run_urgent(self):
         """Returns whether it took this tick."""
-        if self.urgent is None:
-            name = next(filter(None, (check(self.world) for check in ALARMS)), None)
-            if name is None:
-                return False
-            self.urgent = Job(self.world, self.make_order(name, {}, is_command=False))
+        name, urgency = self.find_alarm()
+        if name is None and self.urgent is None:
+            return False
+        if name is not None:
+            if self.urgent is not None:
+                self.urgent.running.close()
+            self.urgent, self.urgency = Job(self.world, self.make_order(name, {}, is_command=False)), urgency
             log.msg(f"before everything else: {self.urgent.title}")
             if self.job is not None and self.job.order.is_command and self.world.game_ticks >= self.quiet_until:
                 self.urgent.say(f"first I {self.urgent.title}")

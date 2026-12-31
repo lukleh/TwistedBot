@@ -4,6 +4,7 @@ import array
 import sys
 
 from . import gamedata, wire
+from .utils import Vector
 
 SECTION_SIZE = 16 * 16 * 16
 DIRECT_BITS = (gamedata.STATE_COUNT - 1).bit_length()
@@ -99,6 +100,12 @@ class Chunk:
         self.z = z
         self.min_y = min_y
         self.sections = sections
+
+    def find(self, state_ids):
+        """Where the blocks with these states are."""
+        for number, section in enumerate(self.sections):
+            for i in section.find(state_ids):
+                yield Vector(self.x * 16 + (i & 15), self.min_y + number * 16 + (i >> 8), self.z * 16 + (i >> 4 & 15))
 
     def _locate(self, x, y, z):
         return (y - self.min_y) >> 4, (y & 15) << 8 | (z & 15) << 4 | x & 15

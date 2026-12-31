@@ -105,7 +105,10 @@
   "left_out": "only an operator or creative mode"
  },
  "use block: bed": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeps_at_night_until_an_order_comes"
+  ]
  },
  "use block: chest": {
   "first": true,
@@ -298,7 +301,10 @@
   "first": true
  },
  "damage: drown": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_finds_the_way_out_of_a_flooded_cave"
+  ]
  },
  "damage: explosion": {
   "first": true
@@ -313,13 +319,20 @@
   "left_out": "only an operator or creative mode"
  },
  "damage: in_fire": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_steps_out_of_fire"
+  ]
  },
  "damage: in_wall": {
   "first": true
  },
  "damage: lava": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_climbs_out_of_lava",
+   "test_leaves_before_lava_comes"
+  ]
  },
  "damage: mob_attack": {
   "first": true
@@ -328,7 +341,10 @@
   "first": true
  },
  "damage: on_fire": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_out_the_flames"
+  ]
  },
  "damage: starve": {
   "first": true
@@ -339,7 +355,10 @@
   ]
  },
  "send: attack": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_kills_a_mob_with_a_sword"
+  ]
  },
  "send: block_entity_tag_query": {
   "left_out": "only an operator or creative mode"
@@ -405,7 +424,10 @@
   ]
  },
  "send: player_command": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeps_at_night_until_an_order_comes"
+  ]
  },
  "send: player_input": {
   "first": true
@@ -446,7 +468,10 @@
   "left_out": "only an operator or creative mode"
  },
  "send: use_item": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_eats_when_it_is_hungry"
+  ]
  },
  "send: use_item_on": {
   "first": true,
@@ -488,15 +513,26 @@
   ]
  },
  "body: breath: come up in time when diving": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_finds_the_way_out_of_a_flooded_cave"
+  ]
  },
  "body: burning: get out of the fire, water puts it out": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_steps_out_of_fire",
+   "test_puts_out_the_flames",
+   "test_climbs_out_of_lava"
+  ]
  },
  "body: freezing in powder snow, leather armour protects": {},
  "body: experience: collect it, levels pay for enchanting and the anvil": {},
  "body: sleeping: in the dark, not with monsters near, skips the night": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeping_skips_the_night"
+  ]
  },
  "body: sleeping in a straw bed: it is gone afterwards and does not set the respawn point": {},
  "body: respawn point: set by a bed or a respawn anchor, lost with it": {},
@@ -569,7 +605,10 @@
  },
  "move: finding places: biomes, villages, structures and their chests": {},
  "fight: charge of a blow: wait until it is full": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_kills_a_mob_with_a_sword"
+  ]
  },
  "fight: critical hit while falling, sweep of a sword, knockback of a sprint": {},
  "fight: short protection after each hit": {},
@@ -586,7 +625,11 @@
   "first": true
  },
  "fight: creeper: get away before it explodes": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_gets_away_without_a_weapon",
+   "test_sees_a_mob_in_tall_grass"
+  ]
  },
  "fight: enderman: do not look at it": {
   "first": true
@@ -723,6 +766,11 @@
  "use block: trap door": {
   "tests": [
    "test_opens_and_closes"
+  ]
+ },
+ "touch: base fire": {
+  "tests": [
+   "test_steps_out_of_fire"
   ]
  }
 }

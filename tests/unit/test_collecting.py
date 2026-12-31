@@ -14,6 +14,7 @@ from builder import fill, find_state, make_grid
 from fakes import LEAVES, LOGS, said, stack, tags, tree
 
 from twistedbot import blocks, collecting, config, digging, gamedata, jobs, moving, packets, utils, wire
+from twistedbot.attached import holds_something
 from twistedbot.axisbox import AABB
 from twistedbot.collecting import Blocks, Wanted, cells_to_pick_up_from, find_trees
 from twistedbot.digging import best_tool, cells_to_dig_from, progress_per_tick
@@ -1575,7 +1576,7 @@ def test_what_a_player_has_put_on_a_log(world, server, block, where):
 def test_what_stands_on_a_log_or_hangs_below(world, chosen, block, dy, is_held):
     fill(world.grid, (5, 3, 0), (5, 3, 0), "oak_log", axis="x")
     fill(world.grid, (5, 3 + dy, 0), (5, 3 + dy, 0), block)
-    assert chosen.holds_something(Vector(5, 3, 0)) == is_held
+    assert holds_something(world, Vector(5, 3, 0)) == is_held
 
 
 @pytest.mark.parametrize("name,position,side,is_held", [
@@ -1590,7 +1591,7 @@ def test_frames_and_paintings_on_a_log(world, chosen, name, position, side, is_h
     world.updates.packet("add_entity", {
         "eid": 900, "uuid": 0, "etype": gamedata.ENTITIES.index(name), "position": Vector(*map(float, position)),
         "velocity": Vector(0, 0, 0), "pitch": 0.0, "yaw": 0.0, "head_yaw": 0.0, "extra": side})
-    assert chosen.holds_something(Vector(5, 2, 0)) == is_held
+    assert holds_something(world, Vector(5, 2, 0)) == is_held
 
 
 def forest(world):

@@ -151,6 +151,8 @@ class Updates:
 
     def on_system_chat(self, message, overlay):
         log.msg(f"server: {message}")
+        if overlay:
+            self.world.bot.status.overlay = message
 
     # ---- blocks
 

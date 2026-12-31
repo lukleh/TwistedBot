@@ -9,7 +9,8 @@ import functools
 import itertools
 
 from . import blocks, logbot
-from .collecting import SIDES, SPECIAL, Blocks, Wanted, collect, pick_up
+from .attached import SIDES
+from .collecting import SPECIAL, Blocks, Wanted, collect, pick_up
 from .digging import aim_at, dig, stand_still, tool_rules
 from .jobs import Failed, Reason, skill
 from .moving import find_path, travel

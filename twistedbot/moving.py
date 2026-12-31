@@ -14,6 +14,7 @@ log = logbot.getlogger("MOVING")
 RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
 MAX_DEPTH = 64  # of the ground under those who fly
+MAX_POCKET = 300  # cells; who can get to more is not caught
 MAX_STEP_TICKS = 100  # after that the bot is stuck
 
 
@@ -77,13 +78,21 @@ async def travel(job, coords, near=None, avoid=None, area=None):
     """
     await job.look_after_itself()
     avoid = set() if avoid is None else avoid
+    grid, has_got_out = job.world.grid, False
     while True:
-        interruptions = job.interruptions
+        interruptions, start = job.interruptions, grid.standing_on(job.body.aabb)
         try:
             return await travel_once(job, coords, near, avoid, area)
         except Failed as e:
+            if e.reason is Reason.NO_PATH and not has_got_out and job.bot.no_way_from == start:
+                has_got_out = True
+                await job.look_after_itself()  # there may be leaves around the bot
+                if start != grid.standing_on(job.body.aabb):
+                    continue
             if job.interruptions == interruptions:
                 raise
+            if e.reason is Reason.NO_PATH and start == grid.standing_on(job.body.aabb):
+                raise  # the danger has not moved the bot, and another search would find the same
             log.msg(f"on the way again after a danger: {e.detail}")
             avoid.clear()
             await job.tick()
@@ -94,9 +103,12 @@ async def travel_once(job, coords, near, avoid, area):
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
+    area = Area() if area is None else area
     path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area)
     if path is None:
         avoid.clear()
+        if area.is_whole and len(area.cells) < MAX_POCKET:
+            job.bot.no_way_from = start
         raise Failed(Reason.NO_PATH, "no path")
     if start != grid.standing_on(job.body.aabb):
         raise Failed(Reason.MOVED, "the bot has moved during the search")
