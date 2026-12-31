@@ -814,6 +814,33 @@ def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, nig
 
 
 @pytest.mark.alone
+def test_shuts_its_door_on_a_creeper(bot, arena, commander, night):
+    """It had opened it to throw something out, and ran to the back of the room. The creeper came in and exploded."""
+    y = FLOOR
+    arena.sign(6, y, -9, "waypoint", BASE)
+    time.sleep(0.5)
+    arena(f"clear {BOT}", f"fill ~-3 {y} -3 ~3 {y + 2} 3 stone hollow", f"fill ~-2 {y} -2 ~2 {y + 1} 2 air",
+          f"tp {BOT} ~0.5 {y} -1.5")
+    bot.teleports += 1
+    for half, dy in (("lower", 0), ("upper", 1)):
+        arena(f"setblock ~0 {y + dy} -3 oak_door[facing=north,half={half},open=true] strict")
+
+    def is_closed():
+        return "Test passed" in arena(f"execute if block ~0 {y} -3 oak_door[open=false]")
+    time.sleep(1)
+    summon(arena, "creeper", 0.5, -5.9)
+    wait_until(is_closed, 3, "it shuts the door")
+    commander.say(f"go {BASE}")
+    end = time.monotonic() + 8
+    while time.monotonic() < end:  # with the creeper outside, or gone out of its mind, it waits
+        assert is_closed() and arena.health() == 20 and mobs_of(arena) == 1
+        time.sleep(0.2)
+    arena("kill @e[tag=mob]")
+    wait_until(lambda: arena.distance(6.5, -8.5) < 1.5, 30, "it comes out")
+    assert is_closed() and arena.health() == 20
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["zombie", "creeper"])
 def test_sees_a_mob_in_tall_grass(bot, arena, commander, night, name):
     y = FLOOR

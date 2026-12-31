@@ -62,6 +62,9 @@ func defend(j *bot.Job) {
 			ending = "nobody counts as a danger any more"
 			break
 		}
+		if c.shutOut(foes) {
+			continue
+		}
 		if c.noted.chance = chanceOf(j.Bot, foes); c.noted.chance.wins {
 			if target := c.firstToHit(foes); c.fight(target, foes) {
 				continue
@@ -104,6 +107,8 @@ type combat struct {
 	place     geom.Cell
 	lookAgain int // tick
 	hits      int
+	shutAgain int    // tick at which it looks for a door again
+	leftOpen  string // why it has left one open
 
 	isUnderWay bool // whether the last step was one of the way, and not one aside
 
@@ -235,6 +240,9 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	}
 	if mayGo && distance > swordReach && !c.goTo(target) {
 		return false
+	}
+	if mayGo && c.run != nil && c.opensAhead() {
+		return true
 	}
 	aim := -1
 	if mayGo || distance < beginsToStep {
@@ -444,26 +452,34 @@ func indexOf(way []geom.Cell, here spot) int {
 	return -1
 }
 
+// tryDoor drops the way when the door does not do it.
+func (c *combat) tryDoor(cell geom.Cell, opens bool) {
+	if failed := routine.Try(func() { setOpen(c.j, cell, opens) }); failed != nil {
+		dangerLog.Msg("%s", failed.Detail)
+		c.dropWay(failed.Detail)
+	}
+}
+
+// opensAhead the door that is the next on the way. False when there is none.
+func (c *combat) opensAhead() bool {
+	b, r := c.j.Bot, c.run
+	if r.isAtEnd() || !b.Grid.At(r.way[r.next]).IsClosedDoor {
+		return false
+	}
+	c.tryDoor(r.way[r.next], true)
+	return true
+}
+
 // openDoor before the bot, and close it behind it: a zombie opens none.
 func (c *combat) openDoor() {
 	b, r := c.j.Bot, c.run
-	try := func(cell geom.Cell, opens bool) {
-		if failed := routine.Try(func() { setOpen(c.j, cell, opens) }); failed != nil {
-			dangerLog.Msg("%s", failed.Detail)
-			c.dropWay(failed.Detail)
-		}
-	}
-	if !r.isAtEnd() && b.Grid.At(r.way[r.next]).IsClosedDoor {
-		try(r.way[r.next], true)
-		return
-	}
-	if r.next < 2 {
+	if c.opensAhead() || r.next < 2 {
 		return
 	}
 	behind := r.way[r.next-2]
 	if state := b.Grid.At(behind); state.Property("open") == "true" && state.Property("hinge") != "" &&
 		!b.Body.Box().Collides(geom.CellBox(behind)) {
-		try(behind, false)
+		c.tryDoor(behind, false)
 	}
 }
 

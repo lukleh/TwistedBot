@@ -40,6 +40,7 @@ func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 		case "use_item_on":
 			r := wire.NewReader(body)
 			r.VarInt()
+			f.clicks++
 			f.click(r.Position())
 			f.Acknowledged++
 		}

@@ -127,9 +127,11 @@ type acquaintance struct {
 	harmlessUntil      int // it has no way to the bot
 	checkedUntil       int
 	outOfReachUntil    int // the bot has no way to it
+	shutOutUntil       int // by the door at shutOutBy, as long as it is closed
 	flights            int // of the bot from it
 	flightsUntil       int
 	at                 geom.Vec
+	shutOutBy          geom.Cell
 	staysWithCommander bool // a creeper, whatever the bot does
 	drawsSince         int  // tick; the bow
 	stillSince         int  // tick
@@ -271,6 +273,9 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 	f = foe{Entity: e, kind: kind, distance: distance}
 	if isDying(e) {
 		return f, false, "it dies"
+	}
+	if known.isShutOut(b) && (distance > kind.fromAfar || !sees(&b.Grid.View, eyes, at, kind)) {
+		return f, false, "the bot has shut the door on it"
 	}
 	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
 	isThere := func() bool { // or was right now, and has only gone behind something
