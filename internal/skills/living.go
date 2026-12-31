@@ -28,8 +28,9 @@ const (
 
 // living is what the bot remembers of its life.
 type living struct {
-	planner *plan.Planner[facts]
-	refused map[string]refusedStep // by the key of the step
+	planner  *plan.Planner[facts]
+	refused  map[string]refusedStep // by the key of the step
+	searches map[string]int         // how often it has looked elsewhere for the step
 }
 
 type refusedStep struct {
@@ -40,7 +41,7 @@ type refusedStep struct {
 func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
-		l.planner, l.refused = newPlanner(), map[string]refusedStep{}
+		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]int{}
 	}
 	return l
 }
@@ -104,9 +105,13 @@ func liveOn(j *bot.Job) {
 	ticks := j.Ticks
 	if failed := routine.Try(func() { doStep(j, step) }); failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
-		l.refuse(b, step.Key)
+		if !l.looksElsewhere(j, made, step, failed) {
+			delete(l.searches, step.Key)
+			l.refuse(b, step.Key)
+		}
 		return
 	}
+	delete(l.searches, step.Key)
 	delete(l.refused, step.Key)
 	livingLog.Msg("done: %v, after %d ticks", step, j.Ticks-ticks)
 }
@@ -143,23 +148,27 @@ func questionOf(b *bot.Bot, goals []string) plan.Question {
 	return q
 }
 
-// doStep does it here, or some way from here, where there are trees or room for a table.
+// doStep fails when it was of no use at all.
 func doStep(j *bot.Job, step plan.Step) {
-	for search := 0; ; search++ {
-		before := heldOf(j.Bot, step.Gives)
-		failed := routine.Try(func() { step.Do(step.Count).Run(j) })
-		if failed == nil {
-			return
-		}
-		if heldOf(j.Bot, step.Gives) > before { // only that tells whether it was of use
-			livingLog.Msg("a part of it is done: %s", failed.Detail)
-			return
-		}
-		isPlace := failed.Reason == routine.NotFound || failed.Reason == routine.NoPath
-		if search == mostSearches || !step.Elsewhere || !isPlace || hasToStay(j.Bot) {
-			panic(failed)
-		}
-		livingLog.Msg("%s", failed.Detail)
-		explore(j)
+	before := heldOf(j.Bot, step.Gives)
+	failed := routine.Try(func() { step.Do(step.Count).Run(j) })
+	if failed == nil {
+		return
 	}
+	if heldOf(j.Bot, step.Gives) <= before { // only that tells whether it was of use
+		panic(failed)
+	}
+	livingLog.Msg("a part of it is done: %s", failed.Detail)
+}
+
+// looksElsewhere goes on some way when the place is what is wrong: there are no trees, or there is no room for a table.
+// After each part of the way the bot plans again, because it may have found something better, or got it from a player.
+func (l *living) looksElsewhere(j *bot.Job, made *plan.Plan, step plan.Step, failed *routine.Failed) bool {
+	isPlace := failed.Reason == routine.NotFound || failed.Reason == routine.NoPath
+	// It does not leave for a few more logs in its stock. When there is nothing else to do it looks for new land anyway.
+	if !isPlace || !step.Elsewhere || made.For[0] == "stock" || l.searches[step.Key] == mostSearches || hasToStay(j.Bot) {
+		return false
+	}
+	l.searches[step.Key]++
+	return routine.Try(func() { explore(j) }) == nil
 }

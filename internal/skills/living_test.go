@@ -107,6 +107,41 @@ func TestStepThatNeverWorks(t *testing.T) {
 	}
 }
 
+// It goes elsewhere for what it needs when the place is what is wrong, but not for a few more logs in its stock, and not
+// away from what is under way.
+func TestLooksElsewhere(t *testing.T) {
+	step := plan.Step{Key: "get more logs", Elsewhere: true}
+	for _, test := range []struct {
+		name, goal string
+		step       plan.Step
+		reason     routine.Reason
+		isUnderWay bool
+		want       int
+	}{
+		{"needs it", "hut", step, routine.NotFound, false, 1}, {"no way", "hut", step, routine.NoPath, false, 1},
+		{"another reason", "hut", step, routine.Refused, false, 0}, {"stock", "stock", step, routine.NotFound, false, 0},
+		{"the same everywhere", "hut", plan.Step{Key: "get more logs"}, routine.NotFound, false, 0},
+		{"has to stay", "hut", step, routine.NotFound, true, 0},
+	} {
+		a := startAlone(t)
+		if test.isUnderWay {
+			cell := ground(a.Grid, 5, 2)
+			testworld.Put(a.Grid, cell, "furnace")
+			a.hasStarted(cell, 600)
+		}
+		l := livingOf(a.Bot)
+		a.Jobs.Give(bot.Order{Skill: "look", Run: func(j *bot.Job) {
+			l.looksElsewhere(j, &plan.Plan{For: []string{test.goal}}, test.step, &routine.Failed{Reason: test.reason})
+		}})
+		for range 5 {
+			a.Tick()
+		}
+		if got := l.searches[step.Key]; got != test.want {
+			t.Errorf("%s: it has looked %d times", test.name, got)
+		}
+	}
+}
+
 func TestGoesOnToLiveAfterAnyNumberOfDeaths(t *testing.T) {
 	if !Live().GoesOn {
 		t.Error("it stops after three")
