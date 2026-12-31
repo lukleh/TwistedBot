@@ -387,7 +387,7 @@ async def live(job):
     later = {}  # steps that did not work: until which tick it does the others
     while True:
         await job.look_after_itself()
-        plan = await planning.make(job, PLANNED, later)
+        plan = await planning.make(job, PLANNED, later, together=len(BASICS))
         if not plan.steps:
             await job.wait(REST)
             continue

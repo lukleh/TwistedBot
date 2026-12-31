@@ -14,7 +14,7 @@ A goal gets only what the goals before it do not need.
 - [x] tools: a sword and an axe, of whatever there is
 - [x] food: enough to fill 24
 - [x] bed
-- [ ] shelter: a closed room for every night, also around the bed. Now a routine, only without a bed
+- [x] shelter: 20 blocks for a closed room around the bed, which it builds at dusk; without a bed it has a hut
 - [~] stone tools: pickaxe, sword, axe
 - [~] torches: 16
 - [~] stock: food that fills 60, 32 logs, 64 cobblestone
@@ -22,6 +22,7 @@ A goal gets only what the goals before it do not need.
 - [~] armor: of iron, or better
 - [ ] shield, bucket, shears, bow and arrows
 - [ ] cooked food, a field with wheat, animals to breed
+- [ ] places that it knows, such as home, chest and mine, and the ways between them; chests for what it does not carry
 - [ ] a house with light, a door, chests and a furnace, also for the player
 - [ ] diamond tools and armor
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
@@ -35,7 +36,7 @@ A goal gets only what the goals before it do not need.
 - [x] take its own bed again
 - [x] explore, for what it does not see
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
-- [~] smelt charcoal and iron
+- [x] smelt charcoal and iron
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
 - [ ] cook meat
@@ -50,6 +51,7 @@ A goal gets only what the goals before it do not need.
 ## Still beside the planner
 
 - [ ] the night, as a goal that is due at dusk
+- [x] a torch beside the player in the evening, where there is no light
 - [ ] protecting the player and itself: alarms, which stay faster than a plan; to plan is what comes before, such as
       light, armor and a safe place
 - [ ] orders, such as "bring 10 logs", as goals

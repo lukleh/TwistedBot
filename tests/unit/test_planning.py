@@ -273,6 +273,27 @@ def test_from_a_wooden_pickaxe_to_armor(field):  # noqa: F811
     assert places == sorted(places)
 
 
+def next_steps(world, later=None):
+    return texts(run(planning.make(Runner(world), living.PLANNED, later or {}, together=len(living.BASICS))))
+
+
+def test_a_sword_before_a_stock(field):  # noqa: F811
+    """The wood for the first tools, not that for all it will ever need. Each goal waits for those before it."""
+    assert next_steps(field)[0] == texts(make(field, living.BASICS))[0]
+    give(field, {**DONE, "beef": 10, "white_bed": 1, "crafting_table": 1})
+    assert next_steps(field) == ["get more logs 5", "craft oak_planks 20"]  # quicker than 20 of earth
+    give(field, {**DONE, "beef": 10, "white_bed": 1, "crafting_table": 1, "dirt": 20})
+    steps = next_steps(field)
+    assert "craft at my table stone_pickaxe 1" in steps and not any("torch" in step or "log" in step for step in steps)
+
+
+def test_goes_on_with_the_next_goal_when_there_is_no_way_to_a_basic_one(field):  # noqa: F811
+    give(field, {**DONE, "beef": 10, "dirt": 20})
+    later = {step.key: 10 ** 6 for step in make(field, ["bed"]).steps}
+    steps = next_steps(field, later)
+    assert steps and not any("bed" in step or "wool" in step for step in steps)
+
+
 def test_makes_charcoal_when_there_is_no_coal(field):  # noqa: F811
     give(field, {"wooden_pickaxe": 1, "stick": 4, "oak_planks": 4, "crafting_table": 1})
     assert "get more coal 4" in texts(make(field, ["torches"]))
