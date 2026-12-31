@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 )
@@ -76,7 +77,11 @@ func (s *Signs) At(g *grid.Grid, cell geom.Cell) (Sign, bool) {
 	if i < 0 {
 		return Sign{}, false
 	}
-	if g.IsLoaded(cell.X, cell.Z) && !g.At(cell).IsSign {
+	state := g.At(cell)
+	if state == blocks.Unseen { // a player would not know it either
+		return Sign{}, false
+	}
+	if g.IsLoaded(cell.X, cell.Z) && !state.IsSign {
 		s.signs = slices.Delete(s.signs, i, i+1)
 		return Sign{}, false
 	}
@@ -119,7 +124,7 @@ func (s *Signs) Find(g *grid.Grid, name string) (Sign, bool) {
 }
 
 func (s Sign) String() string {
-	return fmt.Sprintf("sign at %v group:%s value:%v name:%s", s.Cell, s.Group, s.Value, s.Name)
+	return fmt.Sprintf("coords:%v group:%s value:%v name:%s", s.Cell, s.Group, s.Value, s.Name)
 }
 
 // Tour goes over the signs of a group in their order, also when they change meanwhile.

@@ -5,7 +5,9 @@ package skills
 import (
 	"context"
 	"math"
+	"slices"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -26,6 +28,11 @@ const (
 	slow             = 0.02
 	mostPush         = 3 // blocks in what is one tick for the job
 	eyeLevel         = 1.62
+
+	mostLooks       = 40 // on one way
+	cellsToLookFrom = 20000
+	mostDetour      = 40 // blocks, and this many times the distance to the goal
+	farthestDetour  = 3
 )
 
 // Trip is a way to somewhere. It remembers between which cells the bot could not get, for the next attempt.
@@ -35,7 +42,8 @@ type Trip struct {
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
-	avoid []path.Step
+	avoid  []path.Step
+	looked []geom.Cell // where it went to see more
 }
 
 // Go returns when the bot is there.
@@ -84,6 +92,14 @@ func (t *Trip) once(j *bot.Job) {
 	}
 	result := Search(j, path.Query{Start: start.cell, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
 	if result.Outcome != path.Found {
+		if way := t.wayToLook(j, start.cell); way != nil {
+			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])
+			t.walk(j, way)
+			t.avoid = nil
+			j.Bot.LookAround(j)
+			t.once(j)
+			return
+		}
 		t.avoid = nil
 		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start.cell, oneOf(t.Goals), result.Outcome,
 			result.Reached.Len())
@@ -97,6 +113,61 @@ func (t *Trip) once(j *bot.Job) {
 	}
 	t.walk(j, way)
 	t.avoid = nil
+}
+
+// wayToLook leads to where the bot can see something new on the way to its goals, as a player goes to a corner or to a
+// door and looks behind it. Nil when there is nothing like that, then there is no way for certain.
+func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
+	if len(t.looked) >= mostLooks || len(t.Goals) == 0 {
+		return nil
+	}
+	defer j.Doing("look for a way to %s", oneOf(t.Goals))()
+	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
+	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
+		if t.Return != path.Anyhow { // it wants to come back from there too
+			query.Return = path.ByEachStep
+		}
+		reach := path.Flood(ctx, view, query)
+		best, least := []geom.Cell(nil), math.Inf(1)
+		for place, cost := range reach.All() {
+			total := cost + distanceToNearest(place.Cell, t.Goals)
+			if total >= least || !isBeforeUnseen(view, place.Cell) ||
+				slices.ContainsFunc(looked, func(c geom.Cell) bool { return c.Distance(place.Cell) < 1.5 }) {
+				continue
+			}
+			best, least = reach.WayTo(place.Cell), total
+		}
+		if least > mostDetour+farthestDetour*distanceToNearest(from, t.Goals) {
+			return nil
+		}
+		return best
+	}).Result()
+	if way != nil {
+		t.looked = append(t.looked, way[len(way)-1])
+	}
+	return way
+}
+
+func distanceToNearest(from geom.Cell, goals []geom.Cell) float64 {
+	nearest := math.Inf(1)
+	for _, goal := range goals {
+		nearest = min(nearest, from.Distance(goal))
+	}
+	return nearest
+}
+
+// isBeforeUnseen is whether the bot does not know whether it could go on from there. That there is something unseen
+// below a wall or in it says nothing.
+func isBeforeUnseen(view *grid.View, cell geom.Cell) bool {
+	for _, side := range sidesOfCell {
+		next := cell.Offset(side.X, 0, side.Z)
+		feet, head := view.At(next), view.At(next.Offset(0, 1, 0))
+		if feet == blocks.Unseen || head == blocks.Unseen ||
+			len(feet.Passage) == 0 && len(head.Passage) == 0 && view.At(next.Offset(0, -1, 0)) == blocks.Unseen {
+			return true
+		}
+	}
+	return false
 }
 
 // Search for a way, on another thread, in the world as it is now.

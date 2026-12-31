@@ -136,7 +136,7 @@ func dig(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 	// Another state is not enough, leaves change it when a log beside them has gone.
 	isBroken := func() bool {
 		now := b.Grid.At(cell)
-		return now.BlockID != state.BlockID && now != blocks.Unknown
+		return now.BlockID != state.BlockID && now.ID >= 0
 	}
 	check := func() {
 		switch {

@@ -31,6 +31,10 @@ var (
 		// shifted from the middle of their block by a distance that depends on the place, which the shapes do not have
 		"bamboo", "sulfur_spike")
 
+	// Besides glass, leaves and all that has no collision. Of a fence or a stair one sees what is beside its shape.
+	seeThrough = names("ice", "frosted_ice", "barrier", "slime_block", "honey_block", "spawner", "trial_spawner",
+		"scaffolding", "ladder", "iron_bars", "beacon", "lily_pad")
+
 	// StuckSpeed is how much a block slows down whoever moves through it; from Entity.makeStuckInBlock.
 	StuckSpeed = map[string]Stuck{
 		"cobweb": {0.25, 0.05000000074505806}, "sweet_berry_bush": {0.800000011920929, 0.75},
@@ -62,7 +66,11 @@ type State struct {
 
 	IsFull, IsAir, IsWater, IsLava, IsFallingFluid, IsSign, IsClimbable, IsHarmful bool
 	IsClosedDoor                                                                   bool // that opens by hand
+	IsSeeThrough                                                                   bool // one sees what is behind it
 }
+
+// UnseenID stands for Unseen where the grid keeps the numbers of the states.
+var UnseenID = gamedata.StateCount
 
 var (
 	states = build()
@@ -70,13 +78,16 @@ var (
 	// Unknown is where the server has not sent anything. Nothing stops the bot there, and it must not go there.
 	Unknown = &State{ID: -1, Name: "unknown", BlockID: -1, Hardness: -1, Fluid: "empty", Friction: Air.Friction,
 		SpeedFactor: Air.SpeedFactor, JumpFactor: Air.JumpFactor, IsHarmful: true}
+	// Unseen is where the bot has not looked yet. As far as it knows, there can be stone or an abyss: it neither goes
+	// there nor sees through it.
+	Unseen = &states[UnseenID]
 )
 
 // Of is the state with this number, which has to be lower than gamedata.StateCount.
 func Of(id int) *State { return &states[id] }
 
 func build() []State {
-	out := make([]State, gamedata.StateCount)
+	out := make([]State, gamedata.StateCount+1)
 	for number := range gamedata.Blocks {
 		block := &gamedata.Blocks[number]
 		end := gamedata.StateCount
@@ -87,13 +98,17 @@ func build() []State {
 			out[id] = newState(id, number, block)
 		}
 	}
-	for id := range out {
+	for id := range gamedata.StateCount {
 		s := &out[id]
 		s.Passage = s.Collision
 		if s.IsClosedDoor {
 			s.Passage = out[s.with("open", "true")].Collision
 		}
 	}
+	cube := []geom.Box{{MaxX: 1, MaxY: 1, MaxZ: 1}}
+	out[UnseenID] = State{ID: -1, Name: "unseen", BlockID: -1, Hardness: -1, Fluid: "empty", Friction: out[0].Friction,
+		SpeedFactor: out[0].SpeedFactor, JumpFactor: out[0].JumpFactor, IsHarmful: true,
+		Collision: cube, Outline: cube, Passage: cube, Height: 1}
 	return out
 }
 
@@ -119,6 +134,8 @@ func newState(id, number int, block *gamedata.Block) State {
 	}
 	s.IsClosedDoor = strings.HasSuffix(s.Name, "_door") && s.Name != "iron_door" && s.Property("open") == "false"
 	s.IsHarmful = s.IsLava || Harmful[s.Name]
+	s.IsSeeThrough = !s.IsLava && s.Name != "powder_snow" && (len(s.Collision) == 0 || seeThrough[s.Name] ||
+		strings.HasSuffix(s.Name, "glass") || strings.HasSuffix(s.Name, "glass_pane") || strings.HasSuffix(s.Name, "_leaves"))
 	if stuck, ok := StuckSpeed[s.Name]; ok {
 		s.StuckSpeed = &stuck
 	}

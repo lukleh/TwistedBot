@@ -3,6 +3,7 @@ package skills
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -57,13 +58,22 @@ func (g *game) click(cell geom.Cell) {
 
 const door = "oak_door[facing=south,half=lower,hinge=left,open=false,powered=false]"
 
+// tick gives a search on another thread the time that it has in the game, when the bot stands and waits for it.
+func (g *game) tick() {
+	before := g.Body.Position
+	g.Tick()
+	if g.Body.Position == before {
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 // ends runs the order and returns how it has ended.
 func (g *game) ends(order bot.Order, ticks int) bot.Outcome {
 	g.t.Helper()
 	g.Jobs.Give(order)
 	before := len(g.Jobs.History())
 	for range ticks {
-		g.Tick()
+		g.tick()
 		for _, outcome := range g.Jobs.History()[before:] {
 			if outcome.Skill == order.Skill {
 				return outcome
@@ -165,7 +175,7 @@ func TestWayIsClosedMeanwhile(t *testing.T) {
 	}
 	testworld.Fill(world, from.Offset(-1, 0, 10), from.Offset(6, 2, 10), "stone")
 	for range 400 {
-		g.Tick()
+		g.tick()
 	}
 	if distance := g.Body.Position.Distance(player.Position()); distance > 3.5 || distance < 1 {
 		t.Error("too far or too near:", distance, g.Body.Position)
@@ -189,5 +199,50 @@ func TestStrideIsTheOneOfTheSearch(t *testing.T) {
 			t.Error(x, outcome)
 		}
 		g.wantsAt(to)
+	}
+}
+
+// joins a world as the server sends it, of which the bot sees only a part.
+func joins(t *testing.T, world *grid.Grid, cell geom.Cell) *game {
+	g := start(t, testworld.Flat(), cell)
+	g.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	for _, column := range world.Columns() {
+		g.Apply(protocol.LevelChunk{Chunk: world.Chunk(column)})
+	}
+	g.Apply(protocol.PlayerPosition{Position: middle(cell)})
+	for g.Looks() < 3 {
+		g.tick()
+	}
+	return g
+}
+
+// The way goes round two walls that hide each other's gap. A player goes to the first gap and sees the other one.
+func TestLooksForAWayThatItDoesNotSee(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 4, 3), "stone")
+	testworld.Fill(world, from.Offset(-40, 0, 6), from.Offset(40, 4, 6), "stone")
+	testworld.Fill(world, from.Offset(6, 0, 3), from.Offset(6, 1, 3), "air")
+	testworld.Fill(world, from.Offset(-4, 0, 6), from.Offset(-4, 1, 6), "air")
+	g := joins(t, world, from)
+	to := from.Offset(0, 0, 9)
+	if g.Grid.At(to).ID >= 0 {
+		t.Fatal("it sees the end from the start")
+	}
+	if outcome := g.ends(trip(to), 3000); outcome.Reason != "" {
+		t.Error(outcome)
+	}
+	g.wantsAt(to)
+}
+
+func TestGivesUpWhereThereIsNoWay(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	to := from.Offset(0, 0, 9)
+	testworld.Fill(world, to.Offset(-2, 0, -2), to.Offset(2, 4, 2), "stone")
+	testworld.Fill(world, to, to.Offset(0, 1, 0), "air")
+	g := joins(t, world, from)
+	if outcome := g.ends(trip(to), 6000); outcome.Reason != "no path" {
+		t.Error(outcome)
 	}
 }

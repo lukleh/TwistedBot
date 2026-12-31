@@ -408,7 +408,7 @@ func kicked(reason any) error {
 	details, _ := reason.(map[string]any)
 	key, _ := details["translate"].(string)
 	short, isUsual := strings.CutPrefix(key, "multiplayer.disconnect.")
-	return Ending{"kicked out: " + wire.PlainText(reason), isUsual && slices.Contains(fatalReasons, short)}
+	return Ending{"kicked out, message: " + wire.PlainText(reason), isUsual && slices.Contains(fatalReasons, short)}
 }
 
 func (c *connection) loggedIn(id wire.UUID, options uint8) {

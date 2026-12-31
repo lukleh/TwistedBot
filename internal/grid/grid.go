@@ -260,6 +260,61 @@ func (g *Grid) replaced(column Column) {
 	}
 }
 
+// Seen says of which blocks of a column the bot knows what they are: one bit for each, nil for a section of none.
+type Seen []*[sectionSize / 64]uint64
+
+// SeenOf a chunk with places that are blocks.Unseen.
+func SeenOf(chunk *Chunk) Seen {
+	seen := make(Seen, len(chunk.Sections))
+	for number, section := range chunk.Sections {
+		if section.states == nil && int(section.single) == blocks.UnseenID {
+			continue
+		}
+		bits := new([sectionSize / 64]uint64)
+		for i := range sectionSize {
+			if section.Get(i) != blocks.UnseenID {
+				bits[i/64] |= 1 << (i % 64)
+			}
+		}
+		seen[number] = bits
+	}
+	return seen
+}
+
+// Hide returns the chunk with blocks.Unseen in all places that are not among the seen ones. Of the open sky, sections
+// of nothing but air above all others, it hides nothing.
+func Hide(chunk *Chunk, seen Seen) *Chunk {
+	out := &Chunk{Column: chunk.Column, MinY: chunk.MinY, Sections: slices.Clone(chunk.Sections)}
+	isSky := true
+	for number, section := range slices.Backward(chunk.Sections) {
+		if isSky = isSky && section.isAir(); isSky {
+			continue
+		}
+		hidden := SingleSection(blocks.UnseenID)
+		if number < len(seen) && seen[number] != nil {
+			for i := range sectionSize {
+				if seen[number][i/64]&(1<<(i%64)) != 0 {
+					hidden = hidden.changed(i, section.Get(i), 0)
+				}
+			}
+		}
+		out.Sections[number] = hidden
+	}
+	return out
+}
+
+func (s *Section) isAir() bool {
+	if s.states == nil {
+		return blocks.Of(int(s.single)).IsAir
+	}
+	for _, id := range s.states {
+		if !blocks.Of(int(id)).IsAir {
+			return false
+		}
+	}
+	return true
+}
+
 // Change does nothing where the server has not sent the chunk.
 func (g *Grid) Change(cell geom.Cell, state int) {
 	column := ColumnOf(cell.X, cell.Z)

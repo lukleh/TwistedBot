@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
-	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -143,16 +142,14 @@ func (b *Bot) change(event protocol.Event) {
 
 	// ---- blocks
 	case protocol.LevelChunk:
-		b.Grid.Load(e.Chunk)
+		b.loadChunk(e.Chunk)
 		for _, sign := range e.Signs {
 			b.Signs.update(sign.Cell, sign.Lines)
 		}
 	case protocol.ForgetLevelChunk:
-		b.Grid.Unload(e.Column)
+		b.unloadChunk(e.Column)
 	case protocol.BlocksChanged:
-		for _, change := range e.Changes {
-			b.Grid.Change(change.Cell, change.State)
-		}
+		b.blocksChanged(e.Changes)
 	case protocol.SignChanged:
 		b.Signs.update(e.Cell, e.Lines)
 	case protocol.BlockChangedAck:
@@ -160,7 +157,7 @@ func (b *Bot) change(event protocol.Event) {
 
 	// ---- entities
 	case protocol.AddEntity:
-		b.Entities.add(e, b.players)
+		b.noticed(b.Entities.add(e, b.players), false)
 	case protocol.RemoveEntities:
 		b.Entities.remove(e.Entities)
 	case protocol.SetPassengers:
@@ -168,20 +165,21 @@ func (b *Bot) change(event protocol.Event) {
 	case protocol.SetEntityMotion:
 		if e.Entity == b.ID {
 			b.Body.Velocity = e.Velocity
-		} else if entity := b.Entities.Get(e.Entity); entity != nil {
+		} else if entity := b.Entities.get(e.Entity); entity != nil {
 			entity.Velocity = e.Velocity
 		}
 	case protocol.AddEntityMotion:
 		if e.Entity == b.ID {
 			b.Body.Velocity = b.Body.Velocity.Add(e.Velocity)
-		} else if entity := b.Entities.Get(e.Entity); entity != nil {
+		} else if entity := b.Entities.get(e.Entity); entity != nil {
 			entity.Velocity = entity.Velocity.Add(e.Velocity)
 		}
 	case protocol.DamageEvent:
 		if e.Entity == b.ID {
 			by, at := "nobody that I see", "?"
-			if entity := b.Entities.Get(e.Attacker); entity != nil {
+			if entity := b.Entities.get(e.Attacker); entity != nil {
 				by, at = entity.Name, entity.Position().String()
+				b.noticed(entity, true)
 			}
 			updatesLog.Msg("hit by %s at %s, I am at %v, my health was %v", by, at, b.Body.Position, b.Status.Health)
 		}
@@ -190,7 +188,7 @@ func (b *Bot) change(event protocol.Event) {
 	case protocol.SetEntityData:
 		if e.Entity == b.ID {
 			addFields(b.Status.Data, playerType, e.Fields)
-		} else if entity := b.Entities.Get(e.Entity); entity != nil {
+		} else if entity := b.Entities.get(e.Entity); entity != nil {
 			addFields(entity.Data, entity.Type, e.Fields)
 		}
 	default:
@@ -202,32 +200,32 @@ func (b *Bot) change(event protocol.Event) {
 func (b *Bot) changeEntity(event protocol.Event) {
 	switch e := event.(type) {
 	case protocol.MoveEntity:
-		if entity := b.Entities.Get(e.Entity); entity != nil {
+		if entity := b.Entities.get(e.Entity); entity != nil {
 			entity.move(e.Delta)
 			if e.Look != nil {
 				entity.BodyYaw, entity.Pitch = e.Look.Yaw, e.Look.Pitch
 			}
 		}
 	case protocol.RotateHead:
-		if entity := b.Entities.Get(e.Entity); entity != nil {
+		if entity := b.Entities.get(e.Entity); entity != nil {
 			entity.Yaw = e.HeadYaw
 		}
 	case protocol.EntityPositionSync:
-		if entity := b.Entities.Get(e.Entity); entity != nil {
+		if entity := b.Entities.get(e.Entity); entity != nil {
 			entity.position, entity.BodyYaw, entity.Pitch, entity.Yaw = e.Position, e.Yaw, e.Pitch, e.HeadYaw
 		}
 	case protocol.TeleportEntity:
-		if entity := b.Entities.Get(e.Entity); entity != nil {
+		if entity := b.Entities.get(e.Entity); entity != nil {
 			now := pose{entity.Position(), entity.Velocity, entity.BodyYaw, entity.Pitch}
 			now = now.after(pose{e.Position, e.Velocity, e.Yaw, e.Pitch}, e.Relative)
 			entity.position, entity.Velocity, entity.BodyYaw, entity.Pitch = now.position, now.velocity, now.yaw, now.pitch
 		}
 	case protocol.SetEntityLink:
-		if entity := b.Entities.Get(e.Entity); entity != nil {
+		if entity := b.Entities.get(e.Entity); entity != nil {
 			entity.IsOnLead = e.Holder != 0
 		}
 	case protocol.SetEquipment:
-		if entity := b.Entities.Get(e.Entity); entity != nil {
+		if entity := b.Entities.get(e.Entity); entity != nil {
 			for _, equipment := range e.Equipment {
 				entity.Equipment[equipment.Slot] = equipment.Stack
 			}
@@ -341,7 +339,7 @@ func (b *Bot) heard(e protocol.PlayerChat) {
 
 // taken: the count is what was left. When a player has taken a part before, the server has not said so.
 func (b *Bot) taken(e protocol.TakeItemEntity) {
-	entity := b.Entities.Get(e.Entity)
+	entity := b.Entities.get(e.Entity)
 	if entity == nil {
 		return
 	}
@@ -369,12 +367,14 @@ func (b *Bot) dimension(d protocol.Dimension) Dimension {
 // newSurroundings: the bot has joined, died or gone through a portal, or is not connected any more. The server sends
 // again what is around.
 func (b *Bot) newSurroundings(dimension Dimension) {
-	b.Dimension, b.Signs = dimension, b.signs[dimension.Name]
-	b.Grid, b.Entities = grid.New(), &Entities{}
+	b.newSight() // it keeps what it has seen in the old dimension
+	b.Dimension, b.Signs, b.Entities = dimension, b.signs[dimension.Name], &Entities{}
 	b.Body = physics.New(geom.Vec{})
 	b.isPlaced, b.IsDead, b.isLoaded, b.toldSprint, b.toldKeys = false, false, false, false, nil
 	b.Jobs.restart()
-	logbook.Log("WORLD").Msg("dimension %s", dimension.Name)
+	if b.LoggedIn {
+		logbook.Log("WORLD").Msg("dimension %s", dimension.Name)
+	}
 	b.fire(NewSurroundings{})
 }
 

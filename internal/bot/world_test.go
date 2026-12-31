@@ -319,7 +319,7 @@ func TestDeath(t *testing.T) {
 func TestWaitsForTheWorld(t *testing.T) {
 	s := withServer(t)
 	s.stands()
-	s.apply(protocol.ForgetLevelChunk{Column: struct{ X, Z int }{0, 0}})
+	s.Grid.Unload(struct{ X, Z int }{0, 0})
 	s.Tick()
 	s.wantsSent("client_tick_end ")
 }
@@ -374,6 +374,7 @@ func TestPartOfAnItemIsPickedUp(t *testing.T) {
 	}
 	for taken, left := range map[int]int{60: 4, 64: 64} {
 		s := withServer(t)
+		s.Grid = testworld.Flat() // of which it sees all
 		s.apply(protocol.AddEntity{Entity: 50, Type: kind})
 		s.apply(protocol.SetEntityData{Entity: 50, Fields: []protocol.Field{{Index: field, Value: stack("wheat", 64)}}})
 		s.apply(protocol.TakeItemEntity{Entity: 50, Taker: 1, Count: taken})
@@ -387,6 +388,7 @@ func TestPartOfAnItemIsPickedUp(t *testing.T) {
 // The turn by 90 degrees makes south (z) from east (x), like for the bot.
 func TestVelocityOfAnEntity(t *testing.T) {
 	s := withServer(t)
+	s.Grid = testworld.Flat() // of which it sees all
 	s.apply(protocol.AddEntity{Entity: 8, Position: geom.Vec{X: 1, Y: 2, Z: 3}})
 	e := s.Entities.Get(8)
 	is := func(x, y, z float64) {
@@ -415,6 +417,7 @@ func TestVelocityOfAnEntity(t *testing.T) {
 // The error of many small moves does not add up.
 func TestManySmallMoves(t *testing.T) {
 	s := withServer(t)
+	s.Grid = testworld.Flat() // of which it sees all
 	s.apply(protocol.AddEntity{Entity: 8, Position: geom.Vec{X: 0.3}})
 	for range 40960 {
 		s.apply(protocol.MoveEntity{Entity: 8, Delta: [3]int{1, 0, 0}})

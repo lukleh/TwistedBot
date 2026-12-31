@@ -37,6 +37,7 @@ type Entity struct {
 	Pitch     float64
 	Yaw       float64 // where it looks
 	position  geom.Vec
+	seenAt    int // tick
 }
 
 func (e *Entity) IsPlayer() bool { return e.Name == "player" }
@@ -72,14 +73,21 @@ func (e *Entity) Eyes() geom.Vec {
 func (e *Entity) Box() geom.Box { return geom.PlayerBox(e.Position()) }
 
 // Entities around the bot. The bot itself is not among them.
-type Entities struct{ all []*Entity }
+type Entities struct {
+	all  []*Entity // that the server has sent
+	seen []*Entity // that the bot knows of, see sight.go
+}
 
-// All of them, those that came first are the first.
-func (es *Entities) All() []*Entity { return es.all }
+// All that the bot sees or has just seen, those that came first are the first.
+func (es *Entities) All() []*Entity { return es.seen }
 
 // Get is nil when there is none.
-func (es *Entities) Get(id int) *Entity {
-	for _, e := range es.all {
+func (es *Entities) Get(id int) *Entity { return withID(es.seen, id) }
+
+func (es *Entities) get(id int) *Entity { return withID(es.all, id) }
+
+func withID(among []*Entity, id int) *Entity {
+	for _, e := range among {
 		if e.ID == id {
 			return e
 		}
@@ -89,7 +97,7 @@ func (es *Entities) Get(id int) *Entity {
 
 // Player with the name, in whatever letters, or nil.
 func (es *Entities) Player(name string) *Entity {
-	for _, e := range es.all {
+	for _, e := range es.seen {
 		if e.IsPlayer() && strings.EqualFold(e.Username, name) {
 			return e
 		}
@@ -99,34 +107,37 @@ func (es *Entities) Player(name string) *Entity {
 
 // Near are those up to the distance, the nearest first.
 func (es *Entities) Near(position geom.Vec, distance float64) []*Entity {
-	near := slices.DeleteFunc(slices.Clone(es.all), func(e *Entity) bool { return e.Position().Distance(position) > distance })
+	near := slices.DeleteFunc(slices.Clone(es.seen), func(e *Entity) bool { return e.Position().Distance(position) > distance })
 	slices.SortStableFunc(near, func(a, b *Entity) int {
 		return cmp.Compare(a.Position().Distance(position), b.Position().Distance(position))
 	})
 	return near
 }
 
-func (es *Entities) add(e protocol.AddEntity, players map[wire.UUID]protocol.PlayerInfo) {
+func (es *Entities) add(e protocol.AddEntity, players map[wire.UUID]protocol.PlayerInfo) *Entity {
 	entity := &Entity{ID: e.Entity, Type: e.Type, Name: gamedata.Entities[e.Type], Velocity: e.Velocity, Extra: e.Extra,
 		Data: map[string]any{}, Equipment: map[string]protocol.Stack{}, BodyYaw: e.Yaw, Pitch: e.Pitch, Yaw: e.HeadYaw,
-		position: e.Position}
+		position: e.Position, seenAt: never}
 	if entity.IsPlayer() {
 		entity.Username = players[e.UUID].Name
 	}
 	es.remove([]int{e.Entity})
 	es.all = append(es.all, entity)
+	return entity
 }
 
 func (es *Entities) remove(ids []int) {
 	for _, id := range ids {
 		es.setPassengers(id, nil)
 	}
-	es.all = slices.DeleteFunc(es.all, func(e *Entity) bool { return slices.Contains(ids, e.ID) })
+	isGone := func(e *Entity) bool { return slices.Contains(ids, e.ID) }
+	es.all = slices.DeleteFunc(es.all, isGone)
+	es.seen = slices.DeleteFunc(slices.Clone(es.seen), isGone)
 }
 
 // setPassengers says who rides the entity now; the others have got off.
 func (es *Entities) setPassengers(id int, passengers []int) {
-	vehicle := es.Get(id)
+	vehicle := es.get(id)
 	if vehicle == nil {
 		return
 	}

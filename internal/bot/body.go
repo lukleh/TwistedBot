@@ -21,12 +21,12 @@ func (b *Bot) Press(keys physics.Keys) { b.keys, b.moves = keys, true }
 
 // GoTowards presses the keys that bring the body as fast as it can to the point, and stop it there.
 func (b *Bot) GoTowards(x, z float64, sprints bool) {
-	b.Press(physics.Keys{Direction: b.Body.SteerTo(&b.Grid.View, x, z, sprints), Sprint: sprints})
+	b.Press(physics.Keys{Direction: b.Body.SteerTo(b.world(), x, z, sprints), Sprint: sprints})
 }
 
 // CanMove is false without the blocks around: the bot would fall through the ground.
 func (b *Bot) CanMove() bool {
-	return b.LoggedIn && b.isPlaced && !b.IsDead && b.Grid.AllLoaded(b.Body.Box())
+	return b.LoggedIn && b.isPlaced && !b.IsDead && b.world().AllLoaded(b.Body.Box())
 }
 
 // Tick is one of the game: the job presses keys, they move the body, and the server hears about it.
@@ -39,19 +39,20 @@ func (b *Bot) Tick() {
 			b.isLoaded = true
 			b.Game.Loaded()
 		}
+		b.lookAround()
 		for _, look := range b.watchers {
 			look()
 		}
 		b.keys, b.moves = physics.Keys{}, false
 		b.Jobs.step()
 		if !b.moves {
-			b.keys = b.Body.Hold(&b.Grid.View)
+			b.keys = b.Body.Hold(b.world())
 		}
-		if b.keys.Sprint && !b.Body.CanSprint(&b.Grid.View, b.keys, b.Status.Food) {
+		if b.keys.Sprint && !b.Body.CanSprint(b.world(), b.keys, b.Status.Food) {
 			b.keys.Sprint = false
 		}
 		b.tellKeys()
-		b.Body.Tick(&b.Grid.View, b.keys)
+		b.Body.Tick(b.world(), b.keys)
 		b.Game.Move(b.Body.Position, b.Body.Yaw, b.Body.Pitch, b.Body.OnGround, b.Body.HitsWall)
 	} else if b.IsDead && b.respawnAt == b.Ticks {
 		b.Game.Respawn()

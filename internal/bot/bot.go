@@ -105,7 +105,7 @@ type Bot struct {
 	Inventory *Inventory
 
 	Dimension Dimension
-	Grid      *grid.Grid
+	Grid      *grid.Grid // what the bot has seen, see sight.go
 	Entities  *Entities
 	Signs     *Signs
 	Clock     DayClock
@@ -139,6 +139,7 @@ type Bot struct {
 	handlers map[reflect.Type][]func(any)
 	watchers []func()
 	states   map[reflect.Type]any
+	eyesight
 }
 
 // New makes a bot that is not connected yet.
