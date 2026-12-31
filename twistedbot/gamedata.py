@@ -24,6 +24,8 @@ SIGNS = frozenset(_data["signs"])
 
 ITEMS = _data["items"]
 ITEM_IDS = {name: i for i, name in enumerate(ITEMS)}
+INGREDIENTS = _data["ingredients"]
+RECIPES = _data["recipes"]  # [item, count, width, indexes to INGREDIENTS], see parse_recipes in the tool
 ENTITIES = _data["entities"]
 COMPONENTS = _data["components"]
 ATTRIBUTES = _data["attributes"]

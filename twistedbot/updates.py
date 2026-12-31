@@ -151,6 +151,8 @@ class Updates:
 
     def on_system_chat(self, message, overlay):
         log.msg(f"server: {message}")
+        if overlay:
+            self.world.bot.status.overlay = message
 
     # ---- blocks
 
@@ -262,6 +264,9 @@ class Updates:
         if stack and stack.count > count:
             entity.data["item"] = ItemStack(stack.item_id, stack.count - count, stack.changes)
 
+    def on_block_changed_ack(self, sequence):
+        self.world.bot.acknowledged = sequence
+
     # ---- inventory
 
     def on_container_set_content(self, window_id, state_id, slots, carried):
@@ -284,6 +289,9 @@ class Updates:
 
     def on_mount_screen_open(self, window_id, columns, eid):
         self.world.inventory.window_opened(window_id)
+
+    def on_container_set_data(self, window_id, index, value):
+        self.world.inventory.set_window_data(window_id, index, value)
 
     def on_container_close(self, window_id):
         self.world.inventory.window_closed()

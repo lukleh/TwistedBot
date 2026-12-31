@@ -1,6 +1,18 @@
-from . import collecting, eating, logbot, packets, skills, utils  # noqa: F401, they register what the bot can do
+from . import (  # noqa: F401, they register what the bot can do
+    collecting,
+    crafting,
+    eating,
+    logbot,
+    packets,
+    skills,
+    sleeping,
+    using,
+    utils,
+    windows,
+)
 from .danger import Dangers
 from .gridspace import SLIPPERY
+from .hazards import Hazards
 from .jobs import Jobs
 from .physics import BotObject, Physics
 from .status import Status
@@ -24,8 +36,12 @@ class BotEntity:
         self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
         self.dangers = Dangers()
+        self.hazards = Hazards()
+        self.bad_beds = {}  # and until which tick the bot does not try them again
+        self.no_way_from = None  # the cell from which a search has found nearly no other
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
+        self.acknowledged = 0  # of the last one that the server has done
 
     @property
     def physics(self):
