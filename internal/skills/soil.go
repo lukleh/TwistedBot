@@ -88,11 +88,15 @@ type soil struct {
 	traits  []traits // by the number of the block
 	hanging map[geom.Cell]bool
 	lowest  int // the lowest floor for the bot
+	home    *home
 }
 
 func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 	s := &soil{View: view, traits: make([]traits, len(gamedata.Blocks)), hanging: hungOn(b.Entities),
 		lowest: b.Dimension.MinY + aboveTheBottom}
+	if mine := placesOf(b).home; mine != nil && mine.Dimension == b.Dimension.Name {
+		s.home = mine
+	}
 	replaceable, flowers := numbersIn(b.Tags["block"]["replaceable"]), numbersIn(b.Tags["block"]["flowers"])
 	ground := map[string]bool{}
 	for _, m := range minedItems {
@@ -252,6 +256,9 @@ func (s *soil) whyNotAlone(cell geom.Cell) noDig {
 	}
 	if s.hanging[cell] {
 		return noDig{why: "something hangs on it", at: cell}
+	}
+	if s.home != nil && s.home.standsOn(cell) {
+		return noDig{why: "the home of the bot stands on it", at: cell}
 	}
 	return s.whyUnsafe(cell)
 }

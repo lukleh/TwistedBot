@@ -125,6 +125,18 @@ func TestWalks(t *testing.T) {
 }
 
 // A long way over open ground takes little more than the straight line, at 4.3 blocks a second.
+// One moment in the air ended the way home, the night there and the way to the mine, all in the same tick.
+func TestLandsBeforeItSetsOut(t *testing.T) {
+	for _, up := range []float64{0.4, 1.2, 6} {
+		g := start(t, testworld.Flat(), geom.Cell{Y: 1})
+		g.Body.Position.Y += up
+		g.Body.OnGround = false
+		if out := g.ends(trip(geom.Cell{X: 5, Y: 1}), 200); out.Reason != "" {
+			t.Error(up, out.Reason, out.Detail)
+		}
+	}
+}
+
 func TestWalksStraight(t *testing.T) {
 	world := testworld.Flat()
 	from := ground(world, 1, 1)

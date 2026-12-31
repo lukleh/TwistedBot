@@ -69,17 +69,14 @@ func shutIn(b *bot.Bot) func(*bot.Job) {
 func digOut(j *bot.Job) {
 	defer j.Doing("dig a way out")()
 	b := j.Bot
-	start := standsOn(b)
-	if !start.found {
-		routine.Fail(routine.Moved, "in the air")
-	}
+	start := lands(j)
 	view, whyNotDig := b.Grid.Freeze(), diggableWalls(b)
-	way := routine.Compute(j.Routine, func(ctx context.Context) []dugStep { return wayThroughWalls(ctx, view, start.cell, whyNotDig) }).Result()
+	way := routine.Compute(j.Routine, func(ctx context.Context) []dugStep { return wayThroughWalls(ctx, view, start, whyNotDig) }).Result()
 	if way == nil {
 		j.Say("I am shut in by blocks that are not mine")
 		routine.Fail(routine.Blocked, "there are blocks around me that are not mine")
 	}
-	shelterLog.Msg("dig a way out from %v to %v", start.cell, way[len(way)-1].to)
+	shelterLog.Msg("dig a way out from %v to %v", start, way[len(way)-1].to)
 	for _, step := range way {
 		for _, cell := range step.dig {
 			if len(b.Grid.At(cell).Collision) > 0 {

@@ -179,11 +179,7 @@ func (g *groundSource) pickUp(j *bot.Job, drop *bot.Entity) { pickUp(j, drop, g.
 // withWayBack chooses one of the cells, to which the bot gets and from which it comes back to where it is now.
 func (g *groundSource) withWayBack(j *bot.Job) func([]geom.Cell) []geom.Cell {
 	return func(cells []geom.Cell) []geom.Cell {
-		start := standsOn(j.Bot)
-		if !start.found {
-			routine.Fail(routine.Moved, "in the air")
-		}
-		result := Search(j, path.Query{Start: start.cell, Goals: cells, Return: path.ByEachStep, MaxCells: cellsNear})
+		result := Search(j, path.Query{Start: lands(j), Goals: cells, Return: path.ByEachStep, MaxCells: cellsNear})
 		if result.Outcome != path.Found {
 			return nil
 		}
@@ -241,22 +237,19 @@ func (g *groundSource) find(j *bot.Job) *groundPlan {
 	defer j.Doing("look for %s", g.item)()
 	b := j.Bot
 	standStill(j)
-	start := standsOn(b)
-	if !start.found {
-		routine.Fail(routine.Moved, "in the air")
-	}
+	start := lands(j)
 	if g.begun != nil && !g.isStillGood(g.begun.steps[0]) {
 		g.begun = nil
 	}
 	l := look{
-		soil: soilOf(b, b.Grid.Freeze(), g.item), mined: g.mined, start: start.cell, refused: g.refused(),
+		soil: soilOf(b, b.Grid.Freeze(), g.item), mined: g.mined, start: start, refused: g.refused(),
 		useless: maps.Clone(g.useless), ore: g.ore, looksEverywhere: g.isOre() &&
-			(g.lookedAt == nil || g.lookedAt.Distance(start.cell) > lookAgainAfter), begun: g.begun}
+			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun}
 	if g.isDeep && g.steps < mostStairs {
 		l.down = &digSearch{direction: g.direction, bad: maps.Clone(g.badSteps)}
 		l.bottom = g.bottom
 		if mine, ok := placesOf(b).mineNear(b, wayToMine); ok && isAlone(b) && g.steps == 0 {
-			if mine.Distance(start.cell) <= nearGround {
+			if mine.Distance(start) <= nearGround {
 				l.bottom = &mine
 			} else if !g.hasBeenIn {
 				l.mine = &mine
@@ -265,7 +258,7 @@ func (g *groundSource) find(j *bot.Job) *groundPlan {
 	}
 	found := routine.Compute(j.Routine, func(ctx context.Context) found { return l.look(ctx) }).Result()
 	if l.looksEverywhere {
-		g.lookedAt, g.ore = &start.cell, found.ore
+		g.lookedAt, g.ore = &start, found.ore
 	}
 	g.seesMore = found.seesMore
 	g.refuse(true, found.noWay...)

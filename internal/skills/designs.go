@@ -100,13 +100,10 @@ func homePlan(h home) *blueprint {
 // beside a tree. Where the bot would have to stand on water it puts a floor.
 func findSites(j *bot.Job, what design, most int) []*blueprint {
 	defer j.Doing("look for a place to build")()
-	start := standsOn(j.Bot)
-	if !start.found {
-		routine.Fail(routine.Moved, "in the air")
-	}
+	start := lands(j)
 	view, rules := j.Bot.Grid.Freeze(), rulesFor(j.Bot)
 	return routine.Compute(j.Routine, func(ctx context.Context) []*blueprint {
-		return what.sites(ctx, view, rules, start.cell, most)
+		return what.sites(ctx, view, rules, start, most)
 	}).Result()
 }
 

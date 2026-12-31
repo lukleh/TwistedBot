@@ -9,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
@@ -23,7 +24,7 @@ const (
 	manyStacks = 6 // that the way would free, which are always worth it
 
 	enoughRubble = 256 // of one kind in the chest: more than the bot ever takes for its stock
-	outside      = 3   // blocks before the entrance, where it throws the rest away
+	outside      = 3   // blocks before the entrance, from where on it throws the rest away
 )
 
 // kept are so many of all of these together that the bot carries. At least as many as its goals want, or it would put
@@ -244,7 +245,16 @@ func throwAway(j *bot.Job) map[string]int {
 	if !ok || len(stacks()) == 0 {
 		return thrown
 	}
-	standIn(j, mine.at(0, -outside))
+	var places []geom.Cell // there may be a hole or a tree at one of them
+	for far := outside; far <= 2*outside; far++ {
+		for right := -outside; right <= outside; right++ {
+			for up := -1; up <= 1; up++ {
+				places = append(places, mine.at(right, -far).Offset(0, up, 0))
+			}
+		}
+	}
+	(&Trip{Goals: places, Return: path.ByAnyWay, StopsAtDanger: true}).Go(j)
+	standStill(j)
 	eyes, farthest, side := b.Body.Eyes(), 0.0, mine.Entrance
 	for _, right := range []int{-1, 1} {
 		at := mine.at(right, 0).Sub(mine.Entrance)
