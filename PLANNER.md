@@ -81,6 +81,10 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
       One-way steps, such as a fall of three blocks, are one-way links
 - [ ] a piece is made on another thread when the bot has seen its blocks, and made again only when a block in it or at its
       border changes, or more of it is seen. Then its links to the neighbours are made again too
+- [ ] the mesh grows from where the bot stands: over the exits of the pieces it has, into the next one, and there only the
+      areas that those exits lead to. A cave deep below, with no way in, costs nothing until something opens it
+- [ ] what is seen but not joined to the mesh, such as the other side of a ravine, is known as "seen, no way yet". It is
+      joined when a bridge, a stair or a dug block makes a link, or when the bot gets there another way
 - [ ] when the chunk is unloaded, the piece stays, marked as "as it was then". So a way can lead through land that is not
       loaded. It is checked when the chunk comes back. How many to keep is a limit; saving to a file only if it pays
 - [ ] a search goes over the areas first and then finds the exact steps, a piece at a time while the bot walks. The exact
