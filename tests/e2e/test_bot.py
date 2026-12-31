@@ -1727,11 +1727,12 @@ def test_remembers_what_it_has_seen_when_it_is_started_again(arena, commander, t
 @pytest.mark.alone
 def test_builds_a_home_and_stays_there(arena, commander, morning):
     """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""
-    bot = join(arena, options=())
+    bot = join(arena)  # idle until it has all, or it would go away and build among the houses of earlier tests
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door")))
+        commander.say("live")
         bot.wait_for("my home is at", 100)
         x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
 
