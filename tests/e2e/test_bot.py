@@ -1247,7 +1247,7 @@ def is_burning(arena):
 
 @pytest.mark.alone
 def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
-    """It defends its cub. The bot does not know bears. It has more health, so that a second hit does not decide."""
+    """It defends its cub and is too near. The bot has more health, so that a second hit does not decide."""
     arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} health_boost 60 4")
     arena(f"effect give {BOT} instant_health 1 5")
     wait_until(lambda: arena.health() == 40, 10, "it is healthy")
@@ -1260,6 +1260,21 @@ def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
         time.sleep(0.2)
     assert not bot.count("I am dead")
     arena(f"effect clear {BOT}")
+
+
+@pytest.mark.alone
+def test_keeps_away_from_a_bear_with_a_cub(bot, arena, commander, night):
+    """It would come for a player within 10 blocks. The bot goes before the first blow, but not from a lone bear."""
+    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} instant_health 1 5",
+          f"summon polar_bear ~5.5 {FLOOR} 0.5 {{NoAI:1b,PersistenceRequired:1b,Tags:[mob]}}")
+    time.sleep(3)
+    assert not bot.count("defend myself")
+    arena("kill @e[tag=mob]")
+    for x, extra in (11.5, ""), (13.5, "Age:-20000,"):
+        arena(f"summon polar_bear ~{x} {FLOOR} 0.5 {{{extra}PersistenceRequired:1b,Tags:[mob]}}")
+    bot.wait_for("defend myself", 20)
+    time.sleep(8)
+    assert arena.health() == 20
 
 
 @pytest.mark.alone
