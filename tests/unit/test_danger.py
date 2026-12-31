@@ -63,6 +63,14 @@ def test_plants_do_not_hide_a_mob(field, name):
     assert names(field) == ["zombie"]
 
 
+def test_mob_can_come_through_the_water(field):
+    """The bot does not like to swim, but a drowned does."""
+    fill(field.grid, (1, -8, -25), (25, 0, 25), "water")
+    mob(field, "drowned", 5.5, y=0)
+    run(field, 15)
+    assert field.bot.bot_object.position.x < 0
+
+
 @pytest.mark.parametrize("item", ["iron_sword", "oak_log"])
 @pytest.mark.parametrize("ground", ["fence", "cliff"])
 def test_goes_on_when_the_mob_cannot_come(field, item, ground):
@@ -195,3 +203,60 @@ def test_peaceful_player_is_left_alone_in_creative(field):
     mob(field, "zombie", 2.5)
     run(field, 20)
     assert blows(field) == []
+
+
+def follow(world, entity, ticks, speed=0.12):
+    """The mob comes after the bot. Returns the greatest distance."""
+    greatest = 0
+    for _ in range(ticks):
+        run(world, 1)
+        way = world.bot.bot_object.position - entity.position
+        greatest = max(greatest, way.size)
+        entity.position = entity.position + way * (speed / max(way.size, speed))
+    return greatest
+
+
+def test_runs_until_a_creeper_forgets_it(field):
+    """At 16 blocks. It ran only some blocks each time, and the creeper followed it until it had the bot."""
+    assert follow(field, mob(field, "creeper", 6), 400) > 16
+
+
+def test_runs_on_when_it_does_not_see_the_creeper_any_more(field):
+    """The creeper comes after it around the wall."""
+    entity = mob(field, "creeper", 5.5)
+    run(field, 20)
+    fill(field.grid, (2, 1, -8), (2, 4, 8), "stone")
+    run(field, 300)
+    assert field.bot.bot_object.position.distance(entity.position) > 15
+
+
+@pytest.mark.parametrize("name", ["creeper", "zombie"])
+def test_does_not_run_into_the_water(field, name):
+    fill(field.grid, (-14, 0, -6), (-3, 0, 6), "water")
+    entity = mob(field, name, 5.5)
+    for _ in range(300):
+        follow(field, entity, 1)
+        assert field.bot.bot_object.position.y > 0.9
+
+
+def test_runs_through_the_water_when_there_is_nothing_else(field):
+    fill(field.grid, (-32, 0, -32), (-2, 0, 32), "water")
+    fill(field.grid, (-2, 0, -32), (32, 6, -3), "stone")
+    fill(field.grid, (-2, 0, 3), (32, 6, 32), "stone")
+    mob(field, "creeper", 5.5)
+    run(field, 100)
+    assert field.bot.bot_object.position.x < -3
+
+
+def test_does_not_wait_for_a_zombie_that_was_fenced_in_after_the_flight(field):
+    mob(field, "zombie", 5.5)
+    run(field, 15)
+    assert field.bot.jobs.urgent is not None
+    fill(field.grid, (4, 1, -1), (6, 2, 1), "oak_fence")
+    fill(field.grid, (5, 1, 0), (5, 2, 0), "air")
+    field.inventory.set_slot(0, 36, stack("iron_sword"))
+    busy = 0
+    for _ in range(300):
+        run(field, 1)
+        busy += field.bot.jobs.urgent is not None
+    assert busy < 60
