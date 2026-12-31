@@ -191,8 +191,9 @@ func TestNoTrailBehindACommanderWhoWalks(t *testing.T) {
 	y := inYard(t, testworld.Flat(), origin, map[string]int{"torch": 3})
 	y.setTime(13000)
 	y.Jobs.Give(nothing())
+	y.commanderAt(geom.Vec{X: 5, Y: 1, Z: 0.5}, 0)
 	for i := range 150 {
-		y.commanderAt(geom.Vec{X: 5 + 0.1*float64(i), Y: 1, Z: 0.5}, 0)
+		y.Apply(protocol.EntityPositionSync{Entity: 5, Position: geom.Vec{X: 5 + 0.1*float64(i), Y: 1, Z: 0.5}})
 		y.Tick()
 	}
 	y.wants("torches", y.placed("torch"), 0)

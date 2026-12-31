@@ -782,3 +782,36 @@ func TestChecksOfAPlan(t *testing.T) {
 		}
 	}
 }
+
+// A door and a bed stand as the bot looks when it places them, so from beside them it must not click.
+func TestLooksTheRightWay(t *testing.T) {
+	y := inYard(t, testworld.Flat(), origin, nil)
+	replaces, cell := replaceableBlocks(y.Bot), geom.Cell{Y: 1, Z: 2}
+	for _, c := range []struct {
+		from  geom.Cell
+		sees  bool
+		looks geom.Cell
+	}{{geom.Cell{Y: 1}, true, geom.Cell{Z: 1}}, {geom.Cell{X: 3, Y: 1, Z: 1}, false, geom.Cell{Z: 1}},
+		{geom.Cell{X: 3, Y: 1, Z: 1}, true, geom.Cell{X: -1}}} {
+		for _, of := range []*stuff{bedStuff, doorStuff} {
+			find := part{cell: cell, of: of, facing: c.looks}.finder(of.items[0], replaces)
+			_, sees := find(&y.Grid.View, middle(c.from).Offset(0, eyeLevel, 0))
+			y.wants(of.name, sees, c.sees)
+		}
+	}
+}
+
+func TestSeesItAlsoWhenItStandsABitBeside(t *testing.T) {
+	onlyFrom := func(isRight func(geom.Vec) bool) finder {
+		return func(_ *grid.View, eyes geom.Vec) (touch, bool) { return touch{}, isRight(eyes) }
+	}
+	for _, c := range []struct {
+		is   func(geom.Vec) bool
+		sees bool
+	}{{func(geom.Vec) bool { return true }, true}, {func(eyes geom.Vec) bool { return eyes.X < 0.55 }, false},
+		{func(eyes geom.Vec) bool { return eyes.Z > 0.45 }, false}} {
+		if isSeen(nil, onlyFrom(c.is), origin, eyeLevel) != c.sees {
+			t.Error("not", c.sees)
+		}
+	}
+}
