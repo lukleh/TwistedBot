@@ -71,6 +71,7 @@ MOBS = {
     "wither_skeleton": Mob(8, height=2.4, notice=10, safe=16, can_fight=False),
     "enderman": Mob(7, health=40, height=2.9, is_neutral=True, can_fight=False),
 }
+STRANGER = Mob(7, health=30, height=1.4, width=1.4, safe=22, is_neutral=True, can_fight=False)  # such as a polar bear
 
 
 class Dangers:
@@ -102,10 +103,12 @@ def threats(world, extra=0, followers=()):
     runs away already and that it cannot fight: they come after it also when it does not see them."""
     body, now, found = world.bot.bot_object, world.game_ticks, []
     for entity in world.entities.entities.values():
+        has_hit = world.bot.dangers.has_hit(entity, now)
         mob = MOBS.get(entity.name)
+        if mob is None and (has_hit or entity in followers) and entity.name != "player" and "health" in entity.data:
+            mob = STRANGER
         if mob is None or entity.data.get("health", 1) <= 0:
             continue
-        has_hit = world.bot.dangers.has_hit(entity, now)
         distance = entity.position.distance(body.position)
         if entity in followers and distance <= mob.safe:
             found.append((distance, entity, mob))
