@@ -1,0 +1,192 @@
+package skills
+
+import (
+	"context"
+	"math"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
+)
+
+// Where to run to, and which ways to avoid because of monsters or because there is no air.
+
+const (
+	refugeCells   = 4000 // that it looks at; a zombie follows over 35 blocks
+	farForNothing = 200  // blocks of way that are as bad as to stand at a mob
+	beyondSafe    = 8    // blocks; they come after it, so the bot runs on until it is far enough
+	tooNearMob    = 3    // blocks, not to run past it
+	straightAt    = 0.7  // of the distance to a mob is left on a way that goes 45 degrees beside it
+	costOfDoor    = 15   // blocks; to open it takes time
+	hiddenEnough  = 8    // blocks from an archer that does not see the bot
+)
+
+// lurker is a mob as a search on another thread needs it.
+type lurker struct {
+	kind    *mobKind
+	at      geom.Vec
+	flights int
+}
+
+func lurkersOf(foes []foe) (out []lurker) {
+	for _, f := range foes {
+		out = append(out, lurker{kind: f.kind, at: f.Position()})
+	}
+	return out
+}
+
+// seesCell is whether somebody who stands there would be seen.
+func (l *lurker) seesCell(view *grid.View, place *path.Place) bool {
+	eyes := l.at.Offset(0, l.kind.height*0.85, 0)
+	_, isHidden := view.Ray(eyes, place.Middle().Offset(0, 1.3, 0).Sub(eyes), 1, true)
+	return !isHidden
+}
+
+// fears are 0 where it is safe and 1 at a mob, for each place that somebody has asked for.
+type fears struct {
+	view  *grid.View
+	foes  []lurker
+	known map[geom.Cell]float64
+}
+
+func (f *fears) at(place *path.Place) float64 {
+	fear, ok := f.known[place.Cell]
+	if ok {
+		return fear
+	}
+	for i := range f.foes {
+		foe := &f.foes[i]
+		distance := place.Middle().Distance(foe.at)
+		if foe.kind.shoots && !foe.seesCell(f.view, place) { // behind a corner is better than far away
+			fear += 0.5 * max(0, 1-distance/hiddenEnough)
+			continue
+		}
+		fear += max(0, 1-distance/(foe.kind.safe+beyondSafe))
+		if foe.kind.shoots {
+			fear += 0.3
+		}
+	}
+	f.known[place.Cell] = fear
+	return fear
+}
+
+// refuge is the way to the place that is the safest from all of them, not one that leads near them. The body is where
+// the bot is when it is in the first cell now, or nil.
+func refuge(ctx context.Context, view *grid.View, start geom.Cell, body *geom.Vec, foes []lurker) []geom.Cell {
+	fears := &fears{view, foes, map[geom.Cell]float64{}}
+	reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: refugeCells, Price: func(from, to *path.Place) float64 {
+		at := from.Middle()
+		if from.Cell == start && body != nil {
+			at = *body
+		}
+		for i := range foes {
+			if leadsPast(&foes[i], at, to.Middle()) {
+				return math.Inf(1)
+			}
+		}
+		price := 10*max(0, fears.at(to)-fears.at(from)) + 0.5*fears.at(to)
+		if to.Block.IsClosedDoor {
+			price += costOfDoor
+		}
+		return price
+	}})
+	best, least := start, math.Inf(1)
+	for place, cost := range reach.All() {
+		if bad := fears.at(place) + cost/farForNothing; bad < least { // near enough is better than far
+			best, least = place.Cell, bad
+		}
+	}
+	return reach.WayTo(best)
+}
+
+// leadsPast is whether the straight way ends nearer to a mob that is already near, or goes through it: less than 45
+// degrees beside it. Who is right beside a mob may go on past it, or the bot could not leave a place between two.
+func leadsPast(l *lurker, from, to geom.Vec) bool {
+	if to.Distance(l.at) < min(tooNearMob, from.Distance(l.at)) {
+		return true
+	}
+	if l.at.Y <= min(from.Y, to.Y)-l.kind.height || l.at.Y >= max(from.Y, to.Y)+geom.PlayerHeight {
+		return false // it is above or below the way
+	}
+	way, toMob := geom.Vec2{X: to.X - from.X, Z: to.Z - from.Z}, geom.Vec2{X: l.at.X - from.X, Z: l.at.Z - from.Z}
+	part := 0.0
+	if size := way.X*way.X + way.Z*way.Z; size > 0 {
+		part = max(0, min(1, (way.X*toMob.X+way.Z*toMob.Z)/size))
+	}
+	nearest := toMob.Sub(geom.Vec2{X: way.X * part, Z: way.Z * part}).Size()
+	return nearest < min(tooNearMob, straightAt*toMob.Size())
+}
+
+// ---- all other ways
+
+const (
+	watchedRadius = 40  // blocks around the bot, for the mobs that make a way worse
+	costOfMob     = 8   // blocks of way rather than one step right beside it
+	costOfCreeper = 16  // the same
+	costOfArrows  = 2   // a step where an archer sees the bot
+	mostDepth     = 5   // blocks of water over the head: it sinks a block in 40 ticks, and has air for 300
+	mostToCount   = 100 // blocks of water
+)
+
+// priceOfDangers is what a step costs more because of monsters and deep water. Search uses it for every way that the bot
+// goes. The mobs are where they are now; the view is that in which the search looks.
+func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) float64 {
+	d, mobs := dangersOf(b), []lurker(nil)
+	for _, e := range b.Entities.All() {
+		kind := mobKinds[e.Type]
+		if kind == nil || kind.isNeutral || isDying(e) || !isMortal(b) ||
+			e.Position().Distance(b.Body.Position) > watchedRadius {
+			continue
+		}
+		known := d.about(e)
+		l := lurker{kind: kind, at: e.Position()}
+		if known.flightsUntil > b.Ticks {
+			l.flights = known.flights
+		}
+		mobs = append(mobs, l)
+	}
+	return func(from, to *path.Place) float64 {
+		price := 0.0
+		if to.Block.IsWater && isTooDeep(view, from, to) {
+			return math.Inf(1)
+		}
+		for i := range mobs {
+			m := &mobs[i]
+			distance := m.at.Distance(to.Middle())
+			if distance > m.kind.notice {
+				continue
+			}
+			switch {
+			case m.kind.shoots:
+				if m.seesCell(view, to) {
+					price += costOfArrows * float64(1+m.flights)
+				}
+			case m.kind.explodes:
+				price += costOfCreeper * (1 - distance/m.kind.notice)
+			default:
+				price += costOfMob * (1 - distance/m.kind.notice)
+			}
+		}
+		return price
+	}
+}
+
+// isTooDeep is whether the bot would have to turn back for air before it gets anywhere. It may always go up.
+func isTooDeep(view *grid.View, from, to *path.Place) bool {
+	depth := waterOver(view, to.Cell)
+	return depth > mostDepth && depth > waterOver(view, from.Cell)
+}
+
+// waterOver the cell, up to the air. 0 when there is something else over it: how far it is to the air is not known then.
+func waterOver(view *grid.View, cell geom.Cell) int {
+	for up := 1; up < mostToCount; up++ {
+		if state := view.At(cell.Offset(0, up, 0)); !state.IsWater {
+			if len(state.Collision) > 0 {
+				return 0
+			}
+			return up - 1
+		}
+	}
+	return mostToCount
+}

@@ -1,0 +1,342 @@
+package skills
+
+import (
+	"cmp"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+)
+
+// Who is a danger. The numbers are those of the official server: how far a mob gets to hit, how much it does on normal
+// difficulty, how fast it is, and when a creeper explodes. A player is faster than nearly all of them.
+
+var dangerLog = logbook.Log("DANGER")
+
+const (
+	harmlessTicks    = 100 // so long a mob is left out that has no way to the bot
+	comingCheckTicks = 20  // between two looks whether it has one
+	afraidTicks      = 100 // of who has hit the bot
+	angryTicks       = 200 // so long a mob goes for the bot that has hit it
+	hitFrom          = 16  // blocks: who has hit the bot is a danger at least from there
+	shotFrom         = 24  // the same for who shoots
+	bearNotice       = 12  // two more than its own, to be away before it comes
+	nearCub          = 9   // blocks to each side, with half of both bodies
+	boldTicks        = 1200
+	mostFlights      = 3 // from one archer; after that the bot goes on under its arrows, as long as it is well
+	boldHealth       = 14
+	boldDistance     = 6
+)
+
+// mobKind says how dangerous a mob is. From notice on it is a danger, and safe is how far the bot goes away from it.
+// Most forget who is more than 16 blocks away.
+type mobKind struct {
+	damage        float64
+	health        float64
+	height, width float64
+	notice, safe  float64
+	speed         float64 // the attribute, with what it adds when it is after somebody
+	fromAfar      float64 // what cannot come nearer than this to the bot is harmless
+	canFight      bool
+	isNeutral     bool // until somebody hits it, or in the light
+	shoots        bool
+	explodes      bool // the bot fights it only for the commander, with a blow each time that it comes
+	followsFar    bool // the bot has to go on when it is further away than it would notice it
+}
+
+// pace is how many blocks it comes nearer in a tick. The speed of a mob counts twice, as its strength and as the key
+// that it presses, and the ground takes 0.454 of it. [Mob.setSpeed, LivingEntity.travelInAir]
+func (k *mobKind) pace(e *bot.Entity) float64 {
+	speed := k.speed
+	if e.Data["baby"] == true {
+		speed *= 1.5
+	}
+	return speed * speed * 0.98 / 0.454
+}
+
+var (
+	zombieKind = mobKind{damage: 3, health: 20, height: 1.95, width: 0.6, notice: 6, safe: 40, speed: 0.23, fromAfar: 2,
+		canFight: true, followsFar: true} // it follows from 35
+	archerKind = mobKind{damage: 4, health: 20, height: 1.99, width: 0.6, notice: 15, safe: 20, speed: 0.25, fromAfar: 15,
+		canFight: true, shoots: true}
+	// strangerKind is for others that have hit the bot, such as a polar bear, or a blaze that shoots.
+	strangerKind = mobKind{damage: 7, health: 30, height: 1.4, width: 1.4, notice: 22, safe: 22, speed: 0.31, fromAfar: 2,
+		isNeutral: true}
+
+	mobKinds = kindsByType(map[string]mobKind{
+		"zombie": zombieKind, "husk": zombieKind, "zombie_villager": zombieKind, "drowned": zombieKind,
+		"skeleton": archerKind, "stray": archerKind, "bogged": archerKind, "pillager": archerKind,
+		"spider": {damage: 2, health: 16, height: 0.9, width: 1.4, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
+			canFight: true, isNeutral: true},
+		"cave_spider": {damage: 5, health: 12, height: 0.5, width: 0.7, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
+			canFight: true},
+		"silverfish": {damage: 1, health: 8, height: 0.3, width: 0.4, notice: 6, safe: 12, speed: 0.25, fromAfar: 2,
+			canFight: true},
+		"creeper": {damage: 43, health: 20, height: 1.7, width: 0.6, notice: 7, safe: 18, speed: 0.25, fromAfar: 5,
+			explodes: true},
+		"witch": {damage: 6, health: 26, height: 1.95, width: 0.6, notice: 11, safe: 16, speed: 0.25, fromAfar: 11,
+			shoots: true},
+		"vindicator": {damage: 13, health: 24, height: 1.95, width: 0.6, notice: 14, safe: 20, speed: 0.35, fromAfar: 2},
+		"wither_skeleton": {damage: 8, health: 20, height: 2.4, width: 0.7, notice: 10, safe: 16, speed: 0.25,
+			fromAfar: 2},
+		"enderman": {damage: 7, health: 40, height: 2.9, width: 0.6, notice: 6, safe: 12, speed: 0.45, fromAfar: 2,
+			isNeutral: true},
+	})
+	polarBear = gamedata.EntityIDs["polar_bear"]
+	isAlive   = livingTypes()
+)
+
+// kindsByType is a list by the number of the entity type, because the alarm asks for each entity in every tick.
+func kindsByType(byName map[string]mobKind) []*mobKind {
+	out := make([]*mobKind, len(gamedata.Entities))
+	for name, kind := range byName {
+		out[gamedata.EntityIDs[name]] = &kind
+	}
+	return out
+}
+
+func livingTypes() []bool {
+	out := make([]bool, len(gamedata.Entities))
+	for i, fields := range gamedata.EntityFields {
+		out[i] = slices.Contains(fields, "health")
+	}
+	return out
+}
+
+// isDying is whether it only lies there for a second. The server does not send what is usual for the kind.
+func isDying(e *bot.Entity) bool {
+	health, ok := e.Data["health"].(float64)
+	return ok && health <= 0
+}
+
+// ---- what the bot remembers
+
+// acquaintance is what the bot remembers about somebody. The first of it are ticks until which something is so.
+type acquaintance struct {
+	hasHitUntil     int // the bot
+	isAngryUntil    int // because the bot has hit it
+	harmlessUntil   int // it has no way to the bot
+	checkedUntil    int
+	outOfReachUntil int // the bot has no way to it
+	flights         int // of the bot from it
+	flightsUntil    int
+	at              geom.Vec
+	stillSince      int // tick
+	swelling        int // ticks that a creeper has swollen, as far as the bot has seen it
+}
+
+// dangers is what the bot remembers of them, by the number of the entity. It ends with the entity.
+type dangers struct {
+	known    map[int]*acquaintance
+	arrows   []arrow
+	hits     int // that the bot has got
+	lastBlow int // tick
+	held     string
+}
+
+func dangersOf(b *bot.Bot) *dangers { return bot.State[dangers](b) }
+
+// of somebody that is still there.
+func (d *dangers) of(e *bot.Entity) *acquaintance {
+	if d.known == nil {
+		d.known = map[int]*acquaintance{}
+	}
+	if d.known[e.ID] == nil {
+		d.known[e.ID] = &acquaintance{}
+	}
+	return d.known[e.ID]
+}
+
+var nobody acquaintance
+
+// about is the same, but does not begin to remember them.
+func (d *dangers) about(e *bot.Entity) *acquaintance {
+	if known := d.known[e.ID]; known != nil {
+		return known
+	}
+	return &nobody
+}
+
+// watchDangers keeps up what the bot remembers.
+func watchDangers(b *bot.Bot) {
+	d := dangersOf(b)
+	bot.On(b, func(bot.NewSurroundings) { d.known, d.arrows = nil, nil })
+	bot.On(b, func(e protocol.RemoveEntities) {
+		for _, id := range e.Entities {
+			delete(d.known, id)
+		}
+		d.arrows = slices.DeleteFunc(d.arrows, func(a arrow) bool { return slices.Contains(e.Entities, a.id) })
+	})
+	bot.On(b, func(e protocol.AddEntity) {
+		delete(d.known, e.Entity)
+		if name := gamedata.Entities[e.Type]; name == "arrow" || name == "spectral_arrow" {
+			d.arrows = append(d.arrows, arrow{id: e.Entity, at: e.Position, velocity: e.Velocity})
+		}
+	})
+	bot.On(b, func(e protocol.DamageEvent) {
+		if e.Entity != b.ID {
+			return
+		}
+		d.hits++
+		if attacker := b.Entities.Get(e.Attacker); attacker != nil {
+			d.of(attacker).hasHitUntil = b.Ticks + afraidTicks
+		}
+	})
+	b.EachTick(func() { d.flyOn(&b.Grid.View) })
+}
+
+// ---- who it is
+
+// foe is somebody dangerous, and how far it is from the feet of the bot to its feet.
+type foe struct {
+	*bot.Entity
+	kind     *mobKind
+	distance float64
+}
+
+func distanceBetween(eyes geom.Vec, e *bot.Entity, kind *mobKind) float64 {
+	return distanceToBody(eyes, e.Position(), kind)
+}
+
+// distanceToBody is that to the nearest point of the body of a mob.
+func distanceToBody(eyes, feet geom.Vec, kind *mobKind) float64 {
+	way, half := eyes.Sub(feet), kind.width/2
+	return geom.Vec{X: max(0, math.Abs(way.X)-half), Y: max(0, -way.Y, way.Y-kind.height),
+		Z: max(0, math.Abs(way.Z)-half)}.Size()
+}
+
+// sees is whether nothing stands between the eyes and the upper part of the body. Mobs see through plants.
+func sees(view *grid.View, eyes, feet geom.Vec, kind *mobKind) bool {
+	way := feet.Offset(0, kind.height*0.8, 0).Sub(eyes)
+	if way == (geom.Vec{}) {
+		return true
+	}
+	_, isHidden := view.Ray(eyes, way, 1, true)
+	return !isHidden
+}
+
+func isMortal(b *bot.Bot) bool {
+	return b.Status.GameMode == bot.Survival || b.Status.GameMode == bot.Adventure
+}
+
+// threats are the mobs that are dangerous now, the nearest first. Extra is how much further away they count. The
+// followers are those from which the bot runs away already: they come after it further than it notices them, the worst
+// ones also when it does not see them.
+func threats(b *bot.Bot, extra float64, followers map[int]bool) (found []foe) {
+	d, eyes := dangersOf(b), b.Body.Eyes()
+	for _, e := range b.Entities.All() {
+		kind := mobKinds[e.Type]
+		known := d.about(e)
+		hasHit := known.hasHitUntil > b.Ticks
+		if kind == nil && !hasHit && e.Type != polarBear && !followers[e.ID] {
+			continue
+		}
+		isAngry := hasHit || guardsACub(b, e, extra)
+		if kind == nil && isAlive[e.Type] && !e.IsPlayer() && (isAngry || followers[e.ID]) {
+			kind = &strangerKind
+		}
+		if kind == nil || isDying(e) {
+			continue
+		}
+		at := e.Position()
+		distance := at.Distance(b.Body.Position)
+		isHarmless := known.harmlessUntil > b.Ticks && !hasHit
+		if followers[e.ID] && distance <= kind.safe &&
+			(!kind.canFight || !isHarmless && sees(&b.Grid.View, eyes, at, kind)) {
+			found = append(found, foe{e, kind, distance})
+			continue
+		}
+		notice := kind.notice
+		if hasHit && kind.shoots {
+			notice = max(notice, shotFrom)
+		} else if hasHit {
+			notice = max(notice, hitFrom)
+		}
+		switch {
+		case distance > notice+extra || kind.isNeutral && !isAngry:
+		case distance > kind.fromAfar && isHarmless:
+		case kind.shoots && known.flights >= mostFlights && known.flightsUntil > b.Ticks && distance > boldDistance &&
+			healthOf(b) >= boldHealth: // there is no other way
+		case hasHit && !kind.shoots || sees(&b.Grid.View, eyes, at, kind):
+			found = append(found, foe{e, kind, distance})
+		}
+	}
+	slices.SortStableFunc(found, func(a, c foe) int { return cmp.Compare(a.distance, c.distance) })
+	return found
+}
+
+// guardsACub: a grown polar bear goes for a player within 10 blocks when a cub is near it.
+// [PolarBear.PolarBearAttackPlayersGoal]
+func guardsACub(b *bot.Bot, e *bot.Entity, extra float64) bool {
+	if e.Type != polarBear || e.Data["baby"] == true || e.Position().Distance(b.Body.Position) > bearNotice+extra {
+		return false
+	}
+	return slices.ContainsFunc(b.Entities.All(), func(o *bot.Entity) bool {
+		if o.Type != polarBear || o.Data["baby"] != true {
+			return false
+		}
+		way := o.Position().Sub(e.Position())
+		return max(math.Abs(way.X), math.Abs(way.Z)) < nearCub && math.Abs(way.Y) < nearCub/2+1
+	})
+}
+
+// cellOfMob is where it stands. Not ok in the air, for example after a blow.
+func cellOfMob(view *grid.View, e *bot.Entity, kind *mobKind) (geom.Cell, bool) {
+	return view.StandingOn(geom.BodyBox(e.Position(), kind.height, kind.width/2))
+}
+
+// climbsWalls: there is always a way for it.
+func climbsWalls(e *bot.Entity) bool { return strings.HasSuffix(e.Name, "spider") }
+
+func isSwelling(e *bot.Entity) bool {
+	direction, _ := e.Data["swell_dir"].(int)
+	return direction > 0
+}
+
+// healthOf the bot, full as long as the server has not said it.
+func healthOf(b *bot.Bot) float64 {
+	if !b.Status.IsKnown {
+		return 20
+	}
+	return b.Status.Health
+}
+
+// ---- arrows
+
+// arrow that flies. The server says where it begins and then seldom, so the bot follows it by itself.
+type arrow struct {
+	id           int
+	at, velocity geom.Vec
+	age          int
+}
+
+const (
+	mostFlight   = 60 // ticks
+	arrowGravity = 0.05
+	arrowDrag    = 0.99
+)
+
+// next tick. [AbstractArrow.tick]
+func (a arrow) next() arrow {
+	a.at = a.at.Add(a.velocity)
+	a.velocity = a.velocity.Mul(arrowDrag).Offset(0, -arrowGravity, 0)
+	a.age++
+	return a
+}
+
+// flyOn until they hit a block or somebody. It is called in every tick.
+func (d *dangers) flyOn(view *grid.View) {
+	d.arrows = slices.DeleteFunc(d.arrows, func(a arrow) bool {
+		_, hits := view.Ray(a.at, a.velocity, 1, true)
+		return hits || a.age > mostFlight
+	})
+	for i := range d.arrows {
+		d.arrows[i] = d.arrows[i].next()
+	}
+}

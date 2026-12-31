@@ -99,10 +99,14 @@ func (t *Trip) once(j *bot.Job) {
 	t.avoid = nil
 }
 
-// Search for a way, on another thread, in the world as it is now.
+// Search for a way, on another thread, in the world as it is now. When the query has no Price, it keeps away from
+// monsters and from water that is too deep.
 func Search(j *bot.Job, query path.Query) path.Result {
 	defer j.Doing("search a way to %s", oneOf(query.Goals))()
 	view := j.Bot.Grid.Freeze()
+	if query.Price == nil {
+		query.Price = priceOfDangers(j.Bot, view)
+	}
 	return routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
 }
 
@@ -285,6 +289,18 @@ type stride struct {
 	from, to geom.Cell
 	after    *geom.Cell // the next one, nil at the end
 	ahead    geom.Cell  // where the bot looks
+	sprints  bool
+}
+
+// isPossible is whether the blocks still let the bot go there.
+func (s stride) isPossible(view *grid.View) bool {
+	space := path.NewSpaceFrom(view, s.from)
+	return s.from == s.to || space.CanGo(space.At(s.from), space.At(s.to))
+}
+
+// goesDown here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it.
+func (s stride) goesDown(space *path.Space, from, to *path.Place) bool {
+	return to.FloorY < from.FloorY || s.after != nil && space.At(*s.after).FloorY < to.FloorY
 }
 
 // keys for the next tick. Not ok when the bot is too far from there.
@@ -329,6 +345,8 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 		keys.Jump = true
 	}
 	keys.Direction = s.direction(space, view, body, from, to, stops)
+	keys.Sprint = s.sprints && !stops && !from.IsSlippery && !to.IsSlippery && !space.IsDangerBehind(from, to) &&
+		!s.goesDown(space, from, to)
 	return keys, false, true
 }
 

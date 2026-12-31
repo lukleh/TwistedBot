@@ -1,8 +1,11 @@
 package skills
 
 import (
+	"bytes"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -39,6 +42,18 @@ func start(t *testing.T, world *grid.Grid, cell geom.Cell) *game {
 		g.Tick()
 	}
 	return g
+}
+
+// Tick waits until the searches on other threads are over. A tick takes 50 ms in the game, and next to nothing here.
+func (g *game) Tick() {
+	g.Bot.Tick()
+	stacks := make([]byte, 1<<18)
+	for range 5000 {
+		if !bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("routine.Compute[")) {
+			return
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
 }
 
 func (g *game) click(cell geom.Cell) {
