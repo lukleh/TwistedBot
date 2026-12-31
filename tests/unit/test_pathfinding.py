@@ -124,6 +124,35 @@ def test_field_when_the_way_around_is_too_long():
     assert falls_on_a_long_way(*around) == 1
 
 
+def test_field_after_a_lake_with_a_long_way_around():
+    """It swims because the way around is too long, but that is no reason to fall on the field."""
+    lake = (((-29, 0, 0), (-24, 0, 0), "water"), ((-30, 1, -7), (-30, 1, -1), "stone"),
+            ((-30, 1, -7), (-23, 1, -7), "stone"), ((-23, 0, -7), (-23, 0, -1), "stone"))
+    second = ((-1, 1, 0), (-1, 1, 0), "stone"), ((0, 0, 0), (0, 0, 0), "farmland")
+    assert falls_on_a_long_way(*lake, *second, ((0, 0, -1), (0, 0, -1), "stone")) == 0
+
+
+def swum(*lakes):
+    """How many cells of water the way from (0, 1, 0) to (12, 1, 0) goes through."""
+    grid = make_grid([(first, last, "water") for first, last in lakes], radius=2)
+    search = AStar(grid, Vector(0, 1, 0), [Vector(12, 1, 0)])
+    for _ in search:
+        pass
+    return sum(search.graph.get_state_coords(coords).block.is_water for coords in search.path)
+
+
+def test_goes_around_a_lake():
+    assert swum(((3, 0, -6), (8, 0, 6))) == 0
+
+
+def test_swims_when_the_way_around_is_much_longer():
+    assert swum(((3, 0, -32), (6, 0, 31))) == 4  # to the edge of what it knows
+
+
+def test_swims_where_the_water_is_narrow():
+    assert swum(((3, 0, -32), (8, 0, 3)), ((5, 0, 4), (5, 0, 31))) == 1
+
+
 @pytest.mark.parametrize("harm", ["lava", "fire", "cobweb"])
 def test_harm_at_the_head(harm):
     # going down from a block
