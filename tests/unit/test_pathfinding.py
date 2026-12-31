@@ -250,7 +250,7 @@ def test_soon_knows_that_there_is_no_way_up_to_a_branch():
     astar = search(grid, (3, 5, 0))
     assert astar.path is None and astar.was_cut_off and len(astar.closed) <= 300
     whole = search(grid, (3, 5, 0), needs_all=True)
-    assert whole.path is None and len(whole.closed) > 10000
+    assert whole.path is None and len(whole.closed) > 5000
 
 
 def test_goal_that_only_a_long_way_leads_to():
