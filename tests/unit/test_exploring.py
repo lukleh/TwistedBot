@@ -78,8 +78,8 @@ def test_digs_itself_out_of_a_pit_when_it_lives_alone(field, monkeypatch):  # no
 
 @pytest.mark.parametrize("deep", [False, True])
 def test_digs_itself_out_of_its_own_tunnel(field, monkeypatch, deep):  # noqa: F811
-    """Stairs of thirteen steps, closed at the top with what it does not know as its own any more. It went up and down in
-    them for ever."""
+    """Stairs of thirteen steps, closed at the top with what it does not know as its own any more. It went up and down
+    in them for ever."""
     for module in (leaves, exploring):
         monkeypatch.setattr(module, "is_alone", lambda world: True)
     fill(field.grid, (-48, -16, -48), (47, 0, 47), "stone")
