@@ -29,6 +29,7 @@ class Entity:
         self.equipment = {}  # see packets.EQUIPMENT_SLOTS
         self.etype = etype
         self.vehicle = None
+        self.is_on_lead = False
         self.position = position
         self.body_yaw = yaw
         self.pitch = pitch
