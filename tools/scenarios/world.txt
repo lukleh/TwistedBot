@@ -1,0 +1,22 @@
+# What is changed in the world, as commands for the server. ~ counts from the ground at the place in [].
+
+# a ravine with lava at its bottom, across the way from the forest to the trees behind it
+[22 0] fill ~-2 ~-18 ~-14 ~2 ~12 ~14 air
+[22 0] fill ~-2 ~-19 ~-14 ~2 ~-19 ~14 lava
+
+# the house of a player, of the same wood that the bot looks for
+[-18 6] fill ~-3 ~-1 ~-3 ~3 ~-1 ~3 cobblestone
+[-18 6] fill ~-3 ~ ~-3 ~3 ~12 ~3 air
+[-18 6] fill ~-3 ~ ~-3 ~3 ~3 ~3 oak_planks hollow
+[-18 6] fill ~-3 ~ ~-3 ~-3 ~3 ~-3 oak_log
+[-18 6] fill ~3 ~ ~-3 ~3 ~3 ~-3 oak_log
+[-18 6] fill ~-3 ~ ~3 ~-3 ~3 ~3 oak_log
+[-18 6] fill ~3 ~ ~3 ~3 ~3 ~3 oak_log
+[-18 6] fill ~-1 ~1 ~3 ~1 ~2 ~3 glass
+[-18 6] setblock ~ ~ ~-3 oak_door[half=lower,facing=south]
+[-18 6] setblock ~ ~1 ~-3 oak_door[half=upper,facing=south]
+[-18 6] setblock ~2 ~ ~2 chest
+[-18 6] setblock ~-2 ~ ~2 crafting_table
+[-18 6] setblock ~-2 ~ ~ red_bed[part=foot,facing=north]
+[-18 6] setblock ~-2 ~ ~-1 red_bed[part=head,facing=north]
+[-18 6] setblock ~2 ~ ~-2 torch
