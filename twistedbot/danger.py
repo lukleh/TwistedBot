@@ -389,9 +389,9 @@ async def go_nearer(job, entity, mob):
     grid = job.world.grid
     goal = cell_of(grid, entity, mob)
     start = grid.standing_on(job.body.aabb)
-    if start is None:
+    if start is None or goal is None:  # one of them is in the air, for example after a blow
         return True
-    path = goal and await find_path(job, start, [goal], ())
+    path = await find_path(job, start, [goal], ())
     if not path:
         return False
     walking = walk(job, path[:APPROACH], set())
