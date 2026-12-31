@@ -1443,6 +1443,18 @@ def test_comes_up_after_two_orders(bot, arena, commander, hill):
 
 
 @pytest.mark.alone
+def test_comes_up_out_of_a_pit(bot, arena, commander, hill):
+    """One step leads out of it, and the bot has not come there by mining."""
+    y = hill
+    arena(f"fill ~0 {y - 2} 0 ~0 {y - 1} 0 air", f"setblock ~1 {y - 1} 0 air", f"tp {BOT} ~0.5 {y - 2} 0.5",
+          f"tp {COMMANDER} ~0.5 {y} -4.5 0 0")
+    bot.teleports += 1
+    time.sleep(0.5)
+    ends_and_comes_up(arena, commander, "debug get 1 cobblestone", y)
+    assert held(arena, "cobblestone") >= 1
+
+
+@pytest.mark.alone
 def test_leaves_the_leaves_that_hold_water(bot, arena, commander):
     """They are between the bot and the ore. Water would run down from them."""
     y = FLOOR

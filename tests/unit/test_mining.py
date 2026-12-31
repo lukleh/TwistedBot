@@ -201,6 +201,48 @@ def test_a_second_order_does_not_break_the_stairs_of_the_first(world, ground):
     assert comes_up(world, ground)
 
 
+def test_does_not_dig_away_the_only_way_out_of_a_pit(world, ground):
+    """The bot has not come there by mining, so it has never walked over the step."""
+    fill(world.grid, (0, -1, 0), (0, 0, 0), "air")
+    fill(world.grid, (1, 0, 0), (1, 0, 0), "air")
+    world.bot.bot_object.set_xyz(0.5, -1, 0.5)
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert comes_up(world, ground, Vector(2, 1, 0))
+
+
+def test_step_of_mud_out_of_a_pit(world, ground):
+    """Without it the bot would stand in the same cell, but too low to jump out."""
+    fill(world.grid, (0, -1, 0), (0, 0, 0), "air")
+    put_on(world, (1, 0, 0), "air")
+    put_on(world, (1, -1, 0), "mud")
+    assert mining.closes_a_way(world.grid, [Vector(1, -1, 0)])
+
+
+def test_comes_up_its_old_stairs_after_a_new_start(world, ground):
+    """The program was started again, so it does not know where it has walked."""
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert world.bot.bot_object.y < 0
+    world.dimension.way_back.clear()
+    get(world, ground, "cobblestone", 12)
+    assert held(world, "cobblestone") >= 12 and comes_up(world, ground)
+
+
+@pytest.mark.parametrize("gone,is_closed", [
+    ([(3, 0, 3)], False), ([(3, -5, 3)], False), ([(1, 2, 0), (1, 1, 0), (1, 0, 0)], False),
+    ([(-5, -1, 0)], True), ([(-4, -2, 0)], False), ([(12, 0, 0)], True), ([(12, -12, 5)], False)])
+def test_closes_a_way(world, ground, gone, is_closed):
+    """On open ground, inside it, stairs, the step out of a pit, its bottom, a bridge, and the ground far below it."""
+    fill(world.grid, (-4, -1, 0), (-4, 0, 0), "air")
+    fill(world.grid, (-5, 0, 0), (-5, 0, 0), "air")
+    for z in (-31, 1):
+        fill(world.grid, (12, -10, z), (12, 0, z + 30), "air")
+    fill(world.grid, (12, -10, 0), (12, -1, 0), "air")
+    fill(world.grid, (11, -10, -31), (11, 0, 31), "air")
+    fill(world.grid, (13, -10, -31), (13, 0, 31), "air")
+    fill(world.grid, (11, 0, 0), (13, 0, 0), "stone")
+    assert mining.closes_a_way(world.grid, [Vector(*coords) for coords in gone]) == is_closed
+
+
 def test_remembers_the_way_back_when_the_connection_is_lost(world, ground):
     mined, _ = step(world)
     mined.keep([Vector(0, 1, 0)])
