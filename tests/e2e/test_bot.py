@@ -1186,6 +1186,22 @@ def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     assert air > 200 and arena.cell()[0] == x + 6
 
 
+# ---- where it has not been
+
+@pytest.mark.alone
+def test_explores(bot, arena, commander):
+    """Each time to another place. A pit two blocks deep, from which it could not come back, is on the way."""
+    y = FLOOR
+    arena(f"fill ~-9 {y - 2} 3 ~9 {y - 1} 6 air", f"fill ~-9 {y - 3} 3 ~9 {y - 3} 6 stone")
+    places = [arena.cell()]
+    for _ in range(3):
+        ask(commander, "debug explore", timeout=60)
+        here = arena.cell()
+        assert here[1] == y and min(math.dist(here, place) for place in places) > 20
+        places.append(here)
+        arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
