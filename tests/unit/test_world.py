@@ -398,6 +398,14 @@ def test_attributes_in_another_dimension(world, flags, speed):
     assert world.bot.bot_object.attributes["movement_speed"] == pytest.approx(speed)
 
 
+def test_sprinting_is_not_added_twice(world):
+    """The server sends the speed with it back to who sprints, and the physics adds it already."""
+    speed = next(i for i, n in enumerate(gamedata.ATTRIBUTES) if n.endswith("movement_speed"))
+    modifiers = [("minecraft:sprinting", 0.3, 2), ("minecraft:effect.speed", 0.2, 2)]
+    world.updates.packet("update_attributes", {"eid": world.bot.eid, "attributes": [(speed, 0.1, modifiers)]})
+    assert world.bot.bot_object.attributes["movement_speed"] == pytest.approx(0.12)
+
+
 def test_size_from_the_server(world):
     """[EntityDimensions.scale] Half of 1.8 and 0.6, until a respawn that does not keep the attributes. It changes at
     the end of the next tick [LivingEntity.tick]."""

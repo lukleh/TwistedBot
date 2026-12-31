@@ -117,6 +117,8 @@ class Generator:
         yield self.arena("stone", [STONE])
         for name, blocks_of in FAMILIES.items():
             yield self.arena(name, [self.pick(n) for n in blocks_of for _ in range(2)])
+        dry = [state for state in self.harmless if not blocks.state(state).is_water]
+        yield self.arena("sprinting", self.random.sample(dry, 6), keys=self.keys(jumps=0, sneaks=0, sprints=0.7))
         yield self.arena("knockback", self.random.sample(self.kinds, 4), velocities=self.velocities())
         yield self.arena("far away", self.random.sample(self.kinds, 4), origin=ORIGINS[2])
 
@@ -172,10 +174,10 @@ class Generator:
         x, z = self.random.choice((-1, 1)), self.random.choice((-1, 1))
         return x * math.sqrt(0.5), z * math.sqrt(0.5)
 
-    def keys(self, jumps=0.4, sneaks=0.15):
+    def keys(self, jumps=0.4, sneaks=0.15, sprints=0.0):
         keys = []
         while len(keys) < TICKS:
-            key = (*self.direction(), self.random.random() < jumps, self.random.random() < sneaks)
+            key = (*self.direction(), *(self.random.random() < share for share in (jumps, sneaks, sprints)))
             keys += [key] * self.random.randrange(3, 20)
         return keys[:TICKS]
 
@@ -257,7 +259,7 @@ class Generator:
 
         def build(kind, cells, x, z, jump=False, sneak=False, start=(0.5, FLOOR + 1.0, 0.5), wait=0, **more):
             """With the same keys all the time, after `wait` ticks without any."""
-            keys = [(0.0, 0.0, False, False)] * wait + [(x, z, jump, sneak)] * (TICKS - wait)
+            keys = [(0.0, 0.0, False, False, False)] * wait + [(x, z, jump, sneak, False)] * (TICKS - wait)
             return self.finish(kind, self.floor() | {(i, FLOOR + j, k): s for (i, j, k), s in cells.items()},
                                start, (0, 0), keys, **more)
 

@@ -7,11 +7,13 @@ from collections import Counter
 from dataclasses import dataclass
 
 from . import gamedata, logbot
+from .attached import holds_something
 from .axisbox import AABB
 from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to_block, eyes_in, stand_still
 from .gridspace import GridSpace
 from .inventory import MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
+from .leaves import is_grown_leaf
 from .moving import Area, cell_below, place_of, travel
 from .skills import PAUSE, commander_entity
 from .utils import Vector, vector_to_yaw_pitch
@@ -46,16 +48,7 @@ WAIT_FOR_COMMANDER = 1200
 MAX_MISSING = 8  # logs that were cut and that the bot did not get, unless it got more
 STEP_BACK = 4  # blocks that the bot has to come nearer to a place that it does not see, to go on
 
-# what players put on blocks
-ON_THE_SIDE = "ladder", "_button", "lever", "tripwire_hook", "bell"
-BELOW = "lantern", "hanging_sign", "chain", "bell", "_button", "lever"
-ON_TOP = ("torch", "sign", "_banner", "_button", "lever", "lantern", "rail", "redstone_wire", "repeater", "comparator",
-          "_pressure_plate", "candle", "_door", "flower_pot", "bell")
-HANGING = {"item_frame": 0, "glow_item_frame": 0, "painting": 2}  # and how many blocks they cover to each side
-LOOKS = (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)  # by the number of the direction
-
 AROUND = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z]
-SIDES = [step for step in AROUND if sum(map(abs, step)) == 1]
 
 
 @dataclass(frozen=True)
@@ -177,10 +170,6 @@ def kind_of(item):
     return f"{item.name} {item.changes}" if item.changes else item.name
 
 
-def is_grown_leaf(state):
-    return state.name.endswith("_leaves") and state.properties["persistent"] == "false"
-
-
 def leaves_of(log_name, count):
     """What a tree with so many logs of the kind grows. The leaves of another tree can hang over a wall."""
     names = [log_name.replace("_log", "_leaves")]
@@ -243,23 +232,6 @@ async def is_tree(job, log_block, log_ids, tree):
             return False
         await job.pause()
     return len(tree) == size
-
-
-def is_fixed(state, height):
-    """Whether something next to a log, or above or below it, is there only as long as the log is."""
-    if state.block_id is None:
-        return False
-    if height == 0:
-        return "wall_" in state.name or state.name.endswith(ON_THE_SIDE)
-    return state.name.endswith(ON_TOP if height > 0 else BELOW)
-
-
-def hangs_on(entity, coords):
-    """The server sends the block where a frame or the middle of a painting is, and the side where it looks."""
-    side = LOOKS[entity.extra]
-    way = (coords - entity.position.grid_shift()).tuple
-    return all(distance == -step if step else abs(distance) <= HANGING[entity.name]
-               for distance, step in zip(way, side, strict=True))
 
 
 def is_plain_log(name):
@@ -400,22 +372,13 @@ class Blocks:
     def may_break(self, block):
         """A log of a tree when there is room for it, or a leaf in the way. Nothing that holds something."""
         has_room = block.coords in self.trees and self.wanted.has_room_for(block.state.name, self.lying)
-        return (has_room or is_grown_leaf(block.state)) and not self.holds_something(block.coords)
+        return (has_room or is_grown_leaf(block.state)) and not holds_something(self.job.world, block.coords)
 
     def may_dig(self, coords):
         """The same, and it is not what the bot stands on. True has to hold in every tick of the digging."""
         grid = self.job.world.grid
         cell = grid.standing_on(self.job.body.aabb)
         return cell is not None and coords != cell.offset(dy=-1) and self.may_break(grid.get_block(*coords.tuple))
-
-    def holds_something(self, coords):
-        """Lava, or a thing that a player has put on it and that would fall down."""
-        for side in SIDES:
-            state = self.job.world.grid.get_state(*coords.offset(*side).tuple)
-            if state.is_lava or is_fixed(state, side[1]):
-                return True
-        return any(hangs_on(entity, coords) for entity in self.job.world.entities.entities.values()
-                   if entity.name in HANGING)
 
     async def remaining(self):
         x, y, z = self.job.body.position_eyelevel.offset(-0.5, -0.5, -0.5).tuple
@@ -479,7 +442,7 @@ class Blocks:
         cells = {}
         for coords in nearest:
             found = set()
-            if not self.holds_something(coords):
+            if not holds_something(self.job.world, coords):
                 for cell in cells_to_dig_from(self.job.world.grid, coords, self.may_break, among):
                     if cell is None:
                         await self.job.pause()

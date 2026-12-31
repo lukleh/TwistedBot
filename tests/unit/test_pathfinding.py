@@ -124,6 +124,14 @@ def test_field_when_the_way_around_is_too_long():
     assert falls_on_a_long_way(*around) == 1
 
 
+def test_field_after_a_lake_with_a_long_way_around():
+    """It swims because the way around is too long, but that is no reason to fall on the field."""
+    lake = (((-29, 0, 0), (-24, 0, 0), "water"), ((-30, 1, -7), (-30, 1, -1), "stone"),
+            ((-30, 1, -7), (-23, 1, -7), "stone"), ((-23, 0, -7), (-23, 0, -1), "stone"))
+    second = ((-1, 1, 0), (-1, 1, 0), "stone"), ((0, 0, 0), (0, 0, 0), "farmland")
+    assert falls_on_a_long_way(*lake, *second, ((0, 0, -1), (0, 0, -1), "stone")) == 0
+
+
 def swum(*lakes):
     """How many cells of water the way from (0, 1, 0) to (12, 1, 0) goes through."""
     grid = make_grid([(first, last, "water") for first, last in lakes], radius=2)

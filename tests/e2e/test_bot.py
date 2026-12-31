@@ -386,6 +386,25 @@ def test_gets_out_of_a_vine_with_cocoa_above(bot, arena, commander):
     wait_until(lambda: arena.distance(-8.5, 0.5) < 3.5, what="the bot is there")
 
 
+@pytest.mark.parametrize("persistent", ["false", "true"])
+def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
+    """As after cutting the trunk in the middle of a tree. It does not cut what somebody has placed."""
+    y, leaves = FLOOR, f"oak_leaves[persistent={persistent},distance=1]"
+    arena(f"fill ~-2 {y + 1} -2 ~2 {y + 2} 2 {leaves}", f"fill ~-1 {y + 3} -1 ~1 {y + 3} 1 {leaves}",
+          f"setblock ~0 {y} 0 oak_log", f"fill ~0 {y + 1} 0 ~0 {y + 2} 0 air",
+          f"fill ~-3 {y + 1} -3 ~-3 {y + 3} 3 oak_log")  # beside a log the leaves do not go away on their own
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.5 {y + 1} 0.5", f"tp {COMMANDER} ~8.5 {y} 0.5")
+    commander.say("follow")
+    if persistent == "false":
+        wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
+        assert "cut a way through the leaves" in bot.log
+    else:
+        time.sleep(8)
+        assert arena.distance(0.5, 0.5) < 1
+
+
 def test_goes_around_a_lake(bot, arena, commander):
     """It is shorter through the water."""
     arena(f"fill ~3 {FLOOR - 2} -7 ~9 {FLOOR - 1} 7 water")
@@ -649,7 +668,7 @@ def night(arena):
     """Mobs live only when the server is not peaceful, and the sun burns some of them."""
     arena("difficulty normal", "time set midnight")
     yield
-    arena("difficulty peaceful", "time set noon")
+    arena("difficulty peaceful", "time set noon", "kill @e[tag=mob]")
 
 
 def summon(arena, name, x, z):
@@ -682,6 +701,33 @@ def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
         time.sleep(0.5)
     assert mobs_of(arena) == 1
     assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) > 5
+
+
+@pytest.mark.alone
+def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
+    """On one side is a lake, where the bot is slower. It ran there, and only some blocks each time."""
+    arena(f"clear {BOT}", f"fill ~-16 {FLOOR - 2} -9 ~-6 {FLOOR - 1} 9 water")
+    summon(arena, "creeper", 6.5, 0.5)
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        assert arena.health() == 20 and arena.position()[1] >= FLOOR
+        time.sleep(0.2)
+    assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
+
+
+@pytest.mark.alone
+def test_sprints_away_from_a_creeper(bot, arena, commander, night):
+    """The server lets it, and does not send it back."""
+    arena(f"clear {BOT}")
+    arena(f"effect give {BOT} saturation 1 255")
+    summon(arena, "creeper", 5.5, 0.5)
+    fastest, corrections, end = 0, bot.count("received location"), time.monotonic() + 8
+    while time.monotonic() < end:
+        now, place = time.monotonic(), arena.position()
+        time.sleep(0.8)
+        fastest = max(fastest, math.dist(arena.position(), place) / (time.monotonic() - now))
+    assert fastest > 4.8 and arena.health() == 20
+    assert bot.count("received location") == corrections
 
 
 @pytest.mark.alone
@@ -1151,6 +1197,23 @@ def lowest_health(arena, seconds):
 
 def is_burning(arena):
     return int(re.search(r"(-?\d+)s", arena.data(BOT, "Fire"))[1]) > 0
+
+
+@pytest.mark.alone
+def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
+    """It defends its cub. The bot does not know bears. It has more health, so that a second hit does not decide."""
+    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} health_boost 60 4")
+    arena(f"effect give {BOT} instant_health 1 5")
+    wait_until(lambda: arena.health() == 40, 10, "it is healthy")
+    for z, extra in (0.5, ""), (2.5, "Age:-20000,"):
+        arena(f"summon polar_bear ~4.5 {FLOOR} {z} {{{extra}PersistenceRequired:1b,Tags:[mob]}}")
+    bot.wait_for("defend myself", 20)
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        assert arena.health() > 0
+        time.sleep(0.2)
+    assert not bot.count("I am dead")
+    arena(f"effect clear {BOT}")
 
 
 def test_steps_out_of_fire(healthy, arena):
