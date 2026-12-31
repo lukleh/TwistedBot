@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -261,6 +262,18 @@ func TestDoesNotCutFromHighLeaves(t *testing.T) {
 		if !staysWithoutLeaves(&world.View, geom.Cell{X: 9, Y: 1}) {
 			t.Error("on the ground")
 		}
+	}
+	high := testworld.Flat()
+	box(high, 0, 6, 0, 0, 12, 0, "oak_log[axis=y]")
+	box(high, 1, 7, -1, 2, 7, 1, grownLeaves("oak"))
+	log := geom.Cell{Y: 9}
+	s := saw{logs: map[geom.Cell]bool{log: true}}
+	if places, _ := s.places(context.Background(), &high.View, []geom.Cell{log}, nil); len(places) > 0 {
+		t.Error("it would go on the leaves:", places)
+	}
+	box(high, 1, 7, -1, 2, 7, 1, "stone")
+	if places, _ := s.places(context.Background(), &high.View, []geom.Cell{log}, nil); len(places) == 0 {
+		t.Error("stone stays")
 	}
 	low := testworld.Flat()
 	box(low, 0, 3, 0, 0, 3, 0, grownLeaves("oak"))

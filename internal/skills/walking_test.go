@@ -1,8 +1,10 @@
 package skills
 
 import (
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -57,13 +59,24 @@ func (g *game) click(cell geom.Cell) {
 
 const door = "oak_door[facing=south,half=lower,hinge=left,open=false,powered=false]"
 
+// waitForSearch on another thread: a tick is much shorter in a test. Quiet is how many goroutines there are without it.
+func waitForSearch(quiet int) {
+	if runtime.NumGoroutine() > quiet {
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 // ends runs the order and returns how it has ended.
 func (g *game) ends(order bot.Order, ticks int) bot.Outcome {
 	g.t.Helper()
 	g.Jobs.Give(order)
-	before := len(g.Jobs.History())
+	before, quiet := len(g.Jobs.History()), runtime.NumGoroutine()
 	for range ticks {
+		position := g.Body.Position
 		g.Tick()
+		if g.Body.Position == position {
+			waitForSearch(quiet)
+		}
 		for _, outcome := range g.Jobs.History()[before:] {
 			if outcome.Skill == order.Skill {
 				return outcome
@@ -108,7 +121,7 @@ func TestWalks(t *testing.T) {
 		t.Error(outcome)
 	}
 	g.wantsAt(to)
-	if outcome := g.ends(trip(to.Offset(0, 20, 0)), 2000); outcome.Reason != routine.NoPath {
+	if outcome := g.ends(trip(to.Offset(0, 20, 0)), 100); outcome.Reason != routine.NoPath {
 		t.Error(outcome)
 	}
 }
@@ -185,7 +198,7 @@ func TestStrideIsTheOneOfTheSearch(t *testing.T) {
 	for x := -6; x < 3; x++ {
 		g := start(t, world, from.Offset(x, 0, 1))
 		to := from.Offset(x, 2, 9)
-		if outcome := g.ends(trip(to), 6000); outcome.Reason != "" {
+		if outcome := g.ends(trip(to), 600); outcome.Reason != "" {
 			t.Error(x, outcome)
 		}
 		g.wantsAt(to)

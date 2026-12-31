@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
@@ -137,8 +136,8 @@ func (y *yard) tick() {
 	for _, do := range sent {
 		do()
 	}
-	if y.Body.Position == position && y.quiet > 0 && runtime.NumGoroutine() > y.quiet {
-		time.Sleep(2 * time.Millisecond) // it searches on another thread, and a tick is much shorter here
+	if y.Body.Position == position && y.quiet > 0 {
+		waitForSearch(y.quiet)
 	}
 }
 
