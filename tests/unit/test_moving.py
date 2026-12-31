@@ -1,6 +1,7 @@
 """Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
 
 import itertools
+import math
 import random
 import time
 from functools import partial
@@ -12,8 +13,9 @@ from builder import fill, make_grid
 from twistedbot import jobs, utils
 from twistedbot.botentity import BotEntity
 from twistedbot.dayclock import DayClock
+from twistedbot.gridspace import GridSpace
 from twistedbot.jobs import Failed, Job, Reason, next_tick
-from twistedbot.moving import Step, cell_under, find_path, shorten, travel, walk, walk_step
+from twistedbot.moving import Step, cell_under, find_path, is_open_way, shorten, travel, walk, walk_step
 from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
 
@@ -565,3 +567,58 @@ def test_turns_around_like_a_head():
     turns = turns_of(walker, [utils.Vector(x, 1, 0) for x in range(12)])
     assert max(map(abs, turns)) <= 15 and max(abs(b - a) for a, b in itertools.pairwise([0, *turns])) <= 3.001
     assert abs(sum(turns)) == pytest.approx(180, abs=2)
+
+
+def test_goes_straight_over_open_ground():
+    """The cells of the way are in turn straight ahead and at 45 degrees, and the bot went from the middle of one to
+    that of the next."""
+    walker, places = Walker(make_grid(), (0, 1, 0)), []
+    tick = walker.tick
+
+    def note():
+        tick()
+        places.append((walker.body.x - 0.5, walker.body.z - 0.5))
+    walker.tick = note
+    path = [utils.Vector(min(x, 12) + max(0, x - 12), 1, min(x, 12)) for x in range(25)]  # at 45 degrees, then ahead
+    walker.run(walk(walker.job, path, set()))
+    assert utils.Vector(24, 1, 12) == walker.world.grid.standing_on(walker.body.aabb)
+    ways = [math.degrees(math.atan2(d - b, c - a)) for (a, b), (c, d) in itertools.pairwise(places[5:-15])]
+    assert max(abs(b - a) for a, b in itertools.pairwise(ways)) < 8  # no corner
+
+
+@pytest.mark.parametrize("change", ["hole", "wall", "lava", "step", "water", "ice"])
+def test_goes_from_cell_to_cell_where_something_is_near(change):
+    grid = make_grid()
+    walker = Walker(grid, (0, 1, 0))
+    path = [utils.Vector(x, 1, 0) for x in range(9)]
+    space = GridSpace(grid)
+    assert is_open_way(space, walker.body, path[8])
+    if change == "hole":
+        fill(grid, (4, -1, 0), (4, 0, 0), "air")
+    else:
+        y, name = {"wall": (1, "stone"), "lava": (0, "lava"), "step": (1, "stone_slab"), "water": (0, "water"),
+                   "ice": (0, "ice")}[change]
+        fill(grid, (4, y, 0), (4, y, 0), name)
+    space = GridSpace(grid)
+    assert not is_open_way(space, walker.body, path[8]) and is_open_way(space, walker.body, path[2])
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_gets_there_over_ground_with_things_in_the_way(seed):
+    """It goes partly straight and partly from cell to cell, and touches no lava (the walker looks after that)."""
+    rng, grid = random.Random(seed), make_grid()
+    for _ in range(60):
+        x, z = rng.randrange(-14, 15), rng.randrange(-14, 15)
+        if max(abs(x), abs(z)) > 1:
+            y, name = rng.choice([(1, "stone"), (1, "oak_fence"), (0, "lava"), (0, "air"), (1, "stone_slab"),
+                                  (0, "ice")])
+            fill(grid, (x, y, z), (x, y, z), name)
+    walker, goals = Walker(grid, (0, 1, 0)), 0
+    for _ in range(12):
+        goal = utils.Vector(rng.randrange(-14, 15), 1, rng.randrange(-14, 15))
+        start = grid.standing_on(walker.body.aabb)
+        if walker.run(find_path(walker.job, start, [goal])) is not None:
+            walker.run(travel(walker.job, goal))
+            assert grid.standing_on(walker.body.aabb) == goal
+            goals += 1
+    assert goals > 3
