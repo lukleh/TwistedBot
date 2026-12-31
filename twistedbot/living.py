@@ -105,24 +105,25 @@ async def craft_at_table(job, item_name, count):
     await at_table(job, lambda coords: craft(job, item_name, count, coords))
 
 
-async def is_at_home(job):
-    """Or has gone there, because it is near."""
+async def get_home(job):
+    """Its home, when it is there or has gone there because it is near. Otherwise None, also when it finds there that
+    something is missing: from far it cannot see that."""
     mine = home_of(job.world)
     if mine is None or mine.entrance.distance(job.body.position) > NEAR_HOME:
-        return False
+        return None
     try:
         await go_home(job, mine)
     except Failed as e:
         log.msg(f"I do not get home: {e.detail}")
-        return False
-    return True
+        return None
+    return home_of(job.world)
 
 
 async def at_table(job, make):
     """At home when that is near. Otherwise it places a crafting table, makes something there and takes the table
     with it again."""
-    if await is_at_home(job):
-        return await make(home_of(job.world).table)
+    if (mine := await get_home(job)) is not None:
+        return await make(mine.table)
     if not counts_of(job.world)[TABLE]:
         await make_planks(job, PLANKS)
         await craft(job, TABLE, 1)
@@ -148,8 +149,8 @@ async def smelt_at_furnace(job, result, count):
     count = min(count, counts[item_name])
     if not count:
         raise Failed(Reason.MISSING, f"I have nothing to make {result} of")
-    if await is_at_home(job):
-        return await smelt(job, item_name, count, fuel, home_of(job.world).furnace)
+    if (mine := await get_home(job)) is not None:
+        return await smelt(job, item_name, count, fuel, mine.furnace)
     coords = place_for_table(job.world)
     if coords is None:
         raise Failed(Reason.NOT_FOUND, "there is no room for my furnace")

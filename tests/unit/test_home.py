@@ -88,3 +88,23 @@ def test_comes_home_in_the_evening(field, server, right, far):  # noqa: F811
     before = len(server.using.clicks)
     play(field, server, 100)
     assert server.using.clicks[before:]
+
+
+@pytest.mark.parametrize("skill_name,args,gone", [("craft at my table", {"item_name": "chest", "count": 1}, "table"),
+                                                  (living.SMELT, {"result": "iron_ingot", "count": 1}, "furnace")])
+def test_finds_its_home_damaged(field, server, monkeypatch, skill_name, args, gone):  # noqa: F811
+    """From far it cannot see that something is missing. In a run it asked for the table of a home that was no home any
+    more, and the whole program ended. What it has with it is used then, or the step fails and the bot goes on."""
+    assert order(field, server, home.BUILD).reason is None
+    field.inventory.set_slot(0, 30, stack("oak_planks", 40))
+    field.inventory.set_slot(0, 31, stack("raw_iron", 1))
+    field.inventory.set_slot(0, 32, stack("furnace", 1))
+    mine, go_home = field.bot.places.home, living.go_home
+
+    async def finds_it_damaged(job, there):
+        await go_home(job, there)
+        field.grid.change_block(*getattr(mine, gone).tuple, 0)
+    monkeypatch.setattr(living, "go_home", finds_it_damaged)
+    outcome = order(field, server, skill_name, ticks=1000, **args)
+    assert not mine.is_whole(field)
+    assert outcome.skill == skill_name  # it has ended, whatever came of it
