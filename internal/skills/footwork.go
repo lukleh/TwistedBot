@@ -185,7 +185,7 @@ func (o *outlook) meet(f *ghost, body *physics.Body, start geom.Vec, t int, isTa
 	default:
 		unease += 0.05 * f.kind.damage * max(0, clawReach+1-gap)
 	}
-	if isTarget && !f.isSwell && !f.isStruck && t >= o.readyIn {
+	if isTarget && !f.isStruck && t >= o.readyIn {
 		if far := distanceToBody(body.Eyes(), f.at, f.kind) - swordReach; far > 0 {
 			unease += 0.3 * (far + 0.1)
 		} else if across > 0 {

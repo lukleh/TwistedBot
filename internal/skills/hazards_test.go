@@ -77,13 +77,15 @@ func TestGetsOutOfLava(t *testing.T) {
 
 // On a pillar the fall is worse. One blow puts the fire out.
 func TestHitsOutTheFireOnAPillar(t *testing.T) {
-	world := testworld.New(3, "")
-	testworld.Put(world, geom.Cell{Y: 40}, "stone")
-	testworld.Put(world, geom.Cell{Y: 41}, "fire")
-	f := fieldAt(t, world, geom.Cell{Y: 41})
-	f.run(20)
-	if f.digs == 0 || f.Body.Position.Y != 41 {
-		t.Error(f.digs, f.Body.Position)
+	for _, height := range []int{40, 8} { // it would survive a fall of 8 blocks
+		world := testworld.New(3, "stone")
+		testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: height}, "stone")
+		testworld.Put(world, geom.Cell{Y: height + 1}, "fire")
+		f := fieldAt(t, world, geom.Cell{Y: height + 1})
+		f.run(20)
+		if f.digs == 0 || f.Body.Position.Y != float64(height+1) {
+			t.Error(f.digs, f.Body.Position)
+		}
 	}
 }
 

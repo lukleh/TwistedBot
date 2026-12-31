@@ -29,6 +29,7 @@ const (
 	pathsAhead      = 2   // cells: from there on the next way begins, the bot runs on meanwhile
 	comingCells     = 400 // in which a mob has to find its way to the bot
 	beginsToStep    = 5   // blocks to the target, from which the bot looks for the right distance
+	lastFuseTicks   = 18  // of a creeper that swells: until then the bot can hit it and still get away
 	waitsTicks      = 10  // without a step, then the bot does not think that the mob comes
 	worthLeaving    = 1   // health, that another step has to spare the bot to leave the way
 )
@@ -149,19 +150,26 @@ func (c *combat) isAngry(f foe) bool { return c.d.about(f.Entity).isAngryUntil >
 // because they may go there. The others come. False when it should go nearer and there is no way; nothing is done then.
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
-	mayGo := target.kind.shoots || isNearCommander(b, target.Entity) && !c.isAngry(target)
 	for _, f := range foes {
-		if f.kind.explodes && isSwelling(f.Entity) && f.distance < swellEnds+0.5 { // first away from there
+		if !f.kind.explodes || !isSwelling(f.Entity) {
+			continue
+		}
+		if isNearCommander(b, f.Entity) && !c.isAngry(f) && c.d.of(f.Entity).swelling < lastFuseTicks {
+			target = f // it swells at the commander. A blow makes it go for the bot, which is away in time
+		} else if f.distance < swellEnds+0.5 { // first away from there
 			c.dropWay()
 			c.tick(c.footwork(foes, -1, 0, true))
 			return true
 		}
 	}
+	mayGo := target.kind.shoots || isNearCommander(b, target.Entity) && !c.isAngry(target)
 	arm := takeWeapon(c.j, nil)
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
 	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
-	isEnough := readyIn == 0 || mayGo && !target.kind.shoots // a weak blow makes it go for the bot too
-	if distance <= swordReach && isEnough && sees(&b.Grid.View, b.Body.Eyes(), target.Position(), target.kind) {
+	if mayGo && !target.kind.shoots { // a weak blow makes it go for the bot too
+		readyIn = 0
+	}
+	if distance <= swordReach && readyIn == 0 && sees(&b.Grid.View, b.Body.Eyes(), target.Position(), target.kind) {
 		c.dropWay()
 		b.LookAt(chestOf(b, target.Entity, target.kind))
 		c.tick(c.footwork(foes, target.ID, 0, false))

@@ -653,3 +653,20 @@ func TestLeavesACreeperWhenItSwells(t *testing.T) {
 		t.Error(f.attacks, away)
 	}
 }
+
+// It swells at the commander. A blow makes it go for the bot, so running away from it first would be wrong.
+func TestHitsACreeperThatSwellsAtTheCommander(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	f.boss(4.5, 0.5)
+	creeper := f.mob(20, "creeper", 7, 0.5)
+	creeper.Data["swell_dir"] = 1
+	f.run(20)
+	if len(f.attacks) != 1 {
+		t.Fatal(f.attacks, f.Body.Position)
+	}
+	f.run(12)
+	if away := f.Body.Position.Distance(creeper.Position()); away < explosionEnds {
+		t.Error("it is still at", away)
+	}
+}

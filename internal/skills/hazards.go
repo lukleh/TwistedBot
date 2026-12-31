@@ -94,7 +94,8 @@ func (h *hazards) isLavaComing(b *bot.Bot) bool {
 // wayOut are the keys that the bot holds.
 type wayOut struct {
 	keys physics.Keys
-	hurt float64
+	hurt float64 // health
+	fall float64 // the part of it that a fall costs
 }
 
 // bestWayOut costs the least health, by the physics. Not ok when none is foreseen that the bot survives.
@@ -105,8 +106,8 @@ func bestWayOut(b *bot.Bot) (best wayOut, ok bool) {
 		for i := range waysOut {
 			angle := float64(i) * 2 * math.Pi / waysOut
 			keys := physics.Keys{Direction: geom.Vec2{X: math.Cos(angle), Z: math.Sin(angle)}, Jump: jumps}
-			if hurt := foreseeHarm(view, b.Body, keys, hot, best.hurt); hurt < best.hurt {
-				best, ok = wayOut{keys, hurt}, true
+			if hurt, fall := foreseeHarm(view, b.Body, keys, hot, best.hurt); hurt < best.hurt {
+				best, ok = wayOut{keys, hurt, fall}, true
 			}
 		}
 	}
@@ -115,13 +116,14 @@ func bestWayOut(b *bot.Bot) (best wayOut, ok bool) {
 
 // foreseeHarm is how much health it costs to go there until the bot is out of it, infinite when that is not less than
 // enough. A fall costs what it does on the server; one into water costs nothing.
-func foreseeHarm(view *grid.View, body physics.Body, keys physics.Keys, hot bool, enough float64) (hurt float64) {
+func foreseeHarm(view *grid.View, body physics.Body, keys physics.Keys, hot bool, enough float64) (hurt, fall float64) {
 	out, burns := 0, 0.0
 	for range foreseenBurning {
 		fallen, y := body.FallDistance, body.Position.Y
 		body.Tick(view, keys)
 		if body.OnGround {
-			hurt += max(0, math.Ceil(fallen+max(0, y-body.Position.Y)-safeFallHeight-geom.Tolerance))
+			lost := max(0, math.Ceil(fallen+max(0, y-body.Position.Y)-safeFallHeight-geom.Tolerance))
+			hurt, fall = hurt+lost, fall+lost
 		}
 		harm := harmAt(view, body.Box(), hot)
 		hurt += harm + 0.001 // of two ways the shorter one
@@ -132,7 +134,7 @@ func foreseeHarm(view *grid.View, body physics.Body, keys physics.Keys, hot bool
 			burns = max(burns, 0.5)
 		}
 		if hurt >= enough {
-			return math.Inf(1)
+			return math.Inf(1), 0
 		}
 		if out++; harm > 0 {
 			out = 0
@@ -142,10 +144,10 @@ func foreseeHarm(view *grid.View, body physics.Body, keys physics.Keys, hot bool
 			burns = 0
 		}
 		if out >= safeTicks && (body.OnGround || water > 0) {
-			return hurt + burns
+			return hurt + burns, fall
 		}
 	}
-	return math.Inf(1)
+	return math.Inf(1), 0
 }
 
 // towardsShore is for when it is too far to foresee: straight to the nearest place where one can stand.
@@ -189,11 +191,15 @@ func getOutOfHarm(j *bot.Job) {
 	}
 	for ticks := 0; ticks < mostHazardTicks; {
 		keys := towardsShore(b)
-		if best, ok := bestWayOut(b); ok {
+		best, ok := bestWayOut(b)
+		water, lava := physics.Fluids(&b.Grid.View, b.Body.Box())
+		canStay := b.Body.OnGround && water+lava == 0 // not when it bobs above the lava
+		switch {
+		case canStay && (!ok || best.fall > 0) && hitTheFire(j): // what stays after the blow is better than the fall
+			keys = physics.Keys{}
+		case ok:
 			keys = best.keys
-		} else if water, lava := physics.Fluids(&b.Grid.View, b.Body.Box()); b.Body.OnGround && water+lava == 0 {
-			// Not when it bobs above the lava. What stays after the blow is better than the fall.
-			hitTheFire(j)
+		case canStay:
 			keys = physics.Keys{}
 		}
 		for range keptTicks {
@@ -207,8 +213,8 @@ func getOutOfHarm(j *bot.Job) {
 	routine.Fail(routine.Stuck, "cannot get out of here")
 }
 
-// hitTheFire: it goes out with one blow. For when there is an abyss on every side.
-func hitTheFire(j *bot.Job) {
+// hitTheFire: it goes out with one blow. For when there is an abyss on every side. False when nothing there does.
+func hitTheFire(j *bot.Job) bool {
 	b := j.Bot
 	for _, block := range b.Grid.BlocksIn(b.Body.Box()) {
 		if harmOf(block.State, isHot(b)) == 0 || block.State.Hardness != 0 {
@@ -216,9 +222,10 @@ func hitTheFire(j *bot.Job) {
 		}
 		if _, point, ok := aimAt(&b.Grid.View, b.Body.Eyes(), block.Cell, nil); ok {
 			dig(j, block.Cell, point, always)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // leaveTheLava for the nearest cell that has none around.
