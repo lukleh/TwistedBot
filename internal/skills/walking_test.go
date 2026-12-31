@@ -247,6 +247,32 @@ func TestGivesUpWhereThereIsNoWay(t *testing.T) {
 	}
 }
 
+// In a mine it had dug the next step, saw no way to it, and climbed 60 blocks up its stairs to look for one: with each
+// step away from the goal it was allowed to go still further.
+func TestDoesNotLookForAWayFartherAndFarther(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 5).Offset(0, 2, 0)
+	testworld.Fill(world, from.Offset(-6, -2, -6), from.Offset(6, 61, 6), "stone")
+	step := from
+	for i := range 60 { // round and round, as it digs them
+		testworld.Fill(world, step, step.Offset(0, 2, 0), "air")
+		way := [...]geom.Cell{{X: 1}, {Z: -1}, {X: -1}, {Z: 1}}[i%4]
+		step = step.Add(way).Offset(0, 1, 0)
+	}
+	to := from.Offset(0, -1, 3) // behind rock
+	testworld.Fill(world, to, to.Offset(0, 1, 0), "air")
+	g := joins(t, world, from)
+	used, isOver, highest := &Trip{Goals: []geom.Cell{to}}, false, from.Y
+	g.Jobs.Give(bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { defer func() { isOver = true }(); used.Go(j) }})
+	for !isOver && highest <= from.Y+mostExtra/2 {
+		g.tick()
+		highest = max(highest, g.Body.Position.Cell().Y)
+	}
+	if !isOver {
+		t.Error("it is still looking, and has gone up by", highest-from.Y)
+	}
+}
+
 // A tour takes one trip for all its signs. What it has looked at for one of them does not count for the next.
 func TestLooksAgainForTheNextGoal(t *testing.T) {
 	world := testworld.Flat()
