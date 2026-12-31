@@ -1,0 +1,371 @@
+package skills
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/logbook"
+)
+
+// What the bot remembers when it is started again: its places, the ways between them, its mines and its home. The file
+// is the same as that of the bot in Python. What it has seen is in a file next to it.
+
+var memoryLog = logbook.Log("MEMORY")
+
+const (
+	memoryVersion = 1
+	saveEvery     = 1200 // ticks
+)
+
+// Memory is the plugin that remembers places and ways, with the command "remember"; "go" goes to such a place. The file
+// is where it keeps them, or empty.
+func Memory(file string) bot.Plugin {
+	return func(b *bot.Bot) {
+		known := placesOf(b)
+		b.EachTick(func() { known.look(b) })
+		bot.On(b, func(bot.Died) { known.died(b) })
+		bot.On(b, func(bot.NewSurroundings) {
+			for _, t := range known.trails {
+				t.leave()
+			}
+		})
+		b.Command(bot.Command{Verb: "remember", Help: []string{
+			"remember where I am by a name, for example 'remember home', and 'go home' brings me there again"},
+			Do: func(args []string) {
+				name, here := strings.Join(args, " "), standsOn(b)
+				switch {
+				case name == "":
+					b.Chat.Say("remember it as what?")
+				case !here.found:
+					b.Chat.Say("not in the air")
+				default:
+					known.remember(b, name, here.cell)
+					b.Chat.Say("this is " + name + " now")
+				}
+			}})
+		if file == "" {
+			return
+		}
+		kept := &memoryFile{name: file}
+		kept.load(known)
+		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
+		seen.loadSeen(b)
+		b.EachTick(func() {
+			if b.Ticks%saveEvery == saveEvery-1 {
+				kept.save(known, false)
+				seen.write(b.Seen(), false)
+			}
+		})
+		bot.On(b, func(bot.Ending) {
+			kept.save(known, true)
+			seen.write(b.Seen(), true)
+		})
+	}
+}
+
+// MemoryFile is the one for this server and bot. Different names have different files, also when they differ only in
+// what the name of a file cannot have.
+func MemoryFile(folder, host string, port int, name string) string {
+	var safe strings.Builder
+	for _, c := range fmt.Sprintf("%s_%d_%s", host, port, name) {
+		if c < 128 && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || strings.ContainsRune("._-", c)) {
+			safe.WriteRune(c)
+		} else {
+			fmt.Fprintf(&safe, "%%%x", c)
+		}
+	}
+	return filepath.Join(folder, safe.String()+".json")
+}
+
+// memoryFile is written on another thread, because a disk can be slow.
+type memoryFile struct {
+	name    string
+	written []byte     // what is in it, as far as the bot knows
+	writing chan wrote // the result of what is being written now, or nil
+}
+
+type wrote struct {
+	text []byte
+	err  error
+}
+
+// read the file: one that cannot be understood is kept for somebody to look at, and the bot starts without it.
+func (m *memoryFile) read(understand func([]byte) error) bool {
+	text, err := os.ReadFile(m.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	} else if err != nil {
+		memoryLog.Msg("cannot read %s: %v", m.name, err)
+		return false
+	}
+	if err := understand(text); err != nil {
+		aside := strings.TrimSuffix(m.name, ".json") + ".damaged"
+		memoryLog.Msg("%s is damaged, it is %s now: %v", m.name, aside, err)
+		if err := os.Rename(m.name, aside); err != nil {
+			memoryLog.Msg("cannot rename it: %v", err)
+		}
+		return false
+	}
+	m.written = text
+	return true
+}
+
+func (m *memoryFile) loadSeen(b *bot.Bot) {
+	columns := 0
+	if m.read(func(text []byte) (err error) { columns, err = b.Remember(text); return err }) {
+		memoryLog.Msg("I remember what I have seen in %d columns of the world", columns)
+	}
+}
+
+func (m *memoryFile) load(p *places) {
+	if !m.read(p.fromJSON) {
+		return
+	}
+	points, home := 0, ""
+	for _, t := range p.trails {
+		points += len(t.points)
+	}
+	if p.home != nil {
+		home = fmt.Sprintf(" and my home at %v", p.home.Entrance)
+	}
+	memoryLog.Msg("I remember %d places, %d points of ways%s", len(p.named), points, home)
+}
+
+func (m *memoryFile) save(p *places, waits bool) {
+	if m.written == nil && m.writing == nil && len(p.named) == 0 && len(p.trails) == 0 && p.home == nil {
+		return
+	}
+	text, err := p.toJSON()
+	m.write(func() ([]byte, error) { return text, err }, waits)
+}
+
+// write when there is something new. It waits for the end only when the program ends.
+func (m *memoryFile) write(textOf func() ([]byte, error), waits bool) {
+	if m.writing != nil {
+		if !waits && len(m.writing) == 0 {
+			return // the disk is slow, the next time then
+		}
+		m.finish()
+	}
+	name, before, done := m.name, m.written, make(chan wrote, 1)
+	m.writing = done
+	go func() {
+		text, err := textOf()
+		if err == nil && !bytes.Equal(text, before) {
+			err = writeWhole(name, text)
+		}
+		done <- wrote{text, err}
+	}()
+	if waits {
+		m.finish()
+	}
+}
+
+func (m *memoryFile) finish() {
+	if result := <-m.writing; result.err != nil {
+		memoryLog.Msg("cannot write %s: %v", m.name, result.err)
+	} else {
+		m.written = result.text
+	}
+	m.writing = nil
+}
+
+// writeWhole: whatever happens meanwhile, there is always a whole file, the old one or the new one.
+func writeWhole(name string, text []byte) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	file, err := os.Create(strings.TrimSuffix(name, ".json") + ".new")
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(text)
+	err = errors.Join(err, file.Sync(), file.Close())
+	if err == nil {
+		err = os.Rename(file.Name(), name)
+	}
+	if err != nil {
+		os.Remove(file.Name())
+	}
+	return err
+}
+
+// ---- the format
+
+type cellInFile geom.Cell
+
+func (c cellInFile) MarshalJSON() ([]byte, error) { return json.Marshal([3]int{c.X, c.Y, c.Z}) }
+
+func (c *cellInFile) UnmarshalJSON(text []byte) error {
+	numbers, err := numbersOf(text, 3)
+	if err == nil {
+		*c = cellInFile{numbers[0], numbers[1], numbers[2]}
+	}
+	return err
+}
+
+// numbersOf an array that has to have exactly so many.
+func numbersOf(text []byte, count int) ([]int, error) {
+	var pointers []*int
+	if err := json.Unmarshal(text, &pointers); err != nil {
+		return nil, err
+	}
+	if len(pointers) != count || slices.Contains(pointers, nil) {
+		return nil, fmt.Errorf("not %d numbers: %s", count, text)
+	}
+	numbers := make([]int, count)
+	for i, p := range pointers {
+		numbers[i] = *p
+	}
+	return numbers, nil
+}
+
+type linkInFile [2]int
+
+func (l *linkInFile) UnmarshalJSON(text []byte) error {
+	numbers, err := numbersOf(text, 2)
+	if err == nil {
+		*l = linkInFile(numbers)
+	}
+	return err
+}
+
+type trailsInFile struct {
+	Points []cellInFile `json:"points"`
+	Links  []linkInFile `json:"links"` // numbers of points
+}
+
+// tuple is an array with values of different types.
+func tuple(text []byte, fields ...any) error {
+	var parts []json.RawMessage
+	if err := json.Unmarshal(text, &parts); err != nil {
+		return err
+	}
+	if len(parts) != len(fields) {
+		return fmt.Errorf("not %d values: %s", len(fields), text)
+	}
+	for i, part := range parts {
+		if string(part) == "null" {
+			return fmt.Errorf("a value is missing: %s", text)
+		}
+		if err := json.Unmarshal(part, fields[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type placeInFile knownPlace
+
+func (p placeInFile) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]any{p.Dimension, cellInFile(p.Cell)})
+}
+
+func (p *placeInFile) UnmarshalJSON(text []byte) error {
+	return tuple(text, &p.Dimension, (*cellInFile)(&p.Cell))
+}
+
+type homeInFile home
+
+func (h homeInFile) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]any{h.Dimension, cellInFile(h.Entrance), linkInFile{h.Inwards.X, h.Inwards.Z}})
+}
+
+func (h *homeInFile) UnmarshalJSON(text []byte) error {
+	var inwards linkInFile
+	if err := tuple(text, &h.Dimension, (*cellInFile)(&h.Entrance), &inwards); err != nil {
+		return err
+	}
+	h.Inwards = geom.Cell{X: inwards[0], Z: inwards[1]}
+	if !slices.Contains(sidesOfCell[:], h.Inwards) {
+		return fmt.Errorf("not a direction: %v", inwards)
+	}
+	return nil
+}
+
+type remembered struct {
+	Version int                      `json:"version"`
+	Trails  map[string]*trailsInFile `json:"trails"`
+	Named   map[string]placeInFile   `json:"named"`
+	Mines   map[string][]cellInFile  `json:"mines"`
+	Chest   map[string]int           `json:"chest"`
+	Home    *homeInFile              `json:"home"`
+}
+
+func (p *places) toJSON() ([]byte, error) {
+	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
+		Mines: map[string][]cellInFile{}, Chest: p.chest, Home: (*homeInFile)(p.home)}
+	for dimension, t := range p.trails {
+		ways := &trailsInFile{Points: []cellInFile{}, Links: []linkInFile{}}
+		for n, point := range t.points {
+			ways.Points = append(ways.Points, cellInFile(point))
+			for _, other := range t.links[n] {
+				if n < other {
+					ways.Links = append(ways.Links, linkInFile{n, other})
+				}
+			}
+		}
+		out.Trails[dimension] = ways
+	}
+	for name, at := range p.named {
+		out.Named[name] = placeInFile(at)
+	}
+	for dimension, mines := range p.mines {
+		cells := []cellInFile{}
+		for _, mine := range mines {
+			cells = append(cells, cellInFile(mine))
+		}
+		out.Mines[dimension] = cells
+	}
+	return json.Marshal(out)
+}
+
+// fromJSON changes nothing when there is an error. Mines and the chest came later than the rest, so they can be missing.
+func (p *places) fromJSON(text []byte) error {
+	var in remembered
+	if err := json.Unmarshal(text, &in); err != nil {
+		return err
+	}
+	if in.Version != memoryVersion {
+		return fmt.Errorf("version %d", in.Version)
+	}
+	if in.Trails == nil || in.Named == nil {
+		return errors.New("a part is missing")
+	}
+	named, all, mines := map[string]knownPlace{}, map[string]*trails{}, map[string][]geom.Cell{}
+	for dimension, ways := range in.Trails {
+		if ways == nil {
+			return errors.New("ways are missing")
+		}
+		t := &trails{}
+		for _, point := range ways.Points {
+			t.add(geom.Cell(point))
+		}
+		for _, link := range ways.Links {
+			if min(link[0], link[1]) < 0 || max(link[0], link[1]) >= len(t.points) {
+				return fmt.Errorf("no point for %v", link)
+			}
+			t.link(link[0], link[1])
+		}
+		all[dimension] = t
+	}
+	for name, at := range in.Named {
+		named[name] = knownPlace(at)
+	}
+	for dimension, cells := range in.Mines {
+		for _, cell := range cells {
+			mines[dimension] = append(mines[dimension], geom.Cell(cell))
+		}
+	}
+	p.named, p.trails, p.mines, p.chest, p.home = named, all, mines, in.Chest, (*home)(in.Home)
+	return nil
+}

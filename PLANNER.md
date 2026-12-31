@@ -1,7 +1,8 @@
 # What the planner knows
 
-The planner (`twistedbot/planning.py`) takes a goal apart into things to have and steps, does the first step, and plans
-again. The recipes of the game are built in, so only what comes from the world needs a method of its own.
+The planner (`twistedbot/planning.py`, in Go `internal/plan` with the goals in `internal/skills/goals.go`) takes a goal
+apart into things to have and steps, does the first step, and plans again. The recipes of the game are built in, so only
+what comes from the world needs a method of its own.
 CHECKLIST.md has all mechanics of the game, this has only what the bot plans.
 
 [x] works, [~] built but not yet tried for long on a real server, [ ] to do.
@@ -39,6 +40,7 @@ A goal gets only what the goals before it do not need.
 - [x] explore, for what it does not see
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
 - [x] smelt charcoal and iron
+- [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
 - [ ] cook meat
@@ -76,6 +78,30 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
 - [x] "there is no way" is an answer of the graph, for everything that is loaded
 - [x] when a block changes, its section is forgotten, and divided again only when a search comes there
 - [ ] the ways that the bot has walked stay in the graph when the chunks are gone
+- [ ] in Go: a mesh in pieces, one for each 16x16x16 blocks. A piece has the places where the bot can stand, joined to
+      areas in which it can get from each place to each other, and the ways out to the neighbours with their price.
+      One-way steps, such as a fall of three blocks, are one-way links
+- [ ] a piece is made on another thread when the bot has seen its blocks, and made again only when a block in it or at its
+      border changes, or more of it is seen. Then its links to the neighbours are made again too
+- [ ] the mesh grows from where the bot stands: over the exits of the pieces it has, into the next one, and there only the
+      areas that those exits lead to. A cave deep below, with no way in, costs nothing until something opens it
+- [ ] what is seen but not joined to the mesh, such as the other side of a ravine, is known as "seen, no way yet". It is
+      joined when a bridge, a stair or a dug block makes a link, or when the bot gets there another way
+- [ ] a piece depends on nothing but its blocks and those just outside its border. After a change it is thrown away and made
+      again when it is needed, never repaired
+- [ ] whether the bot can get to an area is not stored. It is worked out over the links when somebody asks. So nothing has
+      to be deleted when a wall cuts a part off, and nothing found again when the wall is gone
+- [ ] the test comes first: thousands of random changes in small worlds and in recorded ones (blocks placed and dug, doors,
+      water, chunks gone and back). After each, the mesh has to be the same as one made from nothing, and has to say
+      "there is a way" exactly where the exact search finds one
+- [ ] when the chunk is unloaded, the piece stays, marked as "as it was then". So a way can lead through land that is not
+      loaded. It is checked when the chunk comes back. How many to keep is a limit; saving to a file only if it pays
+- [ ] a search goes over the areas first and then finds the exact steps, a piece at a time while the bot walks. The exact
+      search stays the judge, with its prices for doors, danger and the way back; the mesh only says where to look
+- [ ] "no way" comes from the mesh without a search. For ore, trees and animals too: only those in an area that the bot can get to
+- [ ] an area with an edge to unseen blocks is a place to explore
+- [ ] measured with the recorded searches and the natural rounds: the same ways, or at most a few percent longer, and less
+      time for the long and the failing ones. Without that gain it does not go in
 
 ## While something is under way
 
@@ -87,7 +113,31 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [ ] a night without a bed is such a wait too: closed in, it can dig for stone and ore from its room, craft and smelt, instead of standing for seven minutes
+- [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
+  be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
+
+## One geometry, one search
+
+The first thing after the move to Go. No more routines for single places, such as a treetop, a pit, a cave or a shaft.
+
+A block is its shape and its effects: slippery, sticky, climbable, fluid, harmful, falls, and how long it takes to dig. No rule
+about ways asks for the name of a block, only for these.
+
+- [ ] one list of moves for every search: walk, jump, fall, climb, swim, and with them dig a block or place one. Each has what it
+      needs, what it changes, and a price in ticks. Health lost in a fall is a price too
+- [ ] a move is good when the exact physics gets there. What the search allows by a quick rule is held against the physics in
+      random worlds from all blocks, in both directions: steps that do not arrive, and steps that it does not know
+- [ ] getting out of a tree, a pit and a cave, stairs to ore, and the way out of a night room are then the same question with other
+      goals. The searches in `leaves.go`, `tunnel.go` and `shutin.go` go away
+- [ ] what the bot may dig or place is a rule of its own beside the moves: nothing that a player has built, nothing that lets water or lava in
+- [ ] a live problem is first a world for the general test. Only when the model of the world is right and the bot still fails is it
+      something else
+
+First measurement, 31 December: 378,762 steps in 7,659 random worlds, walked with the physics. 527 do not arrive (0.14 %), most of
+them diagonals beside thin things such as panes and bars. Of 69,920 straight steps that the search refuses, the physics makes 6,336
+(9 %); some of those are refused on purpose, because they touch something harmful. Closed doors, and starts in water or on a
+ladder, were not a part of it.
 
 ## The price of digging and building
 
@@ -107,6 +157,85 @@ Cases from runs that this has to solve, and that get no patch of their own:
 - its own stairs, closed at the top by its night room: the way out was a routine of its own
 - "there is no room for my crafting table" in a tunnel one block wide: a niche costs two blocks
 - ore that it cannot come back from, tried again some minutes later: what was refused is forgotten with each new step
+- raw iron that has fallen one lower into the hole of the dug ore: no way to it, though one block dug beside it would do. Six times
+  in half an hour on a player's server, and it walked 60 seconds to a place where it had given up the same iron before
+- standing at 40 cells beside iron without a way to any, twice in a row, 26 and 37 seconds, and then 24 more
+
+## Mining, and home before dark
+
+After the move to Go. Hours of the bot on a player's server went into one mountain with little iron.
+
+- [ ] rock that it has seen from a tunnel counts as searched. A new mine starts where most of the rock is still unseen
+- [ ] a mine that has ended is used up with all ends of the same tunnels, and stays so. No new stairs run into old ones
+- [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
+- [ ] remembered iron without a known way costs more after each failure
+- [ ] the time to be home, dusk without the way home, is a deadline that each search and each step gets
+- [ ] a night in a hole is time to dig on from there, when home is too far
+- [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
+      pickaxe before it goes down
+- [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
+
+Cases from runs:
+
+- three mines that ended were gone back to, one of them three times, each for minutes and without any iron
+- exploring went 50 to 60 blocks and then led back to the same mountain
+- both good pickaxes wore out on the stairs, and an iron pickaxe was made to dig what a stone one could
+- three nights in a row in a hole, 4 to 9 minutes each, because it left home or searched on just before dark
+
+## What it has seen and where
+
+The bot knows only what a player would have seen, so what it has seen is worth remembering. A waypoint can carry it:
+
+- [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
+      chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
+- [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes
+      back and sees none
+- [ ] what the bot takes, or finds gone, is forgotten
+- [ ] the planner compares the way to iron that it remembers with the cost of looking for new iron
+- [ ] ends of what it has seen are places to explore, the near ones first; a dead end is remembered as one
+
+## What it remembers over a restart
+
+A restart, a crash or a lost connection must not cost the bot what it knows.
+
+Before the move to Go, no more than this:
+
+- [x] trails, places with a name, the home, its mines, what is in its chest; the same file as that of the bot in Python
+- [x] what it has seen, for each chunk, and the signs. The bot in Python does not need it, because it sees everything
+
+After it:
+
+- [ ] what it was doing: the order or the goal, the step, and why. After the start it looks first whether that still makes
+      sense, at this time of the day and with what it carries, and goes on or plans again
+- [ ] what it has started: smelting, a field, a room for the night with the way out of it
+- [ ] what did not work, where and why, so that it does not go down the same dead end again
+- [ ] what it has built itself, so that it knows what it may take down
+- [ ] the test: kill the bot without a warning in the middle of each kind of step, start it again, and it finishes the step
+
+## Light
+
+After the move to Go. The bot sees in the dark, so it digs without torches. A player sees next to nothing there.
+
+- [ ] a block is seen only when light falls on the side that the bot looks at, or when it shines itself. Dark air is known
+      only when something lit is seen through it
+- [ ] what counts is how bright the game draws it: light from blocks from about level 3 on, light from the sky in the day
+      the same, and at night only under the open sky or close to it. In the Nether and the End there is always some
+- [ ] the blocks that the body touches are known without light, so that it can get out of a dark hole
+- [ ] mobs in the dark are noticed only from close by, or when they hit
+- [ ] the server sends the light with each new chunk. To find out: whether it also sends it after a torch or a dug block.
+      If not, the bot has to work it out around the change, from how much each block gives and lets through
+- [ ] torches become a need: some before it goes down, one whenever it gets too dark to see where it digs, charcoal when
+      there is no coal. A dark cave is a place to light up, not to walk into
+- [ ] the same light says where monsters can appear
+
+## Water and falls
+
+Cases from runs, for when swimming is done:
+
+- down a shaft of water of 25 blocks to ore: "come up for air" took it up again each time, twelve times in 35 seconds. Then it left
+  the water at the side and fell to its death from full health. The way down has to count the air that it needs, or not be taken
+- at sea without trees: hit by a polar bear and by a trident from below, with no boat and no land as a goal
+- on top of a tree whose leaves decay
 
 ## Building, after the first home
 

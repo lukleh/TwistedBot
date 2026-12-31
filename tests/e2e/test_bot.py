@@ -104,6 +104,16 @@ def test_long_answer_on_a_slow_server(bot, arena, commander):
 
 # ---- walking
 
+def show(server, bot, x, y, z):
+    """The bot knows only the signs that it has seen. So it is there for a moment, and then back."""
+    back = server.position()
+    bot.teleports += 2
+    server(f"tp {BOT} ~{x + 0.5} {y} {z + 0.5}")
+    time.sleep(0.8)
+    server(f"tp {BOT} ~{back[0]} {back[1]} {back[2]}")
+    time.sleep(0.3)
+
+
 def go(server, commander, *target):
     commander.say(f"go {BASE}")
     arrives(server, *target)
@@ -120,6 +130,7 @@ def test_go_over_obstacles(bot, arena, commander):
           f"setblock ~0 {y - 1} 10 air",
           f"fill ~0 {y} 12 ~0 {y} 13 oak_stairs[facing=north]")
     arena.sign(0, y, 15, "waypoint", BASE)
+    show(arena, bot, 0, y, 15)
     go(arena, commander, 0, y, 15)
 
 
@@ -149,8 +160,10 @@ def test_go_up_and_down_a_ladder(bot, arena, commander):
     arena(f"fill ~-20 {y} 5 ~20 {y + 4} 5 stone", f"fill ~0 {y} 4 ~0 {y + 4} 4 ladder[facing=north]",
           f"fill ~0 {y} 6 ~0 {y + 4} 6 ladder[facing=south]")
     arena.sign(0, y, 9, "waypoint", BASE)
+    show(arena, bot, 0, y, 9)
     go(arena, commander, 0, y, 9)
     arena.sign(0, y, -3, "waypoint", "back")
+    show(arena, bot, 0, y, -3)
     commander.say("go back")
     arrives(arena, 0, y, -3)
 
@@ -162,8 +175,11 @@ def test_go_down_through_a_hole(bot, arena, commander):
           f"fill ~0 {y} 5 ~0 {y + 4} 5 ladder[facing=north]", f"tp {BOT} ~0.5 {y + 4} 1.5")
     bot.teleports += 1
     arena.sign(0, y, 0, "waypoint", BASE)
+    show(arena, bot, 0, y, 0)
+    show(arena, bot, 0, y + 2, 5)  # the ladder too, it remembers the air that was there before
     go(arena, commander, 0, y, 0)
     arena.sign(3, y + 4, 2, "waypoint", "up")
+    show(arena, bot, 3, y + 4, 2)
     commander.say("go up")
     arrives(arena, 3, y + 4, 2)
 
@@ -196,6 +212,8 @@ def test_go_down_from_ice(bot, arena, commander):
     arena(f"fill ~-3 {y - 1} 2 ~3 {y - 1} 14 lava", f"fill ~0 {y} 1 ~0 {y} 1 stone",
           f"fill ~0 {y + 1} 2 ~0 {y + 1} 7 packed_ice", f"setblock ~0 {y} 8 stone")
     arena.sign(0, y + 1, 8, "waypoint", BASE, block="crimson_sign")
+    show(arena, bot, 0, y + 1, 8)
+    show(arena, bot, 0, y + 2, 5)  # it remembers the air that was there before
     go(arena, commander, 0, y + 1, 8)
     time.sleep(2)
     assert arena.cell() == (0, y + 1, 8)
@@ -215,6 +233,7 @@ def test_go_up_a_ladder_that_starts_higher(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-3 {y} 2 ~3 {y + 4} 4 stone", f"fill ~0 {y + 1} 1 ~0 {y + 4} 1 ladder[facing=north]")
     arena.sign(0, y + 5, 3, "waypoint", BASE)
+    show(arena, bot, 0, y + 5, 3)
     go(arena, commander, 0, y + 5, 3)
     assert "stuck" not in bot.log
 
@@ -270,9 +289,9 @@ def test_new_command_interrupts_a_search(bot, arena, commander):
 
 
 def test_go_nowhere(bot, arena, commander):
-    """Behind a wall that is too high the bot gives up and stays able to listen."""
+    """Behind a wall that is too high the bot gives up and stays able to listen. It sees the sign through the glass."""
     y = FLOOR
-    arena(f"fill ~5 {y} 5 ~9 {y + 3} 9 stone hollow", f"fill ~6 {y} 6 ~8 {y + 5} 8 air")
+    arena(f"fill ~5 {y} 5 ~9 {y + 3} 9 glass hollow", f"fill ~6 {y} 6 ~8 {y + 5} 8 air")
     arena.sign(7, y, 7, "waypoint", BASE)
     before = commander.say(f"go {BASE}")
     answer(commander, before, f"cannot get to {BASE}", 60)
@@ -505,6 +524,7 @@ def test_show_cursor_of_a_player_who_turns_and_sneaks(bot, arena, commander):
     y = FLOOR
     arena(f"setblock ~3 {y + 1} -5 diamond_block", f"setblock ~0 {y + 1} -6 oak_slab[type=top]",
           f"setblock ~0 {y + 1} -4 gold_block")
+    show(arena, bot, -3, y, -6)  # from the middle the gold block hides the slab
     before = commander.say("show cursor")
     commander.turn(-36.87, 1.37)
     answer(commander, before, f"cursor at diamond block at <{MIDDLE + 3} -59 -5>")
@@ -521,9 +541,10 @@ def test_status(bot, arena, commander):
           f"xp set {BOT} 7 levels", f"damage {BOT} 3 generic")
     time.sleep(0.5)
     health = arena.health()
+    food = re.search(r"(\d+)$", arena.data(BOT, "foodLevel").strip())[1]  # not full after another test
     assert health < 20
     before = commander.say("show status")
-    text = answer(commander, before, f"survival, health {health:g}, food 20, air 300, level 7, haste 2, day ")
+    text = answer(commander, before, f"survival, health {health:g}, food {food}, air 300, level 7, haste 2, day ")
     assert "speed" not in text
     arena(f"gamemode creative {BOT}")
     time.sleep(0.5)
@@ -1414,8 +1435,11 @@ def hill(bot, arena):
     arena(f"fill ~-9 {y} -9 ~9 {y + 9} 9 stone", f"fill ~-9 {y + 10} -9 ~9 {y + 11} 9 dirt",
           f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block", f"tp {BOT} ~0.5 {y + 13} 0.5",
           f"give {BOT} wooden_pickaxe", f"effect give {BOT} instant_health 1 9")
-    bot.teleports += 1
     time.sleep(0.5)
+    # For a moment it is within the stone, and sometimes the server moves it once more for that. It cannot go up before
+    # the hill is there: it would see air below, and nothing would tell it of the stone.
+    assert bot.count("received location") - bot.teleports in (1, 2)
+    bot.teleports = bot.count("received location")
     assert arena.health() == 20
     return y + 13
 
@@ -1605,6 +1629,28 @@ def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
     wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
 
 
+def test_gets_out_of_a_hut_that_it_does_not_remember(bot, arena, commander):
+    """The program was started again. It knows neither that it has built this nor when."""
+    y = FLOOR
+    arena.sign(0, y, 9, "waypoint", BASE)
+    time.sleep(1)  # it sees the sign, because it does not go to one that it has never seen
+    arena(f"clear {BOT}", f"fill ~-1 {y} -1 ~1 {y + 2} 1 oak_planks", f"fill ~ {y} 0 ~ {y + 1} 0 air")
+    time.sleep(1)
+    go(arena, commander, 0, y, 9)
+
+
+@pytest.mark.alone
+def test_takes_shelter_on_an_island_in_a_swamp(bot, arena, commander, night):
+    """The walls stand in the water, and nothing comes in under them."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 20", f"setblock ~ {y - 1} 0 clay",
+          f"fill ~-6 {y - 1} -6 ~6 {y - 1} 6 water replace grass_block", f"setblock ~1 {y} 0 lily_pad")
+    ask(commander, "debug shelter", timeout=60)
+    assert is_closed_in(arena)
+    arena("time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 20, 90, "the bot has its blocks back")
+
+
 # ---- alone
 
 @pytest.fixture
@@ -1648,6 +1694,31 @@ def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
         commander.say("go camp")
         wait_until(lambda: math.dist(arena.position()[::2], (0, 0)) < 3, 20, "it goes back")
         assert "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+def test_remembers_what_it_has_seen_when_it_is_started_again(arena, commander, tmp_path):
+    """While it is away somebody puts a wall before one sign. The other one it has never seen."""
+    options = "--idle", "--memory", str(tmp_path)
+    arena.sign(9, FLOOR, 0, "waypoint", "den")
+    arena(f"fill ~8 {FLOOR} 5 ~10 {FLOOR + 2} 7 stone")
+    arena.sign(9, FLOOR, 6, "waypoint", "secret")
+    bot = join(arena, options=options)
+    try:
+        time.sleep(3)  # it looks around
+    finally:
+        bot.stop()
+    arena(f"fill ~4 {FLOOR} -5 ~4 {FLOOR + 2} 5 stone")
+    bot = Bot(options=options)
+    try:
+        bot.wait_for("I remember what I have seen", 10)
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        time.sleep(2)
+        answer(commander, commander.say("go secret"), "cannot identify sign with name secret")
+        commander.say("go den")
+        wait_until(lambda: math.dist(arena.position()[::2], (9, 0)) < 2, 20, "it goes round the wall")
     finally:
         print(bot.log)
         bot.stop()
@@ -1719,7 +1790,8 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
             "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
         wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has made it")
-        wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
+        if not bot.count("my home is at"):  # there they stay
+            wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
         assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
     finally:
         print(bot.log)
@@ -1962,7 +2034,7 @@ def test_explores(bot, arena, commander):
         here = arena.cell()
         assert here[1] == y and min(math.dist(here, place) for place in places) > 20
         places.append(here)
-        arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
+        arena(f"tp {COMMANDER} ~{here[0]} {y} {here[2]}")
 
 
 def test_explores_elsewhere_when_the_place_is_flooded(bot, arena, commander):
@@ -2339,7 +2411,8 @@ def test_goes_for_logs_only_where_it_can_get_back(bot, arena, commander, depth, 
         answer(commander, before, "bring 2 oak log finished", 60)
         wait_until(lambda: logs_of(arena, COMMANDER) == 2, 10)
     else:
-        answer(commander, before, "I have 0 and cannot get to the other acacia_log that I see, or not back", 60)
+        # It goes around the hole first, to see whether a way leads down somewhere.
+        answer(commander, before, "I have 0 and cannot get to the other acacia_log that I see, or not back", 120)
         assert arena.position(BOT)[1] == y
         arena(f"tp {COMMANDER} ~9 {y - depth} 4")
         commander.say("follow")
@@ -2362,11 +2435,12 @@ def test_comes_down_from_a_ledge_for_a_log_on_the_ground(bot, arena, commander):
 
 
 def test_log_that_was_replaced_on_the_way(bot, arena, commander):
+    """Of a wood that no other test has at the same time: the bot sees the trees of the other tests too."""
     y = FLOOR
-    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",
-          f"fill ~12 {y} 5 ~12 {y + 4} 5 oak_log")
+    arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 acacia_leaves[distance=1]",
+          f"fill ~12 {y} 5 ~12 {y + 4} 5 acacia_log")
     time.sleep(0.3)
-    before = commander.say("bring 1 oak logs")
+    before = commander.say("bring 1 acacia logs")
     wait_until(lambda: arena.position(BOT)[0] > 3)
     arena(f"fill ~12 {y} 5 ~12 {y + 4} 5 stripped_birch_log")
     answer(commander, before, "I have 0", 90)

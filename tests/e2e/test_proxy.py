@@ -1,5 +1,6 @@
 import signal
 import socket
+import sys
 
 import pytest
 from conftest import BOT, FLOOR, HOST, PORT, STRANGER, WORKER, Process, join, wait_until
@@ -9,7 +10,8 @@ PROXY_PORT = 25600 + WORKER
 
 
 def start_proxy(*args, serverport=PORT):
-    proxy = Process("proxy.py", "--serverport", str(serverport), "--proxyport", str(PROXY_PORT), *args)
+    program = [sys.executable, "proxy.py"]
+    proxy = Process(program, "--serverport", str(serverport), "--proxyport", str(PROXY_PORT), *args)
     proxy.wait_for("Proxy ready")
     return proxy
 

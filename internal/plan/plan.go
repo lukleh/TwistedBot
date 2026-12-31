@@ -1,0 +1,372 @@
+// Package plan decides what to do next to reach goals. A goal is taken apart by methods into things to have and steps, as
+// in a hierarchical task network. The recipes of the game are a method that is built in, so nobody has to write down what
+// a tool needs.
+//
+// Only one step of a plan is ever done, then the bot plans again with what it has by then. So a plan may guess, and
+// nothing has to be repaired when something goes wrong. A goal gets only what the goals before it do not need.
+//
+// Nothing here knows about trees or huts, nor asks the world. A method is a function of W, which is a value with all that
+// the bot knows when it begins to plan. So a plan can be made on another thread, and tested without a world.
+package plan
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
+)
+
+const (
+	ticksToCraft = 20 // guesses
+	ticksAtTable = 60
+	ShortWait    = 100 // ticks; for so long the bot just waits
+	mostDepth    = 12  // items that are made for each other, an axe from a stick from planks
+	mostTrials   = 4000
+)
+
+// Way is one way to do something: parts that are done one after another.
+type Way []Part
+
+// Part of a way: Have, Step or There.
+type Part interface{ isPart() }
+
+// Have so many of any of these items. They are used up then, except for those that only have to be there, such as a tool.
+type Have struct {
+	Items []string
+	Count int
+	Stays bool
+}
+
+// There is something that the bot can use without a step, such as the crafting table at home.
+type There []Amount
+
+type Amount struct {
+	Item  string
+	Count int
+}
+
+// Step is one thing that the bot does.
+type Step struct {
+	Key       string // what it does, without how many: when 3 did not work, 2 are not a new idea
+	Count     int    // 0 when that has no meaning
+	Gives     []Amount
+	Ticks     int                       // how long it takes, with the time to wait
+	Wait      int                       // how much of that the bot would only wait for something that goes on without it
+	Leaves    bool                      // goes far away from what is under way
+	Elsewhere bool                      // what is not found here can be somewhere else
+	Adds      bool                      // later steps of the same kind can be done at once with it
+	Do        func(count int) bot.Order // what to run
+}
+
+func (Have) isPart()  {}
+func (There) isPart() {}
+func (Step) isPart()  {}
+
+func (s Step) String() string {
+	if s.Count == 0 {
+		return s.Key
+	}
+	return fmt.Sprintf("%s %d", s.Key, s.Count)
+}
+
+// Tool is one of these items, which is not used up.
+func Tool(items ...string) Have { return Have{Items: items, Count: 1, Stays: true} }
+
+// Planner has the goals and methods. Others may add to it, all before the first plan.
+type Planner[W any] struct {
+	goals   []goal[W]
+	sources []func(w W, d *Draft, item string, count int) []Way
+	gathers map[string]bool
+	craft   func(item string, count int, atTable bool) bot.Order
+}
+
+type goal[W any] struct {
+	name string
+	ways func(W) []Way
+}
+
+// New planner. Craft makes the order for what comes from a recipe.
+func New[W any](craft func(item string, count int, atTable bool) bot.Order) *Planner[W] {
+	return &Planner[W]{gathers: map[string]bool{}, craft: craft}
+}
+
+// Goal adds one that is less important than those before. Its method returns the ways to reach it, one empty Way when it
+// is reached, and nothing when it does not know any now.
+func (p *Planner[W]) Goal(name string, ways func(W) []Way) {
+	p.goals = append(p.goals, goal[W]{name, ways})
+}
+
+// GoalBefore adds one that is more important than the other.
+func (p *Planner[W]) GoalBefore(other, name string, ways func(W) []Way) {
+	at := slices.IndexFunc(p.goals, func(g goal[W]) bool { return g.name == other })
+	if at < 0 {
+		panic("no goal " + other)
+	}
+	p.goals = slices.Insert(p.goals, at, goal[W]{name, ways})
+}
+
+// Goals are their names, the most important one first.
+func (p *Planner[W]) Goals() (names []string) {
+	for _, g := range p.goals {
+		names = append(names, g.name)
+	}
+	return names
+}
+
+// Source adds a method to get an item that is not made by a recipe. It is asked for every item, and returns nothing for
+// those that it does not know. A way may give less than the count, then the rest is planned after it; but not again and
+// again, see Draft.Planned. Gathers are the items that it can get from the world.
+func (p *Planner[W]) Source(gathers []string, ways func(w W, d *Draft, item string, count int) []Way) {
+	p.sources = append(p.sources, ways)
+	for _, item := range gathers {
+		p.gathers[item] = true
+	}
+}
+
+// Question is what the bot has when it plans.
+type Question struct {
+	Has      map[string]int  // plain things that can be used up
+	Special  map[string]int  // with damage or a name: they are tools, but no material
+	Stored   []string        // items that a source can get now, besides those that it always can, such as from a chest
+	Refused  map[string]bool // keys of steps that did not work just now
+	Goals    []string        // all of the planner when it is nil
+	Together int             // the first ones that are planned at once
+	Stays    bool            // the bot does not go far away now
+}
+
+// Plan is the answer.
+type Plan struct {
+	For    []string // goals that need something
+	NoWay  []string // goals for which there is no way now
+	Bugs   []string // of methods
+	Ticks  int
+	Trials int // how many ways it has looked at
+	steps  []planned
+	stays  bool
+}
+
+// Steps are all of them, in the order in which they are needed.
+func (p *Plan) Steps() []Step {
+	out := make([]Step, len(p.steps))
+	for i, s := range p.steps {
+		out[i] = s.Step
+	}
+	return out
+}
+
+func (p *Plan) String() string {
+	var out strings.Builder
+	for i, s := range p.Steps() {
+		if i > 0 {
+			out.WriteString(", ")
+		}
+		out.WriteString(s.String())
+	}
+	if out.Len() == 0 {
+		out.WriteString("nothing to do")
+	}
+	fmt.Fprintf(&out, "; %d ticks", p.Ticks)
+	if len(p.NoWay) > 0 {
+		out.WriteString("; no way now to " + strings.Join(p.NoWay, ", "))
+	}
+	return out.String()
+}
+
+// Next is the first step that does not have to wait for something, with what later steps get of the same. When there is
+// none, it is the one with the shortest time to wait. Not ok when there is nothing to do.
+func (p *Plan) Next() (next Step, ok bool) {
+	at := p.first()
+	if at < 0 {
+		for i, s := range p.steps {
+			if s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
+				at = i
+			}
+		}
+	}
+	if at < 0 {
+		return next, false
+	}
+	next = p.steps[at].Step
+	if next.Adds {
+		next.Gives = slices.Clone(next.Gives)
+		for _, s := range p.steps[at+1:] {
+			if s.Key == next.Key {
+				next.Count += s.Count
+				next.Ticks += s.Ticks
+				next.Gives = append(next.Gives, s.Gives...)
+			}
+		}
+	}
+	return next, true
+}
+
+// first step that can be done now, or -1.
+func (p *Plan) first() int {
+	waits := make([]bool, len(p.steps))
+	for i, s := range p.steps {
+		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || slices.Contains(waits[s.from:i], true) ||
+			slices.ContainsFunc(s.uses, func(k int) bool { return waits[k] })
+		if !waits[i] {
+			return i
+		}
+	}
+	return -1
+}
+
+// Make a plan for all goals for which there is a way. The first ones are planned together, so that the bot gets the wood
+// for all of them at once. Of the others it takes only the first that is not reached: otherwise it would get the wood for a
+// stock before it has a sword. While what this one needs is still under way it goes on with the next ones.
+func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
+	s := newSearch(ctx, p, w, q)
+	plan := &Plan{stays: q.Stays}
+	draft := newDraft(q)
+	names := q.Goals
+	if names == nil {
+		names = p.Goals()
+	}
+	for number, name := range names {
+		if number >= q.Together && plan.first() >= 0 {
+			break
+		}
+		done := s.reach(draft, name)
+		if done == nil {
+			plan.NoWay = append(plan.NoWay, name)
+			continue
+		}
+		if len(done.steps) > len(draft.steps) {
+			plan.For = append(plan.For, name)
+		}
+		draft = done
+		plan.steps = draft.steps
+	}
+	plan.Ticks, plan.Trials, plan.Bugs = draft.ticks, s.all, s.bugs
+	return plan
+}
+
+// ---- what a plan has so far
+
+// Draft is a plan that is being made.
+type Draft struct {
+	items []stock // by the number of the item: what no goal needs yet
+	steps []planned
+	ticks int
+	uses  []int // earlier steps from which the way that is planned now takes something
+}
+
+type stock struct {
+	count int32
+	giver int32 // 1 + the last step that has given some, 0 for none
+}
+
+type planned struct {
+	Step
+	from int   // it needs all steps from there on
+	uses []int // and these
+}
+
+func newDraft(q Question) *Draft {
+	d := &Draft{items: make([]stock, len(gamedata.Items))}
+	for item, count := range q.Has {
+		d.items[numberOf(item)].count = int32(count)
+	}
+	return d
+}
+
+// copy that can be changed. The lists are cut, so that what is added to one does not get to the other.
+func (d *Draft) copy() *Draft {
+	return &Draft{slices.Clone(d.items), slices.Clip(d.steps), d.ticks, slices.Clip(d.uses)}
+}
+
+// Planned is how many times the step is in the plan already. What is there only once, such as the things in a chest, is
+// not planned again.
+func (d *Draft) Planned(key string) (steps, count int) {
+	for _, s := range d.steps {
+		if s.Key == key {
+			steps++
+			count += s.Count
+		}
+	}
+	return steps, count
+}
+
+type amount struct {
+	item  int32
+	count int32
+}
+
+// take up to so many, of what there is the most. It returns how many are missing.
+func (d *Draft) take(items []int32, count int) (taken []amount, missing int) {
+	for count > 0 {
+		best := int32(-1)
+		for _, item := range items {
+			if d.items[item].count > 0 && (best < 0 || d.items[item].count > d.items[best].count) {
+				best = item
+			}
+		}
+		if best < 0 {
+			break
+		}
+		from := &d.items[best]
+		n := min(int32(count), from.count)
+		from.count -= n
+		count -= int(n)
+		taken = append(taken, amount{best, n})
+		if from.giver > 0 {
+			d.uses = append(d.uses, int(from.giver)-1)
+		}
+	}
+	return taken, count
+}
+
+func (d *Draft) give(amounts []Amount, giver int32) {
+	for _, a := range amounts {
+		to := &d.items[numberOf(a.Item)]
+		to.count += int32(a.Count)
+		if giver > 0 {
+			to.giver = giver
+		}
+	}
+}
+
+func (d *Draft) add(step Step, from int) {
+	d.steps = append(d.steps, planned{step, from, d.uses})
+	d.ticks += step.Ticks
+	d.give(step.Gives, int32(len(d.steps)))
+}
+
+// ---- what can be got at all
+
+// known are the items that can be got from the world, or made from those and from what the bot has. The search leaves
+// out the rest. Those that it only has are not among them.
+func known(gathers map[string]bool, q Question) []bool {
+	canGet := make([]bool, len(gamedata.Items))
+	isThere := make([]bool, len(gamedata.Items))
+	for item := range gathers {
+		canGet[numberOf(item)], isThere[numberOf(item)] = true, true
+	}
+	for _, item := range q.Stored {
+		canGet[numberOf(item)], isThere[numberOf(item)] = true, true
+	}
+	for item := range q.Has {
+		isThere[numberOf(item)] = true
+	}
+	for isNew := true; isNew; {
+		isNew = false
+		for item, ways := range makings() {
+			if !canGet[item] && slices.ContainsFunc(ways, func(m making) bool {
+				return !slices.ContainsFunc(m.needs, func(n need) bool {
+					return !slices.ContainsFunc(n.items, func(i int32) bool { return isThere[i] })
+				})
+			}) {
+				canGet[item], isThere[item], isNew = true, true, true
+			}
+		}
+	}
+	return canGet
+}
+
+var tableNumber = sync.OnceValue(func() []int32 { return []int32{numberOf(Table)} })

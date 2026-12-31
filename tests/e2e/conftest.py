@@ -28,6 +28,9 @@ BOT, COMMANDER, STRANGER = (f"{name}_{WORKER}" for name in ("e2e_bot", "e2e_comm
 BASE, TOUR = f"base{WORKER}", f"tour{WORKER}"
 MIDDLE = 64 * WORKER  # x of the middle; the commands in the tests count from it with ~
 
+# The bot to test, for example a compiled one
+PROGRAM = os.environ.get("TWISTEDBOT_TEST_PROGRAM", f"{sys.executable} bot.py").split()
+
 ATTEMPTS = os.path.join(tempfile.gettempdir(), f"twistedbot_test_attempts_{WORKER}.jsonl")
 
 FLOOR = -60  # y of the feet on the ground of a flat world
@@ -96,7 +99,7 @@ class Process:
     def __init__(self, script, *args):
         self.lines = []
         self.process = subprocess.Popen(
-            [sys.executable, script, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            [*script, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1, cwd=os.path.join(os.path.dirname(__file__), "..", ".."))
         threading.Thread(target=lambda: self.lines.extend(iter(self.process.stdout.readline, "")), daemon=True).start()
 
@@ -129,7 +132,7 @@ class Bot(Process):
         """Idle, otherwise it cuts the trees of the tests as soon as it has no order."""
         self.name = name
         self.teleports = 0  # how many times the server is expected to say where the bot is
-        super().__init__("bot.py", "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
+        super().__init__(PROGRAM, "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
                          "--attempts", ATTEMPTS, *([] if "--memory" in options else ["--forgets"]), *options, *args)
 
 
@@ -203,5 +206,6 @@ def bot(arena, commander):
     wait_until(lambda: BOT not in arena.players(), what="the bot left")
     assert "Traceback" not in bot.log, bot.log
     assert "Unhandled" not in bot.log, bot.log
+    assert "goroutine " not in bot.log, bot.log
     # The server moves a player back when it does not agree with the physics.
     assert bot.count("received location") == bot.teleports, "the server corrected the position:\n" + bot.log

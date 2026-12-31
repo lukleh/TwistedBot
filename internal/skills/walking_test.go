@@ -1,0 +1,310 @@
+package skills
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+	"github.com/lukleh/TwistedBot/internal/wire"
+)
+
+// game is a server that lets the bot go everywhere and opens every door that it clicks on.
+type game struct {
+	*bot.Bot
+	t      *testing.T
+	clicks int
+}
+
+// start puts the bot in the cell of the world, with its commander far away in the air.
+func start(t *testing.T, world *grid.Grid, cell geom.Cell) *game {
+	g := &game{Bot: bot.New("Boss", Basics), t: t}
+	g.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	g.Game = protocol.NewGame(func(name string, body []byte) {
+		if name == "use_item_on" {
+			r := wire.NewReader(body)
+			r.VarInt()
+			g.clicks++
+			g.click(r.Position())
+			g.Acknowledged++
+		}
+	}, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
+	g.Grid = world
+	g.Apply(protocol.PlayerPosition{Position: middle(cell)})
+	for range 30 { // what the bot waits after it has joined
+		g.Tick()
+	}
+	return g
+}
+
+func (g *game) click(cell geom.Cell) {
+	state := g.Grid.At(cell)
+	is := map[string]string{"true": "false", "false": "true"}[state.Property("open")]
+	if is == "" {
+		return
+	}
+	if state.Property("half") == "upper" {
+		cell.Y--
+	}
+	now := strings.Replace(door, "open=false", "open="+is, 1)
+	testworld.Put(g.Grid, cell, now)
+	testworld.Put(g.Grid, cell.Offset(0, 1, 0), strings.Replace(now, "lower", "upper", 1))
+}
+
+const door = "oak_door[facing=south,half=lower,hinge=left,open=false,powered=false]"
+
+// tick gives a search on another thread the time that it has in the game, when the bot stands and waits for it.
+func (g *game) tick() {
+	before := g.Body.Position
+	g.Tick()
+	if g.Body.Position == before {
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// ends runs the order and returns how it has ended.
+func (g *game) ends(order bot.Order, ticks int) bot.Outcome {
+	g.t.Helper()
+	g.Jobs.Give(order)
+	before := len(g.Jobs.History())
+	for range ticks {
+		g.tick()
+		for _, outcome := range g.Jobs.History()[before:] {
+			if outcome.Skill == order.Skill {
+				return outcome
+			}
+		}
+	}
+	g.t.Fatalf("it is still at %v", g.Body.Position)
+	return bot.Outcome{}
+}
+
+func trip(to ...geom.Cell) bot.Order {
+	return bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { (&Trip{Goals: to}).Go(j) }}
+}
+
+func (g *game) wantsAt(cell geom.Cell) {
+	g.t.Helper()
+	if here := standsOn(g.Bot); here != (spot{cell, true}) {
+		g.t.Errorf("it is at %v and not in %v", g.Body.Position, cell)
+	}
+}
+
+// ground is the cell on the floor of the flat world.
+func ground(world *grid.Grid, x, z int) geom.Cell {
+	for y := 100; y > -60; y-- {
+		if world.State(x, y-1, z).IsFull {
+			return geom.Cell{X: x, Y: y, Z: z}
+		}
+	}
+	panic("no ground")
+}
+
+func TestWalks(t *testing.T) {
+	world := testworld.Flat()
+	from, to := ground(world, 2, 2), ground(world, 12, 9)
+	for x := 4; x < 11; x++ { // a wall, a step up and down
+		testworld.Put(world, from.Offset(x-2, 0, 3), "stone")
+		testworld.Put(world, from.Offset(x-2, 1, 3), "stone")
+	}
+	testworld.Fill(world, from.Offset(-2, 0, 4), from.Offset(1, 0, 4), "stone")
+	g := start(t, world, from)
+	if outcome := g.ends(trip(to), 400); outcome.Reason != "" {
+		t.Error(outcome)
+	}
+	g.wantsAt(to)
+	if outcome := g.ends(trip(to.Offset(0, 20, 0)), 100); outcome.Reason != routine.NoPath {
+		t.Error(outcome)
+	}
+}
+
+// A long way over open ground takes little more than the straight line, at 4.3 blocks a second.
+func TestWalksStraight(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 1, 1)
+	to := from.Offset(25, 0, 14)
+	g := start(t, world, from)
+	g.Jobs.Give(trip(to))
+	walks := 0 // not the ticks of the search, which are much shorter here than in the game
+	for range 5000 {
+		position := g.Body.Position
+		g.Tick()
+		if g.Body.Position != position {
+			walks++
+		}
+	}
+	if fastest := from.Distance(to) / 4.317 * 20; float64(walks) > fastest*1.1+15 {
+		t.Errorf("%d ticks, %.0f are possible", walks, fastest)
+	}
+	g.wantsAt(to)
+}
+
+func TestGoesThroughADoorAndClosesIt(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 3, 3), "stone")
+	doorway := from.Offset(0, 0, 3)
+	testworld.Put(world, doorway, door)
+	testworld.Put(world, doorway.Offset(0, 1, 0), strings.Replace(door, "lower", "upper", 1))
+	g := start(t, world, from)
+	if outcome := g.ends(trip(from.Offset(0, 0, 6)), 400); outcome.Reason != "" {
+		t.Error(outcome)
+	}
+	if g.clicks != 2 || world.At(doorway).Property("open") != "false" {
+		t.Error(g.clicks, world.At(doorway).Property("open"))
+	}
+}
+
+// When a block comes in the way, it searches again.
+func TestWayIsClosedMeanwhile(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 2, 2)
+	g := start(t, world, from)
+	g.Apply(protocol.PlayerInfoUpdate{Players: []protocol.PlayerInfo{{UUID: wire.UUID{1}, Name: "Boss"}}},
+		protocol.AddEntity{Entity: 5, UUID: wire.UUID{1}, Type: 0, Position: middle(from.Offset(0, 0, 20))})
+	player := g.Entities.Get(5)
+	player.Name, player.Username = "player", "Boss"
+	g.Jobs.Give(Follow(g.Bot))
+	for range 30 {
+		g.tick()
+	}
+	testworld.Fill(world, from.Offset(-1, 0, 10), from.Offset(6, 2, 10), "stone")
+	for range 400 {
+		g.tick()
+	}
+	if distance := g.Body.Position.Distance(player.Position()); distance > 3.5 || distance < 1 {
+		t.Error("too far or too near:", distance, g.Body.Position)
+	}
+}
+
+// The ways of a bigger world, which the search finds, can also be walked.
+func TestStrideIsTheOneOfTheSearch(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 8, 8)
+	for i, block := range []string{"stone_slab[type=bottom]", "oak_stairs[facing=south,half=bottom,shape=straight]", "ladder[facing=north]",
+		"oak_leaves", "white_carpet", "packed_ice", "soul_sand", "farmland", "snow[layers=5]"} {
+		testworld.Fill(world, from.Offset(-6+i, 0, 4), from.Offset(-6+i, 0, 4), block)
+	}
+	testworld.Fill(world, from.Offset(-8, 0, 8), from.Offset(7, 0, 8), "stone")
+	testworld.Fill(world, from.Offset(-8, 1, 9), from.Offset(7, 1, 9), "stone")
+	for x := -6; x < 3; x++ {
+		g := start(t, world, from.Offset(x, 0, 1))
+		to := from.Offset(x, 2, 9)
+		if outcome := g.ends(trip(to), 600); outcome.Reason != "" {
+			t.Error(x, outcome)
+		}
+		g.wantsAt(to)
+	}
+}
+
+// joins a world as the server sends it, of which the bot sees only a part.
+func joins(t *testing.T, world *grid.Grid, cell geom.Cell) *game {
+	g := start(t, testworld.Flat(), cell)
+	g.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	for _, column := range world.Columns() {
+		g.Apply(protocol.LevelChunk{Chunk: world.Chunk(column)})
+	}
+	g.Apply(protocol.PlayerPosition{Position: middle(cell)})
+	for g.Looks() < 3 {
+		g.tick()
+	}
+	return g
+}
+
+// The way goes round two walls that hide each other's gap. A player goes to the first gap and sees the other one.
+func TestLooksForAWayThatItDoesNotSee(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 4, 3), "stone")
+	testworld.Fill(world, from.Offset(-40, 0, 6), from.Offset(40, 4, 6), "stone")
+	testworld.Fill(world, from.Offset(6, 0, 3), from.Offset(6, 1, 3), "air")
+	testworld.Fill(world, from.Offset(-4, 0, 6), from.Offset(-4, 1, 6), "air")
+	g := joins(t, world, from)
+	to := from.Offset(0, 0, 9)
+	if g.Grid.At(to).ID >= 0 {
+		t.Fatal("it sees the end from the start")
+	}
+	if outcome := g.ends(trip(to), 3000); outcome.Reason != "" {
+		t.Error(outcome)
+	}
+	g.wantsAt(to)
+}
+
+func TestGivesUpWhereThereIsNoWay(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	to := from.Offset(0, 0, 9)
+	testworld.Fill(world, to.Offset(-2, 0, -2), to.Offset(2, 4, 2), "stone")
+	testworld.Fill(world, to, to.Offset(0, 1, 0), "air")
+	g := joins(t, world, from)
+	if outcome := g.ends(trip(to), 6000); outcome.Reason != "no path" {
+		t.Error(outcome)
+	}
+}
+
+// A tour takes one trip for all its signs. What it has looked at for one of them does not count for the next.
+func TestLooksAgainForTheNextGoal(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 4, 3), "stone")
+	testworld.Fill(world, from.Offset(6, 0, 3), from.Offset(6, 1, 3), "air")
+	g := joins(t, world, from)
+	used := &Trip{Goals: []geom.Cell{from.Offset(0, 0, 9)}, looked: make([]geom.Cell, mostLookouts)}
+	order := bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { used.Go(j) }}
+	if outcome := g.ends(order, 3000); outcome.Reason != "" {
+		t.Error(outcome)
+	}
+}
+
+// It sees that nobody can stand there, or get to it, so it does not walk around to find a way.
+func TestDoesNotLookForAWayThatCannotBe(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	inGlass, onPole := from.Offset(3, 0, 5), from.Offset(-3, 4, 5)
+	testworld.Fill(world, inGlass.Offset(-1, 0, -1), inGlass.Offset(1, 3, 1), "glass")
+	testworld.Fill(world, inGlass, inGlass.Offset(0, 1, 0), "air")
+	testworld.Fill(world, onPole.Offset(0, -4, 0), onPole.Offset(0, -1, 0), "stone")
+	for _, to := range []geom.Cell{inGlass, onPole} {
+		g := joins(t, world, from)
+		for end := g.Looks() + 8; g.Looks() < end; { // all sides of it
+			g.tick()
+		}
+		used := &Trip{Goals: []geom.Cell{to}}
+		outcome := g.ends(bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { used.Go(j) }}, 3000)
+		if outcome.Reason != routine.NoPath || len(used.looked) > 0 {
+			t.Error(to, outcome, used.looked)
+		}
+	}
+}
+
+// From live runs: along a block on which it can go on, but whose neighbour it has not seen, and down a ladder.
+func TestLooksOverAnEdgeAndDownALadder(t *testing.T) {
+	over := testworld.Flat()
+	from := ground(over, 5, 2)
+	testworld.Fill(over, from.Offset(-40, -1, 2), from.Offset(40, -1, 14), "lava")
+	testworld.Put(over, from.Offset(0, 0, 1), "stone")
+	testworld.Fill(over, from.Offset(0, 1, 2), from.Offset(0, 1, 7), "stone")
+	testworld.Put(over, from.Offset(0, 0, 8), "stone")
+	down := testworld.Flat()
+	testworld.Fill(down, from.Offset(-4, 3, -3), from.Offset(4, 3, 8), "stone")
+	testworld.Fill(down, from.Offset(-4, 0, 6), from.Offset(4, 7, 6), "stone")
+	testworld.Fill(down, from.Offset(0, 0, 5), from.Offset(0, 4, 5), "ladder[facing=north]")
+	for name, c := range map[string]struct {
+		world    *grid.Grid
+		from, to geom.Cell
+	}{"over": {over, from, from.Offset(0, 1, 8)}, "down": {down, from.Offset(0, 4, 0), from}} {
+		g := joins(t, c.world, c.to) // it knows both ends, but not what is between
+		g.Apply(protocol.PlayerPosition{Position: middle(c.from)})
+		for end := g.Looks() + 3; g.Looks() < end; {
+			g.tick()
+		}
+		if outcome := g.ends(trip(c.to), 4000); outcome.Reason != "" {
+			t.Error(name, outcome)
+		}
+	}
+}
