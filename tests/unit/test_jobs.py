@@ -215,7 +215,7 @@ LONG_COMMANDS = {
     "go home": "go to home", "rotate tour": 'rotate signs in group "tour"',
     "circulate tour": 'circulate signs in group "tour"', "follow": "following Boss",
     "look at me": "look at player Boss", "show cursor": "show player Boss cursor",
-    "bring 10 logs": "bring 10 logs",
+    "bring 10 logs": "bring 10 logs", "live": "live on my own",
     "drop inventory": "drop inventory", "debug inventoryselect bread": "hold item bread",
 }
 SHORT_COMMANDS = {"help", "stop"}

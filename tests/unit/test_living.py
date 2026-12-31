@@ -1,0 +1,125 @@
+"""The routine for living alone: what it does next. The skills that it uses have their own tests."""
+
+import pytest
+from fakes import stack
+from test_collecting import DiggingServer, play
+from test_danger import field  # noqa: F401, a fixture
+from test_hunting import animal
+
+from twistedbot import living
+from twistedbot.jobs import Failed, Reason
+
+NIGHT, NOON = 14000, 6000
+
+
+@pytest.fixture
+def alone(field, monkeypatch):  # noqa: F811
+    """What it does is only written down. Each thing gives what the goal needs."""
+    field.dimension.name = "overworld"
+    field.day_clock.set(NOON, 0, 0)
+    done = []
+
+    def give(name, *items):
+        async def reach(job):
+            done.append(name)
+            if missing.get(name, 0):
+                missing[name] -= 1
+                raise Failed(Reason.NOT_FOUND, f"no {name}")
+            for slot, item in items:
+                field.inventory.set_slot(0, slot, item)
+        return reach
+    missing = {}
+    for name, function in (
+            ("get_wood", give("wood", (10, stack("oak_log", 6)))),
+            ("make_tools", give("tools", (11, stack("wooden_sword")), (12, stack("wooden_axe")))),
+            ("get_food", give("food", (13, stack("beef", 8)))), ("get_bed", give("bed", (14, stack("red_bed"))))):
+        goal = next(goal for goal in living.GOALS if goal.reach.__name__ == name)
+        monkeypatch.setitem(living.__dict__, "GOALS", [
+            living.Goal(g.name, g.is_met, function) if g is goal else g for g in living.GOALS])
+        monkeypatch.setattr(living, name, function)
+    monkeypatch.setattr(living, "explore", give("explore"))
+    monkeypatch.setattr(living, "spend_night", give("night"))
+    return field, done, missing
+
+
+def live(world, ticks=300):
+    if world.bot.jobs.command is None:
+        world.chat.process_command_line("live")
+    play(world, DiggingServer(world), ticks)
+
+
+def test_one_after_another(alone):
+    world, done, _ = alone
+    live(world)
+    assert done == ["wood", "tools", "food", "bed"] and world.bot.jobs.command is not None
+
+
+def test_begins_again_when_it_has_lost_something(alone):
+    world, done, _ = alone
+    live(world)
+    done.clear()
+    world.inventory.set_slot(0, 13, None)
+    live(world)
+    assert done == ["food"]
+
+
+def test_looks_elsewhere(alone):
+    world, done, missing = alone
+    missing["food"] = 2
+    live(world)
+    assert done == ["wood", "tools", "food", "explore", "food", "explore", "food", "bed"]
+
+
+def test_does_the_rest_when_something_is_nowhere(alone):
+    """And tries that again after a minute."""
+    world, done, missing = alone
+    missing["food"] = 4
+    live(world)
+    assert done[-2:] == ["food", "bed"] and done.count("explore") == 3
+    live(world, 1500)
+    assert done[-1] == "food"
+
+
+def test_the_night_goes_before_everything(alone):
+    world, done, _ = alone
+    world.day_clock.set(NIGHT, 0, 0)
+    live(world, 5)
+    assert done[0] == "night"
+
+
+def test_other_orders_do_not_end_at_night(alone):
+    world, done, _ = alone
+    world.day_clock.set(NIGHT, 0, 0)
+    world.bot.jobs.order("nothing")
+    play(world, DiggingServer(world), 50)
+    assert "night" not in done
+
+
+@pytest.mark.parametrize("items,planks", [
+    ({}, 0), ({"oak_log": 2}, 8), ({"oak_log": 1, "birch_planks": 3}, 7), ({"warped_stem": 1, "warped_planks": 1}, 5),
+    ({"stick": 9}, 0)])
+def test_wood_that_it_has(items, planks):
+    assert living.planks_of(living.Counter(items)) == planks
+
+
+def sheep(world, colours):
+    for i, colour in enumerate(colours):
+        animal(world, "sheep", 5.5 + i, eid=40 + i, wool=colour)
+
+
+@pytest.mark.parametrize("held,colours,colour", [
+    ({}, [0, 14, 14, 14], "red"), ({}, [0, 14, 14], None), ({"white_wool": 1}, [0, 0], "white"),
+    ({"red_wool": 3}, [], "red"), ({"red_wool": 2, "white_wool": 1}, [14, 0, 0], "red"),
+    ({}, [16, 16, 16], None)])  # sheared
+def test_colour_of_the_bed(field, held, colours, colour):  # noqa: F811
+    for slot, (name, count) in enumerate(held.items(), 20):
+        field.inventory.set_slot(0, slot, stack(name, count))
+    sheep(field, colours)
+    assert living.wool_to_get(field) == colour
+
+
+def test_rotten_flesh_is_no_food(field):  # noqa: F811
+    field.inventory.set_slot(0, 20, stack("rotten_flesh", 20))
+    assert living.food_of(field) == 0
+    field.inventory.set_slot(0, 21, stack("beef", 2))
+    assert living.food_of(field) == 6
