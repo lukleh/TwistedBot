@@ -673,6 +673,18 @@ def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
 
 
 @pytest.mark.alone
+def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
+    """On one side is a lake, where the bot is slower. It ran there, and only some blocks each time."""
+    arena(f"clear {BOT}", f"fill ~-16 {FLOOR - 2} -9 ~-6 {FLOOR - 1} 9 water")
+    summon(arena, "creeper", 6.5, 0.5)
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        assert arena.health() == 20 and arena.position()[1] >= FLOOR
+        time.sleep(0.2)
+    assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["zombie", "creeper"])
 def test_sees_a_mob_in_tall_grass(bot, arena, commander, night, name):
     y = FLOOR

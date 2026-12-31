@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 from weakref import WeakKeyDictionary
 
-from . import logbot, packets
+from . import config, logbot, packets
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, alarm, skill
@@ -39,7 +39,8 @@ SEEN_TICKS = 100  # so long it is afraid of who has hit it
 
 @dataclass(frozen=True)
 class Mob:
-    """From notice on it is a danger, and safe is how far the bot goes away from it."""
+    """From notice on it is a danger, and safe is how far the bot goes away from it. Most forget who is more than 16
+    blocks away."""
     damage: float
     health: float = 20
     height: float = 1.95
@@ -59,7 +60,7 @@ MOBS = {
     "spider": SPIDER, "cave_spider": Mob(5, health=12, height=0.5, width=0.7),
     "silverfish": Mob(1, health=8, height=0.3, width=0.4),
     "skeleton": ARCHER, "stray": ARCHER, "bogged": ARCHER, "pillager": ARCHER,
-    "creeper": Mob(43, height=1.7, notice=7, safe=11, can_fight=False, from_afar=5),
+    "creeper": Mob(43, height=1.7, notice=7, safe=18, can_fight=False, from_afar=5),
     "witch": Mob(6, health=26, notice=11, safe=16, can_fight=False, from_afar=11),
     "vindicator": Mob(13, health=24, notice=14, safe=20, can_fight=False),
     "wither_skeleton": Mob(8, height=2.4, notice=10, safe=16, can_fight=False),
@@ -89,8 +90,9 @@ class Dangers:
 
 # ---- who is a danger
 
-def threats(world, extra=0):
-    """The mobs that are dangerous now with their kind, the nearest first."""
+def threats(world, extra=0, followers=()):
+    """The mobs that are dangerous now with their kind, the nearest first. The followers are those from which the bot
+    runs away already and that it cannot fight: they come after it also when it does not see them."""
     body, now, found = world.bot.bot_object, world.game_ticks, []
     for entity in world.entities.entities.values():
         mob = MOBS.get(entity.name)
@@ -98,6 +100,9 @@ def threats(world, extra=0):
             continue
         has_hit = world.bot.dangers.has_hit(entity, now)
         distance = entity.position.distance(body.position)
+        if entity in followers and distance <= mob.safe:
+            found.append((distance, entity, mob))
+            continue
         if distance > max(mob.notice, 16 * has_hit) + extra or mob.is_neutral and not has_hit:
             continue
         if distance > mob.from_afar and world.bot.dangers.is_harmless(entity, now):
@@ -156,8 +161,9 @@ def mobs(world):
 async def defend(job):
     """Until there is no danger any more."""
     get_up(job.world)
+    followers = set()
     for _ in range(MAX_TICKS):
-        enemies = threats(job.world, extra=2)
+        enemies = threats(job.world, 2, followers)
         if enemies and await cannot_come(job, *enemies[0]):
             continue
         if not enemies:
@@ -165,6 +171,7 @@ async def defend(job):
         if can_win(job.world, enemies):
             await fight(job, *enemies[0], enemies)
         else:
+            followers.update(entity for entity, mob in enemies if not mob.can_fight)
             await get_away(job, enemies)
         await job.tick()
 
@@ -295,7 +302,8 @@ async def way_out(job, start, enemies):
             coords = state.coords
             if leads_past(current, coords):
                 continue
-            total = cost + edge_cost(current, coords) + 10 * max(0, fear(coords) - fear(current))
+            total = (cost + edge_cost(current, coords) + 10 * max(0, fear(coords) - fear(current))
+                     + config.COST_WATER * state.block.is_water)
             if total < costs.get(coords, math.inf):
                 costs[coords], came_from[coords] = total, current
                 heapq.heappush(heap, (total, next(order), coords))
