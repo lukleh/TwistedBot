@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -270,6 +271,42 @@ func TestDoesNotLookForAWayFartherAndFarther(t *testing.T) {
 	}
 	if !isOver {
 		t.Error("it is still looking, and has gone up by", highest-from.Y)
+	}
+}
+
+// It has dug a step and sees that there is no floor below it, or lava. Nothing that it could see from somewhere else
+// changes that, although there is much around that it has not seen.
+func TestDoesNotLookForAWayToWhereNobodyCanStand(t *testing.T) {
+	for below, looks := range map[string]bool{"air": false, "lava": false, "": true} {
+		world := testworld.Flat()
+		from := ground(world, 5, 5).Offset(0, 6, 0)
+		testworld.Fill(world, from.Offset(-6, -6, -6), from.Offset(6, 8, 6), "stone")
+		testworld.Fill(world, from, from.Offset(4, 2, 0), "air")
+		to := from.Offset(-1, -1, 0)
+		testworld.Fill(world, to, to.Offset(0, 2, 0), "air")
+		if below != "" {
+			testworld.Fill(world, to.Offset(0, -3, 0), to.Offset(0, -1, 0), below)
+		}
+		for x := -5; x <= 3; x++ {
+			for z := -5; z <= 5; z++ {
+				for y := -5; y <= 7; y++ {
+					if c := from.Offset(x, y, z); world.At(c).Name == "stone" && (c != from.Offset(0, -1, 0)) {
+						world.Change(c, blocks.UnseenID)
+					}
+				}
+			}
+		}
+		g := joins(t, world, from)
+		used, isOver := &Trip{Goals: []geom.Cell{to}}, false
+		g.Jobs.Give(bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { defer func() { isOver = true }(); used.Go(j) }})
+		for range 2000 {
+			if g.tick(); isOver {
+				break
+			}
+		}
+		if !isOver || len(used.looked) > 0 != looks {
+			t.Errorf("%q: it is over: %v, it looked from %v", below, isOver, used.looked)
+		}
 	}
 }
 
