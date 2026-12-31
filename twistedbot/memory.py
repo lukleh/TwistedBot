@@ -40,12 +40,12 @@ class Memory:
         except UnicodeDecodeError:
             text = ""
         try:
-            named, trails, home = from_json(json.loads(text))
+            named, trails, home, mines = from_json(json.loads(text))
         except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
             log.err(e, f"{self.path} is damaged")
             os.replace(self.path, self.path.with_suffix(".damaged"))
             return
-        places.named, places.trails, places.home = named, trails, home
+        places.named, places.trails, places.home, places.mines = named, trails, home, mines
         self.written = text
         log.msg(f"I remember {len(named)} places, {sum(len(t.links) for t in trails.values())} points of ways"
                 f"{f' and my home at {home.entrance}' if home else ''}")
@@ -82,6 +82,7 @@ def to_json(places):
     home = places.home
     return {"version": VERSION, "trails": trails,
             "named": {name: [dimension, coords.tuple] for name, (dimension, coords) in places.named.items()},
+            "mines": {dimension: [mine.tuple for mine in mines] for dimension, mines in places.mines.items()},
             "home": home and [home.dimension, home.entrance.tuple, home.inwards]}
 
 
@@ -93,8 +94,9 @@ def from_json(data):
         points = [cell_of(point) for point in ways["points"]]
         trails[dimension] = Trails.of(points, [(points[a], points[b]) for a, b in ways["links"]])
     named = {name: (dimension, cell_of(coords)) for name, (dimension, coords) in data["named"].items()}
+    mines = {dimension: [cell_of(mine) for mine in ends] for dimension, ends in data.get("mines", {}).items()}
     home = data["home"]
-    return named, trails, home and Home(home[0], cell_of(home[1]), tuple(home[2]))
+    return named, trails, home and Home(home[0], cell_of(home[1]), tuple(home[2])), mines
 
 
 def cell_of(numbers):
