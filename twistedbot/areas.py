@@ -75,9 +75,15 @@ class Areas:
         for number, cell in enumerate(places_to_be(self.grid, key), 1):
             state = space.get_state_coords(cell)
             if state.is_reachable:
-                steps[cell] = {to.coords: space.can_go(to, state) for to in space.neighbours_of(cell)}
+                steps[cell] = {to.coords: None for to in space.neighbours_of(cell)}
                 if state.block.is_water:
                     wet.add(cell)
+            if number % CELLS_PER_ITERATION == 0:
+                yield
+        for number, (cell, following) in enumerate(steps.items(), 1):
+            state = space.get_state_coords(cell)
+            for to in following:  # and whether the bot can come back; inside of the section that is known by now
+                following[to] = cell in steps[to] if to in steps else space.can_go(space.get_state_coords(to), state)
             if number % CELLS_PER_ITERATION == 0:
                 yield
         divided = Divided(list(self.areas_of(key, steps, wet)), number)
