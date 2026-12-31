@@ -28,7 +28,7 @@ const (
 	leastSteps  = 40  // in a world, on average
 	stepReach   = 3   // blocks from the origin, with something on them; the steps begin at most 1 from it
 	filledPart  = 28  // of 100 cells
-	mostMissed  = 1.9 // of 1000 steps. Lower it when the bot gets better at them, and do not raise it
+	mostMissed  = 1.8 // of 1000 steps. Lower it when the bot gets better at them, and do not raise it
 	shownScenes = 5
 )
 

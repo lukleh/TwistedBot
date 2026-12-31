@@ -415,7 +415,7 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 			}
 			keys.Sneak = true
 		}
-	case body.OnGround && geom.Gt(rise, 0) && !canStepUp(view, body, to, rise) && (isUnder(from) || isUnder(to)):
+	case body.OnGround && geom.Gt(rise, 0) && !canStepUp(view, body, to, rise) && (isUnder(from) || isUnder(to) || body.HitsWall):
 		keys.Jump = true
 	}
 	keys.Direction = s.direction(space, view, body, from, to, stops)
