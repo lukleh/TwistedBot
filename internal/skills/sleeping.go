@@ -177,6 +177,7 @@ func sleepIn(j *bot.Job, cell geom.Cell) {
 		routine.Fail(routine.Refused, "cannot sleep, %s", why)
 	}
 	sleepingLog.Msg("sleep in the bed at %v", cell)
+	defer j.WaitingFor(0, "the morning, or that somebody wakes it")()
 	for lies() {
 		j.Tick()
 	}

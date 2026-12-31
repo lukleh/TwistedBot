@@ -245,6 +245,10 @@ func (h *building) clear(j *bot.Job, cell geom.Cell) {
 
 // put one part from where the bot is. It sees the top of a wall only when it jumps.
 func (h *building) put(j *bot.Job, step *buildingStep) {
+	described(j, "place", step.part.cell, step.part.of.name, func() { h.putOne(j, step) })
+}
+
+func (h *building) putOne(j *bot.Job, step *buildingStep) {
 	b, cell := j.Bot, step.part.cell
 	defer j.Doing("place the %s at %v", step.part.of.name, cell)()
 	replaces, detail, item := replaceableBlocks(b), "", ""

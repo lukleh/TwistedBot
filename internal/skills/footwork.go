@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"math"
 	"slices"
 
@@ -311,4 +312,20 @@ func (r *runner) keys(view *grid.View, body *physics.Body) (keys physics.Keys, o
 		r.next, r.ticks = r.next+1, 0
 	}
 	return body.Hold(view), true
+}
+
+// whyNot after keys were not ok, for the debug log.
+func (r *runner) whyNot(view *grid.View, body *physics.Body) string {
+	if r.isAtEnd() {
+		return "it is at the end"
+	}
+	from, to := r.way[max(0, r.next-1)], r.way[r.next]
+	space := path.NewSpaceFrom(view, from)
+	switch why := space.WhyNot(space.At(from), space.At(to)); {
+	case from != to && why != path.Allowed:
+		return fmt.Sprintf("no step from %v to %v any more: %v", from, to, why)
+	case r.ticks >= mostStepTicks:
+		return fmt.Sprintf("it does not get from %v to %v in %d ticks", from, to, mostStepTicks)
+	}
+	return fmt.Sprintf("at %v it would be too far from the step from %v to %v", body.Position, from, to)
 }

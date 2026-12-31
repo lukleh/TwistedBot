@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"fmt"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -63,6 +64,7 @@ func protect(b *Bot, what string, do func()) (failed bool) {
 	defer func() {
 		if p := recover(); p != nil {
 			pluginLog.Msg("bug in a %s: %v\n%s", what, p, debug.Stack())
+			b.Scene("bug", fmt.Sprintf("%s: %v", what, p))
 			failed = true
 		}
 	}()
