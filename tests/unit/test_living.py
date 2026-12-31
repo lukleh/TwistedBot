@@ -22,6 +22,7 @@ def alone(field, monkeypatch):  # noqa: F811
     """What it does is only written down. Each thing gives what the goal needs."""
     field.dimension.name = "overworld"
     field.day_clock.set(NOON, 0, 0)
+    monkeypatch.setattr(living, "PLANNED", living.BASICS)
     done = []
 
     def give(name, *items):

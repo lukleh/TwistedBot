@@ -2,6 +2,7 @@
 planner makes the steps, see planning.py. At night the bot sleeps or stays in a hut, that is still a routine.
 """
 
+import math
 from collections import Counter
 
 from . import gamedata, logbot, planning
@@ -11,17 +12,27 @@ from .exploring import explore
 from .hunting import COLOUR, COLOURS, MEAT, SHEARED, is_wild
 from .jobs import LIVE_ALONE, SKILLS, Failed, Reason, is_alone, need, skill
 from .planning import CRAFT_AT_TABLE, HAVE, Step, have, method
-from .shelter import stay
-from .sleeping import BEDS, MAX_ANSWER_TICKS, is_dark, is_free, own_bed, sleep
+from .shelter import BLOCKS_FOR_ROOM, MATERIAL, material_of, open_hut, stay, take_shelter
+from .sleeping import BEDS, MAX_ANSWER_TICKS, is_dark, is_evening, is_free, own_bed, sleep, sleep_in
 from .using import break_block, place
+from .windows import smelt
 
 log = logbot.getlogger("LIVING")
 
-TABLE = "crafting_table"
+TABLE, FURNACE = "crafting_table", "furnace"
 WOODS = [name.removesuffix("_planks") for name in gamedata.ITEM_IDS if name.endswith("_planks")]
 LOGS = {name: f"{wood}_planks" for wood in WOODS for name in (f"{wood}_log", f"{wood}_stem")
         if name in gamedata.ITEM_IDS}
 PLANKS = 4  # from a log
+STONE_OR_BETTER = "stone", "copper", "iron", "diamond", "netherite"
+IRON_OR_BETTER = "iron", "diamond", "netherite"
+PICKAXES_FOR = {"cobblestone": ("wooden", "golden", *STONE_OR_BETTER), "coal": ("wooden", "golden", *STONE_OR_BETTER),
+                "raw_iron": STONE_OR_BETTER}  # of these materials, with others it drops nothing
+EARTH = "dirt"  # comes without a tool
+SMELTED = {"charcoal": [tuple(LOGS)], "iron_ingot": [("raw_iron",)]}  # from any of these
+FUELS = [(("coal", "charcoal"), 8), (tuple(sorted(set(LOGS.values()))), 1.5)]  # and how many items one smelts
+TORCHES = 16
+STOCK_OF_LOGS, STOCK_OF_STONE, STOCK_OF_FOOD = 32, 64, 60
 FOR_HUT = 10  # planks
 WOOL = [f"{colour}_wool" for colour in COLOURS]
 ENOUGH_FOOD = 24  # what it fills, of the 20 that a player has
@@ -29,7 +40,10 @@ MEAT_AT_ONCE = 3
 SEARCHES = 3  # legs of a way to another place, before it looks at the rest of the list
 NEAR = 8  # blocks to its bed, to go back there at night
 GET_MORE, TAKE_BED, EXPLORE = "get more", "take my bed", "explore"  # the skills
+SMELT = "smelt at my furnace"
+TICKS_TO_SMELT, TICKS_FOR_STONE, TICKS_FOR_ORE, TICKS_FOR_EARTH = 200, 60, 200, 40
 TICKS_FOR_A_LOG, TICKS_FOR_AN_ANIMAL, TICKS_TO_EXPLORE, TICKS_FOR_A_BLOCK = 80, 200, 600, 5  # guesses
+ROOM = 3  # cells in a row: the one where it stands, and two for the bed
 MAX_WAKES = 3  # times that it goes to bed again in a night
 LATER = 300  # ticks until it tries again what did not work
 REST = 100  # ticks, when it has everything
@@ -102,6 +116,28 @@ async def at_table(job, make):
     await take(job, coords, {TABLE})
 
 
+@skill(SMELT, title=lambda world, result, count: f"make {count} {result} in my furnace")
+async def smelt_at_furnace(job, result, count):
+    """Of what it has the most, whatever wood it is. It places its furnace, waits there and takes it with it again."""
+    counts = counts_of(job.world)
+    item_name = max((name for names in SMELTED[result] for name in names), key=lambda name: counts[name])
+    burns = {name: each * counts[name] for names, each in FUELS for name in names}
+    fuel = next((name for name in burns if burns[name] >= count), max(burns, key=burns.get))
+    count = min(count, counts[item_name])
+    if not count:
+        raise Failed(Reason.MISSING, f"I have nothing to make {result} of")
+    coords = place_for_table(job.world)
+    if coords is None:
+        raise Failed(Reason.NOT_FOUND, "there is no room for my furnace")
+    await place(job, FURNACE, coords)
+    try:
+        await smelt(job, item_name, count, fuel, coords)
+    except Failed:
+        await take(job, coords, {FURNACE})
+        raise
+    await take(job, coords, {FURNACE})
+
+
 def place_for_table(world):
     """A free cell on the ground near the bot, but not where it stands."""
     here = world.grid.standing_on(world.bot.bot_object.aabb)
@@ -125,7 +161,8 @@ async def take(job, coords, names):
 
 # ---- what it plans
 
-PLANNED = ["hut", "tools", "food", "bed"]
+BASICS = ["hut", "tools", "food", "bed"]
+PLANNED = [*BASICS, "shelter", "stone tools", "torches", "stock", "iron tools", "armor"]
 
 
 @method("hut")
@@ -143,6 +180,68 @@ def cut_trees(plan, name, count):
     """Oak stands for whatever trees there are. When the bot has the logs it plans again, for the kind that they are."""
     if name == "oak_log":
         yield [Step(GET_MORE, ("logs", count), ((name, count),), TICKS_FOR_A_LOG * count)]
+
+
+@method("shelter")
+def blocks_for_room(plan):
+    """Earth is everywhere and needs no tool."""
+    yield [have(MATERIAL, BLOCKS_FOR_ROOM, stays=True)]
+
+
+@method("stone tools")
+def tools_of_stone(plan):
+    """Or of something better. The pickaxe first, it gets the stone for the others."""
+    yield [tool(kind, STONE_OR_BETTER) for kind in ("pickaxe", "sword", "axe")]
+
+
+@method("torches")
+def torches(plan):
+    yield [have("torch", TORCHES, stays=True)]
+
+
+@method("iron tools")
+def tools_of_iron(plan):
+    yield [tool(kind, IRON_OR_BETTER) for kind in ("pickaxe", "sword", "axe")]
+
+
+@method("stock")
+def stock(plan):
+    """So that it has something to do and something to build with."""
+    enough = [] if food_of(plan.job.world) >= STOCK_OF_FOOD else [
+        Step(GET_MORE, (MEAT, MEAT_AT_ONCE), (), TICKS_FOR_AN_ANIMAL * MEAT_AT_ONCE)]
+    yield [*enough, have(LOGS, STOCK_OF_LOGS, stays=True), have("cobblestone", STOCK_OF_STONE, stays=True)]
+
+
+@method("armor")
+def armor(plan):
+    yield [have([f"{material}_{piece}" for material in ("iron", "diamond", "netherite")], stays=True)
+           for piece in ("chestplate", "leggings", "helmet", "boots")]
+
+
+def tool(kind, materials):
+    return have([f"{material}_{kind}" for material in materials], stays=True)
+
+
+@method(HAVE, gathers=[EARTH])
+def dig_earth(plan, name, count):
+    if name == EARTH:
+        yield [Step(GET_MORE, (name, count), ((name, count),), TICKS_FOR_EARTH * count)]
+
+
+@method(HAVE, gathers=PICKAXES_FOR)
+def dig_it(plan, name, count):
+    """What the bot sees of ores, otherwise it goes on looking. Stone is everywhere below."""
+    if name in PICKAXES_FOR:
+        ticks = TICKS_FOR_STONE if name == "cobblestone" else TICKS_FOR_ORE
+        yield [tool("pickaxe", PICKAXES_FOR[name]), Step(GET_MORE, (name, count), ((name, count),), ticks * count)]
+
+
+@method(HAVE, gathers=SMELTED)
+def smelt_it(plan, name, count):
+    for source in SMELTED.get(name, ()):
+        for fuels, burns in FUELS:
+            yield [have(FURNACE, stays=True), have(source, count), have(fuels, math.ceil(count / burns)),
+                   Step(SMELT, (name, count), ((name, count),), TICKS_TO_SMELT * count)]
 
 
 @method("food")
@@ -209,12 +308,26 @@ def result_of(world, step):
 @need
 def night_alone(world):
     """Whatever it is doing."""
-    return spend_night if is_alone(world) and world.dimension.name == "overworld" and is_dark(world.day_clock) else None
+    if not is_evening(world.day_clock) or world.dimension.name != "overworld" or not is_alone(world):
+        return None
+    return spend_night if is_dark(world.day_clock) or can_build_room(world) else None
+
+
+def can_build_room(world):
+    return own_bed(world) is not None and sum(material_of(world).values()) >= BLOCKS_FOR_ROOM
 
 
 async def spend_night(job):
     """In its bed. When mobs have driven it away from there, in a hut right where it is: on the way back through the
     dark others would only drive it further. It takes the bed with it in the morning."""
+    if can_build_room(job.world):
+        try:
+            return await sleep_in_a_room(job)
+        except Failed as e:
+            log.msg(f"no night in a room: {e.detail}")
+            await open_hut(job)
+        if not is_dark(job.world.day_clock):
+            return
     for _ in range(MAX_WAKES):
         if not is_dark(job.world.day_clock) or not has_bed_near(job.world):
             break
@@ -228,6 +341,28 @@ async def spend_night(job):
         await make_planks(job, FOR_HUT)
         await stay(job)
     await take_bed(job)
+
+
+async def sleep_in_a_room(job):
+    """It builds the room before the monsters come, and places the bed when it is closed."""
+    first, foot, _ = await take_shelter(job, ROOM)
+    name = own_bed(job.world)
+    if name is None:
+        raise Failed(Reason.MISSING, "I have lost my bed")
+    await place(job, name, foot)
+    job.bot.placed_bed = foot
+    while is_evening(job.world.day_clock):
+        if is_dark(job.world.day_clock):
+            try:
+                await sleep_in(job, foot)
+                await job.wait(MAX_ANSWER_TICKS)
+            except Failed as e:  # monsters near the bed, but they do not get in
+                log.msg(e.detail)
+                await job.wait(REST)
+        await job.look_after_itself()
+        await job.tick()
+    await take_bed(job)
+    await open_hut(job)
 
 
 def has_bed_near(world):
@@ -253,7 +388,7 @@ async def live(job):
     later = {}  # steps that did not work: until which tick it does the others
     while True:
         await job.look_after_itself()
-        plan = await planning.make(job, PLANNED, later)
+        plan = await planning.make(job, PLANNED, later, together=len(BASICS))
         if not plan.steps:
             await job.wait(REST)
             continue

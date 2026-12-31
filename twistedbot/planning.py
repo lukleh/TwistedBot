@@ -116,10 +116,14 @@ class Plan:
         return Step(first.skill, (first.args[0], sum(step.args[1] for step in same)), tuple(gives.items()), first.ticks)
 
 
-async def make(job, goals, later):
-    """A plan for all goals for which there is a way, the most important one first."""
+async def make(job, goals, later, together=math.inf):
+    """A plan for all goals for which there is a way, the most important one first. The first ones are planned together,
+    so that the bot gets the wood for all of them at once. Of the others it takes only the first that is not reached:
+    otherwise it would get the wood for a stock before it has a sword."""
     plan = Plan(job, later)
-    for goal in goals:
+    for number, goal in enumerate(goals):
+        if number >= together and plan.steps:
+            break
         for plan.depth in DEPTHS:
             plan.trials = itertools.count(1)
             if done := await decompose(plan.copy(), [Task(goal)]):

@@ -1629,6 +1629,51 @@ def test_lives_alone(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
+    """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has made it")
+        wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
+        assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("has_zombies", [False, True])
+def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
+    """It builds it in the evening, places its bed inside, and takes all with it in the morning."""
+    bot = join(arena, options=())
+    try:
+        arena(f"give {BOT} white_bed", f"give {BOT} dirt 24", "time set 11600")
+        bot.wait_for("closed in at", 60)
+        assert not bot.count("sleep in the bed")
+        if has_zombies:
+            arena("difficulty normal")
+            for x in (-6.5, 6.5):
+                arena(f"summon zombie ~{x} {FLOOR} 0.5 {{PersistenceRequired:1b,Tags:[mob]}}")
+            arena("time set 13000")
+            time.sleep(15)
+            assert arena.health() == 20 and held(arena, "white_bed") == 0
+            arena("kill @e[tag=mob]")
+        else:
+            arena("time set 12600")
+        bot.wait_for("sleep in the bed", 40)
+        assert is_closed_in(arena)
+        time.sleep(1)
+        arena("time set 0")  # the commander is awake, so the night would go on
+        wait_until(lambda: held(arena, "white_bed") == 1, 30, "it has taken its bed")
+        wait_until(lambda: held(arena, "dirt") >= 22, 90, lambda: held(arena, "dirt"))
+        assert "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena("difficulty peaceful")
 def test_lives_without_an_order(arena, commander, morning):
     grow(arena, (8, 6), (-7, 7), (2, 13), kind="birch")
     bot = join(arena, options=())
@@ -1675,6 +1720,17 @@ def is_closed_in(arena):
     x, y, z = arena.cell()
     return not any("Test passed" in arena(f"execute if block ~{x + dx} {y + dy} {z + dz} air")
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
+
+
+def test_torch_beside_the_commander_in_the_evening(bot, arena, commander, morning):
+    arena(f"give {BOT} torch 4", f"gamemode survival {COMMANDER}", "time set 13000")
+    try:
+        bot.wait_for("a torch for the commander at", 20)
+        assert held(arena, "torch") == 3
+        time.sleep(5)
+        assert held(arena, "torch") == 3
+    finally:
+        arena(f"gamemode creative {COMMANDER}")
 
 
 # ---- animals

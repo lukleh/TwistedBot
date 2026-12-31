@@ -1,4 +1,4 @@
-"""A hut for the night when there is no bed: blocks around the bot, so close that there is room for nothing else.
+"""A hut for the night: blocks around the bot, so close that there is room for nothing else, or around it and its bed.
 
 Nothing gets to the bot there and nothing sees it. In the morning, or before it goes somewhere else, the bot takes the
 blocks with it again.
@@ -14,7 +14,7 @@ from .gridspace import GridSpace
 from .jobs import PATIENCE, Failed, Reason, alarm, skill
 from .moving import travel
 from .skills import hold_item
-from .sleeping import is_dark
+from .sleeping import is_dark, is_free
 from .using import PAUSE, click, click_on, click_to_place, is_from_item, is_replaceable, reach
 
 log = logbot.getlogger("SHELTER")
@@ -30,6 +30,7 @@ JUMP_TICKS = 30  # a jump has 12
 DROPS_NEAR = 4  # blocks
 WAIT_FOR_DROPS = 15  # ticks
 MAX_WAIT_TICKS = 100  # until the server has said what became of a click
+BLOCKS_FOR_ROOM = 20  # with the bed in it: 16 in the walls, 3 in the roof and one that holds the roof
 FAR = 8  # blocks; a hut that the bot is not in any more, for example after it has died, stays there
 BEFORE_ORDERS = -2  # but after every danger, also for the commander
 
@@ -39,9 +40,9 @@ class Hut:
     is left here is its own, also when somebody has placed the same again. When the server sends the blocks again, as
     after a new connection, those that are the same as before are still its own."""
 
-    def __init__(self, world, cell, order):
+    def __init__(self, world, cells, order):
         self.grid, self.dimension = world.grid, world.dimension.name
-        self.cell = cell  # in which the bot stands
+        self.cells = cells  # on the ground, in which the bot can stand
         self.order = order  # for which it stands, or None
         self.blocks = {}  # coordinates: name
         self.sent = {}  # coordinates: name, number and tick, of clicks without an answer
@@ -80,8 +81,8 @@ class Hut:
     def is_closed(self, world):
         """The bot is in it, and sees no opening."""
         here = world.bot.bot_object.position.offset(dy=TOLERANCE).grid_shift()
-        return here == self.cell and not any(
-            world.grid.is_loaded(place.x, place.z) for place in openings(world.grid, self.cell))
+        return here in self.cells and not any(
+            world.grid.is_loaded(place.x, place.z) for place in openings(world.grid, *self.cells))
 
     def is_wanted(self, world):
         """While the order runs that has built it. Without an order until the morning, when it is closed."""
@@ -102,23 +103,32 @@ class Hut:
         world.bot.hut = None
 
 
-def openings(grid, cell):
-    """The cells beside the body and above it through which something could come. The one above is the last."""
-    around = [cell.offset(dx, dy, dz) for dy in (0, 1) for dx, dz in SIDES]
-    return [place for place in [*around, cell.offset(dy=2)] if not grid.get_state(*place.tuple).is_full]
+def openings(grid, *cells):
+    """The cells beside the body and above it through which something could come. Those above are the last. In a room
+    the far ones come first: the others would hide them from the first cell."""
+    first = cells[0]
+    around = [cell.offset(dx, dy, dz) for dy in (0, 1) for cell in reversed(cells) for dx, dz in SIDES
+              if cell.offset(dx, 0, dz) not in cells]
+    if len(cells) > 1:
+        around.sort(key=lambda place: (place.y, -place.distance(first.offset(dy=place.y - first.y))))
+    return [place for place in [*around, *(cell.offset(dy=2) for cell in cells)]
+            if not grid.get_state(*place.tuple).is_full]
 
 
-def is_place_for_hut(world, cell):
+def is_place_for_hut(world, *cells):
     """The bot can stand there, and place a block wherever there is none. The walls stand on the ground."""
-    grid = world.grid
-    here = grid.get_state(*cell.tuple)
-    if here.fluid_amount or here.collision or not grid.get_state(*cell.offset(dy=-1).tuple).is_full:
-        return False
-    for place in openings(grid, cell):
+    grid, y = world.grid, cells[0].y
+    for cell in cells:
+        here = grid.get_state(*cell.tuple)
+        if here.fluid_amount or here.collision or not grid.get_state(*cell.offset(dy=-1).tuple).is_full:
+            return False
+        if len(cells) > 1 and not is_free(world, cell):  # for the bed
+            return False
+    for place in openings(grid, *cells):
         state = grid.get_state(*place.tuple)
         if state.fluid_amount or not is_replaceable(world, state):
             return False
-        if place.y == cell.y and not grid.get_state(*place.offset(dy=-1).tuple).is_full:
+        if place.y == y and not grid.get_state(*place.offset(dy=-1).tuple).is_full:
             return False
     return True
 
@@ -130,40 +140,44 @@ def needs_support(world, cell):
     return all(is_replaceable(world, world.grid.get_state(*place.tuple)) for place in around)
 
 
-def blocks_for_hut(world, cell):
-    places = openings(world.grid, cell)
-    return len(places) + (cell.offset(dy=2) in places and needs_support(world, cell))
+def blocks_for_hut(world, *cells):
+    places = openings(world.grid, *cells)
+    return len(places) + (cells[0].offset(dy=2) in places and needs_support(world, cells[0]))
 
 
-async def places_for_hut(job):
-    """Those that need the fewest blocks first, for example in a corner or beside a tree."""
+async def places_for_hut(job, length=1):
+    """Those that need the fewest blocks first, for example in a corner or beside a tree. Each is a list of cells."""
     grid, start = job.world.grid, job.world.grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
     space, seen, waiting, found = GridSpace(grid, start), {start}, [start], []
     for cell in waiting:
-        if is_place_for_hut(job.world, cell):
-            found.append((blocks_for_hut(job.world, cell) + cell.distance(start) / 4, len(found), cell))
+        for dx, dz in SIDES if length > 1 else SIDES[:1]:
+            cells = [cell.offset(dx * i, 0, dz * i) for i in range(length)]
+            if is_place_for_hut(job.world, *cells):
+                found.append((blocks_for_hut(job.world, *cells) + cell.distance(start) / 4, len(found), cells))
         for state in space.neighbours_of(cell):
             if state.coords not in seen and len(seen) < MAX_PLACES and state.coords.distance(start) <= MAX_WAY:
                 seen.add(state.coords)
                 waiting.append(state.coords)
         await job.pause()
-    return [cell for _, _, cell in sorted(found)]
+    return [cells for _, _, cells in sorted(found)]
 
 
-@skill("take shelter", title=lambda world: "take shelter")
-async def take_shelter(job):
-    """Closed in when it is done. When a danger has come meanwhile, it looks for a place again where it is then."""
+@skill("take shelter", title=lambda world, length=1: "take shelter")
+async def take_shelter(job, length=1):
+    """Closed in when it is done, in the first of the cells when there are more, and returns them. When a danger
+    has come meanwhile, it looks for a place again where it is then."""
     reason, tried = None, set()
     while len(tried) < MAX_ATTEMPTS:
         await job.look_after_itself()
         interruptions = job.interruptions
-        cell = next((cell for cell in await places_for_hut(job) if cell not in tried), None)
-        if cell is None:
+        cells = next((cells for cells in await places_for_hut(job, length) if cells[0] not in tried), None)
+        if cells is None:
             break
         try:
-            return await build(job, cell)
+            await build(job, cells)
+            return cells
         except Failed as e:
             log.msg(e.detail)
             reason = e
@@ -171,15 +185,17 @@ async def take_shelter(job):
             if e.reason is Reason.MISSING:
                 break
             if job.interruptions == interruptions:
-                tried.add(cell)
+                tried.add(cells[0])
             await job.tick()
     raise reason or Failed(Reason.NOT_FOUND, "there is no place for my hut")
 
 
-async def build(job, cell):
-    world, grid = job.world, job.world.grid
+async def build(job, cells):
+    """The walls and the first part of the roof from the first cell. The rest of the roof needs the part before it, and
+    the bot sees the side of that from below the next one."""
+    world, grid, cell = job.world, job.world.grid, cells[0]
     await stand_in(job, cell)
-    needed, have = blocks_for_hut(world, cell), sum(material_of(world).values())
+    needed, have = blocks_for_hut(world, *cells), sum(material_of(world).values())
     if have < needed:
         raise Failed(Reason.MISSING, f"I need {needed} blocks for my hut, such as planks, and have {have}")
     hut = job.bot.hut
@@ -187,21 +203,34 @@ async def build(job, cell):
         hut.forget(world)
         hut = None
     if hut is None:
-        hut = job.bot.hut = Hut(world, cell, job.order)
-    hut.cell, hut.order = cell, job.order  # one that did not open is still its own
+        hut = job.bot.hut = Hut(world, cells, job.order)
+    hut.cells, hut.order = cells, job.order  # one that did not open is still its own
     while True:
-        if grid.standing_on(job.body.aabb) != cell:
+        if grid.standing_on(job.body.aabb) not in cells:
             raise Failed(Reason.MOVED, "something has pushed me out of my hut")
-        places = openings(grid, cell)
+        places = openings(grid, *cells)
         if not places:
             break
         place, roof = places[0], cell.offset(dy=2)
-        if place != roof:
+        if place.y == roof.y and place != roof:
+            await stand_in(job, place.offset(dy=-2))
+            await put(job, hut, place)
+        elif place != roof:
+            name = next(iter(material_of(world)), None)
+            if name and len(cells) > 1 and click_to_place(world, job.body.position_eyelevel, place, name) is None:
+                # something hides it, such as a rock beside the room
+                await stand_in(job, min(cells, key=lambda cell: cell.offset(dy=place.y - cell.y).distance(place)))
             await put(job, hut, place)
         elif needs_support(world, cell):
+            if len(cells) > 1:
+                await stand_in(job, cell)
             await put(job, hut, support_for(world, roof), is_jumping=True)
         else:
+            if len(cells) > 1:
+                await stand_in(job, cell)
             await put(job, hut, roof)
+    if len(cells) > 1:
+        await stand_in(job, cell)
     log.msg(f"closed in at {cell}")
 
 
@@ -334,7 +363,8 @@ async def take_away(job, hut, place):
 
 async def pick_up_blocks(job, hut):
     await job.wait(WAIT_FOR_DROPS)
-    for entity in job.world.entities.near(hut.cell.offset(0.5, 0, 0.5), DROPS_NEAR):
+    middle = hut.cells[len(hut.cells) // 2].offset(0.5, 0, 0.5)
+    for entity in job.world.entities.near(middle, DROPS_NEAR):
         if entity.name == "item" and entity.data.get("item") and entity.data["item"].name in MATERIAL:
             try:
                 await pick_up(job, entity)

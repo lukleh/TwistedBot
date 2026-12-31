@@ -12,6 +12,7 @@ log = logbot.getlogger("SLEEPING")
 
 DAY = 24000  # ticks
 DARK = range(12542, 23460)  # of a day, when the sky is clear
+DUSK = 11500  # a room is built before the mobs come
 MAX_WAY = 48  # blocks to a bed
 MAX_BEDS = 3  # that it tries
 SIDEWAYS, UP_OR_DOWN = 3, 2  # the bed must not be further
@@ -29,6 +30,11 @@ REFUSALS = {
 
 def is_dark(clock):
     return clock.ticks is not None and clock.ticks % DAY in DARK
+
+
+def is_evening(clock):
+    """Or night."""
+    return clock.ticks is not None and DUSK <= clock.ticks % DAY < DARK.stop
 
 
 def bed_of(world):
