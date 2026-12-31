@@ -63,7 +63,10 @@ class DiggingServer:
             look = utils.yaw_pitch_to_vector(body.yaw, body.pitch)
             hit = self.world.grid.raycast_to_block(body.position_eyelevel, look, max_distance=digging.REACH + 0.001)
             assert hit is not None and hit.coords.tuple == coords, (hit, coords, body.position, body.velocities)
-            self.started = coords, self.tick_number
+            if progress_per_tick(self.world, state, self.world.inventory.held_item) >= 1:
+                self.break_block(coords, state)
+            else:
+                self.started = coords, self.tick_number
         elif kind == packets.DIG_ABORT:
             self.aborted.append(coords)
             self.started = None

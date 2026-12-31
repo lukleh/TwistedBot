@@ -148,7 +148,7 @@ class Inventory:
 
     # ---- clicks
 
-    def _click(self, slot, button, mode):
+    def click(self, slot, button, mode):
         """The server sends the whole content after every click made with another state than it has. So there is one
         answer to each, and when all have come, the server has done them all."""
         self.close_window()
@@ -167,11 +167,11 @@ class Inventory:
 
     def ask_for_content(self):
         """With a click that does nothing else."""
-        self._click(OUTSIDE, 0, CLONE)
+        self.click(OUTSIDE, 0, CLONE)
 
     def put_away_cursor(self):
         if None in self.slots[MAIN_SLOT:OFFHAND_SLOT]:
-            self._click(self.slots.index(None, MAIN_SLOT), 0, CLICK)
+            self.click(self.slots.index(None, MAIN_SLOT), 0, CLICK)
 
     def close_window(self):
         """The server ignores clicks to the inventory while another window is open."""
@@ -181,13 +181,13 @@ class Inventory:
 
     def throw_one(self, slot):
         """The server does nothing when there is something on the cursor."""
-        self._click(slot, CLICK_ONE, THROW)
+        self.click(slot, CLICK_ONE, THROW)
 
     def drop_slot(self, slot):
         if self.cursor_item is not None:
-            self._click(OUTSIDE, 0, CLICK)
+            self.click(OUTSIDE, 0, CLICK)
             self.cursor_item = None
-        self._click(slot, CLICK_STACK, THROW)
+        self.click(slot, CLICK_STACK, THROW)
 
     def hold_slot(self, slot):
         if self.is_active(slot):
@@ -196,7 +196,7 @@ class Inventory:
             row = self.slots[FIRST_ACTIVE_SLOT:OFFHAND_SLOT]
             if None in row:
                 self.active_slot = row.index(None)
-            self._click(slot, self.active_slot, SWAP)
+            self.click(slot, self.active_slot, SWAP)
         self.send_active_slot()
 
     def send_active_slot(self):

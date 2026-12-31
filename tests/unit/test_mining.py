@@ -26,6 +26,8 @@ class MiningServer(DiggingServer):
         block_tags["minecraft:mineable/pickaxe"] |= {ids[n] for n in (
             "deepslate", "coal_ore", "andesite", "stone_bricks", "diamond_ore")}
         block_tags["minecraft:mineable/shovel"] = frozenset(ids[n] for n in ("dirt", "grass_block", "gravel", "sand"))
+        block_tags["minecraft:replaceable"] = {
+            ids[n] for n in ("air", "cave_air", "water", "lava", "short_grass", "fern")}
         block_tags["minecraft:incorrect_for_wooden_tool"] |= {ids["diamond_ore"]}
 
     def break_block(self, coords, state):
@@ -171,6 +173,91 @@ def test_does_not_break_its_stairs(world, ground):
     assert mined.may_break(block)
     mined.floors.add(block.coords)
     assert not mined.may_break(block)
+
+
+def put_on(world, coords, name, **properties):
+    fill(world.grid, coords, coords, name, **properties)
+
+
+def test_turns_without_breaking_its_stairs(world, ground):
+    """After three steps to the east only the way back would be left."""
+    world.dimension.min_y = -12
+    for coords in ((4, -2, 0), (3, -2, 1), (3, -2, -1)):
+        put_on(world, coords, "bedrock")
+    get(world, ground, "coal", 1)
+    assert len(ground.broken) == 6 and comes_up(world, ground)
+
+
+def test_does_not_climb_after_ore_into_a_shaft(world, ground):
+    """What the ore drops falls to where the bot does not come up from."""
+    fill(world.grid, (1, -2, 0), (1, -1, 0), "air")
+    put_on(world, (1, 0, 0), "coal_ore")
+    get(world, ground, "coal", 1)
+    assert comes_up(world, ground)
+
+
+def test_does_not_jump_to_ore_that_it_does_not_come_back_from(world, ground):
+    fill(world.grid, (4, -3, -2), (8, 0, 2), "air")
+    put_on(world, (8, -3, 0), "coal_ore")
+    get(world, ground, "coal", 1)
+    assert comes_up(world, ground)
+
+
+@pytest.mark.parametrize("coords,name,properties", [
+    ((1, 2, 0), "oak_wall_sign", {"facing": "west"}), ((1, 1, 0), "torch", {}), ((1, 1, 0), "rail", {}),
+    ((1, 0, 1), "oak_planks", {}), ((1, -1, 0), "stone_bricks", {}), ((1, 0, 0), "farmland", {})])
+def test_no_step_where_somebody_has_built(world, ground, coords, name, properties):
+    assert step(world)[1]
+    put_on(world, coords, name, **properties)
+    assert not step(world)[1]
+
+
+@pytest.mark.parametrize("name", ["short_grass", "snow", "fern"])
+def test_steps_through_plants_and_snow(world, ground, name):
+    put_on(world, (1, 1, 0), name)
+    assert step(world)[1]
+    assert get(world, ground, "dirt", 2).reason is None
+
+
+def test_leaves_the_stone_under_a_chest(world, ground):
+    put_on(world, (3, 1, 0), "stone")
+    put_on(world, (3, 2, 0), "chest")
+    put_on(world, (0, 1, 6), "stone")
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert [coords for _, coords in ground.broken] == [(0, 1, 6)]
+
+
+def test_does_not_waste_ore_that_it_cannot_get(world, ground):
+    """A wooden pickaxe does not get diamonds."""
+    put_on(world, (1, 0, 0), "diamond_ore")
+    assert not step(world)[1]
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert (1, 0, 0) not in [coords for _, coords in ground.broken]
+
+
+def test_does_not_waste_stone_without_a_pickaxe(world, ground):
+    world.inventory.set_slot(0, 36, None)
+    fill(world.grid, (-32, -3, -32), (47, 0, 47), "stone")
+    assert get(world, ground, "sand", 1).reason is Reason.NOT_FOUND
+    assert not ground.broken
+
+
+def test_stops_when_the_pickaxe_breaks(world, ground):
+    put_on(world, (3, 1, 0), "stone")
+    world.bot.jobs.order("get", what="cobblestone", count=1)
+    play(world, ground, 2000, until=lambda: "player_action" in [name for name, _ in ground.protocol.sent])
+    world.inventory.set_slot(0, 36, None)
+    play(world, ground, 2000)
+    outcome = world.bot.jobs.history[-1]
+    assert outcome.reason is Reason.MISSING and "no tool" in outcome.detail and not ground.broken
+
+
+def test_takes_what_lies_there_without_a_tool(world, ground):
+    world.inventory.set_slot(0, 36, None)
+    ground.drop("coal", Vector(2.5, 1.0, 0.5))
+    assert get(world, ground, "coal", 1).reason is None
+    outcome = get(world, ground, "coal", 2)
+    assert outcome.reason is Reason.MISSING and "I have 1 and no tool" in outcome.detail
 
 
 def test_does_not_dig_into_a_cave(world, ground):
