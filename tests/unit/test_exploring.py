@@ -34,6 +34,16 @@ def test_goes_far_and_never_back_to_the_same_place(field):  # noqa: F811
         places.append(place(field))
 
 
+@pytest.mark.parametrize("dx,dz", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_goes_on_outwards(field, dx, dz):  # noqa: F811
+    """On open ground it had gone 150 blocks in one direction, and then in a circle back to where it had begun."""
+    here = place(field)
+    field.bot.explored["overworld"] = [here.offset(-dx * far, 0, -dz * far) for far in range(0, 150, 8)]
+    assert explore(field).reason is None
+    there = place(field)
+    assert (there.x - here.x) * dx + (there.z - here.z) * dz > 25
+
+
 def test_goes_round_again_when_it_has_been_everywhere(field):  # noqa: F811
     """Trees grow and animals come. It had stopped looking for good."""
     fill(field.grid, (-6, 1, -6), (14, 2, 6), "stone")
