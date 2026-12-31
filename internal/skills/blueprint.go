@@ -374,7 +374,7 @@ func (p *blueprint) isClosed(view *grid.View) bool {
 			for _, way := range normals {
 				beside := cell.Add(way)
 				state := view.At(beside)
-				if !p.isInterior(beside) && !state.IsFull && state != blocks.Unknown && !(p.has(doorStuff) && isDoor(state)) {
+				if !p.isInterior(beside) && !state.IsFull && state.IsKnown() && !(p.has(doorStuff) && isDoor(state)) {
 					return false
 				}
 			}
@@ -422,13 +422,21 @@ func (p *blueprint) isReachable(view *grid.View) bool {
 			return false
 		}
 	}
-	return p.front == nil || path.NewSpace(view).At(*p.front).CanStand
+	if p.front == nil {
+		return true
+	}
+	for up := -1; up <= 1; up++ {
+		if !view.At(p.front.Offset(0, up, 0)).IsKnown() {
+			return true
+		}
+	}
+	return path.NewSpace(view).At(*p.front).CanStand
 }
 
-// isWhole is whether everything is there that belongs to it.
+// isWhole is whether everything is there that belongs to it, but for what the bot has not seen since it was started.
 func (p *blueprint) isWhole(view *grid.View) bool {
 	for _, part := range p.parts {
-		if !part.isExtra && !part.isHelp && !part.isOutside && view.At(part.cell) != blocks.Unknown && !part.isThere(view) {
+		if !part.isExtra && !part.isHelp && !part.isOutside && view.At(part.cell).IsKnown() && !part.isThere(view) {
 			return false
 		}
 	}
