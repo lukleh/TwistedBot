@@ -123,6 +123,10 @@ Packet numbers, blocks, items and other registries are in twistedbot/data/minecr
 
 	uv run tools/minecraft_data/update.py 26.4.1
 
+The bytes that the tests of the Go code read and write, and data that the server does not send, come from the official server too:
+
+	uv run tools/minecraft_data/packets.py --server-jar /path/to/server.jar
+
 The layout of packets, components of items and the physics are written by hand in packets.py, control.py, components.py, entity_data.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks, components, particles and values of entities that are missing or have another name, and components with a new layout when some item has them from the start.
 
 #### Scenarios
