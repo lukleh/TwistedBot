@@ -1958,6 +1958,23 @@ def grow(server, *places, kind="oak"):
     time.sleep(0.3)  # until the players get it; a message in the chat can come sooner
 
 
+@pytest.mark.alone
+def test_gets_down_from_the_trunk_that_it_has_cut(bot, arena, commander):
+    """The leaves go away meanwhile, and it stands on the rest of the trunk."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} iron_axe")
+    grow(arena, (8, 6), kind="birch")
+    ask(commander, "debug get 1 birch_log", timeout=60)
+    arena(f"fill ~4 {y} 2 ~12 {y + 10} 10 air replace #leaves")
+    top = next(top for top in range(y + 9, y, -1) if "Test passed" in arena(f"execute if block ~8 {top} 6 birch_log"))
+    assert top >= y + 4
+    bot.teleports += 1
+    arena(f"tp {BOT} ~8.5 {top + 1} 6.5", f"tp {COMMANDER} ~0.5 {y} 0.5")
+    commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, 0.5) < 3.5, 40, "the bot is there")
+    assert "cut a way through the tree" in bot.log and arena.health() == 20
+
+
 @pytest.mark.alone  # the bots of the others would take them
 def test_brings_logs(bot, arena, commander):
     """From trees that have grown, and not from the wall of a house."""
