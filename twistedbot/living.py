@@ -132,8 +132,10 @@ async def smelt_at_furnace(job, result, count):
     await place(job, FURNACE, coords)
     try:
         await smelt(job, item_name, count, fuel, coords)
-    finally:
+    except Failed:
         await take(job, coords, {FURNACE})
+        raise
+    await take(job, coords, {FURNACE})
 
 
 def place_for_table(world):

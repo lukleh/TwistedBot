@@ -1629,6 +1629,22 @@ def test_lives_alone(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
+    """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has made it")
+        wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
+        assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("has_zombies", [False, True])
 def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
     """It builds it in the evening, places its bed inside, and takes all with it in the morning."""
