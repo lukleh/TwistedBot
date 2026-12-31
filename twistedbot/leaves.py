@@ -47,21 +47,23 @@ def is_tree_log(world, coords):
 
 
 def can_cut(world, coords):
-    if holds_something(world, coords):
+    is_of_tree = is_leaf(world.grid, coords) or is_tree_log(world, coords)
+    return (is_of_tree or is_alone(world) and is_earth(world.grid, coords)) and not holds_something(world, coords)
+
+
+def is_earth(grid, coords):
+    """As it is in nature, and nothing comes in or falls down when it is gone."""
+    if grid.get_state(*coords.tuple).name not in EARTH:
         return False
-    if is_leaf(world.grid, coords) or is_tree_log(world, coords):
-        return True
-    if world.grid.get_state(*coords.tuple).name not in EARTH or not is_alone(world):
-        return False
-    beside = [world.grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
-    above = world.grid.get_state(*coords.offset(dy=1).tuple)
+    beside = [grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
+    above = grid.get_state(*coords.offset(dy=1).tuple)
     return not above.name.endswith(FALLS) and all(s.block_id is not None and not s.fluid_amount for s in beside)
 
 
 def what_is(grid, coords):
     if is_leaf(grid, coords):
         return "leaves"
-    return "ground" if grid.get_state(*coords.tuple).name in EARTH else "tree"
+    return "ground" if is_earth(grid, coords) else "tree"
 
 
 @need
