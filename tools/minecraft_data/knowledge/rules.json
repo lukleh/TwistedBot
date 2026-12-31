@@ -631,7 +631,10 @@
  "action": "use on mob", "gives": {"place:{to}": 1}, "uses": {"item:#fishes": 1}, "with": ["mob:dolphin"], "ticks": 1200},
 {"says": "Zombified piglins step out of a portal in the overworld from time to time.",
  "class": "NetherPortalBlock.randomTick", "action": "wait", "gives": {"mob:zombified_piglin": 1}, "with": ["block:nether_portal"],
- "wait": 230000}
+ "wait": 230000},
+{"says": "A grindstone takes the enchantments off, all but curses, and gives points for them.",
+ "class": "GrindstoneMenu.removeNonCursesFrom, GrindstoneMenu$4.getExperienceFromItem", "action": "grind",
+ "gives": {"item:book": 1, "other:experience": 10}, "uses": {"item:enchanted_book": 1}, "with": ["block:grindstone"], "ticks": 60}
 ],
 "none": [
 {"says": "only in creative mode", "things": ["item:*_spawn_egg", "item:command_block|item:chain_command_block|item:repeating_command_block",

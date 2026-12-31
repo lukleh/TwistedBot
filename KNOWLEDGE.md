@@ -2,7 +2,7 @@
 
 How everything in Minecraft 26.4.1 can be had, from empty hands. Made by `go run ./cmd/know -write`; do not edit it here.
 
-This is the game, and not what the bot can do. `go run ./cmd/know plan cake` prints the plan for anything, `all` for everything.
+This is the game, and not what the bot can do: that stands under Actions. `go run ./cmd/know plan cake` prints the plan for anything, `all` for everything.
 
 | | there is a way | none in survival | missing |
 |---|---:|---:|---:|
@@ -32,6 +32,79 @@ This is the game, and not what the bot can do. `go run ./cmd/know plan cake` pri
 - only in a world that was made with a bonus chest: `loot:chests/spawn_bonus_chest`
 - only in creative mode: `block:barrier`, `block:chain_command_block`, `block:command_block`, `block:jigsaw`, `block:light`, `block:repeating_command_block`, `block:structure_block`, `block:structure_void`, `block:test_block`, `block:test_instance_block`, `item:allay_spawn_egg`, `item:armadillo_spawn_egg`, `item:axolotl_spawn_egg`, `item:barrier`, `item:bat_spawn_egg`, `item:bee_spawn_egg`, `item:blaze_spawn_egg`, `item:bogged_spawn_egg`, `item:breeze_spawn_egg`, `item:camel_husk_spawn_egg`, `item:camel_spawn_egg`, `item:cat_spawn_egg`, `item:cave_spider_spawn_egg`, `item:chain_command_block`, `item:chicken_spawn_egg`, `item:cod_spawn_egg`, `item:command_block`, `item:command_block_minecart`, `item:copper_golem_spawn_egg`, `item:cow_spawn_egg`, `item:creaking_spawn_egg`, `item:creeper_spawn_egg`, `item:debug_stick`, `item:dolphin_spawn_egg`, `item:donkey_spawn_egg`, `item:drowned_spawn_egg`, `item:elder_guardian_spawn_egg`, `item:ender_dragon_spawn_egg`, `item:enderman_spawn_egg`, `item:endermite_spawn_egg`, `item:evoker_spawn_egg`, `item:fox_spawn_egg`, `item:frog_spawn_egg`, `item:frostbite_spawn_egg`, `item:ghast_spawn_egg`, `item:glow_squid_spawn_egg`, `item:goat_spawn_egg`, `item:guardian_spawn_egg`, `item:happy_ghast_spawn_egg`, `item:hoglin_spawn_egg`, `item:horse_spawn_egg`, `item:husk_spawn_egg`, `item:iron_golem_spawn_egg`, `item:jigsaw`, `item:knowledge_book`, `item:light`, `item:llama_spawn_egg`, `item:magma_cube_spawn_egg`, `item:mooshroom_spawn_egg`, `item:mule_spawn_egg`, `item:nautilus_spawn_egg`, `item:ocelot_spawn_egg`, `item:panda_spawn_egg`, `item:parched_spawn_egg`, `item:parrot_spawn_egg`, `item:phantom_spawn_egg`, `item:pig_spawn_egg`, `item:piglin_brute_spawn_egg`, `item:piglin_spawn_egg`, `item:pillager_spawn_egg`, `item:polar_bear_spawn_egg`, `item:pufferfish_spawn_egg`, `item:rabbit_spawn_egg`, `item:ravager_spawn_egg`, `item:repeating_command_block`, `item:salmon_spawn_egg`, `item:sheep_spawn_egg`, `item:shulker_spawn_egg`, `item:silverfish_spawn_egg`, `item:skeleton_horse_spawn_egg`, `item:skeleton_spawn_egg`, `item:slime_spawn_egg`, `item:sniffer_spawn_egg`, `item:snow_golem_spawn_egg`, `item:spider_spawn_egg`, `item:squid_spawn_egg`, `item:stray_spawn_egg`, `item:strider_spawn_egg`, `item:structure_block`, `item:structure_void`, `item:sulfur_cube_spawn_egg`, `item:tadpole_spawn_egg`, `item:test_block`, `item:test_instance_block`, `item:trader_llama_spawn_egg`, `item:tropical_fish_spawn_egg`, `item:turtle_spawn_egg`, `item:vex_spawn_egg`, `item:villager_spawn_egg`, `item:vindicator_spawn_egg`, `item:wandering_trader_spawn_egg`, `item:warden_spawn_egg`, `item:witch_spawn_egg`, `item:wither_skeleton_spawn_egg`, `item:wither_spawn_egg`, `item:wolf_spawn_egg`, `item:zoglin_spawn_egg`, `item:zombie_horse_spawn_egg`, `item:zombie_nautilus_spawn_egg`, `item:zombie_spawn_egg`, `item:zombie_villager_spawn_egg`, `item:zombified_piglin_spawn_egg`
 - that is nothing: `block:air`, `block:cave_air`, `block:void_air`, `item:air`
+
+## Actions
+
+What there is to do in the game, and for how many of the ways with it the bot has code (`internal/skills/abilities.go`).
+With all that, from empty hands, the bot can get 375 of the 1561 items that can be had. The other table is what to write next: each
+time the action that opens the most items, when all those above it are done for the whole game.
+
+| action | ways | the bot can do |
+|---|---:|---:|
+| none | 195 | 195 |
+| find | 1426 | 44 |
+| mine | 67 | 28 |
+| dig | 1319 | 38 |
+| place | 1223 | 2 |
+| craft | 1341 | 1206 |
+| cut stone | 382 | 0 |
+| smelt | 454 | 14 |
+| cook on fire | 9 | 0 |
+| brew | 292 | 0 |
+| smith | 12 | 0 |
+| anvil | 717 | 0 |
+| grind | 1 | 0 |
+| enchant | 544 | 0 |
+| kill | 111 | 22 |
+| shear | 20 | 0 |
+| use on block | 487 | 0 |
+| use on mob | 34 | 0 |
+| use item | 2 | 0 |
+| throw | 98 | 0 |
+| open | 75 | 0 |
+| brush | 6 | 0 |
+| fish | 2 | 0 |
+| barter | 1 | 0 |
+| trade | 694 | 0 |
+| plant | 27 | 0 |
+| breed | 28 | 0 |
+| tame | 8 | 0 |
+| build mob | 4 | 0 |
+| enter portal | 3 | 0 |
+| follow eyes | 1 | 0 |
+| eat | 56 | 46 |
+| drink | 52 | 0 |
+| sleep | 1 | 0 |
+| lure | 14 | 0 |
+| wait | 196 | 0 |
+
+| next action | items that can be had then | more |
+|---|---:|---:|
+| smelt | 474 | 99 |
+| dig | 481 | 7 |
+| find | 977 | 496 |
+| open | 1076 | 99 |
+| enter portal | 1164 | 88 |
+| use on block | 1257 | 93 |
+| anvil | 1309 | 52 |
+| place | 1351 | 42 |
+| wait | 1384 | 33 |
+| kill | 1417 | 33 |
+| brush | 1445 | 28 |
+| follow eyes | 1465 | 20 |
+| craft | 1499 | 34 |
+| trade | 1513 | 14 |
+| smith | 1525 | 12 |
+| lure | 1537 | 12 |
+| drink | 1543 | 6 |
+| use on mob | 1547 | 4 |
+| breed | 1552 | 5 |
+| build mob | 1555 | 3 |
+| use item | 1557 | 2 |
+| throw | 1559 | 2 |
+| plant | 1561 | 2 |
+
+These open no more items: mine, cut stone, cook on fire, brew, grind, enchant, shear, fish, barter, tame, eat, sleep.
 
 ## Left out
 

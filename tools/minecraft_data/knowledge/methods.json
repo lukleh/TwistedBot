@@ -135,6 +135,8 @@
   "Goat.dropHorn": "d901eb830fb6",
   "Goat.mobInteract": "22f14aad4c6c",
   "GrassBlock.performBonemeal": "77d1ad814595",
+  "GrindstoneMenu$4.getExperienceFromItem": "c37f7fe79aec",
+  "GrindstoneMenu.removeNonCursesFrom": "dfbfb450bfdf",
   "GrowingPlantBodyBlock.performBonemeal": "c02aba60b768",
   "GrowingPlantHeadBlock.performBonemeal": "a871d9df989d",
   "GrowingPlantHeadBlock.randomTick": "900651098c92",

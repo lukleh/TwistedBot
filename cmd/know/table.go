@@ -23,7 +23,7 @@ const introduction = `# What is known about the game
 
 How everything in Minecraft %s can be had, from empty hands. Made by ` + "`go run ./cmd/know -write`" + `; do not edit it here.
 
-This is the game, and not what the bot can do. ` + "`go run ./cmd/know plan cake`" + ` prints the plan for anything, ` + "`all`" + ` for everything.
+This is the game, and not what the bot can do: that stands under Actions. ` + "`go run ./cmd/know plan cake`" + ` prints the plan for anything, ` + "`all`" + ` for everything.
 
 | | there is a way | none in survival | missing |
 |---|---:|---:|---:|
@@ -78,6 +78,7 @@ func table() string {
 			fmt.Fprintf(&out, "- %s: %s\n", reason, strings.Join(none[reason], ", "))
 		}
 	}
+	out.WriteString(actionsTable())
 	out.WriteString(leftOut)
 	out.WriteString("\n## Plans\n\nTicks are guesses: twenty are a second. Looking for something is the most of it.\n")
 	for _, name := range goals {
