@@ -127,7 +127,7 @@ def test_rotten_flesh_is_no_food(field):  # noqa: F811
     assert living.food_of(field) == 6
 
 
-@skill("get a bed for the test")
+@skill("get a bed for the test", title=lambda world: "get a bed")
 async def get_bed(job):
     await living.get_bed(job)
 
