@@ -1687,6 +1687,30 @@ def test_builds_a_home_and_stays_there(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_uses_a_chest_at_home(arena, commander, morning):
+    """It puts away what it does not need to carry, and gets it from there when it needs it."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} cobblestone 576", f"give {BOT} granite 5")
+        bot.wait_for("put away {", 60)
+        assert held(arena, "chest") == held(arena, "granite") == 0 and 60 <= held(arena, "cobblestone") <= 64
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        there = arena(f"data get block ~{x - MIDDLE} {y} {z} Items")
+        assert "granite" in there and there.count("cobblestone") == 9, there
+        arena(f"clear {BOT} cobblestone")
+        wait_until(lambda: held(arena, "cobblestone") == 64, 60, "it takes them out again")
+        assert bot.count("next: take out cobblestone 64") == 1 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
     """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
     bot = join(arena, options=())

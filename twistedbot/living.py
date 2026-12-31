@@ -5,7 +5,7 @@ planner makes the steps, see planning.py. At night the bot sleeps or stays in a 
 import math
 from collections import Counter
 
-from . import gamedata, home, logbot, planning
+from . import gamedata, home, logbot, planning, storing  # noqa: F401, the last one is only for the planner
 from .collecting import collect, pick_up, source_of
 from .crafting import craft
 from .exploring import explore
@@ -186,7 +186,7 @@ async def take(job, coords, names):
 # ---- what it plans
 
 BASICS = ["hut", "tools", "food", "bed"]
-PLANNED = [*BASICS, "shelter", "stone tools", "torches", "home", "stock", "iron tools", "armor"]
+PLANNED = [*BASICS, "shelter", "stone tools", "torches", "home", "chest", "order", "stock", "iron tools", "armor"]
 
 
 @method("hut")
@@ -226,6 +226,15 @@ def torches(plan):
 @method("iron tools")
 def tools_of_iron(plan):
     yield [tool(kind, IRON_OR_BETTER) for kind in ("pickaxe", "sword", "axe")]
+
+
+@method(HAVE)
+def stands_at_home(plan, name, count):
+    """Near its home the bot makes things there and needs no other."""
+    mine = home_of(plan.job.world)
+    here = plan.job.world.bot.bot_object.position
+    if name in (TABLE, FURNACE) and mine and mine.entrance.distance(here) <= NEAR_HOME:
+        yield []
 
 
 @method("home")
