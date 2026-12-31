@@ -20,7 +20,8 @@ class Debug(PluginChatBase):
                 "'debug place item x y z', 'debug use x y z', also break, open and close, "
                 "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', "
                 "'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, "
-                "'debug explore' goes where it has not been")
+                "'debug explore' goes where it has not been, "
+                "'debug shelter' builds a hut for the night around the bot")
 
     def command(self, verb, args):
         if not args:
@@ -34,6 +35,8 @@ class Debug(PluginChatBase):
                 self.world.bot.jobs.order("hold item", item_name=item_name)
         elif subject == "explore":
             self.world.bot.jobs.order("explore")
+        elif subject == "shelter":
+            self.world.bot.jobs.order("take shelter")
         elif subject == "craft":
             self.craft(args)
         elif subject != "place" and subject not in SKILLS and subject not in WINDOWS:

@@ -5,6 +5,7 @@ from . import (  # noqa: F401, they register what the bot can do
     exploring,
     logbot,
     packets,
+    shelter,
     skills,
     sleeping,
     using,
@@ -39,6 +40,7 @@ class BotEntity:
         self.dangers = Dangers()
         self.hazards = Hazards()
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
+        self.hut = None  # that the bot has built around itself
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block

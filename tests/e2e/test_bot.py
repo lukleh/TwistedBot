@@ -1202,6 +1202,40 @@ def test_explores(bot, arena, commander):
         arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
 
 
+# ---- a hut for the night
+
+@pytest.mark.alone
+@pytest.mark.parametrize("place", ["open", "tree"])
+def test_takes_shelter_for_the_night(bot, arena, commander, night, place):
+    """Without a weapon among monsters. In the morning it takes its blocks with it."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12")
+    if place == "tree":
+        arena(f"fill ~4 {y} 0 ~4 {y + 4} 0 oak_log")
+    ask(commander, "debug shelter", timeout=60)
+    assert held(arena, "oak_planks") == (2 if place == "open" else 5)
+    cell = arena.cell()
+    for name, x, z in (("zombie", 7.5, 0.5), ("skeleton", -6.5, 6.5), ("spider", 0.5, 7.5), ("creeper", 5.5, -6.5)):
+        arena(f"summon {name} ~{x} {y} {z} {{PersistenceRequired:1b,Tags:[mob]}}")
+    time.sleep(20)
+    assert arena.health() == 20 and mobs_of(arena) == 4 and arena.cell() == cell
+    arena("kill @e[tag=mob]", "time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
+
+
+@pytest.mark.alone
+def test_leaves_its_hut_for_an_order(bot, arena, commander, night):
+    """The order does not need a step. What somebody else has placed there stays."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
+    ask(commander, "debug shelter", timeout=60)
+    x, y, z = arena.cell()
+    arena.rcon(f"setblock {x + 1} {y} {z} air")
+    arena.rcon(f"setblock {x + 1} {y} {z} dirt")
+    ask(commander, "debug inventoryselect stick", timeout=60)
+    assert held(arena, "oak_planks") == 11
+    assert "Test passed" in arena.rcon(f"execute if block {x + 1} {y} {z} dirt")
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
