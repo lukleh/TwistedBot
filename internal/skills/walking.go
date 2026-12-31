@@ -42,10 +42,10 @@ type Trip struct {
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
-	avoid   []path.Step
-	looked  []geom.Cell // where it went to see more
-	detour  float64     // blocks that it may still walk for that
-	reached int         // cells, by the last search
+	avoid  []path.Step
+	looked []geom.Cell // where it went to see more
+	detour float64     // blocks that it may still walk for that
+	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
 }
 
 // Go returns when the bot is there.
@@ -59,7 +59,8 @@ func (t *Trip) Go(j *bot.Job) {
 		if failed == nil {
 			return
 		}
-		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
+		// To where it gets farther than now. Of a treetop, a pit or a cave.
+		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && getOutOf(j, t.caught+mostPocket, priceOfDangers) {
 			hasGotOut = true
 			continue
 		}
@@ -103,7 +104,12 @@ func (t *Trip) once(j *bot.Job) {
 	getFree(j)
 	start := lands(j)
 	result := Search(j, path.Query{Start: start, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
-	t.reached = result.Reached.Len()
+	t.caught = 0
+	if n := result.Reached.Len(); result.Outcome != path.Found && result.Reached.IsClosed() {
+		t.caught = n
+	} else if n < mostPocket { // the search has ended at the goals before it knew
+		t.caught = 1
+	}
 	if result.Outcome != path.Found {
 		if way := t.wayToLook(j, start); way != nil {
 			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])

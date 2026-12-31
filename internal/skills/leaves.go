@@ -25,12 +25,12 @@ import (
 // jumps down from where it gets hurt, when that is better than all other ways, and places the earth and the rubble that it
 // has: under its feet, or over a gap. See laying.go.
 //
-// A trip does this by itself when it has found no way.
+// A trip does this by itself when it has looked at everything that it can walk to, and what it looks for is not there.
 
 var leavesLog = logbook.Log("LEAVES")
 
 const (
-	mostPocket      = 300 // cells; who can get to more is not caught
+	mostPocket      = 300 // cells. When it can walk to fewer, nobody has to ask whether it is caught
 	mostWaysOut     = 5   // when something is in the way that it did not know
 	ticksAround     = 8   // to turn to a block, to wait for the answer of the server and for the next one
 	caughtAnewTicks = 200 // until it tries again to get out from the same cell
@@ -164,10 +164,11 @@ type caughtAt struct {
 }
 
 // getOut when the bot is caught in a small place. It returns whether it is somewhere else now.
-func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket) }
+func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket, priceOfDangers) }
 
-// getOutOf a place with fewer cells than that, to where there are at least as many.
-func getOutOf(j *bot.Job, size int) bool {
+// getOutOf a place with fewer cells than that, to where there are at least as many. The price is that with which the bot
+// walks: what it does not walk to for that does not count.
+func getOutOf(j *bot.Job, size int, price func(*bot.Bot, *grid.View) func(from, to *path.Place) float64) bool {
 	b := j.Bot
 	last := bot.State[caughtAt](b)
 	for waited := 0; !standsOn(b).found && waited < mostLandingTicks; waited++ { // the head of a swimmer goes up and down
@@ -189,7 +190,7 @@ func getOutOf(j *bot.Job, size int) bool {
 			break
 		}
 		view := b.Grid.Freeze()
-		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: hands()}
+		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: hands(), WalkPrice: price(b, view)}
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
 		if found.Outcome == path.Found && len(found.Way) == 1 { // it is not caught
 			return here != start

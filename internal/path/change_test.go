@@ -496,7 +496,7 @@ func TestGetsOutOfSmallPlaces(t *testing.T) {
 				}
 				q := path.Query{Start: c.start, Out: size, Return: how, Hands: hands(0)}
 				result := wants(t, path.Find(context.Background(), c.g.Freeze(), q), path.Found)
-				if result.Reached.Len() >= 200 {
+				if result.Reached.Len() >= size-300+200 { // the place itself it looks at first, from there it has to know the way
 					t.Errorf("return %d: it has looked at %d cells", how, result.Reached.Len())
 				}
 				world, end := c.g.Freeze(), result.Way[len(result.Way)-1]

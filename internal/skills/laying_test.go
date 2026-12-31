@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -189,6 +190,61 @@ func (d *den) goesTo(goal geom.Cell, ticks int) (took int, isThere bool) {
 	return ticks, false
 }
 
+// ---- the places where a bot was caught
+
+// deepCave is that of caveMap, with stone around.
+func deepCave() (world *grid.Grid, at func(x, y, z int) geom.Cell) {
+	at = func(x, y, z int) geom.Cell { return geom.Cell{X: x - 136, Y: y - 50, Z: z + 501} }
+	world = testworld.New(3, "")
+	box(world, -48, -16, -48, 47, 14, 47, "stone")
+	names := map[rune]string{'.': "air", '#': "dirt", 's': "stone", 'w': "water", 'r': "granite", 'd': "dirt", 'a': "andesite",
+		'D': "diorite", 'G': "gravel", 'C': "coal_ore", 'U': "copper_ore", 'I': "iron_ore", 'E': "magma_block", 'A': "water", 'B': "water"}
+	for y, layer := range caveMap {
+		for z, row := range layer {
+			for x, kind := range row {
+				testworld.Put(world, at(136+x, 38+y, z-510), names[kind])
+			}
+		}
+	}
+	return world, at
+}
+
+// The bot had cobblestone and earth and no pickaxe. It has to get out of the cave from everywhere, whether it knows all of
+// it or has only seen what is in sight from there and from the land above.
+func TestGetsOutOfTheDeepCave(t *testing.T) {
+	for _, from := range []geom.Cell{{X: 146, Y: 45, Z: -500}, {X: 144, Y: 44, Z: -498}, {X: 146, Y: 47, Z: -500}, {X: 145, Y: 51, Z: -500},
+		{X: 144, Y: 58, Z: -501}, {X: 145, Y: 60, Z: -499}, {X: 144, Y: 63, Z: -500}} {
+		for _, isHidden := range []bool{false, true} {
+			for _, late := range []int{2, 0, 6} {
+				if late != 2 && (isHidden || from.Y > 45) {
+					continue
+				}
+				t.Run(fmt.Sprint(from, " hidden ", isHidden, " late ", late), func(t *testing.T) {
+					world, at := deepCave()
+					goal, spots := at(145, 65, -503), []geom.Cell(nil)
+					if isHidden {
+						spots = []geom.Cell{at(145, 65, -503), at(149, 65, -499), at(144, 63, -500)}
+					}
+					d := inDen(t, world, at(from.X, from.Y, from.Z), map[string]int{"cobblestone": 320, "dirt": 91}, spots...)
+					d.late = late
+					took, isOut := d.goesTo(goal, 6000)
+					most := 1000 // when it knows the cave. Otherwise it first looks for a way everywhere in it
+					if isHidden {
+						most = 5000
+					}
+					if !isOut {
+						t.Fatal("it is still in there, at ", d.Body.Position)
+					}
+					if len(d.laid) > 25 || took > most || d.refused > 0 {
+						t.Errorf("%d ticks, %d blocks placed, %d dug, %d refused", took, len(d.laid), len(d.dug), d.refused)
+					}
+					t.Logf("%d ticks, %d blocks placed, %d dug, least breath %d", took, len(d.laid), len(d.dug), d.leastOf)
+				})
+			}
+		}
+	}
+}
+
 // ---- alone in small worlds
 
 // aPit in ground that nobody can dig, with the land around it. Its bottom is at y 1.
@@ -333,6 +389,17 @@ func TestLooksAgainBeforeEachBlock(t *testing.T) {
 	}
 	if before > 4 || len(d.laid) != before {
 		t.Errorf("it had placed %d, and then %v", before, d.laid[before:])
+	}
+}
+
+// However large the place is: when there is no way out, the bot is caught.
+func TestGetsOutOfALargeClosedPlace(t *testing.T) {
+	d := inDen(t, aPit(4, 24, "obsidian"), geom.Cell{X: 12, Y: 1, Z: 12}, map[string]int{"cobblestone": 9})
+	if size := path.Flood(t.Context(), d.Grid.Freeze(), path.Query{Start: geom.Cell{X: 12, Y: 1, Z: 12}}).Len(); size < 2*mostPocket-100 {
+		t.Fatal("it is not that large:", size)
+	}
+	if took, isOut := d.goesTo(geom.Cell{X: 28, Y: 5, Z: 12}, 1500); !isOut || len(d.laid) > 6 {
+		t.Error(isOut, took, d.laid, d.Body.Position)
 	}
 }
 

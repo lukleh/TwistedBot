@@ -190,3 +190,16 @@ func TestCheckSeesThatABlockCannotBePlacedAnyMore(t *testing.T) {
 		}
 	}
 }
+
+func TestKnowsWhetherItIsClosedIn(t *testing.T) {
+	hall := ground(2, fill(-20, 1, -20, 20, 6, 20, "obsidian"), fill(-15, 1, -15, 15, 4, 15, "air"))
+	if reach := path.Flood(context.Background(), hall.Freeze(), path.Query{Start: here}); !reach.IsClosed() || reach.Len() < 900 {
+		t.Error("a large hall:", reach.IsClosed(), reach.Len())
+	}
+	if path.Flood(context.Background(), hall.Freeze(), path.Query{Start: here, MaxCells: 500}).IsClosed() {
+		t.Error("it has not seen all of it")
+	}
+	if path.Flood(context.Background(), ground(2).Freeze(), path.Query{Start: here}).IsClosed() {
+		t.Error("the land goes on where nothing is loaded")
+	}
+}

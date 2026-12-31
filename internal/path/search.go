@@ -57,6 +57,9 @@ type Query struct {
 	// Out makes a goal also of every place from which the bot can walk to at least so many cells. When the start is one,
 	// it is not caught, and the way has only the start.
 	Out int
+	// WalkPrice is the Price for that question, of when the bot only walks. For example it does not dive where it only
+	// goes somewhere, but it does to get out.
+	WalkPrice func(from, to *Place) float64
 }
 
 type Outcome int
@@ -90,6 +93,22 @@ type Reach struct {
 }
 
 func (r *Reach) Len() int { return len(r.search.closed) }
+
+// IsClosed is whether there is nothing more that the bot could get to, also not in the part of the world that the server
+// has not sent yet. Then it is caught, however large the place is.
+func (r *Reach) IsClosed() bool {
+	if !r.IsWhole {
+		return false
+	}
+	view := r.search.space.view
+	for place := range r.All() {
+		c := place.Cell
+		if !view.IsLoaded(c.X-1, c.Z) || !view.IsLoaded(c.X+1, c.Z) || !view.IsLoaded(c.X, c.Z-1) || !view.IsLoaded(c.X, c.Z+1) {
+			return false
+		}
+	}
+	return true
+}
 
 // Has is whether the bot can get to the cell, as far as the search has looked.
 func (r *Reach) Has(c geom.Cell) bool {
@@ -299,7 +318,7 @@ func (s *search) run() Outcome {
 	start := s.space.start
 	*s.at(start.id) = record{isKnown: true, isGoal: s.at(start.id).isGoal, leads: s.at(start.id).leads}
 	if s.query.Out > 0 {
-		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out})
+		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out, Price: s.query.WalkPrice})
 		if pocket.Len() >= s.query.Out {
 			return s.arrive(start.id)
 		}

@@ -2,6 +2,7 @@ package path
 
 import (
 	"context"
+	"maps"
 	"math"
 	"slices"
 
@@ -530,10 +531,12 @@ type outside struct {
 	size      int
 	view      *grid.View
 	pocket    *Reach
+	inPocket  map[geom.Cell]bool
 	space     *Space             // of the view, without hands
 	small     map[geom.Cell]bool // places from which it does not get far
 	hasLooked bool               // for the places around; before that it does not know any
 	areas     map[geom.Cell]*area
+	price     func(from, to *Place) float64
 	order     []*area // the same, always in the same order
 	level, up float64 // what a block of the way costs through rock or over a gap, aside and up or down
 }
@@ -547,7 +550,7 @@ type area struct {
 
 func newOutside(ctx context.Context, view *grid.View, q *Query, pocket *Reach) *outside {
 	o := &outside{ctx: ctx, size: q.Out, view: view, pocket: pocket, space: NewSpace(view), small: map[geom.Cell]bool{},
-		areas: map[geom.Cell]*area{}}
+		areas: map[geom.Cell]*area{}, price: q.WalkPrice}
 	rock := q.Hands.Rock / TicksPerBlock // a level step digs two blocks and one of a stair three
 	o.level, o.up = 1+2*rock, rock+0.5
 	if q.Hands.Put != nil && q.Hands.Blocks > 0 {
@@ -555,6 +558,7 @@ func newOutside(ctx context.Context, view *grid.View, q *Query, pocket *Reach) *
 		o.level, o.up = min(o.level, 1+put), min(o.up, put+0.5)
 	}
 	o.leaveOut(pocket)
+	o.inPocket = maps.Clone(o.small) // the first that it knows
 	return o
 }
 
@@ -644,7 +648,7 @@ func (o *outside) leaveOut(reach *Reach) {
 
 // getsFar is whether the bot is out when it is there. When not, it does not want to get there any more.
 func (o *outside) getsFar(c geom.Cell) bool {
-	reach := Flood(o.ctx, o.view, Query{Start: c, MaxCells: o.size})
+	reach := Flood(o.ctx, o.view, Query{Start: c, MaxCells: o.size, Price: o.price})
 	if reach.Len() < o.size {
 		o.leaveOut(reach)
 		return false
@@ -667,9 +671,13 @@ func (o *outside) has(c geom.Cell) (isOut, isAnother bool) {
 }
 
 // estimate is about what the way through rock or over a gap to the nearest place outside costs. It can be too much, when
-// there is a way around. Other caves are no place to go to, so it looks
+// there is a way around. In the pocket it is nothing: there the bot can walk to where the work is least, and to count
+// every block to there as work would make it build a ramp all the way. Other caves are no place to go to, so it looks
 // whether the nearest place is a large one before it counts on it.
 func (o *outside) estimate(c geom.Cell) float64 {
+	if o.inPocket[c] {
+		return 0
+	}
 	for len(o.order) > 0 {
 		var best *area
 		nearest := math.Inf(1)

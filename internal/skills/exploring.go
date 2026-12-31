@@ -73,7 +73,9 @@ func explore(j *bot.Job) {
 		if found.isCaught {
 			hasGotOut = true
 			j.LookAfterItself()
-			getOutOf(j, found.size+mostPocket)
+			getOutOf(j, found.size+mostPocket, func(_ *bot.Bot, view *grid.View) func(from, to *path.Place) float64 {
+				return (&legSearch{view: view}).priceOfDepth
+			})
 			continue
 		}
 		if len(found.way) == 0 {
