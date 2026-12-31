@@ -1800,6 +1800,15 @@ def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
         wait_until(lambda far=far: math.dist(arena.position()[::2], arena.position(COMMANDER)[::2]) < 3.5, 20,
                    "it comes")
         wait_until(is_closed, 5, "it closes the door")
+def test_wears_the_best_armor(bot, arena):
+    """Also instead of a worse one, with a full inventory."""
+    def wears(slot, name):
+        return f"minecraft:{name}" in arena(f"data get entity {BOT} equipment.{slot}.id")
+    arena(f"give {BOT} iron_chestplate", f"give {BOT} leather_boots", f"give {BOT} golden_helmet")
+    wait_until(lambda: wears("chest", "iron_chestplate") and wears("feet", "leather_boots"), 10, "it wears them")
+    arena(f"give {BOT} diamond_boots", f"give {BOT} iron_sword 36")
+    wait_until(lambda: wears("feet", "diamond_boots") and wears("head", "golden_helmet"), 10, "it wears the better one")
+    assert held(arena, "leather_boots") == held(arena, "iron_chestplate") == 1
 
 
 def test_torch_beside_the_commander_in_the_evening(bot, arena, commander, morning):

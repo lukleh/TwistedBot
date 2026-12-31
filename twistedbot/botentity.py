@@ -17,6 +17,7 @@ from . import (  # noqa: F401, they register what the bot can do
     sleeping,
     using,
     utils,
+    wearing,
     windows,
 )
 from .danger import Dangers
