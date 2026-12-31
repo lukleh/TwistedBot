@@ -80,7 +80,7 @@ func (g *game) ends(order bot.Order, ticks int) bot.Outcome {
 			}
 		}
 	}
-	g.t.Fatalf("it is still at %v after %d ticks", g.Body.Position, ticks)
+	g.t.Fatalf("it is still at %v", g.Body.Position)
 	return bot.Outcome{}
 }
 

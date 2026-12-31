@@ -79,6 +79,9 @@ type Died struct{}
 // NewSurroundings means that the bot is somewhere else: it has joined, died, gone through a portal or lost the connection.
 type NewSurroundings struct{}
 
+// Ending is the end of the program. What has to be kept is written now.
+type Ending struct{}
+
 // Obey does what stands on a line from the commander or from the terminal.
 func (b *Bot) Obey(line string) {
 	words := words(line)

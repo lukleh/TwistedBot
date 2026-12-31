@@ -22,7 +22,7 @@ func Debug(b *bot.Bot) {
 			"'debug get 5 beef' or 'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close, " +
 			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', " +
 			"'debug shelter' builds a hut for the night around the bot, " +
-			"'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table"},
+			"'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, 'debug explore'"},
 		Do: func(args []string) {
 			if len(args) == 0 {
 				b.Chat.Say("debug what?")
@@ -61,6 +61,9 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	}
 	if what == "craft" {
 		return craftOrder(args)
+	}
+	if what == "explore" {
+		return Explore(), ""
 	}
 	if !slices.Contains([]string{"place", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
 		return order, "unknown subject"

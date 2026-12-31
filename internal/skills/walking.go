@@ -30,8 +30,8 @@ const (
 
 	mostLookouts    = 40 // on one way
 	cellsToLookFrom = 20000
-	mostDetour      = 40 // blocks, and this many times the distance to the goal
-	farthestDetour  = 3
+	mostExtra       = 40 // blocks, and this many times the distance to the goal
+	extraPerBlock   = 3
 	mostFall        = 3
 )
 
@@ -149,7 +149,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 			}
 			best, least = reach.WayTo(place.Cell), total
 		}
-		if least > mostDetour+farthestDetour*distanceToNearest(from, goals) {
+		if least > mostExtra+extraPerBlock*distanceToNearest(from, goals) {
 			return nil
 		}
 		return best

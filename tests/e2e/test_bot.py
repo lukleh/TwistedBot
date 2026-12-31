@@ -2004,7 +2004,7 @@ def test_explores(bot, arena, commander):
         here = arena.cell()
         assert here[1] == y and min(math.dist(here, place) for place in places) > 20
         places.append(here)
-        arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
+        arena(f"tp {COMMANDER} ~{here[0]} {y} {here[2]}")
 
 
 def test_explores_elsewhere_when_the_place_is_flooded(bot, arena, commander):

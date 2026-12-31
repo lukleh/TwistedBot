@@ -17,7 +17,7 @@ import (
 
 const (
 	firstLogs     = 32 // for which it looks for a way at once, twice as many after each time without one
-	mostBefore    = 6  // blocks before a log
+	mostBefore    = 6  // blocks before the one that it wants
 	mostLooks     = 3  // when something changes while it looks
 	lookAgainTick = 40
 	softLanding   = path.MaxFall
