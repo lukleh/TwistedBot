@@ -1,0 +1,154 @@
+"""Ways from the loot tables: to dig, to kill, to shear, to open, to fish and what else gives by such a table."""
+
+import collections
+
+from . import costs, drops
+from .book import item, there, used
+from .hands import Hands
+
+FIRE = "other:fire"  # something to set a mob on fire
+# Tables of the folder gameplay that a class asks for: what the bot does, what has to be there, ticks at work, waiting.
+GAMEPLAY = {
+    "fishing": ("fish", [there("item:fishing_rod"), there("block:water")], costs.FISH, 0, "FishingHook.retrieve"),
+    "piglin_bartering": ("barter", [used("item:gold_ingot"), there("mob:piglin")], costs.BARTER, 0,
+                         "PiglinAi.stopHoldingOffHandItem"),
+    "cat_morning_gift": ("sleep", [there("mob:cat{tame}"), there("other:bed"), there("other:dark")], 200, 0,
+                         "Cat$CatRelaxOnOwnerGoal.giveMorningGift"),
+    "chicken_lay": ("wait", [there("mob:chicken")], 0, 9000, "Chicken.aiStep"),
+    "armadillo_shed": ("wait", [there("mob:armadillo")], 0, 9000, "Armadillo.customServerAiStep"),
+    "turtle_grow": ("wait", [used("mob:turtle{baby}")], 0, 24000, "Turtle.ageBoundaryReached"),
+    "panda_sneeze": ("wait", [there("mob:panda{baby}")], 0, 24000, "Panda.afterSneeze"),
+    "sniffer_digging": ("wait", [there("mob:sniffer")], 0, 9600, "Sniffer.dropSeed"),
+}
+CONTAINERS = ("chests", "barrels", "dispensers", "pots", "spawners")
+
+
+def add(book, game):
+    hands = Hands(game)
+    book.way("none", "other:hand", source="the body")
+    for name, table in game.loot.items():
+        folder, _, rest = name.partition("/")
+        source = f"loot_table/{name}"
+        found = drops.drops(game, table)
+        if folder == "blocks":
+            digging(book, game, hands, source, found, [b for b, *t in game.tables["table"] if t == [name]])
+        elif folder == "entities":
+            if "/" not in rest:  # the others are parts of these
+                killing(book, hands, source, found, rest)
+        elif folder == "shearing":
+            if "/" not in rest:
+                shearing(book, source, found, rest)
+        elif folder in CONTAINERS:
+            for needs, gives in by_needs(found):
+                book.way("open", gives, used(f"loot:{name}"), *extra(needs), ticks=costs.OPEN, source=source)
+        elif folder == "archaeology":
+            for needs, gives in by_needs(found):
+                book.way("brush", gives, used(f"loot:{name}"), there("item:brush"), *extra(needs), ticks=costs.BRUSH,
+                         source=source)
+        elif folder == "charged_creeper":
+            if rest == "root":
+                for needs, gives in by_needs(found):
+                    victim = next(what for kind, what in needs if kind == "victim")
+                    book.way("lure", gives, used("mob:creeper{charged}"), used(f"mob:{victim}"), ticks=costs.LURE,
+                             source=source)
+        elif folder == "gameplay":
+            gameplay(book, source, found, rest)
+        elif folder not in ("harvest", "till", "carve", "brush", "equipment"):  # those are in rules.json
+            raise SystemExit(f"{source}: nobody knows what this table is for")
+
+
+def by_needs(found):
+    """[(needs, gives)], in the order of the table. What has the same needs comes together."""
+    out = collections.defaultdict(dict)
+    for d in found:
+        if d.item != "air":
+            out[d.needs][name_of(d.item)] = d.mean, d.chance
+    return out.items()
+
+
+def name_of(name):
+    kind, brace, what = name.partition("{")
+    return item(kind, what[:-1] if brace else "")
+
+
+def extra(needs):
+    """The needs that are about the place."""
+    for need in sorted(needs):
+        if need[0] == "biome":
+            yield there([f"place:{b}" for b in need[1]])
+        elif need[0] == "lightning":
+            yield there("other:thunder")
+        elif need[0] == "fire":
+            yield there(FIRE)
+        else:
+            raise SystemExit(f"nobody knows what to do for {need}")
+
+
+def digging(book, game, hands, source, found, blocks):
+    for needs, gives in by_needs(found):
+        if any(name.startswith("item:dynamic") for name in gives):  # the sherds of a pot, in rules.json
+            continue
+        kinds = dict(needs)
+        if (state := kinds.pop("state", None)) is not None:
+            names = [f"block:{b}{{{state}}}" for b in blocks if state_exists(game, b, state)]
+        else:
+            names = [f"block:{b}" for b in blocks]
+        if game.hardness[blocks[0]] < 0:
+            continue
+        only = kinds.pop("tool", None) or (["shears"] if "shears" in kinds else None)
+        kinds.pop("shears", None)
+        with_silk = "silk" in kinds
+        kinds.pop("silk", None)
+        if tool := hands.digging(blocks[0], with_silk, only):
+            book.way("dig", gives, used(names), tool, *extra(kinds.items()), source=source)
+
+
+def state_exists(game, block, state):
+    return all(part.partition("=")[0] in game.first_state[block] for part in state.split(","))
+
+
+def killing(book, hands, source, found, mob):
+    for needs, gives in by_needs(found):
+        kinds = dict(needs)
+        name = f"mob:{mob}{{{kinds.pop('is')}}}" if "is" in kinds else f"mob:{mob}"
+        if killer := kinds.pop("killer", None):
+            book.way("lure", gives, used(name), there(killers(hands.game, killer)), *extra(kinds.items()),
+                     ticks=costs.LURE, danger=hands.danger(mob), source=source)
+            continue
+        book.way("kill", gives, used(name), hands.fighting(mob), *extra(kinds.items()), danger=hands.danger(mob),
+                 source=source)
+
+
+def killers(game, name):
+    if name in game.registries["entity_type"] or "{" in name:
+        return [f"mob:{name}"]
+    return [f"mob:{m}" for m in game.tag(name, "entity_type")]
+
+
+def shearing(book, source, found, mob):
+    for needs, gives in by_needs(found):
+        kinds = dict(needs)
+        name = f"mob:{mob}{{{kinds.pop('is')}}}" if "is" in kinds else f"mob:{mob}"
+        book.way("shear", gives, there(name), there("item:shears"), *extra(kinds.items()), ticks=costs.SHEAR,
+                 source=source)
+
+
+def gameplay(book, source, found, name):
+    if name.startswith("fishing/"):  # they are parts of fishing
+        return
+    if name.startswith("hero_of_the_village/"):
+        job = name.partition("/")[2].removesuffix("_gift")
+        whom = {"baby": "villager{baby}", "unemployed": "villager"}.get(job, f"villager{{{job}}}")
+        action, *rest = ("wait", [there(f"mob:{whom}"), there("effect:hero_of_the_village")], 0, 600,
+                         "GiveGiftToHero.throwGift")
+    else:
+        action, *rest = GAMEPLAY[name]
+    needs, ticks, wait, method = rest
+    for kinds, gives in by_needs(found):
+        kinds = dict(kinds)
+        mine = needs
+        if "is" in kinds:  # a chicken of one kind
+            mine = [there(f"mob:{name.partition('_')[0]}{{{kinds.pop('is')}}}")]
+        book.way(action, gives, *mine, *extra(kinds.items()), ticks=ticks, wait=wait, source=f"{source}, {method}")
+
+

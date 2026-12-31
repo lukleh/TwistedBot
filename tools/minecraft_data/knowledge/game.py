@@ -39,6 +39,18 @@ class Game:
             report = json.loads((self.reports / f"minecraft/components/item/{item}.json").read_text())
             self.components[item] = {strip(k): v for k, v in report["components"].items()}
         self.tags = {}
+        self.first_state = {}  # block -> property -> value, as it is when nobody has changed it
+        for name, block in json.loads((self.reports / "blocks.json").read_text()).items():
+            self.first_state[strip(name)] = next(s.get("properties", {}) for s in block["states"] if s.get("default"))
+        self.hardness, self.needs_tool = {}, {}
+        for line in (work / "blocks.txt").read_text().splitlines():
+            if line.startswith("B "):
+                _, name, _, _, _, hardness, needs_tool = line.split(" ")
+                self.hardness[name], self.needs_tool[name] = float(hardness), needs_tool == "true"
+        self.category = {n: v for n, v in self.tables["entity"]}  # mob -> monster, creature, misc...
+        self.attributes = collections.defaultdict(dict)  # mob -> attribute -> value
+        for mob, name, value in self.tables["attribute"]:
+            self.attributes[mob][name] = float(value)
         self.item_of = dict(self.tables["item"])  # block -> what places it, air for nothing
 
     def files(self, kind):
@@ -50,6 +62,16 @@ class Game:
     @functools.cached_property
     def loot(self):
         return dict(self.files("loot_table"))
+
+    @functools.cached_property
+    def enchantments(self):
+        return dict(self.files("enchantment"))
+
+    @functools.cached_property
+    def smelted(self):
+        """What comes of an item in a furnace."""
+        recipes = [r for _, r in self.files("recipe") if strip(r["type"]) == "smelting"]
+        return {name: strip(r["result"]["id"]) for r in recipes for name in self.any_of(r["ingredient"])}
 
     def tag(self, name, kind="item"):
         """What is in a tag, with nested tags resolved, in the order of the file."""

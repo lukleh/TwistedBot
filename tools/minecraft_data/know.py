@@ -11,7 +11,7 @@ import gzip
 import json
 from pathlib import Path
 
-from knowledge import items
+from knowledge import items, loot
 from knowledge.book import Book
 from knowledge.game import Game
 
@@ -22,6 +22,7 @@ def make(work):
     game = Game(work)
     book = Book(game.version)
     items.add(book, game)
+    loot.add(book, game)
     return book
 
 
