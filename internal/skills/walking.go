@@ -91,16 +91,21 @@ func standsOn(b *bot.Bot) spot {
 	return spot{cell, ok}
 }
 
+// lands is the cell that carries the bot, if need be after a jump or a fall.
+func lands(j *bot.Job) geom.Cell {
+	var here spot
+	j.Until(func() bool { here = standsOn(j.Bot); return here.found }, fallTicks, routine.Moved, "in the air")
+	return here.cell
+}
+
 func (t *Trip) once(j *bot.Job) {
+	lands(j)
 	getFree(j)
-	start := standsOn(j.Bot)
-	if !start.found {
-		routine.Fail(routine.Moved, "in the air")
-	}
-	result := Search(j, path.Query{Start: start.cell, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
+	start := lands(j)
+	result := Search(j, path.Query{Start: start, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
 	t.reached = result.Reached.Len()
 	if result.Outcome != path.Found {
-		if way := t.wayToLook(j, start.cell); way != nil {
+		if way := t.wayToLook(j, start); way != nil {
 			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])
 			t.walk(j, way)
 			t.avoid = nil
@@ -109,10 +114,10 @@ func (t *Trip) once(j *bot.Job) {
 			return
 		}
 		t.avoid = nil
-		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start.cell, oneOf(t.Goals), result.Outcome,
+		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start, oneOf(t.Goals), result.Outcome,
 			result.Reached.Len())
 	}
-	if start != standsOn(j.Bot) {
+	if standsOn(j.Bot) != (spot{start, true}) {
 		routine.Fail(routine.Moved, "the bot has moved during the search")
 	}
 	way := result.Way
