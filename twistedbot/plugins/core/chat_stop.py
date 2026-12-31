@@ -8,7 +8,7 @@ class Stop(PluginChatBase):
 
     @property
     def help(self):
-        return "cancel current activity"
+        return "cancel current activity and wait for the next order"
 
     def command(self, verb, args):
         self.world.bot.jobs.stop()
