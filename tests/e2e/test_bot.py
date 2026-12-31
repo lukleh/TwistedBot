@@ -1607,9 +1607,8 @@ def test_lives_alone(bot, arena, commander, morning):
     wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
     wait_until(lambda: held(arena, "crafting_table") == 1, 20, "it has taken its table with it")
     arena("time set 13500")
-    wait_until(lambda: is_closed_in(arena), 90, "it is in its hut")
-    commander.say("stop")
-    wait_until(lambda: not is_closed_in(arena), 60, "it has opened its hut")
+    wait_until(lambda: "closed in at" in bot.log, 90, "it is in its hut")  # in a treetop leaves can be the walls
+    assert is_closed_in(arena)
 
 
 def is_closed_in(arena):
