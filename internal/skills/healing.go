@@ -24,10 +24,12 @@ func healAlone(b *bot.Bot) func(*bot.Job) {
 		return nil
 	}
 	mine, hasHome := homeOf(b)
-	if hasHome && mine.Entrance.Vec().Distance(b.Body.Position) <= walkInTheDark {
+	hasHut := amountOf(b, hutStuff) >= blocksForHut || housingOf(b).isClosedIn(b)
+	staysDown := hasHut && isDark(b) && isUnderGround(&b.Grid.View, feetOf(b)) // not through the dark to its home
+	if hasHome && !staysDown && mine.Entrance.Vec().Distance(b.Body.Position) <= walkInTheDark {
 		return func(j *bot.Job) { heal(j, func() { goHome(j, mine) }) }
 	}
-	if amountOf(b, hutStuff) >= blocksForHut || housingOf(b).isClosedIn(b) {
+	if hasHut {
 		return func(j *bot.Job) {
 			heal(j, func() {
 				if !housingOf(b).isClosedIn(b) {

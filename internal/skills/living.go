@@ -12,7 +12,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// Living alone: the bot asks its planner what to do next, does it, and asks again. The night is a need, see Upkeep.
+// Living alone: the bot asks its planner what to do next, does it, and asks again. At night it does what is under a roof or
+// under the ground, and only when there is nothing of that it sleeps. See night.go for how it gets there.
 
 var (
 	livingLog   = logbook.Log("LIVING")
@@ -115,6 +116,7 @@ func (l *living) searchesNow(b *bot.Bot) map[string]plan.Search {
 
 // Living is the plugin with the command "live".
 func Living(b *bot.Bot) {
+	housingOf(b).meanwhile = workInside
 	b.Command(bot.Command{Verb: "live", Do: func([]string) { b.Jobs.Give(Live()) },
 		Help: []string{"bot lives on its own: gets wood, tools, food and a bed, and is safe at night"}})
 }
@@ -132,20 +134,50 @@ func live(j *bot.Job) {
 				livingLog.Msg("I do not get my things: %s", failed.Detail)
 			}
 		}
-		liveOn(j)
+		if !liveOn(j) {
+			if isTimeToGoIn(j.Bot) {
+				func() {
+					defer j.OnlyStaying()()
+					spendNight(j)
+				}()
+			} else {
+				rest(j)
+			}
+		}
 		j.Tick()
 	}
 }
 
-// liveOn does one step.
-func liveOn(j *bot.Job) {
+func rest(j *bot.Job) {
+	defer j.Doing("rest, there is nothing that I could do now")()
+	j.Wait(restTicks)
+}
+
+// workInside is one step while it is closed in.
+func workInside(j *bot.Job) {
+	if !isAlone(j.Bot) || !liveOn(j) {
+		routine.Fail(routine.NotFound, "there is nothing that I could do in here")
+	}
+}
+
+// hasWork is whether there is a step for it now, if it was in another place.
+func hasWork(j *bot.Job, place func(*facts)) bool {
+	if !isAlone(j.Bot) {
+		return false
+	}
+	now := factsOf(j.Bot)
+	place(&now)
+	_, ok := makePlan(j, nil, now).Next()
+	return ok
+}
+
+// liveOn does one step. False when there is none now.
+func liveOn(j *bot.Job) bool {
 	b, l := j.Bot, livingOf(j.Bot)
-	made := makePlan(j, nil)
+	made := makePlan(j, nil, factsOf(b))
 	step, ok := made.Next()
 	if !ok {
-		defer j.Doing("rest, there is nothing that I could do now")()
-		j.Wait(restTicks)
-		return
+		return false
 	}
 	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
 	for _, wanted := range made.Steps() {
@@ -168,18 +200,20 @@ func liveOn(j *bot.Job) {
 		} else {
 			l.refuse(b, step.Key)
 		}
-		return
+		return true
 	}
 	delete(l.searches, step.Key)
 	delete(l.refused, step.Key)
 	livingLog.Msg("done: %v, after %d ticks", step, j.Ticks-ticks)
+	return true
 }
 
 // makePlan for the goals, or for all of them when they are nil, with what the bot has now. On another thread.
-func makePlan(j *bot.Job, goals []string) *plan.Plan {
+func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 	defer j.Doing("plan")()
 	b := j.Bot
-	planner, now, question := plannerOf(b), factsOf(b), questionOf(b, goals)
+	planner, question := plannerOf(b), questionOf(b, goals)
+	question.Table = now.hasWorkshop()
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {
@@ -199,6 +233,10 @@ func questionOf(b *bot.Bot, goals []string) plan.Question {
 	q := plan.Question{Has: map[string]int{}, Special: map[string]int{}, Refused: livingOf(b).refusedNow(b), Goals: goals,
 		Searches: livingOf(b).searchesNow(b), Together: len(basicGoals), Stays: hasToStay(b),
 		Late: b.Dimension.Name == overworld && isEvening(b)}
+	if isAlone(b) && (isTimeToGoIn(b) || housingOf(b).isInUse) { // also by day when it is closed in to get well
+		now, _ := timeOfDay(b)
+		q.Dark = max(1, lightTicks-now)
+	}
 	for _, slot := range b.Inventory.Occupied() {
 		if stack := b.Inventory.Slots[slot]; isPlain(stack) {
 			q.Has[stack.Name()] += stack.Count
