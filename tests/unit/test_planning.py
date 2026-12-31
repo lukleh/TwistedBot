@@ -287,6 +287,21 @@ def test_a_sword_before_a_stock(field):  # noqa: F811
     assert "craft at my table stone_pickaxe 1" in steps and not any("torch" in step or "iron" in step for step in steps)
 
 
+def test_makes_armor_as_soon_as_there_is_iron_for_a_piece(field):  # noqa: F811
+    """A chestplate needs 8 ingots, all four pieces 24. Without one some pillagers have nearly killed the bot, while it
+    was looking for the rest of the iron."""
+    after_tools = living.PLANNED[living.PLANNED.index("iron tools") + 1:]
+
+    def next_ones():
+        return texts(run(planning.make(Runner(field), after_tools, {}, together=1)))
+
+    give(field, {"iron_ingot": 10, "crafting_table": 1})
+    assert next_ones() == ["craft at my table iron_chestplate 1"]
+    tools = {"crafting_table": 1, "stone_pickaxe": 1, "furnace": 1, "coal": 9}
+    give(field, {"iron_ingot": 2, "iron_chestplate": 1, **tools})
+    assert next_ones()[0] == "get more raw_iron 5"  # for the leggings only
+
+
 def test_goes_on_with_the_next_goal_when_there_is_no_way_to_a_basic_one(field):  # noqa: F811
     give(field, {**DONE, "beef": 10, "dirt": 20})
     later = {step.key: 10 ** 6 for step in make(field, ["bed"]).steps if "wool" in str(step) or "explore" in str(step)}

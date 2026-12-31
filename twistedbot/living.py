@@ -186,7 +186,8 @@ async def take(job, coords, names):
 # ---- what it plans
 
 BASICS = ["hut", "tools", "food", "bed"]
-PLANNED = [*BASICS, "shelter", "stone tools", "torches", "home", "chest", "order", "stock", "iron tools", "armor"]
+ARMOR = ["chestplate", "leggings", "helmet", "boots"]  # a goal for each: it wears one before it has iron for all
+PLANNED = [*BASICS, "shelter", "stone tools", "torches", "home", "chest", "order", "stock", "iron tools", *ARMOR]
 
 
 @method("hut")
@@ -256,10 +257,14 @@ def stock(plan):
     yield [*enough, have(LOGS, STOCK_OF_LOGS, stays=True), have("cobblestone", STOCK_OF_STONE, stays=True)]
 
 
-@method("armor")
-def armor(plan):
-    yield [have([f"{material}_{piece}" for material in ("iron", "diamond", "netherite")], stays=True)
-           for piece in ("chestplate", "leggings", "helmet", "boots")]
+def armor(piece):
+    @method(piece)
+    def piece_of_armor(plan):
+        yield [have([f"{material}_{piece}" for material in ("iron", "diamond", "netherite")], stays=True)]
+
+
+for piece in ARMOR:
+    armor(piece)
 
 
 def tool(kind, materials):
