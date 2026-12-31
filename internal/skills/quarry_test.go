@@ -38,7 +38,7 @@ func tagsOfGround() protocol.Tags {
 	is := map[string]func(string) bool{
 		"mineable/pickaxe": func(n string) bool {
 			return strings.HasSuffix(n, "stone") || strings.HasSuffix(n, "_ore") || strings.HasSuffix(n, "_bricks") ||
-				slices.Contains([]string{"deepslate", "andesite", "granite", "bedrock"}, n)
+				slices.Contains([]string{"deepslate", "andesite", "granite", "bedrock", "furnace"}, n)
 		},
 		"mineable/shovel": func(n string) bool {
 			return slices.Contains([]string{"dirt", "grass_block", "gravel", "sand", "mud", "clay", "snow"}, n)
