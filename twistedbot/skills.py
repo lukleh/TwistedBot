@@ -33,7 +33,7 @@ async def look_at_player(job):
 
 
 async def look_at(job, entity):
-    job.bot.turn_to_point(job.body, entity.position_eyelevel)
+    job.bot.look_towards(job.body, entity.position_eyelevel)
     await job.tick()
 
 
