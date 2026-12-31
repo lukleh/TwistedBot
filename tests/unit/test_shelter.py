@@ -9,7 +9,7 @@ from test_using import UsingServer
 
 from twistedbot import shelter, wire
 from twistedbot.digging import tool_rules
-from twistedbot.jobs import Reason
+from twistedbot.jobs import Failed, Reason
 from twistedbot.utils import Vector
 
 MIDNIGHT, NOON = 18000, 6000
@@ -488,7 +488,7 @@ def test_slides_into_the_cell(field, server, monkeypatch):  # noqa: F811
     """The server places nothing into the bot, so it has to stand in the cell with its whole body."""
     travel, ways = shelter.travel, []
 
-    async def travel_fast(job, cell):
+    async def travel_fast(job, cell, **kwargs):
         await travel(job, cell)
         if not ways:
             job.body.velocities = Vector(0, 0, -0.2)
@@ -496,3 +496,19 @@ def test_slides_into_the_cell(field, server, monkeypatch):  # noqa: F811
     monkeypatch.setattr(shelter, "travel", travel_fast)
     assert order(field, server, "take shelter").reason is None
     assert is_closed(field) and count(field) == 10 and len(server.using.clicks) == 10
+
+
+def test_builds_where_a_danger_has_driven_it(field, server, monkeypatch):  # noqa: F811
+    """On the way back through the dark other monsters would only drive it away again."""
+    travel, goals = shelter.travel, []
+
+    async def driven_away(job, cell, **kwargs):
+        goals.append(cell)
+        if len(goals) <= shelter.MAX_ATTEMPTS:  # more often than it tries places that are not good
+            job.body.set_xyz(8.5 * len(goals), 1, 0.5)
+            job.interruptions += 1
+            raise Failed(Reason.NO_PATH, "no path")
+        await travel(job, cell, **kwargs)
+    monkeypatch.setattr(shelter, "travel", driven_away)
+    assert order(field, server, "take shelter").reason is None and is_closed(field)
+    assert field.bot.bot_object.position.x > 8 * shelter.MAX_ATTEMPTS - 5
