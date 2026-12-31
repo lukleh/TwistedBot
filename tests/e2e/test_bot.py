@@ -434,7 +434,7 @@ def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
     commander.say("follow")
     if persistent == "false":
         wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
-        assert "cut a way through the leaves" in bot.log
+        assert "through oak_leaves" in bot.log
     else:
         time.sleep(8)
         assert arena.distance(0.5, 0.5) < 1
@@ -2366,7 +2366,7 @@ def test_gets_down_from_the_trunk_that_it_has_cut(bot, arena, commander):
     arena(f"tp {BOT} ~8.5 {top + 1} 6.5", f"tp {COMMANDER} ~0.5 {y} 0.5")
     commander.say("follow")
     wait_until(lambda: arena.distance(0.5, 0.5) < 3.5, 40, "the bot is there")
-    assert "cut a way through the tree" in bot.log and arena.health() == 20
+    assert re.search("get out from .*through .*birch_log", bot.log) and arena.health() == 20
 
 
 @pytest.mark.alone  # the bots of the others would take them
