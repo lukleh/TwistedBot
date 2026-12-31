@@ -233,7 +233,7 @@ public class Know {
         try (JarFile file = new JarFile(new java.io.File(jar.toURI()))) {
             for (var entry : java.util.Collections.list(file.entries())) {
                 String path = entry.getName();
-                if (path.matches("net/minecraft/(world|server/(level|network))/.*\\.class")) {
+                if (path.matches("net/minecraft/(world|server/(level|network)|core/cauldron)/.*\\.class")) {
                     ClassModel c = ClassFile.of().parse(file.getInputStream(entry).readAllBytes());
                     sums(c).forEach((name, sum) -> w.println("method "
                             + path.substring(path.lastIndexOf('/') + 1, path.length() - 6) + "." + name + " " + sum));

@@ -3,14 +3,14 @@
     says     what happens, for people
     class    where it is written, with the methods
     for      name -> values, to write a rule once for many: a list, a tag such as "#item:wool", or a table of Know.java,
-             "@weathers" for a pair of names "from,to"
+             "@weathers" for a pair of names "from,to", or "@colour"
     action   one of those in book.py
     gives    thing -> number
     uses     thing -> number that is used up
     with     things that are there afterwards
     tools    things that wear out by one use
     fight    a mob that has to be killed for it, with any weapon
-    ticks, once, wait, danger, itself, when: as in book.py
+    ticks, once, wait, danger, itself, when: as in book.py; a word is one of costs.py
 
 "item:a|item:b" is any of them, and "item:#planks" any of the tag.
 """
@@ -41,11 +41,11 @@ def add(book, game):
 
 def choices(game, given):
     """[{name: value}, ...]: all combinations."""
-    parts = []
+    parts, tables = [], game.tables | {"colour": [[to.removesuffix("_concrete")] for _, to in game.tables["concrete"]]}
     for names, values in given.items():
         names = names.split(",")
         if isinstance(values, str) and values.startswith("@"):
-            rows = game.tables[values[1:]]
+            rows = tables[values[1:]]
         else:
             rows = [v if isinstance(v, list) else [v] for v in expand(game, values)]
         parts.append([dict(zip(names, row, strict=True)) for row in rows])
@@ -81,15 +81,17 @@ class Braces(dict):
 def one(book, game, hands, rule, values):
     needs = [used(names(game, k, values), n) for k, n in rule.get("uses", {}).items()]
     needs += [there(names(game, k, values)) for k in rule.get("with", [])]
-    danger = rule.get("danger", 0)
+    cost = {k: number(rule.get(k, 0)) for k in ("once", "ticks", "wait", "danger", "itself")}
     if "tools" in rule:
-        needs.append(tool(dict.fromkeys(names(game, rule["tools"], values), rule.get("ticks", 0))))
+        needs.append(tool(dict.fromkeys(names(game, rule["tools"], values), cost.pop("ticks"))))
     if "fight" in rule:
         mob = names(game, "mob:" + rule["fight"], values)[0]
         needs += [used(mob), hands.fighting(mob[4:].partition("{")[0])]
-        danger += hands.danger(mob[4:].partition("{")[0])
+        cost["danger"] += hands.danger(mob[4:].partition("{")[0])
     gives = {names(game, k, values)[0]: n for k, n in rule["gives"].items()}
-    ticks = 0 if "tools" in rule else rule.get("ticks", 0)
-    book.way(rule["action"], gives, *needs, once=rule.get("once", 0),
-             ticks=getattr(costs, ticks) if isinstance(ticks, str) else ticks, wait=rule.get("wait", 0), danger=danger,
-             itself=rule.get("itself", 0), when=[tuple(c) for c in rule.get("when", [])], source=rule["class"])
+    book.way(rule["action"], gives, *needs, **cost, when=[tuple(c) for c in rule.get("when", [])], source=rule["class"])
+
+
+def number(cost):
+    """Also by its name in costs.py."""
+    return getattr(costs, cost) if isinstance(cost, str) else cost

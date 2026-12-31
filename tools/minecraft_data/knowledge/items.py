@@ -134,7 +134,7 @@ def add_components(book, game):
             chance = chance_of_layer(numbers[strip(compost["layers"])])
             facts["compost"] = chance
             # The first layer always works, six more have to, and the eighth comes by itself.
-            book.way("use on block", {"item:bone_meal": 1 / (1 + 6 / chance)}, used(item(name)),
+            book.way("use on block", {"block:composter{level=8}": 1 / (1 + 6 / chance)}, used(item(name)),
                      there("block:composter"), ticks=costs.USE, source=f"component compostable of {name}")
         if "consumable" in components:
             consume(book, name, components, facts)

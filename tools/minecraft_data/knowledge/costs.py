@@ -31,6 +31,8 @@ RESTOCK = 6000  # it sells everything twice or three times a day
 TAKES_JOB = 600
 BOOK_PRICE = 21  # emeralds for a book, from EnchantRandomlyFunction: 2 to 71 by level, and a cheap one is taken
 LURE = 1500  # a mob to a place, or two mobs to each other
+POUR = 60  # water over lava, and take it back
+HIVE_FULL = 6000  # three bees that stay 2400 ticks in the hive after each flower, for five times
 
 # ---- finding. All of these are guesses until the logbook says better.
 WALK = 5  # for one block
