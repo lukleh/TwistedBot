@@ -107,6 +107,9 @@ Cases from runs that this has to solve, and that get no patch of their own:
 - its own stairs, closed at the top by its night room: the way out was a routine of its own
 - "there is no room for my crafting table" in a tunnel one block wide: a niche costs two blocks
 - ore that it cannot come back from, tried again some minutes later: what was refused is forgotten with each new step
+- raw iron that has fallen one lower into the hole of the dug ore: no way to it, though one block dug beside it would do. Six times
+  in half an hour on a player's server, and it walked 60 seconds to a place where it had given up the same iron before
+- standing at 40 cells beside iron without a way to any, twice in a row, 26 and 37 seconds, and then 24 more
 
 ## Building, after the first home
 
