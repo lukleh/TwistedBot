@@ -44,6 +44,7 @@ class BotEntity:
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.hut = None  # that the bot has built around itself
         self.bad_beds = {}  # and until which tick the bot does not try them again
+        self.placed_bed = None  # where its own bed stands, until it takes it again
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
         self.acknowledged = 0  # of the last one that the server has done

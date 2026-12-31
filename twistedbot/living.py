@@ -33,7 +33,7 @@ WOOL = 3  # for a bed, of one colour
 ENOUGH_FOOD = 24  # what it fills, of the 20 that a player has
 MEAT_AT_ONCE = 3
 SEARCHES = 3  # legs of a way to another place, before it looks at the rest of the list
-LATER = 1200  # ticks until it tries again what did not work
+LATER = 300  # ticks until it tries again what did not work
 REST = 100  # ticks, when it has everything
 WAIT_FOR_DROPS = 15
 DROPS_NEAR = 5  # blocks
@@ -158,6 +158,13 @@ def wool_to_get(world):
 
 
 async def get_bed(job):
+    try:
+        await take_bed(job)
+    except Failed as e:
+        log.msg(e.detail)
+        job.bot.placed_bed = None
+    if own_bed(job.world) is not None:
+        return
     colour = wool_to_get(job.world)
     if colour is None:
         raise Failed(Reason.NOT_FOUND, "I see too few sheep of one colour for a bed")
@@ -188,9 +195,9 @@ def night_alone(world):
 
 
 async def spend_night(job):
-    if own_bed(job.world) is not None:
+    if own_bed(job.world) is not None or job.bot.placed_bed is not None:
         try:
-            return await sleep_in_own_bed(job)
+            return await sleep_and_take_bed(job)
         except Failed as e:
             log.msg(e.detail)
     if is_dark(job.world.day_clock):
@@ -198,23 +205,22 @@ async def spend_night(job):
         await stay(job)
 
 
-async def sleep_in_own_bed(job):
-    name = own_bed(job.world)
+async def sleep_and_take_bed(job):
     try:
         await sleep(job)
     finally:
-        await take_bed(job, name)
+        await take_bed(job)
 
 
-async def take_bed(job, name):
-    """The one that it has placed. It is not in the inventory then."""
-    if own_bed(job.world) is not None:
-        return
-    here = job.world.grid.standing_on(job.body.aabb)
-    cells = [here.offset(dx, dy, dz) for dx in range(-3, 4) for dz in range(-3, 4) for dy in (0, -1, 1)] if here else []
-    coords = next((cell for cell in cells if job.world.grid.get_state(*cell.tuple).name == name), None)
+async def take_bed(job):
+    """The one that it has placed, also when a mob has driven it away from there."""
+    coords, job.bot.placed_bed = job.bot.placed_bed, None
     if coords is not None:
-        await take(job, coords, BEDS)
+        try:
+            await take(job, coords, BEDS)
+        except Failed:
+            job.bot.placed_bed = coords
+            raise
 
 
 # ---- the day

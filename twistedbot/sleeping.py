@@ -98,6 +98,7 @@ async def sleep(job):
     if coords is None:
         raise Failed(Reason.NOT_FOUND, "there is no room for my bed")
     await place(job, name, coords)
+    job.bot.placed_bed = coords
     await sleep_in(job, coords)
 
 
