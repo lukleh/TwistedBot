@@ -126,7 +126,9 @@ func TestRealValues(t *testing.T) {
 		t.Error(held)
 	}
 	login := decoded[Login](t, "login", first("login"))
-	same(t, login.Dimension, Dimension{"overworld", -64})
+	if d := login.Dimension; d.Name != "overworld" || d.MinY != -64 || d.SeaLevel != 63 {
+		t.Error(d)
+	}
 	position := decoded[PlayerPosition](t, "player_position", first("player_position"))
 	same(t, position.Position, geom.Vec{X: 1.5, Y: 78, Z: 9.5})
 	health := decoded[SetHealth](t, "set_health", first("set_health"))
@@ -182,9 +184,7 @@ func TestChunk(t *testing.T) {
 	}
 }
 
-// A chunk of a natural world. In one of its sections 18 biomes meet, made with fillbiome. The checksum of the blocks is
-// that of what the bot in Python has read, which has walked around in such worlds for days.
-func TestNaturalChunk(t *testing.T) {
+func naturalChunk(t *testing.T) []byte {
 	file, err := os.Open("testdata/natural_chunk.gz")
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +198,13 @@ func TestNaturalChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chunk := decoded[LevelChunk](t, "level_chunk_with_light", body).Chunk
+	return body
+}
+
+// A chunk of a natural world. In one of its sections 18 biomes meet, made with fillbiome. The checksum of the blocks is
+// that of what the bot in Python has read, which has walked around in such worlds for days.
+func TestNaturalChunk(t *testing.T) {
+	chunk := decoded[LevelChunk](t, "level_chunk_with_light", naturalChunk(t)).Chunk
 	sum := uint32(0)
 	for _, section := range chunk.Sections {
 		for i := range 4096 {
@@ -227,8 +233,10 @@ func TestSigns(t *testing.T) {
 
 	update := wire.Write().Position(want.Cell).VarInt(7)
 	same(t, decoded[SignChanged](t, "block_entity_data", append(update.Done(), sign...)).Sign, want)
-	if event, err := decode("block_entity_data", wire.Write().Position(want.Cell).VarInt(1).Bytes(10, 0).Done()); event != nil || err != nil {
-		t.Error("a chest is no sign", event, err)
+	chest := decoded[BlockDataChanged](t, "block_entity_data", wire.Write().Position(want.Cell).VarInt(1).Bytes(10, 0).Done())
+	same(t, chest, BlockDataChanged{BlockData{want.Cell, "chest", map[string]any{}}})
+	if _, err := decode("block_entity_data", wire.Write().Position(want.Cell).VarInt(99).Bytes(10, 0).Done()); err == nil {
+		t.Error("there is no such kind")
 	}
 }
 
@@ -317,7 +325,10 @@ func respawnBody(kind int, name string, flags byte) []byte {
 func TestRespawn(t *testing.T) {
 	for flags, want := range map[byte][2]bool{0: {}, 1: {true, false}, 2: {false, true}} {
 		event := decoded[Respawn](t, "respawn", respawnBody(0, "overworld", flags))
-		same(t, event, Respawn{Dimension{"overworld", -64}, 0, want[0], want[1]})
+		if d := event.Dimension; d.Name != "overworld" || d.MinY != -64 {
+			t.Error(d)
+		}
+		same(t, [2]bool{event.KeepAttributes, event.KeepData}, want)
 	}
 	if _, err := decode("respawn", respawnBody(9, "overworld", 0)); err == nil {
 		t.Error("nobody knows how deep this dimension is")

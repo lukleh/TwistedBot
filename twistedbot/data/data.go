@@ -5,3 +5,6 @@ import _ "embed"
 
 //go:embed minecraft.json.gz
 var Minecraft []byte
+
+//go:embed wire.json.gz
+var Wire []byte

@@ -34,11 +34,6 @@ type chunksEnd struct{ game *Game }
 
 // ---- the bot
 
-type Dimension struct {
-	Name string // without "minecraft:"
-	MinY int
-}
-
 type Login struct {
 	Entity    int // the number of the bot
 	Dimension Dimension
@@ -175,8 +170,11 @@ type SystemChat struct {
 // ---- blocks
 
 type LevelChunk struct {
-	Chunk *grid.Chunk
-	Signs []Sign
+	Chunk  *grid.Chunk
+	Signs  []Sign
+	Data   []BlockData // of all blocks that have some, also of the signs
+	Biomes Biomes
+	Light  Light
 }
 
 // Sign has the text of its front.
@@ -195,8 +193,11 @@ type BlockChange struct {
 	State int
 }
 
-// SignChanged is the only one that the bot needs of the data of blocks. Others do not come.
-type SignChanged struct{ Sign }
+// SignChanged has the data of the sign too, with the text of its back. For other blocks there is BlockDataChanged.
+type SignChanged struct {
+	Sign
+	Data BlockData
+}
 
 // BlockChangedAck says that everything that the bot did to blocks up to this number is done. The blocks came before it.
 type BlockChangedAck struct{ Sequence int }

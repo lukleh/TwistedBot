@@ -44,6 +44,10 @@ import net.minecraft.tags.TagLoader;
 import net.minecraft.util.random.WeightedList;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.attribute.BedRule;
+import net.minecraft.world.attribute.EnvironmentAttribute;
+import net.minecraft.world.attribute.EnvironmentAttributeMap;
+import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.ItemStack;
@@ -76,8 +80,9 @@ import net.minecraft.world.phys.Vec3;
  * tests in internal/protocol know what the values are. No value is the same as the one next to it, so that two in the
  * wrong order do not pass.
  *
- * The second file has names that the server sends as numbers: "sound name" and "block_entity name", in the order of the
- * numbers. Run through packets.py.
+ * The second file has names that the server sends as numbers: "sound number name" and "block_entity number name", and
+ * "dimension name {...}" with what holds in the kind of dimension and what the server does not send. Run through
+ * packets.py.
  */
 public class Packets {
     static PrintWriter out;
@@ -238,7 +243,23 @@ public class Packets {
         write("light", "light_update", ClientboundLightUpdatePacket.STREAM_CODEC, new ClientboundLightUpdatePacket(-3, 7,
                 new ClientboundLightUpdatePacketData(sky, block, noSky, noBlock, List.of(dim, bright), List.of(dim))));
 
+        // One section is all of one biome (number 3), in the other a few blocks have another one. Then one with many.
         var biomes = registries.lookupOrThrow(Registries.BIOME);
+        var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(registries);
+        var sections = new net.minecraft.network.FriendlyByteBuf(Unpooled.buffer());
+        for (int section = 0; section < 3; section++) {
+            var container = factory.createForBiomes();
+            for (int i = 0; i < 4096; i++) {
+                container.set(i & 15, i >> 8, i >> 4 & 15, biomes.get(section == 2 ? i % 68 : 3).orElseThrow());
+            }
+            if (section == 1) {
+                container.set(1, 2, 3, biomes.get(5).orElseThrow());
+                container.set(15, 15, 15, biomes.get(67).orElseThrow());
+            }
+            container.write(sections);
+        }
+        write("biomes", "chunks_biomes", ClientboundChunksBiomesPacket.STREAM_CODEC, new ClientboundChunksBiomesPacket(List.of(
+                new ClientboundChunksBiomesPacket.ChunkBiomeData(new ChunkPos(-3, 7), ByteBufUtil.getBytes(sections)))));
         var border = new WorldBorder();
         border.setCenter(10.5, -20.5);
         border.lerpSizeBetween(500, 100, 300, 0);
@@ -342,6 +363,17 @@ public class Packets {
         }
     }
 
+    static <T> T value(EnvironmentAttributeMap map, EnvironmentAttribute<T> attribute) {
+        return map.applyModifier(attribute, attribute.defaultValue());
+    }
+
+    static String bed(EnvironmentAttributeMap map, EnvironmentAttribute<BedRule> attribute) {
+        var rule = value(map, attribute);
+        return String.format("{\"can_sleep\":\"%s\",\"can_set_spawn\":\"%s\",\"explodes\":%s,\"breaks_after\":%s}",
+                rule.canSleep().getSerializedName(), rule.canSetSpawn().getSerializedName(), rule.destroyOnUse(),
+                rule.destroyOnLeave());
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     static String idOf(Registry registry, Object value) {
         return registry.getId(value) + " " + registry.getKey(value).toString();
@@ -360,6 +392,13 @@ public class Packets {
         try (PrintWriter w = new PrintWriter(args[1], "UTF-8")) {
             names(w, "sound", BuiltInRegistries.SOUND_EVENT);
             names(w, "block_entity", BuiltInRegistries.BLOCK_ENTITY_TYPE);
+            for (var entry : registries.lookupOrThrow(Registries.DIMENSION_TYPE).listElements().toList()) {
+                var a = entry.value().attributes();
+                w.println("dimension " + entry.key().identifier() + " {\"bed\":" + bed(a, EnvironmentAttributes.BED_RULE)
+                        + ",\"straw_bed\":" + bed(a, EnvironmentAttributes.STRAW_BED_RULE)
+                        + ",\"anchor_works\":" + value(a, EnvironmentAttributes.RESPAWN_ANCHOR_WORKS)
+                        + ",\"can_start_raid\":" + value(a, EnvironmentAttributes.CAN_START_RAID) + "}");
+            }
         }
         System.exit(0);
     }

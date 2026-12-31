@@ -193,7 +193,8 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
-// It is too long or ends anywhere. Nothing of it may be used. In the game the bot connects again, but only once.
+// It is too long or ends anywhere. Nothing of it may be used. In the game it does not end the connection, also when it is
+// the first one.
 func TestWrongControlPacketsChangeNothing(t *testing.T) {
 	for state, packets := range controlPackets {
 		for name, body := range packets {
@@ -210,7 +211,7 @@ func TestWrongControlPacketsChangeNothing(t *testing.T) {
 					b.client.broken[name] = isKnown
 					before := b.knows()
 					err := b.get(name, body)
-					if (err == nil) != (state == "play" && isKnown) {
+					if (err == nil) != (state == "play") {
 						t.Errorf("%s in %s, %x: %v", name, state, body, err)
 					}
 					sent, events := b.sent(), b.events()
@@ -274,9 +275,9 @@ func TestRegistriesAndTags(t *testing.T) {
 	b := benchIn(t, "configuration")
 	b.good("registry_data", wire.Write().String("minecraft:chat_type").Bytes(2).String("minecraft:chat").Bytes(0).
 		String("other").Bytes(0).Done())
-	biomes := wire.Write().String("minecraft:worldgen/biome").Bytes(1).String("minecraft:plains").Bytes(0).Done()
-	b.good("registry_data", biomes)
-	if err := b.get("registry_data", append(biomes, 0xff)); err == nil {
+	unneeded := wire.Write().String("minecraft:trim_pattern").Bytes(1).String("minecraft:coast").Bytes(0).Done()
+	b.good("registry_data", unneeded)
+	if err := b.get("registry_data", append(unneeded, 0xff)); err == nil {
 		t.Error("also what is not needed has to be right")
 	}
 	b.good("finish_configuration", nil)
@@ -323,7 +324,9 @@ func TestChunksOfAnotherDimension(t *testing.T) {
 	if a, c := events[1].(LevelChunk).Chunk.MinY, events[3].(LevelChunk).Chunk.MinY; a != -64 || c != 0 {
 		t.Error(a, c)
 	}
-	same(t, events[2].(Respawn).Dimension, Dimension{"the_nether", 0})
+	if d := events[2].(Respawn).Dimension; d.Name != "the_nether" || d.MinY != 0 {
+		t.Error(d)
+	}
 }
 
 func signedChat() []byte {
@@ -436,4 +439,21 @@ func TestServerbound(t *testing.T) {
 		}
 	}()
 	game.Move(geom.Vec{X: 1, Y: math.Inf(1)}, 0, 0, true, false)
+}
+
+// A packet of a newer server or a bug in the reading: what comes after it is still read.
+func TestPacketThatNobodyKnows(t *testing.T) {
+	b := benchIn(t, "play")
+	if err := b.receive(9999, []byte{1, 2, 3}); err != nil {
+		t.Error(err)
+	}
+	usual := clientbound["set_held_slot"]
+	defer func() { clientbound["set_held_slot"] = usual }()
+	clientbound["set_held_slot"] = func(*reader) Event { panic("a bug") }
+	b.good("set_held_slot", []byte{1})
+	b.good("set_health", wire.Write().F32(20).VarInt(20).F32(5).Done())
+	same(t, b.events(), []Event{SetHealth{20, 20, 5}})
+	if err := benchIn(t, "configuration").receive(9999, nil); err == nil {
+		t.Error("before the game the server would wait for an answer")
+	}
 }
