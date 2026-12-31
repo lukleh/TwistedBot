@@ -232,8 +232,15 @@ func (c *Computation[T]) Ready() bool {
 	}
 }
 
+// ResultsAtOnce is only for tests. Their ticks last no 50 ms, so a search would seem to take hundreds of them, and how
+// many would depend on what else the computer does.
+var ResultsAtOnce bool
+
 // Result waits for it, a tick at a time.
 func (c *Computation[T]) Result() T {
+	if ResultsAtOnce {
+		<-c.done
+	}
 	for !c.Ready() {
 		c.routine.Tick()
 	}

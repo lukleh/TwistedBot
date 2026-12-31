@@ -104,6 +104,14 @@ func (j *Job) LookAfterItself() {
 	}
 }
 
+// OnlyStaying until the returned function is called: only needs that do not move the bot are met. For what must not turn
+// into something else on the way, for example into going to bed.
+func (j *Job) OnlyStaying() (done func()) {
+	before := j.busyWithItself
+	j.busyWithItself = true
+	return func() { j.busyWithItself = before }
+}
+
 type need struct {
 	name       string
 	stays      bool

@@ -1,0 +1,169 @@
+package skills
+
+import (
+	"slices"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/routine"
+)
+
+// The house of the bot. It stays where it is, with a door, light, a bed, a crafting table and a furnace, and the bot
+// comes back to it to sleep and to make things. One that it could not finish it goes on with later.
+
+var homeLog = logbook.Log("HOME")
+
+const (
+	blocksForHome   = 41 // 26 in the walls, 12 in the roof and some that hold the roof or are a part of the ground
+	torchesInHome   = 3
+	homeAttempts    = 4    // when a danger comes
+	ticksPerBlock   = 7    // on the way, which is not straight
+	mostTicksHome   = 3000 // farther away it lives as if it had none
+	mostWayToOld    = 48   // blocks, to go on with the one that it has begun
+	lateForBuilding = 9500 // of the day; it takes about a minute and a half
+	seesHome        = 32   // blocks, near enough for one search
+	homeName        = "home"
+)
+
+// homeOf the bot when it is whole, in this dimension and not too far to live there.
+func homeOf(b *bot.Bot) (h home, ok bool) {
+	mine := placesOf(b).home
+	if mine == nil || mine.Dimension != b.Dimension.Name || ticksTo(b, *mine) > mostTicksHome {
+		return h, false
+	}
+	return *mine, homePlan(*mine).isWhole(&b.Grid.View)
+}
+
+func ticksTo(b *bot.Bot, h home) float64 {
+	return h.Entrance.Vec().Distance(b.Body.Position) * ticksPerBlock
+}
+
+// goHome into the house, and close the door.
+func goHome(j *bot.Job, h home) {
+	defer j.Doing("go home")()
+	b := j.Bot
+	isInside := func() bool {
+		here := standsOn(b)
+		return here.found && slices.Contains(homePlan(h).inside, here.cell)
+	}
+	if !isInside() {
+		if h.Entrance.Vec().Distance(b.Body.Position) > seesHome {
+			goFar(j, h.Entrance)
+		}
+		if !isInside() {
+			standIn(j, h.Entrance)
+		}
+	}
+	if b.Grid.At(h.door()).Property("open") == "true" {
+		setOpen(j, h.door(), false)
+	}
+}
+
+// ---- building it
+
+// BuildHome is an order for buildHome.
+func BuildHome() bot.Order {
+	return bot.Order{Skill: "build my home", Title: "build my home", Run: buildHome}
+}
+
+// buildHome at the best site near, with all that belongs into it. The bot has to have blocksForHome of the material, a
+// door, a crafting table, a furnace, a bed and torchesInHome torches. Where it has stood before, or has begun one, only
+// what is missing there.
+func buildHome(j *bot.Job) {
+	b, h := j.Bot, housingOf(j.Bot)
+	if begun := h.unfinished; begun != nil && (begun.dimension != b.Dimension.Name || begun.isTooFar(b, mostWayToOld)) {
+		h.forgetUnfinished()
+	}
+	if h.unfinished == nil {
+		if old := placesOf(b).home; old != nil && old.Dimension == b.Dimension.Name {
+			if begun := newBuilding(b, homePlan(*old)); begun.isTooFar(b, mostSiteWay) {
+				begun.forget()
+			} else {
+				h.unfinished = begun
+			}
+		}
+	}
+	var reason *routine.Failed
+	if h.unfinished != nil {
+		if reason = tryHome(j, rulesFor(b).forRepair()); reason == nil || reason.Reason == routine.Missing {
+			endHome(j, reason)
+			return
+		}
+	}
+	for _, site := range findSites(j, homeDesign, buildAttempts) {
+		h.unfinished = newBuilding(b, site)
+		if reason = tryHome(j, rulesFor(b)); reason == nil || reason.Reason == routine.Missing {
+			break
+		}
+	}
+	if reason == nil && h.unfinished == nil {
+		routine.Fail(routine.NotFound, "there is no level ground for my home")
+	}
+	endHome(j, reason)
+}
+
+// tryHome at the site that is chosen. When it cannot stand there, nothing is left of it. When only something is missing
+// it stays, and the bot comes back to it. After a danger it goes on with what is there.
+func tryHome(j *bot.Job, rules buildingRules) (failed *routine.Failed) {
+	h := housingOf(j.Bot)
+	for range homeAttempts {
+		interruptions := j.Interruptions
+		failed = routine.Try(func() { j.LookAfterItself(); h.unfinished.build(j, rules) })
+		if failed == nil || failed.Reason == routine.Missing || j.Interruptions == interruptions {
+			break
+		}
+		homeLog.Msg("on with my home after a danger: %s", failed.Detail)
+		j.Tick()
+	}
+	if failed != nil {
+		homeLog.Msg("no home at %v: %s", h.unfinished.plan.inside[0], failed.Detail)
+		if failed.Reason != routine.Missing {
+			h.unfinished.takeAwayAll(j)
+			h.forgetUnfinished()
+		}
+	}
+	return failed
+}
+
+func endHome(j *bot.Job, failed *routine.Failed) {
+	if failed != nil {
+		panic(failed)
+	}
+	b, h := j.Bot, housingOf(j.Bot)
+	plan := h.unfinished.plan
+	inside, places := plan.inside, placesOf(b)
+	built := home{b.Dimension.Name, inside[0], inside[3].Sub(inside[0])} // the fourth one is the next from the door
+	h.forgetUnfinished()
+	old := places.home
+	named, hasName := places.find(b, homeName)
+	if !hasName || old != nil && named == old.Entrance { // not by a player
+		places.remember(b, homeName, built.Entrance)
+	}
+	if old == nil || *old != built {
+		places.chest = nil
+	}
+	places.home = &built
+	homeLog.Msg("my home is at %v", built.Entrance)
+	for _, p := range plan.parts {
+		if p.isOutside && !p.isThere(&b.Grid.View) && itemFor(b, p.of) != "" {
+			if failed := routine.Try(func() { place(j, itemFor(b, p.of), p.cell) }); failed != nil {
+				homeLog.Msg("%s", failed.Detail)
+			}
+		}
+	}
+}
+
+func (h *housing) forgetUnfinished() {
+	h.unfinished.forget()
+	h.unfinished = nil
+}
+
+func (h *building) isTooFar(b *bot.Bot, most float64) bool {
+	return h.plan.inside[0].Vec().Distance(b.Body.Position) > most
+}
+
+// isTooLateToBuild is whether the home would not be ready before the night.
+func isTooLateToBuild(b *bot.Bot) bool {
+	now, ok := timeOfDay(b)
+	return !ok || isEvening(b) || now > lateForBuilding
+}

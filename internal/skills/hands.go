@@ -171,7 +171,11 @@ func reach(j *bot.Job, cell geom.Cell, find finder, keepOut ...geom.Cell) {
 }
 
 // click is done when the server says that it has done it, whatever that was. The changed blocks have come before.
-func click(j *bot.Job, find finder, sneaks bool) {
+func click(j *bot.Job, find finder, sneaks bool) { clickThen(j, find, sneaks, func(int) {}) }
+
+// clickThen says the number of the click as soon as it is sent, for who has to know about it also when the job ends
+// before the answer.
+func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	b := j.Bot
 	chosen, ok := find(&b.Grid.View, b.Body.Eyes())
 	if !ok {
@@ -193,6 +197,7 @@ func click(j *bot.Job, find finder, sneaks bool) {
 	number := b.NextSequence()
 	b.Game.UseItemOn(now.cell, now.face, now.point.Sub(now.cell.Vec()), number)
 	b.Game.Punch()
+	onSent(number)
 	j.Until(func() bool { return b.Acknowledged >= number }, mostAnswerTicks, routine.Refused, "the server does not answer")
 }
 
