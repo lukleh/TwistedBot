@@ -189,6 +189,10 @@ async def smelt(job, item_name, count, fuel, coords):
                 window.check()
                 slots = inventory.window_slots
                 if slots[RESULT] is not None and slots[INPUT] is None:
+                    if not to_do:  # before the result gets the place that the fuel had
+                        await take_back(window, FUEL)
+                        if (left := inventory.window_slots[FUEL]) is not None:
+                            raise Failed(Reason.REFUSED, f"I have no room for {left.name}")
                     result = slots[RESULT].name
                     got = await window.move(result, slots[RESULT].count, [RESULT], window.shared_slots())
                     if got == 0:
@@ -203,7 +207,7 @@ async def smelt(job, item_name, count, fuel, coords):
                     continue
                 if slots[FUEL] is not None and slots[FUEL].name != fuel:
                     await take_back(window, FUEL)  # the bucket of the lava
-                await add_fuel(window, fuel, window.held(fuel) - to_do * (fuel == item_name))
+                await add_fuel(window, fuel, inventory.count_shared(fuel) - to_do * (fuel == item_name))
                 await job.wait(CHECK_TICKS)
                 window.check()
                 result = inventory.window_slots[RESULT]
@@ -211,10 +215,9 @@ async def smelt(job, item_name, count, fuel, coords):
                 waited = 0 if seen > before else waited + CHECK_TICKS
                 if waited > 2 * SMELTING_TICKS:
                     raise Failed(Reason.REFUSED, f"nothing comes from {item_name} in {window.title}")
-            await take_back(window, FUEL)
         except Failed:
             if inventory.opened_window == window.number:
-                await take_back(window, RESULT, INPUT, FUEL)
+                await take_back(window, FUEL, RESULT, INPUT)
             raise
 
 
