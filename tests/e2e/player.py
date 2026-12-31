@@ -70,6 +70,9 @@ class Player:
                 if not self.in_game.is_set():
                     self.send("player_loaded")
                 self.in_game.set()
+            case "set_health":
+                if packets.set_health(r)["health"] <= 0:  # also when it was dead since the test before
+                    self.send("client_command", b"\0")
             case "player_info_update":
                 self.names.update(packets.player_info_update(r)["names"])
             case "player_chat":
