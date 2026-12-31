@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,37 @@ func TestWrongNames(t *testing.T) {
 	}
 	if err := run(&strings.Builder{}, []string{"what"}); err != errUsage {
 		t.Error(err)
+	}
+}
+
+func TestPlan(t *testing.T) {
+	got := output(t, "-has", "iron_ingot=2", "plan", "2", "stick,", "bucket")
+	if !strings.Contains(got, "smelt 1 item:iron_ingot") || !strings.Contains(got, "item:stick") {
+		t.Errorf("one ingot is missing: %s", got)
+	}
+	if got := output(t, "-has", "bucket", "plan", "bucket"); got != "" {
+		t.Errorf("it is there already: %s", got)
+	}
+	for _, args := range [][]string{{"plan", "x", "bucket"}, {"plan", "0", "bucket"}, {"-has", "nothing=1", "plan", "bucket"}} {
+		if err := run(&strings.Builder{}, args); err == nil {
+			t.Errorf("%v is wrong", args)
+		}
+	}
+}
+
+func TestWhy(t *testing.T) {
+	if got := output(t, "why", "bucket"); !strings.Contains(got, "can be had") {
+		t.Error(got)
+	}
+	if got := output(t, "why", "place:the_void"); !strings.Contains(got, "no dimension") {
+		t.Error(got)
+	}
+}
+
+// So a change of the data shows as a change of plans.
+func TestTableIsNew(t *testing.T) {
+	written, err := os.ReadFile("../../KNOWLEDGE.md")
+	if err != nil || string(written) != table() {
+		t.Errorf("KNOWLEDGE.md is old, make it with: go run ./cmd/know -write (%v)", err)
 	}
 }

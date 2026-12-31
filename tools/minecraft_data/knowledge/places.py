@@ -105,7 +105,7 @@ def add(book, places):
         for where, share in shared.items():
             need = [used("item:ender_eye", costs.EYES_THROWN)] if name == "stronghold" else []
             book.way("follow eyes" if need else "find", f"place:{name}", there(f"place:{where}"), *need,
-                     once=places.finding(name, share), ticks=costs.LOOK_AROUND, source=source)
+                     ticks=places.finding(name, share) + costs.LOOK_AROUND, source=source)
     for name, members in places.members.items():
         if len(members) == 1:
             continue
@@ -116,8 +116,9 @@ def add(book, places):
             for where, share in places.share(member).items():
                 together[where] += share
         for where, share in together.items():
-            book.way("find", f"place:{name}", there(f"place:{where}"), ticks=costs.LOOK_AROUND,
-                     once=places.finding(next(iter(members)), min(1, share)), source=f"worldgen/structure_set/{name}")
+            ticks = places.finding(next(iter(members)), min(1, share)) + costs.LOOK_AROUND
+            book.way("find", f"place:{name}", there(f"place:{where}"), ticks=ticks,
+                     source=f"worldgen/structure_set/{name}")
 
 
 def any_structure(places, names):

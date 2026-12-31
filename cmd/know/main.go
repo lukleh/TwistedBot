@@ -2,11 +2,17 @@
 //
 //	go run ./cmd/know get iron_pickaxe        all ways to get it
 //	go run ./cmd/know uses block:lava         what it is good for
+//	go run ./cmd/know plan 2 cake, bucket     the cheapest way to have these, from empty hands
+//	go run ./cmd/know why bedrock             why it cannot be had
+//	go run ./cmd/know all                     a plan for everything there is, or the reason
+//	go run ./cmd/know -write                  make KNOWLEDGE.md again
 //
-// A name without a kind is an item. With -json, before the command, it prints the same for programs.
+// A name without a kind is an item. Options come before the command: -json prints the same for programs, and with
+// -has iron_ingot=2,block:furnace the hands are not empty.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +21,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lukleh/TwistedBot/internal/know"
@@ -27,15 +34,35 @@ func main() {
 	}
 }
 
-var errUsage = errors.New("usage: know [-json] get|uses THING")
+var errUsage = errors.New("usage: know [-json] [-has THING=COUNT,...] get|uses|why THING, plan [COUNT] THING, ..., all; or know -write")
 
 func run(out io.Writer, args []string) error {
 	flags := flag.NewFlagSet("know", flag.ContinueOnError)
 	asJSON := flags.Bool("json", false, "for programs")
+	has := flags.String("has", "", "what is there already, as in iron_ingot=2,block:furnace")
+	write := flags.Bool("write", false, "make KNOWLEDGE.md in this directory")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() < 2 {
+	now := &know.Now{Has: map[know.Thing]float64{}}
+	if *has != "" {
+		for part := range strings.SplitSeq(*has, ",") {
+			name, count, _ := strings.Cut(part, "=")
+			t, n, err := counted(count, name)
+			if err != nil {
+				return err
+			}
+			now.Has[t] += n
+		}
+	}
+	switch {
+	case *write:
+		return os.WriteFile("KNOWLEDGE.md", []byte(table()), 0o644)
+	case flags.Arg(0) == "all" && flags.NArg() == 1:
+		return printAll(out, *asJSON, now)
+	case flags.Arg(0) == "plan" && flags.NArg() > 1:
+		return printPlan(out, *asJSON, now, strings.Join(flags.Args()[1:], " "))
+	case flags.NArg() != 2:
 		return errUsage
 	}
 	thing, err := named(flags.Arg(1))
@@ -47,8 +74,87 @@ func run(out io.Writer, args []string) error {
 		return printWays(out, *asJSON, thing, know.To(thing))
 	case "uses":
 		return printWays(out, *asJSON, thing, know.For(thing))
+	case "why":
+		answer := why(thing, know.Obtainable(now))
+		if *asJSON {
+			return printJSON(out, map[string]any{"thing": thing, "why": answer})
+		}
+		fmt.Fprintf(out, "%s: %s\n", thing, answer)
+		return nil
 	}
 	return errUsage
+}
+
+func why(t know.Thing, can func(know.Thing) bool) string {
+	switch reason := know.Why(t); {
+	case can(t):
+		return "it can be had"
+	case reason != "":
+		return "it cannot be had: " + reason
+	}
+	return "missing: nobody has written down a way to it, nor why there is none"
+}
+
+func counted(count, name string) (know.Thing, float64, error) {
+	t, err := named(strings.TrimSpace(name))
+	if err != nil || count == "" {
+		return t, 1, err
+	}
+	n, err := strconv.ParseFloat(count, 64)
+	if err != nil || n <= 0 {
+		return t, 0, fmt.Errorf("%q is no number of things", count)
+	}
+	return t, n, nil
+}
+
+func printPlan(out io.Writer, asJSON bool, now *know.Now, text string) error {
+	var wish []know.Need
+	for part := range strings.SplitSeq(text, ",") {
+		part = strings.TrimSpace(part)
+		count, name, found := strings.Cut(part, " ")
+		if !found {
+			count, name = "", part
+		}
+		t, n, err := counted(count, name)
+		if err != nil {
+			return err
+		}
+		wish = append(wish, know.Need{Of: []know.Thing{t}, Count: n})
+	}
+	plan, cannot := know.Find(context.Background(), now, wish)
+	if asJSON {
+		return printJSON(out, map[string]any{"plan": plan, "cannot": cannot})
+	}
+	for _, n := range cannot {
+		fmt.Fprintf(out, "%s: %s\n", n, why(n.Of[0], know.Obtainable(now)))
+	}
+	if plan != nil && len(plan.Steps) > 0 {
+		fmt.Fprintf(out, "%s%.0f ticks\n", plan, plan.Ticks)
+	}
+	return nil
+}
+
+func printAll(out io.Writer, asJSON bool, now *know.Now) error {
+	names := slices.Sorted(slices.Values(know.Things()))
+	can := know.Obtainable(now)
+	all := map[string]any{}
+	for _, name := range names {
+		t, _ := know.Named(name)
+		if !can(t) {
+			if all[name] = map[string]string{"why": why(t, can)}; !asJSON {
+				fmt.Fprintf(out, "%s: %s\n\n", name, why(t, can))
+			}
+			continue
+		}
+		plan := know.Quick(now, []know.Need{{Of: []know.Thing{t}, Count: 1}})
+		if all[name] = plan; !asJSON {
+			fmt.Fprintf(out, "%s: %.0f ticks\n%s\n", name, plan.Ticks, plan)
+		}
+	}
+	if asJSON {
+		return printJSON(out, all)
+	}
+	return nil
 }
 
 // named is the thing, or an error with some that have a name like it.

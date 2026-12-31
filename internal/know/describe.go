@@ -26,7 +26,7 @@ func (w *Way) String() string {
 		}
 	}
 	for i, n := range w.Needs {
-		out.WriteString([]string{" from ", ", "}[min(i, 1)] + n.String())
+		out.WriteString(joined(i, n.Stays) + n.String())
 	}
 	if w.Itself > 0 {
 		fmt.Fprintf(&out, "; %s of it have to be there first", number(w.Itself))
@@ -45,6 +45,17 @@ func (w *Way) String() string {
 	return out.String() + " [" + w.Source + "]"
 }
 
+// joined is what stands before a need: "from 3 planks, with a table", but "with a table" when that is all.
+func joined(i int, stays bool) string {
+	switch {
+	case i > 0:
+		return ", "
+	case stays:
+		return " "
+	}
+	return " from "
+}
+
 func (n Need) String() string {
 	var names []string
 	for i, t := range n.Of {
@@ -56,6 +67,8 @@ func (n Need) String() string {
 	}
 	out := strings.Join(names, " or ")
 	switch {
+	case n.Share:
+		return "with one for " + number(1/n.Count) + " of " + out
 	case n.Stays && n.Count == 1:
 		return "with " + out
 	case n.Stays:

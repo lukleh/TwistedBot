@@ -15,6 +15,8 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lukleh/TwistedBot/twistedbot/data"
@@ -30,7 +32,8 @@ type Action uint8
 type Need struct {
 	Of    []Thing
 	Count float64
-	Stays bool      // a tool, a station or a place: it is there afterwards
+	Stays bool      // a tool, a station or a place: it is there afterwards, and one is enough for all runs
+	Share bool      // it stays, but each run takes the part Count of it: a structure has only so many chests
 	Work  []float64 // beside Of: the ticks for one run with this one, which wears out by one use then
 }
 
@@ -81,6 +84,13 @@ type use struct {
 	need int32
 }
 
+// road is one gift of a way: a way that gives three things is a road to each of them.
+type road struct {
+	way   int32
+	gives Thing
+	mean  float64
+}
+
 type library struct {
 	version string
 	names   []string
@@ -94,6 +104,11 @@ type library struct {
 	to      [][]int32         // for each thing, the ways that give it
 	in      [][]int32         // for each thing, the sets in which it is
 	uses    [][]use           // for each set, where it is needed
+	roads   []road
+	first   []int32   // for each way, its first road; the others follow
+	roadsTo [][]int32 // for each thing
+	lasts   []float64 // for each thing, how often it can be used; 0 for what does not wear out
+	search  map[Action]bool
 }
 
 var books = sync.OnceValue(func() *library { return read(data.Know) })
@@ -128,7 +143,7 @@ func (r *row) UnmarshalJSON(text []byte) error {
 		w.Gives = append(w.Gives, Gift{Thing(g[0]), g[1], g[2]})
 	}
 	for _, n := range needs {
-		w.Needs = append(w.Needs, Need{Count: n.count, Stays: n.stays == 1, Work: n.work})
+		w.Needs = append(w.Needs, Need{Count: n.count, Stays: n.stays > 0, Share: n.stays == 2, Work: n.work})
 		r.sets = append(r.sets, n.set)
 	}
 	return nil
@@ -160,9 +175,15 @@ func read(packed []byte) *library {
 func newLibrary(f *file) *library {
 	l := &library{version: f.Version, names: f.Things, numbers: make(map[string]Thing, len(f.Things)), actions: f.Actions,
 		sets: f.Sets, ways: make([]Way, len(f.Ways)), setOf: make([][]int32, len(f.Ways)), facts: f.Facts, none: f.None,
+		roadsTo: make([][]int32, len(f.Things)), lasts: make([]float64, len(f.Things)), search: map[Action]bool{},
 		to: make([][]int32, len(f.Things)), in: make([][]int32, len(f.Things)), uses: make([][]use, len(f.Sets))}
 	for i, name := range f.Things {
 		l.numbers[name] = Thing(i)
+		plain, _, _ := strings.Cut(name, "{") // a pickaxe with silk touch lasts as long as another one
+		l.lasts[i] = float64(f.Facts[plain].Durability)
+	}
+	for i, action := range f.Actions {
+		l.search[Action(i)] = slices.Contains([]string{"find", "mine", "follow eyes"}, action)
 	}
 	for i, set := range f.Sets {
 		for _, t := range set {
@@ -175,8 +196,11 @@ func newLibrary(f *file) *library {
 			r.way.Needs[k].Of = f.Sets[set]
 			l.uses[set] = append(l.uses[set], use{int32(i), int32(k)})
 		}
+		l.first = append(l.first, int32(len(l.roads)))
 		for _, g := range r.way.Gives {
 			l.to[g.Thing] = append(l.to[g.Thing], int32(i))
+			l.roadsTo[g.Thing] = append(l.roadsTo[g.Thing], int32(len(l.roads)))
+			l.roads = append(l.roads, road{int32(i), g.Thing, g.Mean})
 		}
 		l.ways[i], l.setOf[i] = r.way, r.sets
 	}

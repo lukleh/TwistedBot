@@ -254,6 +254,9 @@ class World:
                 mix(out, self.mentioned(camel), 1)
             for block in BY_THE_BLOCK.get(name, []):
                 out["block", block, frozenset()] += 1
+        if kind == "monster_room":  # it is far under the ground, and costs more to find than its number says
+            return collections.Counter({("room", *thing[1:]) if thing[0] == "block" else thing: n
+                                        for thing, n in out.items()})
         return out
 
     def placement(self, value):

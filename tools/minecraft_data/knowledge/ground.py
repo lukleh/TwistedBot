@@ -3,7 +3,7 @@
 import collections
 
 from . import costs
-from .book import item, there, used
+from .book import item, part, there, used
 from .game import END, NETHER, OVERWORLD, strip
 from .places import any_structure, finding_biome
 from .world import SKIPPED, World, layers, times
@@ -172,7 +172,7 @@ def built(book, places, structures, asked):
             parts[name][1 << int(max(1, n)).bit_length() - 1].append(structure)
     for name, sizes in sorted(parts.items()):
         for n, where in sorted(sizes.items()):
-            book.way("find", name, used(any_structure(places, where), 1 / n), ticks=costs.IN_STRUCTURE,
+            book.way("find", name, part(any_structure(places, where), n), ticks=costs.IN_STRUCTURE,
                      source="structures with " + name.partition(":")[2])
 
 
@@ -188,20 +188,20 @@ def in_structures(book, game, places, structures):
         nearby = any_structure(places, names)
         source = f"structures with {what}"
         if kind == "loot":
-            book.way("find", f"loot:{what}", used(nearby, 1 / costs.CHESTS), ticks=costs.IN_STRUCTURE, source=source)
+            book.way("find", f"loot:{what}", part(nearby, costs.CHESTS), ticks=costs.IN_STRUCTURE, source=source)
         elif kind == "key":
-            book.way("find", f"loot:{thing[2]}", used(nearby, 1 / costs.CHESTS), used(item(what)),
+            book.way("find", f"loot:{thing[2]}", part(nearby, costs.CHESTS), used(item(what)),
                      ticks=costs.IN_STRUCTURE, source=f"a vault in {names[0]}")
         elif kind == "mob" and what.partition("{")[0] in game.attributes:
-            book.way("find", f"mob:{what}", used(nearby, 1 / costs.MOBS), ticks=costs.LOOK_AROUND, source=source)
+            book.way("find", f"mob:{what}", part(nearby, costs.MOBS), ticks=costs.LOOK_AROUND, source=source)
         elif kind == "spawner":
             book.way("find", f"mob:{what}", there(nearby), ticks=costs.AT_SPAWNER, source=source)
         elif kind == "item":
             name = item(*what.rstrip("}").split("{")) if "{" in what else item(what)
-            book.way("open", name, used(nearby), ticks=costs.OPEN, source=source)
+            book.way("open", name, part(nearby, 1), ticks=costs.OPEN, source=source)
         elif kind == "pot":  # the tool has to break it, or it comes as a whole
             pot = f"block:decorated_pot{{{what}}}"
-            book.way("find", pot, used(nearby), ticks=costs.IN_STRUCTURE, source=source)
+            book.way("find", pot, part(nearby, 1), ticks=costs.IN_STRUCTURE, source=source)
             tools = [item(n) for n in game.tag("breaks_decorated_pots")]
             book.way("dig", item(what), used(pot), there(tools), ticks=costs.NEXT_BLOCK,
                      source="loot_table/blocks/decorated_pot")
@@ -212,9 +212,9 @@ def in_features(book, places, features):
     where = collections.defaultdict(dict)
     for biome, things in features.items():
         for thing, n in things.items():
-            if thing[0] in ("loot", "spawner"):
+            if thing[0] in ("loot", "spawner", "room"):
                 where[thing][biome] = n
-    for (kind, what), found in sorted(where.items()):
+    for (kind, what, *_), found in sorted(where.items(), key=lambda pair: pair[0][:2]):
         for dimension in sorted({places.biomes[b][0] for b in found}):
             here = {b: n for b, n in found.items() if places.biomes[b][0] == dimension}
             biomes, once, ticks = best_biomes(places, here)
@@ -222,6 +222,9 @@ def in_features(book, places, features):
             source = f"worldgen/placed_feature, {what}"
             if kind == "spawner":
                 book.way("find", f"mob:{what}", need, once=once + costs.ROOM, ticks=costs.AT_SPAWNER, when=when,
+                         source=source)
+            elif kind == "room":
+                book.way("find", f"block:{what}", need, once=costs.ROOM, ticks=costs.IN_STRUCTURE, when=when,
                          source=source)
             else:
                 in_room = what.startswith("chests/")

@@ -23,6 +23,7 @@ class Need(typing.NamedTuple):
     count: float = 1
     stays: bool = False  # it is there afterwards: a tool, a station, a place
     work: tuple = ()  # ticks for one run, for each of `of`; it wears out by one use then
+    share: bool = False  # it stays, but each run takes this part of it: a structure has only so many chests
 
 
 def things(names):
@@ -35,6 +36,11 @@ def used(names, count=1):
 
 def there(names, count=1):
     return Need(things(names), count, True)
+
+
+def part(names, of):
+    """Each run takes one of so many that are in it. Others can take their part of the same one."""
+    return Need(things(names), 1 / of, True, (), True)
 
 
 def tool(work):
@@ -87,7 +93,7 @@ class Book:
             needs = []
             for n in w["needs"]:
                 order = sorted(range(len(n.of)), key=n.of.__getitem__)  # the same set in another order is the same
-                need = [sets.of(tuple(names.of(n.of[i]) for i in order)), short(n.count), int(n.stays)]
+                need = [sets.of(tuple(names.of(n.of[i]) for i in order)), short(n.count), int(n.stays) + int(n.share)]
                 needs.append([*need, [short(n.work[i]) for i in order]] if n.work else need)
             gives = [[names.of(g[0]), short(g[1]), short(g[2])] for g in w["gives"]]
             ways.append([actions.of(w["action"]), gives, needs,
