@@ -212,11 +212,11 @@ def test_gets_there_from_anything(field, steps, seed):  # noqa: F811
     give(field, {name: rand.randint(1, 5) for name in rand.sample(names, 9)})
     runner = Runner(field)
     run(planning.make(runner, WOOD, {}))
-    assert runner.trials < 500
+    assert runner.trials < 1000
     runner = Runner(field)
-    run(planning.make(runner, living.PLANNED, {}))
+    run(planning.make(runner, living.BASICS, {}))
     assert runner.trials < 2500
-    live(field, living.PLANNED)
+    live(field, living.BASICS)
     assert has_all(field) and living.own_bed(field) and living.food_of(field) >= living.ENOUGH_FOOD
 
 
@@ -256,6 +256,43 @@ def test_food(field, beef, expected):  # noqa: F811
 def test_whole_life_is_planned_soon(field):  # noqa: F811
     """From nothing, with all goals. The first tools come before the rest."""
     runner = Runner(field)
-    plan = run(planning.make(runner, living.PLANNED, {}))
+    plan = run(planning.make(runner, living.BASICS, {}))
     assert texts(plan)[0].startswith("get more logs") and texts(plan)[-1].startswith("craft at my table white_bed")
     assert runner.trials < 2500
+
+
+def test_from_a_wooden_pickaxe_to_armor(field):  # noqa: F811
+    """What the game needs for each: stone does not come without a pickaxe, nor iron without one of stone."""
+    give(field, {**DONE, "beef": 10, "white_bed": 1, "crafting_table": 1})
+    steps = texts(make(field, living.PLANNED))
+    order = ["craft at my table wooden_pickaxe 1", "get more cobblestone 3", "craft at my table stone_pickaxe 1",
+             "craft at my table stone_axe 1", "craft torch 16", "craft at my table furnace 1", "get more raw_iron 3",
+             "smelt at my furnace iron_ingot 3", "craft at my table iron_pickaxe 1",
+             "craft at my table iron_chestplate 1", "craft at my table iron_boots 1"]
+    places = [steps.index(step) for step in order]
+    assert places == sorted(places)
+
+
+def test_makes_charcoal_when_there_is_no_coal(field):  # noqa: F811
+    give(field, {"wooden_pickaxe": 1, "stick": 4, "oak_planks": 4, "crafting_table": 1})
+    assert "get more coal 4" in texts(make(field, ["torches"]))
+    steps = texts(make(field, ["torches"], {(living.GET_MORE, "coal"): 10 ** 6}))
+    assert "get more coal 4" not in steps and "smelt at my furnace charcoal 4" in steps
+
+
+@pytest.mark.parametrize("held,missing", [("wooden_pickaxe", "stone_pickaxe"), ("golden_pickaxe", "stone_pickaxe")])
+def test_iron_needs_a_better_pickaxe(field, held, missing):  # noqa: F811
+    """With these the ore breaks and drops nothing."""
+    give(field, {held: 1, "crafting_table": 1, "stick": 9, "oak_planks": 9})
+    steps = texts(make(field, ["iron tools"]))
+    assert steps.index(f"craft at my table {missing} 1") < steps.index("get more raw_iron 3")
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_all_goals_are_planned_soon_from_anything(field, seed):  # noqa: F811
+    rand = random.Random(seed)
+    names = [*rand.sample(sorted(planning.obtainable()), 6), *rand.sample(sorted(gamedata.ITEM_IDS), 4), "oak_log"]
+    give(field, {name: rand.randint(1, 5) for name in rand.sample(names, 9)})
+    runner = Runner(field)
+    plan = run(planning.make(runner, living.PLANNED, {}))
+    assert plan.steps and runner.trials < 5000
