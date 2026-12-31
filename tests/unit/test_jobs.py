@@ -218,7 +218,7 @@ LONG_COMMANDS = {
     "bring 10 logs": "bring 10 logs", "live": "live on my own",
     "drop inventory": "drop inventory", "debug inventoryselect bread": "hold item bread",
 }
-SHORT_COMMANDS = {"help", "stop"}
+SHORT_COMMANDS = {"remember", "help", "stop"}
 
 
 @pytest.fixture
