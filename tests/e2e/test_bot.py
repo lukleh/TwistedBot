@@ -657,6 +657,7 @@ def night(arena):
     arena("difficulty normal", "time set midnight")
     yield
     arena("difficulty peaceful", "time set noon")
+    arena.rcon("kill @e[tag=mob]")  # those that are not hostile; there may be none
 
 
 def summon(arena, name, x, z):
@@ -701,6 +702,35 @@ def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
         assert arena.health() == 20 and arena.position()[1] >= FLOOR
         time.sleep(0.2)
     assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
+
+
+@pytest.mark.alone
+def test_sprints_away_from_a_creeper(bot, arena, commander, night):
+    """The server lets it, and does not send it back."""
+    arena(f"clear {BOT}")
+    arena(f"effect give {BOT} saturation 1 255")
+    summon(arena, "creeper", 5.5, 0.5)
+    fastest, corrections, end = 0, bot.count("received location"), time.monotonic() + 8
+    while time.monotonic() < end:
+        now, place = time.monotonic(), arena.position()
+        time.sleep(0.8)
+        fastest = max(fastest, math.dist(arena.position(), place) / (time.monotonic() - now))
+    assert fastest > 4.8 and arena.health() == 20
+    assert bot.count("received location") == corrections
+
+
+@pytest.mark.alone
+def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, night):
+    """The second one comes right in front of it. Both stand still and do not explode."""
+    arena(f"clear {BOT}", *[f"fill ~-16 {FLOOR} {z} ~9 {FLOOR + 2} {z} stone" for z in (-1, 1)])
+    still = "NoAI:1b,PersistenceRequired:1b"
+    arena(f"summon creeper ~5.5 {FLOOR} 0.5 {{{still},Tags:[mob]}}")
+    wait_until(lambda: arena.position()[0] < -0.5, 10, "the bot runs away")
+    arena(f"execute at {BOT} run summon creeper ~-1.6 ~ ~ {{{still},Tags:[mob,second]}}")
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        assert arena.position()[0] > arena.position("@e[tag=second,limit=1]")[0]
+        time.sleep(0.1)
 
 
 @pytest.mark.alone
@@ -1213,6 +1243,35 @@ def lowest_health(arena, seconds):
 
 def is_burning(arena):
     return int(re.search(r"(-?\d+)s", arena.data(BOT, "Fire"))[1]) > 0
+
+
+@pytest.mark.alone
+def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
+    """It defends its cub. The bot does not know bears. It has more health, so that a second hit does not decide."""
+    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} health_boost 60 4")
+    arena(f"effect give {BOT} instant_health 1 5")
+    wait_until(lambda: arena.health() == 40, 10, "it is healthy")
+    for z, extra in (0.5, ""), (2.5, "Age:-20000,"):
+        arena(f"summon polar_bear ~4.5 {FLOOR} {z} {{{extra}PersistenceRequired:1b,Tags:[mob]}}")
+    bot.wait_for("defend myself", 20)
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        assert arena.health() > 0
+        time.sleep(0.2)
+    assert not bot.count("I am dead")
+    arena(f"effect clear {BOT}")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["blaze", "polar_bear"])
+def test_runs_from_who_hits_it_from_afar(bot, arena, commander, night, name):
+    """Also when the server has not sent its health, because it is 1."""
+    arena(f"clear {BOT}", f"summon {name} ~19.5 {FLOOR} 0.5 {{NoAI:1b,Health:1f,Tags:[mob]}}")
+    time.sleep(1)
+    assert not bot.count("defend myself")
+    arena(f"damage {BOT} 1 mob_attack by @e[tag=mob,limit=1]")
+    bot.wait_for("defend myself", 5)
+    wait_until(lambda: arena.distance(19.5, 0.5) > 21, 10, "it is far from there")
 
 
 def test_steps_out_of_fire(healthy, arena):

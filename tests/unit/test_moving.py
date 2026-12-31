@@ -12,7 +12,7 @@ from twistedbot import jobs, utils
 from twistedbot.botentity import BotEntity
 from twistedbot.dayclock import DayClock
 from twistedbot.jobs import Failed, Job, Reason, next_tick
-from twistedbot.moving import cell_under, find_path, shorten, travel, walk
+from twistedbot.moving import Step, cell_under, find_path, shorten, travel, walk, walk_step
 from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
 
@@ -50,7 +50,7 @@ class Walker:
             self.bot.hold_position(self.body)
         Physics(self.world.grid).tick(self.body)
         self.body.direction = utils.Vector2D(0, 0)
-        self.body.is_jumping = self.body.is_sneaking = False
+        self.body.is_jumping = self.body.is_sneaking = self.body.is_sprinting = False
         self.bot.is_holding_position = True
         for block in self.world.grid.blocks_in_aabb(self.body.aabb.expand(-1e-5, -1e-5, -1e-5)):
             assert not block.state.is_harmful, f"the bot at {self.body.position} touches {block}"
@@ -68,12 +68,17 @@ class Walker:
                 return e.value
             self.tick()
 
-    def go(self, goal):
+    def sprint(self, path):
+        self.bot.status.food = 20
+        for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
+            self.run(walk_step(self.job, Step(self.world, start, target, following, sprints=True)))
+
+    def go(self, goal, sprints=False):
         """At the first attempt."""
         avoid = set()
         path = self.run(find_path(self.job, self.world.grid.standing_on(self.body.aabb), [utils.Vector(*goal)], avoid))
         assert path is not None, "no path"
-        self.run(walk(self.job, path, avoid))
+        self.run(walk(self.job, path, avoid)) if not sprints else self.sprint(path)
         self.idle(60)
         assert self.world.grid.standing_on(self.body.aabb).tuple == goal
 
@@ -405,3 +410,15 @@ def test_rough_terrain(seed):
 def test_does_not_touch_harm_after_a_step(seed):
     """The bot must not go too far where there is something harmful behind the place it goes to."""
     Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1))
+
+
+@pytest.mark.parametrize("seed", [66, 120, 149, 349, 391, 410])
+def test_does_not_touch_harm_after_a_step_when_it_runs(seed):
+    Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1), sprints=True)
+
+
+@pytest.mark.parametrize("drop", [1, 2, 3])
+def test_does_not_run_over_a_narrow_block_below(drop):
+    grid = make_grid([((-5, 3, 0), (0, 3, 0), "stone"), ((0, 0, 1), (0, 7, 1), "stone"),
+                      ((1, 3 - drop, 0), (1, 3 - drop, 5), "cobblestone_wall")], ground=None, radius=1)
+    Walker(grid, (-4, 4, 0)).go((1, 4 - drop, 5), sprints=True)
