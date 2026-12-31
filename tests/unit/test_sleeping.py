@@ -6,12 +6,15 @@ from fakes import came, stack
 from test_danger import mob
 from test_using import UsingServer, do, server  # noqa: F401
 
-from twistedbot import sleeping
+from twistedbot import blocks, gamedata, sleeping
 from twistedbot.digging import looks_at
 from twistedbot.jobs import PATIENCE, Reason
 from twistedbot.packets import STOP_SLEEPING
 
 NIGHT, NOON = 18000, 6000
+
+
+BED_STATES = frozenset(number for number in range(gamedata.STATE_COUNT) if blocks.state(number).name in sleeping.BEDS)
 
 
 @pytest.fixture
@@ -23,7 +26,7 @@ def bedroom(world, server, monkeypatch):  # noqa: F811
     def answer(r):
         name = world.inventory.held_item and world.inventory.held_item.name
         before = len(server.clicks)
-        beds, allows = [c for chunk in world.grid.chunks.values() for c in chunk.find(sleeping.HEADS)], server.allows
+        beds, allows = [c for chunk in world.grid.chunks.values() for c in chunk.find(BED_STATES)], server.allows
         server.allows = allows and (server.is_sneaking or not any(looks_at(world.grid, world.bot.bot_object, bed)
                                                                   for bed in beds))  # a bed takes the click
         click(r)

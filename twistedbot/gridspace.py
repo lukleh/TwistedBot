@@ -1,4 +1,4 @@
-"""Where the bot can stand and between which cells it can move."""
+"""Where the bot can stand and between which cells it can move. It opens the doors on its way."""
 
 import math
 
@@ -51,7 +51,7 @@ class NodeState:
         self.can_be = (
             not harmful  # so it is not unknown either
             and grid.is_free(AABB(x + NEAR, self.platform_y, z + NEAR,
-                                  x + FAR, self.platform_y + config.PLAYER_HEIGHT, z + FAR))
+                                  x + FAR, self.platform_y + config.PLAYER_HEIGHT, z + FAR), opens_doors=True)
         )
         self.can_stand = self.can_be and floor is not None
         jump_factor = below.jump_factor if self.block.jump_factor == 1 else self.block.jump_factor
@@ -161,7 +161,7 @@ class GridSpace:
             and self.grid.is_free(AABB(
                 min(from_state.x, to_state.x) + NEAR, level, min(from_state.z, to_state.z) + NEAR,
                 max(from_state.x, to_state.x) + FAR, level + config.PLAYER_HEIGHT,
-                max(from_state.z, to_state.z) + FAR))
+                max(from_state.z, to_state.z) + FAR), opens_doors=True)
         )
 
     @staticmethod
@@ -195,7 +195,7 @@ class GridSpace:
         if key not in self.columns:
             self.columns[key] = self.grid.is_free(AABB(
                 state.x + NEAR, bottom, state.z + NEAR,
-                state.x + FAR, level + config.PLAYER_HEIGHT, state.z + FAR))
+                state.x + FAR, level + config.PLAYER_HEIGHT, state.z + FAR), opens_doors=True)
         return self.columns[key]
 
     def is_danger_behind(self, from_state, to_state):

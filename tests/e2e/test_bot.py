@@ -1629,6 +1629,39 @@ def test_lives_alone(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_builds_a_home_and_stays_there(arena, commander, morning):
+    """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door")))
+        bot.wait_for("my home is at", 100)
+        x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+
+        def there():
+            """How many of each are in the house, by what the server shows around it."""
+            places = [(x + dx, y + dy, z + dz) for dx in range(-4, 5) for dz in range(-4, 5) for dy in (0, 1)]
+            return {name: sum("Test passed" in arena(f"execute if block ~{a - MIDDLE} {b} {c} {name}")
+                              for a, b, c in places) for name in ("white_bed", "crafting_table", "furnace", "oak_door")}
+        whole = {"white_bed": 2, "crafting_table": 1, "furnace": 1, "oak_door": 2}
+        assert there() == whole
+        wait_until(lambda: math.dist(arena.position(), (x, y, z)) > 12, 30, "it goes on with other things")
+        arena("time set 12600")
+        bot.wait_for("sleep in the bed", 50)
+        time.sleep(1)
+        arena("time set 0")
+        wait_until(lambda: math.dist(arena.position(), (x, y, z)) > 8, 30, "it leaves the house")
+        assert there() == whole and held(arena, "white_bed") == 0
+        arena(f"give {BOT} raw_iron 3", f"give {BOT} coal 3")
+        wait_until(lambda: held(arena, "iron_ingot") == 3, 60, "it has smelted it")
+        assert there() == whole and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
     """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
     bot = join(arena, options=())
@@ -1722,6 +1755,51 @@ def is_closed_in(arena):
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
 
 
+def test_goes_home_over_the_way_it_knows(bot, arena, commander):
+    """Farther than one search, and round a wall."""
+    commander.say("remember home")
+    bot.wait_for("home is at", 10)
+    x, _, z = arena.cell()
+    arena(f"tp {COMMANDER} ~20 {FLOOR} ~")
+    commander.say("follow")
+    wait_until(lambda: arena.cell()[0] > x + 14, 30, "it comes")
+    commander.say("go home")
+    wait_until(lambda: abs(arena.cell()[0] - x) < 4 and abs(arena.cell()[2] - z) < 4, 40, lambda: arena.cell())
+
+
+def test_fetches_its_things_after_it_has_died(arena, commander, morning):
+    bot = join(arena, options=())
+    try:
+        arena(f"give {BOT} iron_sword", f"give {BOT} diamond 3", f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        time.sleep(2)
+        arena(f"tp {BOT} ~9 {FLOOR} ~9")
+        time.sleep(1)
+        arena(f"kill {BOT}")
+        bot.wait_for("I have been at", 60)
+        wait_until(lambda: held(arena, "diamond") == 3 and held(arena, "iron_sword") == 1, 10, "it has its things")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.parametrize("facing", ["north", "west"])
+def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
+    """There and back, in a wall round the bot."""
+    x, z = (0, -3) if facing == "north" else (-3, 0)
+    y = FLOOR
+    arena(f"fill ~-3 {y} -3 ~3 {y + 2} 3 stone hollow", f"fill ~-2 {y} -2 ~2 {y + 2} 2 air",
+          f"setblock ~{x} {y} {z} oak_door[facing={facing},half=lower]",
+          f"setblock ~{x} {y + 1} {z} oak_door[facing={facing},half=upper]")
+
+    def is_closed():
+        return "Test passed" in arena(f"execute if block ~{x} {y} {z} oak_door[open=false]")
+    for far in (3, 0):
+        arena(f"tp {COMMANDER} ~{x * far} {y} {z * far}")
+        commander.say("follow")
+        wait_until(lambda far=far: math.dist(arena.position()[::2], arena.position(COMMANDER)[::2]) < 3.5, 20,
+                   "it comes")
+        wait_until(is_closed, 5, "it closes the door")
 def test_wears_the_best_armor(bot, arena):
     """Also instead of a worse one, with a full inventory."""
     def wears(slot, name):

@@ -110,7 +110,8 @@ def test_only_commander_is_obeyed(world):
     world.chat.on_chat(None, "help")
     assert said(world) == []
     world.chat.on_chat("boss", "\u00a7aHELP go")
-    assert said(world) == ["go to specific sign, can be group name and order separated with space"]
+    assert said(world) == ["go to specific sign, can be group name and order separated with space, or to a place that "
+                           "you told me to remember"]
 
 
 @pytest.mark.parametrize("command,answer", [
