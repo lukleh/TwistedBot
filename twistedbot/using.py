@@ -142,8 +142,10 @@ async def reach(job, coords, find, keep_out=()):
     raise Failed(Reason.STUCK, f"cannot get to {coords}")
 
 
-async def click(job, find, is_sneaking=False):
-    """Done when the server says that it has done it, whatever that was. The changed blocks have come before."""
+async def click(job, find, is_sneaking=False, on_sent=lambda: None):
+    """Done when the server says that it has done it, whatever that was. The changed blocks have come before.
+
+    On_sent is called with the click. Who asks for it knows also when the job ends before the answer."""
     chosen = find(job.body.position_eyelevel)
     if chosen is None:
         raise Failed(Reason.MOVED, "it cannot be reached from here any more")
@@ -158,6 +160,7 @@ async def click(job, find, is_sneaking=False):
     number, protocol = job.bot.sequence, job.world.protocol
     protocol.send("use_item_on", packets.use_item_on(now.coords, now.face, now.point - now.coords, number))
     protocol.send("punch")
+    on_sent()
     await job.until(lambda: job.bot.acknowledged >= number, MAX_ANSWER_TICKS, Reason.REFUSED,
                     "the server does not answer")
 

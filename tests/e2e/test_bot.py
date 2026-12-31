@@ -1207,6 +1207,19 @@ def test_takes_shelter_for_the_night(bot, arena, commander, night, place):
     wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
 
 
+@pytest.mark.alone
+def test_leaves_its_hut_for_an_order(bot, arena, commander, night):
+    """The order does not need a step. What somebody else has placed there stays."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
+    ask(commander, "debug shelter", timeout=60)
+    x, y, z = arena.cell()
+    arena.rcon(f"setblock {x + 1} {y} {z} air")
+    arena.rcon(f"setblock {x + 1} {y} {z} dirt")
+    ask(commander, "debug inventoryselect stick", timeout=60)
+    assert held(arena, "oak_planks") == 11
+    assert "Test passed" in arena.rcon(f"execute if block {x + 1} {y} {z} dirt")
+
+
 # ---- life and death
 
 def test_respawns_and_continues(bot, arena, commander):
