@@ -9,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -19,7 +20,7 @@ var storingLog = logbook.Log("STORING")
 
 const (
 	fewFree    = 8 // slots; with fewer it puts things away
-	manyStacks = 6 // that it does not need, which are worth the way
+	manyStacks = 6 // that the way would free, which are always worth it
 
 	enoughRubble = 256 // of one kind in the chest: more than the bot ever takes for its stock
 	outside      = 3   // blocks before the entrance, where it throws the rest away
@@ -88,20 +89,31 @@ func notNeeded(b *bot.Bot) map[string]int {
 	return more
 }
 
-// surplus is what is worth carrying to the chest now: how many of each item. Empty when it is not worth the way.
+// surplus is what is worth carrying to the chest now: how many of each item. Empty when it is not worth the way. With
+// little room it is worth it when that at least doubles the room, so the bot does not go home for each stack that it
+// finds.
 func surplus(b *bot.Bot) map[string]int {
-	more, stacks, free := notNeeded(b), 0, 0
+	more, free := notNeeded(b), 0
+	var stacks []protocol.Stack
 	for _, item := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if item.IsEmpty() {
 			free++
 		} else if more[item.Name()] > 0 {
-			stacks++
+			stacks = append(stacks, item)
 		}
 	}
-	if stacks < manyStacks && free >= fewFree {
-		return nil
+	slices.SortStableFunc(stacks, func(a, b protocol.Stack) int { return a.Count - b.Count })
+	freed, left := 0, maps.Clone(more)
+	for _, item := range stacks { // the small ones first, that makes the most room
+		if left[item.Name()] >= item.Count {
+			left[item.Name()] -= item.Count
+			freed++
+		}
 	}
-	return more
+	if freed >= manyStacks || free < fewFree && freed >= max(1, free) {
+		return more
+	}
+	return nil
 }
 
 func goToChest(j *bot.Job) geom.Cell {

@@ -351,6 +351,37 @@ func TestKeepsWhatItNeeds(t *testing.T) {
 	y.wants("worth the way", surplus(y.Bot)["cobblestone"], 64*6+1)
 }
 
+// How much room the way makes decides, and not that there is something that the bot does not need. It once went home for two
+// cobblestone and two dirt.
+func TestGoesHomeOnlyToMakeRoom(t *testing.T) {
+	for _, test := range []struct {
+		free   int // slots
+		items  map[string]int
+		isGood bool
+	}{
+		{5, map[string]int{"cobblestone": 66, "wheat_seeds": 2}, false}, {8, map[string]int{"andesite": 5 * 64}, false},
+		{20, map[string]int{"andesite": 6 * 64}, true}, {5, map[string]int{"andesite": 5 * 64}, true},
+		{2, map[string]int{"cobblestone": 66, "wheat_seeds": 2}, true}, {0, map[string]int{"wheat_seeds": 2}, true},
+		{0, map[string]int{"cobblestone": 64}, false}, {1, map[string]int{"dirt": 34}, false}, // that frees nothing
+	} {
+		y := onLot(t, testworld.Flat(), origin, test.items)
+		for slot := bot.MainSlot; slot < bot.OffhandSlot-test.free; slot++ { // food, which the bot keeps
+			if y.Inventory.Slots[slot].IsEmpty() {
+				y.Inventory.Slots[slot] = protocol.Stack{Item: protocol.ItemNamed("beef"), Count: 64}
+			}
+		}
+		free := 0
+		for _, item := range y.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
+			if item.IsEmpty() {
+				free++
+			}
+		}
+		if got := len(surplus(y.Bot)) > 0; free != test.free || got != test.isGood {
+			t.Error(test, free, got)
+		}
+	}
+}
+
 // At least what it builds from, or it would put away and take out the same for ever.
 func TestKeepsEnoughToBuild(t *testing.T) {
 	for _, group := range kept {
