@@ -888,3 +888,44 @@ func TestGetsWellAgainBeforeItGoesOn(t *testing.T) {
 		y.wants("waits for nothing", healAlone(y.Bot) == nil, true)
 	}
 }
+
+// Among snow, slabs and rocks: it chose the side to click on, sneaked, and from lower down did not see that one any more.
+// It gave up then, stood up and chose the same one again, five times.
+func TestPlacesAmongAllKindsOfShapes(t *testing.T) {
+	random, places, failed := rand.New(rand.NewSource(5)), 0, 0
+	things := []string{"stone", "stone", "stone", "short_grass", "snow[layers=2]", "snow[layers=3]", "snow[layers=4]", "stone_slab[type=bottom]",
+		"stone_slab[type=top]", "white_carpet", "torch", "oak_leaves", "dirt_path", "oak_fence", "cobblestone_stairs[facing=east,half=bottom]"}
+	for range 600 {
+		world := testworld.Flat()
+		here := cellAt(4, 1, 4)
+		for x := -3; x <= 3; x++ {
+			for z := -3; z <= 3; z++ {
+				for y := range 3 {
+					if (x != 0 || z != 0) && random.Intn(100) < 35 {
+						testworld.Put(world, here.Offset(x, y, z), things[random.Intn(len(things))])
+					}
+				}
+			}
+		}
+		y := onLot(t, world, here, map[string]int{"crafting_table": 1})
+		at := middle(here).Offset(random.Float64()*0.36-0.18, 0, random.Float64()*0.36-0.18)
+		y.Apply(protocol.PlayerPosition{Position: at}) // it does not stand in the middle to the millimetre
+		y.ticks(5)
+		cell, ok := roomForBlock(y.Bot)
+		if !ok {
+			continue
+		}
+		if _, sees := toPlace(cell, "crafting_table", replaceableBlocks(y.Bot))(&world.View, y.Body.Eyes()); !sees {
+			continue // it has to go somewhere else first
+		}
+		places++
+		y.Jobs.Give(Place("crafting_table", cell))
+		y.ticks(60)
+		if world.At(cell).Name != "crafting_table" {
+			failed++
+		}
+	}
+	if places < 200 || failed > 0 {
+		t.Errorf("%d of %d are not placed", failed, places)
+	}
+}
