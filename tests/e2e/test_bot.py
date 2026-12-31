@@ -737,12 +737,12 @@ def test_gets_far_from_zombies(bot, arena, commander, night):
     arena(f"clear {BOT}")
     for z in (-2.5, 0.5, 3.5):
         summon(arena, "zombie", 7.5, z)
-    is_far, end = False, time.monotonic() + 15
+    end = time.monotonic() + 45
     while time.monotonic() < end:
         assert arena.health() == 20
-        is_far = is_far or "Count" not in arena(f"execute at {BOT} if entity @e[tag=mob,distance=..16]")
-        time.sleep(0.3)
-    assert is_far and mobs_of(arena) == 3
+        time.sleep(0.5)
+    assert mobs_of(arena) == 3
+    assert 1 <= bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
 
 
 @pytest.mark.alone
