@@ -76,7 +76,7 @@ def test_leaves_out_a_point_that_it_cannot_get_to():
     walk(trails, (60, 0), (0, 0), (0, 45), (60, 45))
     start, goal = Vector(30, 64, 20), Vector(60, 64, 0)
     assert trails.route(start, goal)[0].z == 0
-    closed = {(start, point) for point in trails.links if point.z < 10}
+    closed = {(start, point) for point in trails.links if point.z < 40}
     route = trails.route(start, goal, closed)
     assert route[0].z == 45 and route[-1].distance(goal) < 9 and length_of(route) > 120
 
