@@ -98,12 +98,12 @@ func (l *life) doAsTheGame(step plan.Step) {
 		return
 	}
 	l.done = append(l.done, step.String())
-	from := slices.MaxFunc(smelted[item], func(a, b string) int { return l.has[a] - l.has[b] })
+	from := slices.MaxFunc(smelted()[item], func(a, b string) int { return l.has[a] - l.has[b] })
 	if l.has["furnace"] == 0 || l.has[from] < step.Count {
 		l.t.Fatalf("with %v it cannot smelt %v", l.has, step)
 	}
 	fuel := 0
-	for _, f := range fuels {
+	for _, f := range fuels() {
 		for _, name := range f.names {
 			for l.has[name] > 0 && fuel < step.Count*smeltingTicks && (name != from) {
 				l.has[name]--

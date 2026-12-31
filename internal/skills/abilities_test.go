@@ -51,7 +51,7 @@ func TestAbilitiesHaveOrders(t *testing.T) {
 					t.Errorf("%s by %s: %s %s", name, w.Source, key, item)
 				}
 			case w.Action.String() == "smelt":
-				if smelted[nameOf(thing)] == nil {
+				if smelted()[nameOf(thing)] == nil {
 					t.Errorf("%s by %s: the bot does not smelt that", name, w.Source)
 				}
 			case w.Action.String() == "dig" || w.Action.String() == "kill":
@@ -79,8 +79,8 @@ func TestWhatTheBotCanDo(t *testing.T) {
 	for name, want := range map[string]bool{
 		"item:stone_pickaxe": true, "item:iron_pickaxe": true, "item:diamond": true, "item:white_bed": true, "item:shield": true,
 		"item:chest": true, "item:torch": true, "item:cobbled_deepslate": true, "item:beef": true, "item:leather": true,
-		"item:cooked_beef": false, "item:glass": false, "item:obsidian": false, "item:water_bucket": false, "item:bread": false,
-		"item:string": false, "item:gold_ingot": false, "item:blaze_rod": false, "item:elytra": false, "item:diamond_ore": false,
+		"item:cooked_beef": true, "item:glass": true, "item:gold_ingot": true, "item:obsidian": false, "item:water_bucket": false, "item:bread": false,
+		"item:string": false, "item:blaze_rod": false, "item:elytra": false, "item:diamond_ore": false,
 	} {
 		if got := can(wishFor(t, name, 1)[0].Of[0]); got != want {
 			t.Errorf("%s: %v", name, got)
@@ -108,5 +108,30 @@ func TestWhatTheBotIsMissing(t *testing.T) {
 	}
 	if got := names("item:ender_eye"); !slices.Contains(got, "enter portal") || !slices.Contains(got, "kill") {
 		t.Errorf("for an eye of ender it is missing %v", got)
+	}
+}
+
+// What the planner takes from know instead of tables of its own, against the rules of the game.
+func TestTablesFromTheGame(t *testing.T) {
+	for item, want := range map[string][]string{
+		"cobblestone": {"wooden", "golden", "stone", "copper", "iron", "diamond", "netherite"},
+		"coal":        {"wooden", "golden", "stone", "copper", "iron", "diamond", "netherite"},
+		"raw_iron":    {"stone", "copper", "iron", "diamond", "netherite"},
+		"diamond":     {"iron", "diamond", "netherite"},
+	} {
+		if got := pickaxesFor(item); !slices.Equal(got, want) {
+			t.Errorf("%s needs a pickaxe of %v", item, got)
+		}
+	}
+	for item, from := range map[string]string{"iron_ingot": "raw_iron", "charcoal": "birch_log", "glass": "sand", "cooked_beef": "beef",
+		"stone": "cobblestone", "brick": "clay_ball"} {
+		if !slices.Contains(smelted()[item], from) {
+			t.Errorf("%s from %v", item, smelted()[item])
+		}
+	}
+	for item, want := range map[string]bool{"coal": true, "charcoal": true, "oak_planks": true, "warped_planks": false, "crimson_planks": false} {
+		if got := slices.ContainsFunc(fuels(), func(f fuel) bool { return slices.Contains(f.names, item) }); got != want {
+			t.Errorf("%s burns: %v", item, got)
+		}
 	}
 }

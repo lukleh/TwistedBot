@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
@@ -65,6 +66,37 @@ func stepOf(s *know.Step) (step plan.Step, ok bool) {
 		wanted = s.Way.Gives[0].Thing
 	}
 	return a.step(s.Way, nameOf(wanted), int(math.Ceil(s.Count))), true
+}
+
+// smelted things and what each is made of, by the recipes of the furnace.
+var smelted = sync.OnceValue(func() map[string][]string {
+	all := map[string][]string{}
+	for _, w := range know.For(named("block:furnace")) {
+		if w.Action.String() == "smelt" {
+			item := nameOf(w.Gives[0].Thing)
+			for _, t := range w.Needs[0].Of {
+				all[item] = append(all[item], nameOf(t))
+			}
+		}
+	}
+	return all
+})
+
+// pickaxesFor is what the pickaxe has to be made of, for the item to fall out of the rock.
+func pickaxesFor(item string) []string {
+	return slices.DeleteFunc(slices.Clone(anyMaterial), func(material string) bool {
+		return !slices.ContainsFunc(know.To(named("item:"+item)), func(w *know.Way) bool {
+			return canDig(w) && needsAny(w, "item:"+material+"_pickaxe")
+		})
+	})
+}
+
+func named(name string) know.Thing {
+	t, ok := know.Named(name)
+	if !ok {
+		panic("there is no " + name)
+	}
+	return t
 }
 
 // nameOf a thing without its kind.
@@ -154,14 +186,14 @@ func canCraft(w *know.Way) bool {
 
 func canSmelt(w *know.Way) bool {
 	if isHeat(w.Gives[0].Thing) {
-		for _, f := range fuels {
+		for _, f := range fuels() {
 			if slices.Contains(f.names, nameOf(w.Needs[0].Of[0])) {
 				return true
 			}
 		}
 		return false
 	}
-	from := smelted[nameOf(w.Gives[0].Thing)]
+	from := smelted()[nameOf(w.Gives[0].Thing)]
 	return needsAny(w, "block:furnace") && slices.ContainsFunc(w.Needs[0].Of, func(t know.Thing) bool { return slices.Contains(from, nameOf(t)) })
 }
 

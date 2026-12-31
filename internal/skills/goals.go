@@ -5,10 +5,12 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/plan"
 )
 
@@ -75,11 +77,10 @@ type arriving struct {
 	fetch func(int) bot.Order
 }
 
-// How long it takes to get one of what is dug, and what the pickaxe has to be made of: others get nothing.
+// How long it takes to get one of what is dug.
 type miningTime struct {
 	item  string
 	ticks int
-	needs []string
 }
 
 var (
@@ -87,7 +88,7 @@ var (
 	ironOrBetter  = []string{"iron", "diamond", "netherite"}
 	anyMaterial   = append([]string{"wooden", "golden"}, stoneOrBetter...)
 
-	miningTimes = []miningTime{{"cobblestone", 60, anyMaterial}, {"coal", 200, anyMaterial}, {"raw_iron", 200, stoneOrBetter}}
+	miningTimes = []miningTime{{"cobblestone", 60}, {"coal", 200}, {"raw_iron", 200}}
 
 	// What the bot gets more of when all is done: a part of a stock, the smallest one that is worth the way.
 	stocks = []struct {
@@ -316,7 +317,7 @@ func (a arriving) step() plan.Step {
 func diggingWay(item string, count int) plan.Way {
 	for _, m := range miningTimes {
 		if m.item == item {
-			return plan.Way{toolOf("pickaxe", m.needs), gettingStep(item, item, count, m.ticks)}
+			return plan.Way{toolOf("pickaxe", pickaxesFor(item)), gettingStep(item, item, count, m.ticks)}
 		}
 	}
 	return nil
@@ -348,7 +349,7 @@ func addSources(p *plan.Planner[facts]) {
 		}
 		return nil
 	})
-	p.Source(slices.Sorted(maps.Keys(smelted)), smelting)
+	p.Source(smeltedForGoals, smelting)
 	p.Source(itemsEnding("_wool"), wool)
 	p.Source(nil, bedAgain)
 	p.Source(nil, atHome)
@@ -418,21 +419,31 @@ func fetching(f facts, d *plan.Draft, item string, _ int) (ways []plan.Way) {
 
 // ---- the furnace
 
-// smelted things and what each is made of.
-var smelted = map[string][]string{"charcoal": logNames, "iron_ingot": {"raw_iron"}}
+// smeltedForGoals are the results that a goal can need. With all of the game the search here takes too long.
+var smeltedForGoals = []string{"charcoal", "iron_ingot"}
 
-var fuels = []struct {
+type fuel struct {
 	names []string
 	ticks int // how long one burns
-}{{[]string{"coal", "charcoal"}, 1600}, {plankNames, 300}}
+}
+
+// fuels for the furnace, the first ones are taken first. Planks of the nether do not burn.
+var fuels = sync.OnceValue(func() []fuel {
+	burn := func(names []string, ticks int) fuel {
+		return fuel{slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+			return know.FactsOf(named("item:"+name)).Fuel != ticks
+		}), ticks}
+	}
+	return []fuel{burn([]string{"coal", "charcoal"}, 1600), burn(plankNames, 300)}
+})
 
 // smelting is two steps: the bot puts it to the furnace, and gets it from there later. The furnace is in use meanwhile.
 func smelting(_ facts, _ *plan.Draft, item string, count int) (ways []plan.Way) {
-	from, ok := smelted[item]
-	if !ok {
+	if !slices.Contains(smeltedForGoals, item) {
 		return nil
 	}
-	for _, fuel := range fuels {
+	from := smelted()[item]
+	for _, fuel := range fuels() {
 		furnace := plan.Have{Items: []string{"furnace"}, Count: 1}
 		load := plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace, Adds: true,
 			Elsewhere: ticksToExplore, Do: func(count int) bot.Order { return smeltAtFurnace(item, count) }}

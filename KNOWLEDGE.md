@@ -36,7 +36,7 @@ This is the game, and not what the bot can do: that stands under Actions. `go ru
 ## Actions
 
 What there is to do in the game, and for how many of the ways with it the bot has code (`internal/skills/abilities.go`).
-With all that, from empty hands, the bot can get 375 of the 1561 items that can be had. The other table is what to write next: each
+With all that, from empty hands, the bot can get 474 of the 1561 items that can be had. The other table is what to write next: each
 time the action that opens the most items, when all those above it are done for the whole game.
 
 | action | ways | the bot can do |
@@ -48,7 +48,7 @@ time the action that opens the most items, when all those above it are done for 
 | place | 1223 | 2 |
 | craft | 1341 | 1206 |
 | cut stone | 382 | 0 |
-| smelt | 454 | 14 |
+| smelt | 454 | 85 |
 | cook on fire | 9 | 0 |
 | brew | 292 | 0 |
 | smith | 12 | 0 |
@@ -80,7 +80,6 @@ time the action that opens the most items, when all those above it are done for 
 
 | next action | items that can be had then | more |
 |---|---:|---:|
-| smelt | 474 | 99 |
 | dig | 481 | 7 |
 | find | 977 | 496 |
 | open | 1076 | 99 |
@@ -104,7 +103,7 @@ time the action that opens the most items, when all those above it are done for 
 | throw | 1559 | 2 |
 | plant | 1561 | 2 |
 
-These open no more items: mine, cut stone, cook on fire, brew, grind, enchant, shear, fish, barter, tame, eat, sleep.
+These open no more items: mine, cut stone, smelt, cook on fire, brew, grind, enchant, shear, fish, barter, tame, eat, sleep.
 
 ## Left out
 
