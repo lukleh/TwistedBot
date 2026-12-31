@@ -11,7 +11,7 @@ import gzip
 import json
 from pathlib import Path
 
-from knowledge import enchanting, facts, ground, guard, items, loot, places, placing, potions, rules, trades
+from knowledge import enchanting, facts, ground, guard, items, loot, nothing, places, placing, potions, rules, trades
 from knowledge.book import Book
 from knowledge.game import Game
 
@@ -34,6 +34,7 @@ def make(work):
     ground.add(book, game, where)
     facts.special_ones(book)
     facts.add(book, game)
+    nothing.add(book, game)
     return book
 
 

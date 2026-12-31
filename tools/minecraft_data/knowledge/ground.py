@@ -5,6 +5,7 @@ import collections
 from . import costs
 from .book import item, part, there, used
 from .game import END, NETHER, OVERWORLD, strip
+from .hands import Hands
 from .places import any_structure, finding_biome
 from .world import SKIPPED, World, layers, times
 
@@ -192,6 +193,12 @@ def in_structures(book, game, places, structures):
         elif kind == "key":
             book.way("find", f"loot:{thing[2]}", part(nearby, costs.CHESTS), used(item(what)),
                      ticks=costs.IN_STRUCTURE, source=f"a vault in {names[0]}")
+        elif kind == "reward":  # when all that the spawner calls is dead
+            share, ominous = thing[2:]
+            omen = [there("effect:trial_omen")] if ominous else []
+            book.way("kill", {f"loot:{what}": share}, part(nearby, costs.CHESTS), Hands(game).fighting("zombie"), *omen,
+                     ticks=costs.TRIAL, danger=costs.TRIAL_DANGER * (2 if ominous else 1),
+                     source=f"trial_spawner, {what}")
         elif kind == "mob" and what.partition("{")[0] in game.attributes:
             book.way("find", f"mob:{what}", part(nearby, costs.MOBS), ticks=costs.LOOK_AROUND, source=source)
         elif kind == "spawner":

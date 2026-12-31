@@ -6,25 +6,32 @@ This is the game, and not what the bot can do. `go run ./cmd/know plan cake` pri
 
 | | there is a way | none in survival | missing |
 |---|---:|---:|---:|
-| block | 1286 | 0 | 25 |
+| block | 1294 | 17 | 0 |
 | block, special ones | 20 | 0 | 0 |
-| effect | 24 | 0 | 17 |
+| effect | 38 | 3 | 0 |
 | enchantment | 43 | 0 | 0 |
-| item | 1543 | 0 | 143 |
-| item, special ones | 928 | 0 | 22 |
-| loot | 63 | 0 | 11 |
-| mob | 84 | 0 | 11 |
-| mob, special ones | 53 | 0 | 3 |
-| other | 7 | 0 | 3 |
+| item | 1561 | 125 | 0 |
+| item, special ones | 954 | 6 | 0 |
+| loot | 66 | 2 | 0 |
+| mob | 91 | 4 | 0 |
+| mob, special ones | 56 | 0 | 0 |
+| other | 10 | 0 | 0 |
 | place | 129 | 1 | 0 |
-
-## Missing
-
-`block:air`, `block:barrier`, `block:bubble_column`, `block:cave_air`, `block:chain_command_block`, `block:chipped_anvil`, `block:command_block`, `block:infested_cracked_stone_bricks`, `block:jigsaw`, `block:light`, `block:moving_piston`, `block:nether_portal`, `block:petrified_oak_slab`, `block:piglin_head`, `block:piglin_wall_head`, `block:player_head`, `block:player_wall_head`, `block:repeating_command_block`, `block:structure_block`, `block:structure_void`, `block:test_block`, `block:test_instance_block`, `block:void_air`, `block:zombie_head`, `block:zombie_wall_head`, `effect:blindness`, `effect:breath_of_the_nautilus`, `effect:conduit_power`, `effect:darkness`, `effect:dolphins_grace`, `effect:freezing`, `effect:glowing`, `effect:haste`, `effect:health_boost`, `effect:levitation`, `effect:luck`, `effect:mining_fatigue`, `effect:saturation`, `effect:slow_falling`, `effect:trial_omen`, `effect:unluck`, `effect:wither`, `item:air`, `item:allay_spawn_egg`, `item:armadillo_spawn_egg`, `item:axolotl_spawn_egg`, `item:barrier`, `item:bat_spawn_egg`, `item:bedrock`, `item:bee_spawn_egg`, `item:blaze_spawn_egg`, `item:bogged_spawn_egg`, `item:breeze_spawn_egg`, `item:budding_amethyst`, `item:camel_husk_spawn_egg`, `item:camel_spawn_egg`, `item:cat_spawn_egg`, `item:cave_spider_spawn_egg`, `item:chain_command_block`, `item:chicken_spawn_egg`, `item:chipped_anvil`, `item:chorus_plant`, `item:cod_spawn_egg`, `item:command_block`, `item:command_block_minecart`, `item:copper_golem_spawn_egg`, `item:cow_spawn_egg`, `item:creaking_spawn_egg`, `item:creeper_spawn_egg`, `item:debug_stick`, `item:dirt_path`, `item:dolphin_spawn_egg`, `item:donkey_spawn_egg`, `item:drowned_spawn_egg`, `item:elder_guardian_spawn_egg`, `item:end_portal_frame`, `item:ender_dragon_spawn_egg`, `item:enderman_spawn_egg`, `item:endermite_spawn_egg`, `item:evoker_spawn_egg`, `item:farmland`, `item:filled_map`, `item:fox_spawn_egg`, `item:frog_spawn_egg`, `item:frogspawn`, `item:frostbite_spawn_egg`, `item:ghast_spawn_egg`, `item:glow_squid_spawn_egg`, `item:goat_spawn_egg`, `item:guardian_spawn_egg`, `item:happy_ghast_spawn_egg`, `item:hoglin_spawn_egg`, `item:horse_spawn_egg`, `item:husk_spawn_egg`, `item:ice_ball`, `item:infested_chiseled_stone_bricks`, `item:infested_cobblestone`, `item:infested_cracked_stone_bricks`, `item:infested_deepslate`, `item:infested_mossy_stone_bricks`, `item:infested_stone`, `item:infested_stone_bricks`, `item:iron_golem_spawn_egg`, `item:jigsaw`, `item:knowledge_book`, `item:light`, `item:lingering_potion{freezing}`, `item:lingering_potion{long_freezing}`, `item:lingering_potion{long_slow_falling}`, `item:lingering_potion{luck}`, `item:lingering_potion{slow_falling}`, `item:llama_spawn_egg`, `item:magma_cube_spawn_egg`, `item:mooshroom_spawn_egg`, `item:mule_spawn_egg`, `item:music_disc_11`, `item:music_disc_blocks`, `item:music_disc_chirp`, `item:music_disc_far`, `item:music_disc_mall`, `item:music_disc_mellohi`, `item:music_disc_stal`, `item:music_disc_strad`, `item:music_disc_wait`, `item:music_disc_ward`, `item:nautilus_spawn_egg`, `item:ocelot_spawn_egg`, `item:panda_spawn_egg`, `item:parched_spawn_egg`, `item:parrot_spawn_egg`, `item:petrified_oak_slab`, `item:phantom_membrane`, `item:phantom_spawn_egg`, `item:pig_spawn_egg`, `item:piglin_brute_spawn_egg`, `item:piglin_head`, `item:piglin_head{binding_curse}`, `item:piglin_head{vanishing_curse}`, `item:piglin_spawn_egg`, `item:pillager_spawn_egg`, `item:player_head`, `item:player_head{binding_curse}`, `item:player_head{vanishing_curse}`, `item:polar_bear_spawn_egg`, `item:potion{freezing}`, `item:potion{long_freezing}`, `item:potion{long_slow_falling}`, `item:potion{luck}`, `item:potion{slow_falling}`, `item:pufferfish_spawn_egg`, `item:rabbit_spawn_egg`, `item:ravager_spawn_egg`, `item:reinforced_deepslate`, `item:repeating_command_block`, `item:salmon_spawn_egg`, `item:sheep_spawn_egg`, `item:shulker_spawn_egg`, `item:silverfish_spawn_egg`, `item:skeleton_horse_spawn_egg`, `item:skeleton_spawn_egg`, `item:slime_spawn_egg`, `item:sniffer_spawn_egg`, `item:snow_golem_spawn_egg`, `item:spawner`, `item:spider_spawn_egg`, `item:splash_potion{freezing}`, `item:splash_potion{long_freezing}`, `item:splash_potion{long_slow_falling}`, `item:splash_potion{luck}`, `item:splash_potion{slow_falling}`, `item:squid_spawn_egg`, `item:stray_spawn_egg`, `item:strider_spawn_egg`, `item:structure_block`, `item:structure_void`, `item:sulfur_cube_bucket`, `item:sulfur_cube_spawn_egg`, `item:suspicious_gravel`, `item:suspicious_sand`, `item:tadpole_spawn_egg`, `item:test_block`, `item:test_instance_block`, `item:tipped_arrow{luck}`, `item:trader_llama_spawn_egg`, `item:trial_spawner`, `item:tropical_fish_spawn_egg`, `item:turtle_spawn_egg`, `item:vault`, `item:vex_spawn_egg`, `item:villager_spawn_egg`, `item:vindicator_spawn_egg`, `item:wandering_trader_spawn_egg`, `item:warden_spawn_egg`, `item:witch_spawn_egg`, `item:wither_skeleton_spawn_egg`, `item:wither_spawn_egg`, `item:wolf_spawn_egg`, `item:written_book`, `item:zoglin_spawn_egg`, `item:zombie_head`, `item:zombie_head{binding_curse}`, `item:zombie_head{vanishing_curse}`, `item:zombie_horse_spawn_egg`, `item:zombie_nautilus_spawn_egg`, `item:zombie_spawn_egg`, `item:zombie_villager_spawn_egg`, `item:zombified_piglin_spawn_egg`, `loot:chests/spawn_bonus_chest`, `loot:chests/trial_chambers/reward_common`, `loot:chests/trial_chambers/reward_ominous_common`, `loot:chests/trial_chambers/reward_ominous_rare`, `loot:chests/trial_chambers/reward_ominous_unique`, `loot:chests/trial_chambers/reward_rare`, `loot:chests/trial_chambers/reward_unique`, `loot:dispensers/trial_chambers/water`, `loot:spawners/trial_chamber/consumables`, `loot:spawners/trial_chamber/items_to_drop_when_ominous`, `loot:spawners/trial_chamber/key`, `mob:creaking`, `mob:creeper`, `mob:creeper{charged}`, `mob:frostbite`, `mob:giant`, `mob:illusioner`, `mob:mannequin`, `mob:ocelot`, `mob:phantom`, `mob:player`, `mob:sulfur_cube`, `mob:villager{baby}`, `mob:zombie_horse`, `mob:zombie{riding=zombie_horse}`, `other:bed`, `other:dark`, `other:fire`
 
 ## Not to be had in survival
 
+- it is only there while a piston moves: `block:moving_piston`
 - no dimension has this biome: `place:the_void`
+- no potion, food or mob gives it: `effect:health_boost`, `effect:luck`, `effect:unluck`
+- no recipe makes this potion: `item:lingering_potion{luck}`, `item:potion{luck}`, `item:splash_potion{luck}`, `item:tipped_arrow{luck}`
+- no structure has it: `loot:dispensers/trial_chambers/water`
+- nobody can pick it up: `item:bedrock`, `item:budding_amethyst`, `item:chorus_plant`, `item:dirt_path`, `item:end_portal_frame`, `item:farmland`, `item:frogspawn`, `item:infested_chiseled_stone_bricks`, `item:infested_cobblestone`, `item:infested_cracked_stone_bricks`, `item:infested_deepslate`, `item:infested_mossy_stone_bricks`, `item:infested_stone`, `item:infested_stone_bricks`, `item:reinforced_deepslate`, `item:spawner`, `item:suspicious_gravel`, `item:suspicious_sand`, `item:trial_spawner`, `item:vault`
+- nothing places it: it is from old worlds: `block:petrified_oak_slab`, `item:petrified_oak_slab`
+- only a command makes it: `mob:giant`, `mob:illusioner`, `mob:mannequin`
+- only from another player, whom a charged creeper kills: `block:player_head`, `block:player_wall_head`, `item:player_head`, `item:player_head{binding_curse}`, `item:player_head{vanishing_curse}`, `mob:player`
+- only in a world that was made with a bonus chest: `loot:chests/spawn_bonus_chest`
+- only in creative mode: `block:barrier`, `block:chain_command_block`, `block:command_block`, `block:jigsaw`, `block:light`, `block:repeating_command_block`, `block:structure_block`, `block:structure_void`, `block:test_block`, `block:test_instance_block`, `item:allay_spawn_egg`, `item:armadillo_spawn_egg`, `item:axolotl_spawn_egg`, `item:barrier`, `item:bat_spawn_egg`, `item:bee_spawn_egg`, `item:blaze_spawn_egg`, `item:bogged_spawn_egg`, `item:breeze_spawn_egg`, `item:camel_husk_spawn_egg`, `item:camel_spawn_egg`, `item:cat_spawn_egg`, `item:cave_spider_spawn_egg`, `item:chain_command_block`, `item:chicken_spawn_egg`, `item:cod_spawn_egg`, `item:command_block`, `item:command_block_minecart`, `item:copper_golem_spawn_egg`, `item:cow_spawn_egg`, `item:creaking_spawn_egg`, `item:creeper_spawn_egg`, `item:debug_stick`, `item:dolphin_spawn_egg`, `item:donkey_spawn_egg`, `item:drowned_spawn_egg`, `item:elder_guardian_spawn_egg`, `item:ender_dragon_spawn_egg`, `item:enderman_spawn_egg`, `item:endermite_spawn_egg`, `item:evoker_spawn_egg`, `item:fox_spawn_egg`, `item:frog_spawn_egg`, `item:frostbite_spawn_egg`, `item:ghast_spawn_egg`, `item:glow_squid_spawn_egg`, `item:goat_spawn_egg`, `item:guardian_spawn_egg`, `item:happy_ghast_spawn_egg`, `item:hoglin_spawn_egg`, `item:horse_spawn_egg`, `item:husk_spawn_egg`, `item:iron_golem_spawn_egg`, `item:jigsaw`, `item:knowledge_book`, `item:light`, `item:llama_spawn_egg`, `item:magma_cube_spawn_egg`, `item:mooshroom_spawn_egg`, `item:mule_spawn_egg`, `item:nautilus_spawn_egg`, `item:ocelot_spawn_egg`, `item:panda_spawn_egg`, `item:parched_spawn_egg`, `item:parrot_spawn_egg`, `item:phantom_spawn_egg`, `item:pig_spawn_egg`, `item:piglin_brute_spawn_egg`, `item:piglin_spawn_egg`, `item:pillager_spawn_egg`, `item:polar_bear_spawn_egg`, `item:pufferfish_spawn_egg`, `item:rabbit_spawn_egg`, `item:ravager_spawn_egg`, `item:repeating_command_block`, `item:salmon_spawn_egg`, `item:sheep_spawn_egg`, `item:shulker_spawn_egg`, `item:silverfish_spawn_egg`, `item:skeleton_horse_spawn_egg`, `item:skeleton_spawn_egg`, `item:slime_spawn_egg`, `item:sniffer_spawn_egg`, `item:snow_golem_spawn_egg`, `item:spider_spawn_egg`, `item:squid_spawn_egg`, `item:stray_spawn_egg`, `item:strider_spawn_egg`, `item:structure_block`, `item:structure_void`, `item:sulfur_cube_spawn_egg`, `item:tadpole_spawn_egg`, `item:test_block`, `item:test_instance_block`, `item:trader_llama_spawn_egg`, `item:tropical_fish_spawn_egg`, `item:turtle_spawn_egg`, `item:vex_spawn_egg`, `item:villager_spawn_egg`, `item:vindicator_spawn_egg`, `item:wandering_trader_spawn_egg`, `item:warden_spawn_egg`, `item:witch_spawn_egg`, `item:wither_skeleton_spawn_egg`, `item:wither_spawn_egg`, `item:wolf_spawn_egg`, `item:zoglin_spawn_egg`, `item:zombie_horse_spawn_egg`, `item:zombie_nautilus_spawn_egg`, `item:zombie_spawn_egg`, `item:zombie_villager_spawn_egg`, `item:zombified_piglin_spawn_egg`
+- that is nothing: `block:air`, `block:cave_air`, `block:void_air`, `item:air`
 
 ## Plans
 
@@ -152,7 +159,7 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 18. smelt 1 item:iron_ingot from 1 item:raw_iron, 200 other:heat, with block:furnace; 2 ticks; wait 200
 19. craft 1 item:shield from 6 item:oak_planks, 1 item:iron_ingot, with block:crafting_table; 60 ticks
 
-### bow: 11999 ticks
+### bow: 5009 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
@@ -162,27 +169,18 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 6. craft 4 item:stick from 2 item:oak_planks; 20 ticks
 7. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
 8. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
-9. craft 1 item:wooden_sword from 2 item:oak_planks, 1 item:stick, with block:crafting_table; 60 ticks
-10. find 1 place:mineshafts with place:overworld; 10420 ticks
-11. find 3 block:cobweb with place:mineshafts; 120 ticks
-12. dig 3 item:string from 3 block:cobweb, with item:wooden_sword; 48 ticks
-13. craft 1 item:bow from 3 item:stick, 3 item:string, with block:crafting_table; 60 ticks
+9. wait 1 other:dark with place:overworld; wait 6000
+10. find 3 mob:spider with place:overworld, with other:dark; 1467 ticks
+11. kill 3 item:string from 3 mob:spider, with other:hand; 330 ticks
+12. craft 1 item:bow from 3 item:stick, 3 item:string, with block:crafting_table; 60 ticks
 
-### arrow: 5085 ticks
+### arrow: 2671 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 10 block:gravel with place:overworld; 55 ticks
-4. dig 1 item:flint from 10 block:gravel, with other:hand; 260 ticks
-5. find 2 block:oak_log with place:overworld; 1065 ticks
-6. dig 2 item:oak_log from 2 block:oak_log, with other:hand; 136 ticks
-7. craft 8 item:oak_planks from 2 item:oak_log; 40 ticks
-8. craft 4 item:stick from 2 item:oak_planks; 20 ticks
-9. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
-10. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
-11. find 1 mob:chicken with place:overworld; 3369 ticks
-12. kill 1 item:feather from 1 mob:chicken, with other:hand; 50 ticks
-13. craft 4 item:arrow from 1 item:flint, 1 item:stick, 1 item:feather, with block:crafting_table; 60 ticks
+3. wait 1 other:dark with place:overworld; wait 6000
+4. find 1 mob:skeleton with place:overworld, with other:dark; 561 ticks
+5. kill 1 item:arrow from 1 mob:skeleton, with other:hand; 130 ticks
 
 ### bread: 9242 ticks
 
@@ -333,42 +331,13 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 34. find 2 mob:blaze with place:fortress; 600 ticks
 35. kill 1 item:blaze_rod from 2 mob:blaze, with other:hand; 260 ticks
 
-### ender_pearl: 14065 ticks
+### ender_pearl: 6355 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 11 block:stone with place:overworld; 55 ticks
-4. find 1 block:water with place:overworld; 5 ticks
-5. find 10 block:lava with place:overworld; 85 ticks
-6. find 7 block:iron_ore with place:overworld; 350 ticks
-7. find 10 block:gravel with place:overworld; 55 ticks
-8. find 3 block:deepslate_diamond_ore with place:overworld; 941 ticks
-9. dig 1 item:flint from 10 block:gravel, with other:hand; 260 ticks
-10. find 8 block:oak_log with place:overworld; 1327 ticks
-11. dig 8 item:oak_log from 8 block:oak_log, with other:hand; 544 ticks
-12. smelt 1500 other:heat from 5 item:oak_log
-13. craft 12 item:oak_planks from 3 item:oak_log; 60 ticks
-14. craft 8 item:stick from 4 item:oak_planks; 40 ticks
-15. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
-16. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
-17. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
-18. dig 11 item:cobblestone from 11 block:stone, with item:wooden_pickaxe; 341 ticks
-19. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
-20. place 1 block:furnace from 1 item:furnace; 10 ticks
-21. craft 1 item:stone_pickaxe from 3 item:cobblestone, 2 item:stick, with block:crafting_table; 60 ticks
-22. dig 7 item:raw_iron from 7 block:iron_ore, with item:stone_pickaxe; 217 ticks
-23. smelt 7 item:iron_ingot from 7 item:raw_iron, 1400 other:heat, with block:furnace; 14 ticks; wait 1400
-24. craft 1 item:bucket from 3 item:iron_ingot, with block:crafting_table; 60 ticks
-25. craft 1 item:flint_and_steel from 1 item:iron_ingot, 1 item:flint; 20 ticks
-26. craft 1 item:iron_pickaxe from 3 item:iron_ingot, 2 item:stick, with block:crafting_table; 60 ticks
-27. dig 3 item:diamond from 3 block:deepslate_diamond_ore, with item:iron_pickaxe; 93 ticks
-28. craft 1 item:diamond_pickaxe from 3 item:diamond, 2 item:stick, with block:crafting_table; 60 ticks
-29. use on block 1 item:water_bucket from 1 item:bucket, 1 block:water; 10 ticks
-30. use on block 10 block:obsidian from 10 block:lava, with item:water_bucket; 600 ticks
-31. dig 10 item:obsidian from 10 block:obsidian, with item:diamond_pickaxe; 1960 ticks
-32. enter portal 1 place:the_nether from 10 item:obsidian, with place:overworld, with item:flint_and_steel; 2000 ticks
-33. find 2 mob:enderman with place:the_nether; 2198 ticks
-34. kill 1 item:ender_pearl from 2 mob:enderman, with other:hand; 460 ticks
+3. wait 1 other:dark with place:overworld; wait 6000
+4. find 2 mob:enderman with place:overworld, with other:dark; 2715 ticks
+5. kill 1 item:ender_pearl from 2 mob:enderman, with other:hand; 460 ticks
 
 ### ender_eye: 74225 ticks
 
@@ -682,21 +651,19 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 19. craft 3 item:iron_block from 27 item:iron_ingot, with block:crafting_table; 180 ticks
 20. craft 1 item:anvil from 3 item:iron_block, 4 item:iron_ingot, with block:crafting_table; 60 ticks
 
-### lead: 12111 ticks
+### lead: 6225 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 2 block:oak_log with place:overworld; 1065 ticks
-4. dig 2 item:oak_log from 2 block:oak_log, with other:hand; 136 ticks
-5. craft 8 item:oak_planks from 2 item:oak_log; 40 ticks
-6. craft 4 item:stick from 2 item:oak_planks; 20 ticks
-7. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
-8. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
-9. craft 1 item:wooden_sword from 2 item:oak_planks, 1 item:stick, with block:crafting_table; 60 ticks
-10. find 1 place:mineshafts with place:overworld; 10420 ticks
-11. find 5 block:cobweb with place:mineshafts; 200 ticks
-12. dig 5 item:string from 5 block:cobweb, with item:wooden_sword; 80 ticks
-13. craft 2 item:lead from 5 item:string, with block:crafting_table; 60 ticks
+3. find 1 block:oak_log with place:overworld; 1022 ticks
+4. dig 1 item:oak_log from 1 block:oak_log, with other:hand; 68 ticks
+5. craft 4 item:oak_planks from 1 item:oak_log; 20 ticks
+6. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+7. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+8. wait 1 other:dark with place:overworld; wait 6000
+9. find 5 mob:spider with place:overworld, with other:dark; 2375 ticks
+10. kill 5 item:string from 5 mob:spider, with other:hand; 550 ticks
+11. craft 2 item:lead from 5 item:string, with block:crafting_table; 60 ticks
 
 ### name_tag: 2816 ticks
 
@@ -834,12 +801,12 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 24. place 1 block:white_concrete from 1 item:white_concrete_powder, with block:water; 10 ticks
 25. dig 1 item:white_concrete from 1 block:white_concrete, with item:wooden_pickaxe; 35 ticks
 
-### slime_ball: 47910 ticks
+### slime_ball: 2307 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 1 place:trial_chambers with place:overworld; 47460 ticks
-4. find 1 mob:slime with place:trial_chambers; 200 ticks
+3. wait 1 other:dark with place:overworld; wait 6000
+4. find 1 mob:slime with place:overworld, with other:dark; 557 ticks
 5. kill 1 item:slime_ball from 1 mob:slime, with other:hand; 130 ticks
 
 ### redstone_torch: 2867 ticks

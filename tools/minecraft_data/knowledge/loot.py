@@ -4,6 +4,7 @@ import collections
 
 from . import costs, drops
 from .book import item, there, used
+from .game import strip
 from .hands import Hands
 
 FIRE = "other:fire"  # something to set a mob on fire
@@ -27,6 +28,7 @@ CONTAINERS = ("chests", "barrels", "dispensers", "pots", "spawners")
 def add(book, game):
     hands = Hands(game)
     book.way("none", "other:hand", source="the body")
+    inner = {part for table in game.loot.values() for part in parts_of(table)}
     for name, table in game.loot.items():
         folder, _, rest = name.partition("/")
         source = f"loot_table/{name}"
@@ -49,6 +51,8 @@ def add(book, game):
             if "/" not in rest:
                 shearing(book, source, found, rest)
         elif folder in CONTAINERS:
+            if name in inner:  # it is a part of another one
+                continue
             for needs, gives in by_needs(found):
                 book.way("open", gives, used(f"loot:{name}"), *extra(needs), ticks=costs.OPEN, source=source)
         elif folder == "archaeology":
@@ -65,6 +69,16 @@ def add(book, game):
             gameplay(book, source, found, rest)
         elif folder not in ("harvest", "till", "carve", "brush", "equipment"):  # those are in rules.json
             raise SystemExit(f"{source}: nobody knows what this table is for")
+
+
+def parts_of(table):
+    """The tables that it names."""
+    if isinstance(table, list):
+        return [p for t in table for p in parts_of(t)]
+    if not isinstance(table, dict):
+        return []
+    name = table.get("value") if table.get("type") == "minecraft:loot_table" else None
+    return ([strip(name)] if isinstance(name, str) else []) + parts_of(list(table.values()))
 
 
 def by_needs(found):

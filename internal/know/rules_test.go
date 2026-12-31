@@ -84,6 +84,31 @@ func TestPlants(t *testing.T) {
 }
 
 // Twenty plants beside each other are ripe at the same time, and a furnace takes one after the other.
+func TestTheRest(t *testing.T) {
+	check(t, []known{
+		{"other:experience", "throw", []string{"item:experience_bottle"}, 7}, // three to eleven
+		{"item:pumpkin_seeds", "use on block", []string{"block:pumpkin", "item:shears"}, 4},
+		{"item:filled_map", "use item", []string{"item:map"}, 1},
+		{"item:written_book", "use item", []string{"item:writable_book"}, 1},
+		{"block:bubble_column", "place", []string{"item:soul_sand", "block:water"}, 1},
+		{"block:nether_portal", "enter portal", []string{"item:obsidian", "item:flint_and_steel"}, 6},
+		{"mob:ender_dragon", "use on block", []string{"item:end_crystal", "place:the_end"}, 1},
+		{"effect:haste", "use on block", []string{"block:beacon", "item:iron_ingot", "block:diamond_block"}, 1},
+		{"effect:conduit_power", "wait", []string{"block:conduit", "block:dark_prismarine", "block:water"}, 1},
+		{"effect:trial_omen", "wait", []string{"effect:bad_omen", "place:trial_chambers"}, 1},
+		{"loot:spawners/ominous/trial_chamber/key", "kill", []string{"effect:trial_omen", "place:trial_chambers"}, 0.3},
+		{"loot:spawners/trial_chamber/key", "kill", []string{"place:trial_chambers"}, 0.5},
+		{"item:suspicious_stew{night_vision}", "craft", []string{"item:bowl", "item:brown_mushroom", "item:poppy"}, 1},
+		{"effect:night_vision", "eat", []string{"item:suspicious_stew{night_vision}"}, 1},
+		{"block:infested_stone", "wait", []string{"mob:silverfish", "block:stone"}, 1},
+	})
+	for name, layers := range map[string]float64{"effect:speed": 9, "effect:resistance": 34, "effect:strength": 83, "effect:regeneration": 164} {
+		if w := waysBy(t, name, "use on block"); len(w) != 1 || needs(w[0], "block:iron_block").Count != layers {
+			t.Errorf("a beacon for %s has to stand on %v blocks: %v", name, layers, w)
+		}
+	}
+}
+
 func TestSideBySide(t *testing.T) {
 	wheat := thing(t, "item:wheat")
 	without := func(w *Way) bool { return w.Action.String() != "use on block" } // no bone meal

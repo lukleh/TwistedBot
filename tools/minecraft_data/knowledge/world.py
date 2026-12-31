@@ -129,6 +129,9 @@ def level(anchor):
         return anchor["above_bottom"] - 64
     return anchor["absolute"] if "absolute" in anchor else 320 - anchor["below_top"]
 
+# What a trial spawner gives when its file does not say it, from TrialSpawnerConfig$Builder.
+REWARDS = [{"data": "spawners/trial_chamber/consumables"}, {"data": "spawners/trial_chamber/key"}]
+
 
 class World:
     """Things are ("block", name, properties), ("loot", table), ("mob", name), ("item", name), ("key", item, table)."""
@@ -190,8 +193,10 @@ class World:
                 config = self.spawners[strip(more[name])]
                 for potential in config["spawn_potentials"]:
                     things["mob", strip(potential["data"]["entity"]["id"])] += 6  # so many of one spawner
-                for table in config.get("loot_tables_to_eject", []):
-                    things["loot", strip(table["data"])] += 1
+                tables = config.get("loot_tables_to_eject", REWARDS)
+                for table in tables:
+                    share = table.get("weight", 1) / sum(t.get("weight", 1) for t in tables)
+                    things["reward", strip(table["data"]), share, name == "ominous_config"] += 1
         if "SpawnData" in more:
             things["spawner", strip(more["SpawnData"]["entity"]["id"])] += 1
         for i in [*more.get("Items", []), *many(more.get("item"))]:

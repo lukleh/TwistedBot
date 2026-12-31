@@ -3,11 +3,12 @@
     says     what happens, for people
     class    where it is written, with the methods
     for      name -> values, to write a rule once for many: a list, a tag such as "#item:wool", or a table of Know.java,
-             "@weathers" for a pair of names "from,to", or "@colour"
+             "@weathers" for a pair of names "from,to", "@colour"
+             for each colour, or "@beacon_blocks" for an effect and how many blocks it needs
     action   one of those in book.py
     gives    thing -> number
     uses     thing -> number that is used up
-    with     things that are there afterwards
+    with     things that are there afterwards; thing -> number for more than one
     tools    things that wear out by one use
     fight    a mob that has to be killed for it, with any weapon
     ticks, once, wait, grows, danger, itself, when: as in book.py; a word is one of costs.py
@@ -42,7 +43,10 @@ def add(book, game):
 
 def choices(game, given):
     """[{name: value}, ...]: all combinations."""
-    parts, tables = [], game.tables | {"colour": [[to.removesuffix("_concrete")] for _, to in game.tables["concrete"]]}
+    parts, tables = [], game.tables | {
+        "colour": [[to.removesuffix("_concrete")] for _, to in game.tables["concrete"]],
+        "beacon_blocks": [[effect, layers(int(level))] for level, effect in game.tables["beacon"]],
+    }
     for names, values in given.items():
         names = names.split(",")
         if isinstance(values, str) and values.startswith("@"):
@@ -52,6 +56,11 @@ def choices(game, given):
         parts.append([dict(zip(names, row, strict=True)) for row in rows])
     for combination in itertools.product(*parts):
         yield {k: v for part in combination for k, v in part.items()}
+
+
+def layers(level):
+    """How many blocks are under a beacon of this level: three by three, five by five, and so on."""
+    return sum((2 * n + 1) ** 2 for n in range(1, level + 1))
 
 
 def expand(game, values):
@@ -83,7 +92,9 @@ def filled(text, values):
 
 def one(book, game, hands, rule, values):
     needs = [used(names(game, k, values), n) for k, n in rule.get("uses", {}).items()]
-    needs += [there(names(game, k, values)) for k in rule.get("with", [])]
+    for k in rule.get("with", []):
+        many = k if isinstance(k, dict) else {k: 1}
+        needs += [there(names(game, name, values), number(n, values)) for name, n in many.items()]
     cost = {k: number(rule.get(k, 0), values) for k in ("once", "ticks", "wait", "grows", "danger", "itself")}
     if "tools" in rule:
         needs.append(tool(dict.fromkeys(names(game, rule["tools"], values), cost.pop("ticks"))))

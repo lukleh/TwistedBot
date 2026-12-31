@@ -20,6 +20,17 @@ def add(book, game):
                 book.way("craft", {item(arrow, potion): recipe["result"]["count"]},
                          used(item(strip(recipe["source"]), potion)), used(item(strip(recipe["material"])), 8),
                          there("block:crafting_table"), ticks=costs.CRAFT_AT_TABLE, source=source)
+        elif name.startswith("suspicious_stew_from_"):
+            bowl, *mushrooms, flower = [[item(n) for n in game.any_of(i)] for i in recipe["ingredients"]]
+            for effect in recipe["result"]["components"]["minecraft:suspicious_stew_effects"]:
+                stew = item("suspicious_stew", strip(effect["id"]))
+                book.way("craft", stew, used(bowl), used(mushrooms[0], len(mushrooms)), used(flower), ticks=costs.CRAFT,
+                         source=source)
+                book.facts[stew]["effects"] = [{"name": strip(effect["id"]), "level": 1, "ticks": effect["duration"]}]
+    for stew in [name for name in book.facts if name.startswith("item:suspicious_stew{")]:
+        food = game.components["suspicious_stew"]["food"]["nutrition"]
+        book.way("eat", {f"effect:{stew[21:-1]}": 1, "other:food": (food, 1), item("bowl"): 1}, used(stew),
+                 ticks=costs.EAT, source="SuspiciousStewEffects")
     effects(book, game)
 
 

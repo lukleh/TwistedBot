@@ -32,6 +32,8 @@ TAKES_JOB = 600
 BOOK_PRICE = 21  # emeralds for a book, from EnchantRandomlyFunction: 2 to 71 by level, and a cheap one is taken
 LURE = 1500  # a mob to a place, or two mobs to each other
 POUR = 60  # water over lava, and take it back
+TRIAL = 800  # until a trial spawner has called its six mobs, beside the blows
+TRIAL_DANGER = 12  # all of them together
 BREED = 200  # to feed both, and until they have found each other
 HIVE_FULL = 6000  # three bees that stay 2400 ticks in the hive after each flower, for five times
 
