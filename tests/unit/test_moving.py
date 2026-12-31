@@ -534,3 +534,34 @@ def test_does_not_run_over_a_narrow_block_below(drop):
     grid = make_grid([((-5, 3, 0), (0, 3, 0), "stone"), ((0, 0, 1), (0, 7, 1), "stone"),
                       ((1, 3 - drop, 0), (1, 3 - drop, 5), "cobblestone_wall")], ground=None, radius=1)
     Walker(grid, (-4, 4, 0)).go((1, 4 - drop, 5), sprints=True)
+
+
+def turns_of(walker, path):
+    """How far the bot turns its head in each tick of the way."""
+    yaws, tick = [walker.body.yaw], walker.tick
+
+    def count():
+        tick()
+        yaws.append(walker.body.yaw)
+    walker.tick = count
+    walker.run(walk(walker.job, path, set()))
+    return [(b - a + 180) % 360 - 180 for a, b in itertools.pairwise(yaws)]
+
+
+def test_looks_calmly_along_the_way():
+    """Over open ground the cells are in turn straight ahead and at 45 degrees. It had turned to each of them at once,
+    which made it hard to watch."""
+    walker = Walker(make_grid(), (0, 1, 0))
+    walker.body.yaw = -90.0
+    path = [utils.Vector(x, 1, x // 2) for x in range(24)]
+    turns = turns_of(walker, path)
+    assert max(map(abs, turns)) < 6 and sum(map(abs, turns)) < 120
+    assert -80 < walker.body.yaw < -45
+
+
+def test_turns_around_like_a_head():
+    walker = Walker(make_grid(), (0, 1, 0))
+    walker.body.yaw = 90.0
+    turns = turns_of(walker, [utils.Vector(x, 1, 0) for x in range(12)])
+    assert max(map(abs, turns)) <= 15 and max(abs(b - a) for a, b in itertools.pairwise([0, *turns])) <= 3.001
+    assert abs(sum(turns)) == pytest.approx(180, abs=2)

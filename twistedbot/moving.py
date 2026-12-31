@@ -23,6 +23,7 @@ MAX_WAY_BACK = 3000  # cells of the search for it
 MAX_POCKET = 300  # cells; who can get to more is not caught
 MAX_STEP_TICKS = 100  # after that the bot is stuck
 MAX_SQUEEZE_TICKS = 40
+LOOKS_AHEAD = 5  # cells
 
 
 @dataclass
@@ -242,14 +243,19 @@ async def walk(job, path, avoid):
         walked.clear()
     walked.update(path[:1])
     # The first step only gets the bot to the middle of the block it stands on.
-    for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
+    for i, (start, target, following) in enumerate(zip(path[:1] + path, path, [*path[1:], None], strict=False)):
         try:
-            await walk_step(job, Step(job.world, start, target, following))
+            await walk_step(job, Step(job.world, start, target, following, ahead=ahead(path, i)))
             walked.add(target)
         except Failed as e:
             if e.reason is Reason.STUCK:
                 avoid.add((start, target))
             raise
+
+
+def ahead(path, i):
+    """The cell to look at on the way to this one. The next cells are in turn straight ahead and at an angle."""
+    return path[min(i + LOOKS_AHEAD, len(path) - 1)]
 
 
 async def walk_step(job, step):
@@ -262,15 +268,17 @@ async def walk_step(job, step):
 
 
 class Step:
-    """One step of a path, from the middle of a cell to a neighbouring one. Following is the cell after that."""
+    """One step of a path, from the middle of a cell to a neighbouring one. Following is the cell after that, and ahead
+    the one that the bot looks at."""
 
-    def __init__(self, world, start, target, following=None, sprints=False):
+    def __init__(self, world, start, target, following=None, sprints=False, ahead=None):
         self.world = world
         self.bot = world.bot
         self.start_coords = start
         self.target_coords = target
         self.following_coords = following
         self.sprints = sprints
+        self.ahead = ahead or target
         self.was_at_target = False
 
     def is_done(self, b_obj):
@@ -378,8 +386,7 @@ class Step:
         x, z = self.target_state.center_x, self.target_state.center_z
         direction = utils.Vector2D(x - b_obj.x, z - b_obj.z)
         direction.normalize()
-        if not self.was_at_target:
-            self.bot.turn_to_direction(b_obj, direction.x, 0, direction.z)
+        self.bot.look_towards(b_obj, self.ahead.offset(0.5, config.PLAYER_EYELEVEL, 0.5))
         if self.has_to_brake:
             direction = self.bot.physics.keys_to_stop_at(b_obj, x, z)
         elif self.is_on_ice:  # do not slide to the side

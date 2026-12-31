@@ -15,7 +15,7 @@ from . import config, gamedata, logbot, packets
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, alarm, skill
-from .moving import MAX_STEP_TICKS, Step, find_path, walk
+from .moving import MAX_STEP_TICKS, Step, ahead, find_path, walk
 from .pathfinding import AStar, edge_cost
 from .skills import hold_item
 from .sleeping import get_up
@@ -340,7 +340,7 @@ async def run_along(job, path, followers):
     hits = dangers.hits
     path = beginning(job.world.grid, job.body, *path[:2]) + path[2:]
     while i < len(path):
-        step = Step(job.world, path[i - 1], path[i], sprints=True)
+        step = Step(job.world, path[i - 1], path[i], sprints=True, ahead=ahead(path, i))
         for _ in range(MAX_STEP_TICKS):
             enemies = threats(job.world, 2, followers)
             if (not enemies or dangers.hits != hits
