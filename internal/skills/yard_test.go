@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ type yard struct {
 	cursor  protocol.Stack
 	lying   []*thing
 	number  int
+	quiet   int      // goroutines, when it does not search
 	broken  []string // logs, in the order
 	cut     []geom.Cell
 	aborted int
@@ -84,6 +86,7 @@ func newYard(t *testing.T, world *grid.Grid, feet, boss geom.Vec) *yard {
 	for range 30 {
 		y.tick()
 	}
+	y.quiet = runtime.NumGoroutine()
 	return y
 }
 
@@ -134,8 +137,8 @@ func (y *yard) tick() {
 	for _, do := range sent {
 		do()
 	}
-	if y.Body.Position == position {
-		time.Sleep(100 * time.Microsecond) // for the searches on other threads
+	if y.Body.Position == position && y.quiet > 0 && runtime.NumGoroutine() > y.quiet {
+		time.Sleep(2 * time.Millisecond) // it searches on another thread, and a tick is much shorter here
 	}
 }
 
@@ -202,6 +205,11 @@ func isNearBody(body, at geom.Vec) bool {
 
 func (y *yard) pickUp() {
 	for _, it := range slices.Clone(y.lying) {
+		if name := it.stack.Name(); strings.HasSuffix(name, "_log") && y.now > it.ready && it.at.Y > 0 && it.at.Y == math.Floor(it.at.Y) &&
+			len(y.Grid.At(it.at.Cell().Offset(0, -1, 0)).Collision) == 0 { // what it lay on has gone
+			it.at.Y--
+			y.Apply(protocol.EntityPositionSync{Entity: it.id, Position: it.at})
+		}
 		boss, taker := y.Commander.Entity(), 0
 		switch {
 		case y.now < it.ready || y.takes != nil && !y.takes(it.at):
