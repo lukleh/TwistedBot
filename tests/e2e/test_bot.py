@@ -374,6 +374,18 @@ def test_follow(bot, arena, commander):
     assert arena.position() == stopped
 
 
+def test_goes_around_a_lake(bot, arena, commander):
+    """It is shorter through the water."""
+    arena(f"fill ~3 {FLOOR - 2} -7 ~9 {FLOOR - 1} 7 water")
+    arena(f"tp {COMMANDER} ~13.5 {FLOOR} 0.5")
+    commander.say("follow")
+    end = time.monotonic() + 20
+    while arena.position()[0] < 10:
+        assert time.monotonic() < end, "the bot is there"
+        assert arena.position()[1] >= FLOOR
+        time.sleep(0.05)
+
+
 def test_follows_commander_in_a_minecart(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",

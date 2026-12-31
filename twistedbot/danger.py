@@ -180,7 +180,7 @@ async def cannot_come(job, entity, mob):
     start, goal = cell_of(grid, entity, mob), grid.standing_on(job.body.aabb)
     if start is None or goal is None:
         return False
-    way = AStar(grid, start, [goal])
+    way = AStar(grid, start, [goal], cost_of_water=0)
     for _ in way:
         if len(way.closed) >= MAX_CELLS:
             break
