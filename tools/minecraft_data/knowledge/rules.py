@@ -17,6 +17,7 @@
 
 import itertools
 import json
+import re
 
 from . import costs
 from .book import there, tool, used
@@ -56,26 +57,28 @@ def choices(game, given):
 def expand(game, values):
     if isinstance(values, str):
         kind, _, name = values[1:].partition(":")
-        return game.tag(name, "entity_type" if kind == "mob" else kind)
+        return tag(game, kind, name)
     return values
+
+
+def tag(game, kind, name):
+    return game.tag(name, {"mob": "entity_type", "place": "worldgen/biome"}.get(kind, kind))
 
 
 def names(game, text, values):
     out = []
-    for part in text.format_map(Braces(values)).split("|"):
+    for part in filled(text, values).split("|"):
         kind, _, name = part.partition(":")
         if name.startswith("#"):
-            out += [f"{kind}:{n}" for n in game.tag(name[1:], "entity_type" if kind == "mob" else kind)]
+            out += [f"{kind}:{n}" for n in tag(game, kind, name[1:])]
         else:
             out.append(part)
     return out
 
 
-class Braces(dict):
-    """"{colour}" is a value of the rule, and "{age=7}" is a property and stays."""
-
-    def __missing__(self, key):
-        return "{" + key + "}"
+def filled(text, values):
+    """"{colour}" is a value of the rule, and "{tame}" is a property and stays."""
+    return re.sub(r"{(\w+)}", lambda m: str(values.get(m[1], m[0])), text)
 
 
 def one(book, game, hands, rule, values):
@@ -88,7 +91,7 @@ def one(book, game, hands, rule, values):
         mob = names(game, "mob:" + rule["fight"], values)[0]
         needs += [used(mob), hands.fighting(mob[4:].partition("{")[0])]
         cost["danger"] += hands.danger(mob[4:].partition("{")[0])
-    gives = {names(game, k, values)[0]: n for k, n in rule["gives"].items()}
+    gives = {names(game, k, values)[0]: number(n, values) for k, n in rule["gives"].items()}
     book.way(rule["action"], gives, *needs, **cost, when=[tuple(c) for c in rule.get("when", [])], source=rule["class"])
 
 

@@ -20,6 +20,7 @@ GAMEPLAY = {
     "panda_sneeze": ("wait", [there("mob:panda{baby}")], 0, 24000, "Panda.afterSneeze"),
     "sniffer_digging": ("wait", [there("mob:sniffer")], 0, 9600, "Sniffer.dropSeed"),
 }
+JUMP_AWAY = {"dragon_egg"}  # before anybody can break it, see rules.json
 CONTAINERS = ("chests", "barrels", "dispensers", "pots", "spawners")
 
 
@@ -31,7 +32,9 @@ def add(book, game):
         source = f"loot_table/{name}"
         found = drops.drops(game, table)
         if folder == "blocks":
-            blocks = [b for b, *t in game.tables["table"] if t == [name]]
+            blocks = [b for b, *t in game.tables["table"] if t == [name] and b not in JUMP_AWAY]
+            if not blocks:
+                continue
             if not (ages := drops.ages(table)):
                 digging(book, game, hands, source, found, blocks)
                 continue

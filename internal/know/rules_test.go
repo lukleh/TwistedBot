@@ -95,3 +95,48 @@ func TestSideBySide(t *testing.T) {
 		}
 	}
 }
+
+func TestMobs(t *testing.T) {
+	check(t, []known{
+		{"mob:wither", "build mob", []string{"item:wither_skeleton_skull", "block:soul_sand"}, 1},
+		{"item:nether_star", "kill", []string{"mob:wither"}, 1},
+		{"mob:iron_golem", "build mob", []string{"item:iron_block", "item:carved_pumpkin"}, 1},
+		{"mob:cow", "breed", []string{"item:wheat"}, 1},
+		{"mob:pig", "breed", []string{"item:carrot"}, 1},
+		{"mob:mule", "breed", []string{"mob:horse{tame}", "mob:donkey{tame}", "item:golden_carrot"}, 1},
+		{"item:sniffer_egg", "breed", []string{"mob:sniffer", "item:torchflower_seeds"}, 1},
+		{"mob:cat{tame}", "tame", []string{"mob:cat", "item:cod"}, 1},
+		{"mob:sheep{color=lime}", "use on mob", []string{"mob:sheep", "item:lime_dye"}, 1},
+		{"item:lime_wool", "shear", []string{"mob:sheep{color=lime}", "item:shears"}, 2},
+		{"item:goat_horn", "lure", []string{"mob:goat", "block:stone"}, 1},
+		{"item:armadillo_scute", "use on mob", []string{"mob:armadillo", "item:brush"}, 1},
+		{"item:phantom_membrane", "kill", []string{"mob:phantom"}, 0.5},
+		{"mob:creeper{charged}", "throw", []string{"mob:creeper", "item:trident{channeling}", "other:thunder"}, 1},
+		{"item:creeper_head", "lure", []string{"mob:creeper{charged}", "mob:creeper"}, 1},
+		{"block:wither_rose", "lure", []string{"mob:wither"}, 1},
+		{"mob:zoglin", "lure", []string{"mob:hoglin", "place:overworld"}, 1},
+		{"mob:warden", "wait", []string{"block:sculk_shrieker", "place:ancient_city"}, 1},
+		{"mob:happy_ghast", "wait", []string{"block:dried_ghast", "block:water"}, 1},
+		{"mob:villager", "use on mob", []string{"mob:zombie_villager", "item:golden_apple", "item:splash_potion{weakness}"}, 1},
+		{"item:pearlescent_froglight", "lure", []string{"mob:frog{variant=warm}"}, 1},
+		{"effect:hero_of_the_village", "kill", []string{"other:raid"}, 1},
+	})
+	if ways := waysBy(t, "item:dragon_egg", "dig"); len(ways) > 0 { // it jumps away
+		t.Errorf("a dragon egg by %v", ways)
+	}
+}
+
+// To have young ones two old ones have to be there, and they stay.
+func TestBreeding(t *testing.T) {
+	cow, wheat := thing(t, "mob:cow"), thing(t, "item:wheat")
+	plan, _ := Find(context.Background(), &Now{Has: map[Thing]float64{cow: 2, wheat: 20}, Can: func(w *Way) bool { return w.Action.String() == "breed" }},
+		[]Need{{Of: []Thing{cow}, Count: 5}})
+	if len(plan.Steps) != 1 || plan.Steps[0].Runs != 3 || len(plan.Steps[0].Picks) != 1 || plan.Steps[0].Picks[0].Count != 6 {
+		t.Errorf("three young cows: %v", plan)
+	}
+	plan, cannot := Find(context.Background(), &Now{Has: map[Thing]float64{cow: 1, wheat: 20}, Can: func(w *Way) bool { return w.Action.String() == "breed" }},
+		[]Need{{Of: []Thing{cow}, Count: 5}})
+	if len(cannot) == 0 {
+		t.Errorf("from one cow: %v", plan)
+	}
+}

@@ -6,21 +6,21 @@ This is the game, and not what the bot can do. `go run ./cmd/know plan cake` pri
 
 | | there is a way | none in survival | missing |
 |---|---:|---:|---:|
-| block | 1272 | 0 | 39 |
-| block, special ones | 17 | 0 | 3 |
-| effect | 21 | 0 | 20 |
+| block | 1286 | 0 | 25 |
+| block, special ones | 20 | 0 | 0 |
+| effect | 24 | 0 | 17 |
 | enchantment | 43 | 0 | 0 |
-| item | 1525 | 0 | 161 |
-| item, special ones | 908 | 0 | 42 |
+| item | 1543 | 0 | 143 |
+| item, special ones | 928 | 0 | 22 |
 | loot | 63 | 0 | 11 |
-| mob | 65 | 0 | 30 |
-| mob, special ones | 16 | 0 | 33 |
-| other | 6 | 0 | 3 |
+| mob | 84 | 0 | 11 |
+| mob, special ones | 53 | 0 | 3 |
+| other | 7 | 0 | 3 |
 | place | 129 | 1 | 0 |
 
 ## Missing
 
-`block:air`, `block:barrier`, `block:beacon`, `block:bee_nest{honey_level=5}`, `block:beehive{honey_level=5}`, `block:bubble_column`, `block:cave_air`, `block:chain_command_block`, `block:chipped_anvil`, `block:command_block`, `block:dragon_egg`, `block:frogspawn`, `block:infested_cracked_stone_bricks`, `block:jigsaw`, `block:light`, `block:moving_piston`, `block:nether_portal`, `block:ochre_froglight`, `block:pearlescent_froglight`, `block:petrified_oak_slab`, `block:piglin_head`, `block:piglin_wall_head`, `block:pitcher_crop`, `block:pitcher_crop{age=4}`, `block:pitcher_plant`, `block:player_head`, `block:player_wall_head`, `block:potted_torchflower`, `block:potted_wither_rose`, `block:repeating_command_block`, `block:structure_block`, `block:structure_void`, `block:test_block`, `block:test_instance_block`, `block:torchflower`, `block:torchflower_crop`, `block:turtle_egg`, `block:verdant_froglight`, `block:void_air`, `block:wither_rose`, `block:zombie_head`, `block:zombie_wall_head`, `effect:bad_omen`, `effect:blindness`, `effect:breath_of_the_nautilus`, `effect:conduit_power`, `effect:darkness`, `effect:dolphins_grace`, `effect:freezing`, `effect:glowing`, `effect:haste`, `effect:health_boost`, `effect:hero_of_the_village`, `effect:levitation`, `effect:luck`, `effect:mining_fatigue`, `effect:raid_omen`, `effect:saturation`, `effect:slow_falling`, `effect:trial_omen`, `effect:unluck`, `effect:wither`, `item:air`, `item:allay_spawn_egg`, `item:armadillo_spawn_egg`, `item:axolotl_spawn_egg`, `item:barrier`, `item:bat_spawn_egg`, `item:beacon`, `item:bedrock`, `item:bee_spawn_egg`, `item:blaze_spawn_egg`, `item:blue_egg`, `item:bogged_spawn_egg`, `item:breeze_spawn_egg`, `item:brown_egg`, `item:budding_amethyst`, `item:camel_husk_spawn_egg`, `item:camel_spawn_egg`, `item:cat_spawn_egg`, `item:cave_spider_spawn_egg`, `item:chain_command_block`, `item:chicken_spawn_egg`, `item:chipped_anvil`, `item:chorus_plant`, `item:cod_spawn_egg`, `item:command_block`, `item:command_block_minecart`, `item:copper_golem_spawn_egg`, `item:cow_spawn_egg`, `item:creaking_spawn_egg`, `item:creeper_spawn_egg`, `item:debug_stick`, `item:dirt_path`, `item:dolphin_spawn_egg`, `item:donkey_spawn_egg`, `item:dragon_egg`, `item:drowned_spawn_egg`, `item:elder_guardian_spawn_egg`, `item:end_portal_frame`, `item:ender_dragon_spawn_egg`, `item:enderman_spawn_egg`, `item:endermite_spawn_egg`, `item:evoker_spawn_egg`, `item:farmland`, `item:filled_map`, `item:fox_spawn_egg`, `item:frog_spawn_egg`, `item:frogspawn`, `item:frostbite_spawn_egg`, `item:ghast_spawn_egg`, `item:glow_squid_spawn_egg`, `item:goat_spawn_egg`, `item:guardian_spawn_egg`, `item:happy_ghast_spawn_egg`, `item:hoglin_spawn_egg`, `item:horse_spawn_egg`, `item:husk_spawn_egg`, `item:ice_ball`, `item:infested_chiseled_stone_bricks`, `item:infested_cobblestone`, `item:infested_cracked_stone_bricks`, `item:infested_deepslate`, `item:infested_mossy_stone_bricks`, `item:infested_stone`, `item:infested_stone_bricks`, `item:iron_golem_spawn_egg`, `item:jigsaw`, `item:knowledge_book`, `item:light`, `item:lingering_potion{freezing}`, `item:lingering_potion{long_freezing}`, `item:lingering_potion{long_slow_falling}`, `item:lingering_potion{long_turtle_master}`, `item:lingering_potion{luck}`, `item:lingering_potion{slow_falling}`, `item:lingering_potion{strong_turtle_master}`, `item:lingering_potion{turtle_master}`, `item:llama_spawn_egg`, `item:magma_cube_spawn_egg`, `item:mooshroom_spawn_egg`, `item:mule_spawn_egg`, `item:music_disc_11`, `item:music_disc_blocks`, `item:music_disc_chirp`, `item:music_disc_far`, `item:music_disc_lava_chicken`, `item:music_disc_mall`, `item:music_disc_mellohi`, `item:music_disc_stal`, `item:music_disc_strad`, `item:music_disc_wait`, `item:music_disc_ward`, `item:nautilus_spawn_egg`, `item:nether_star`, `item:ocelot_spawn_egg`, `item:ochre_froglight`, `item:panda_spawn_egg`, `item:parched_spawn_egg`, `item:parrot_spawn_egg`, `item:pearlescent_froglight`, `item:petrified_oak_slab`, `item:phantom_membrane`, `item:phantom_spawn_egg`, `item:pig_spawn_egg`, `item:piglin_brute_spawn_egg`, `item:piglin_head`, `item:piglin_head{binding_curse}`, `item:piglin_head{vanishing_curse}`, `item:piglin_spawn_egg`, `item:pillager_spawn_egg`, `item:pitcher_plant`, `item:pitcher_pod`, `item:player_head`, `item:player_head{binding_curse}`, `item:player_head{vanishing_curse}`, `item:polar_bear_spawn_egg`, `item:potion{freezing}`, `item:potion{long_freezing}`, `item:potion{long_slow_falling}`, `item:potion{long_turtle_master}`, `item:potion{luck}`, `item:potion{slow_falling}`, `item:potion{strong_turtle_master}`, `item:potion{turtle_master}`, `item:pufferfish_spawn_egg`, `item:rabbit_spawn_egg`, `item:ravager_spawn_egg`, `item:reinforced_deepslate`, `item:repeating_command_block`, `item:salmon_spawn_egg`, `item:sheep_spawn_egg`, `item:shulker_spawn_egg`, `item:silverfish_spawn_egg`, `item:skeleton_horse_spawn_egg`, `item:skeleton_spawn_egg`, `item:slime_spawn_egg`, `item:sniffer_spawn_egg`, `item:snow_golem_spawn_egg`, `item:spawner`, `item:spider_spawn_egg`, `item:splash_potion{freezing}`, `item:splash_potion{long_freezing}`, `item:splash_potion{long_slow_falling}`, `item:splash_potion{long_turtle_master}`, `item:splash_potion{luck}`, `item:splash_potion{slow_falling}`, `item:splash_potion{strong_turtle_master}`, `item:splash_potion{turtle_master}`, `item:squid_spawn_egg`, `item:stray_spawn_egg`, `item:strider_spawn_egg`, `item:structure_block`, `item:structure_void`, `item:sulfur_cube_bucket`, `item:sulfur_cube_spawn_egg`, `item:suspicious_gravel`, `item:suspicious_sand`, `item:tadpole_bucket`, `item:tadpole_spawn_egg`, `item:test_block`, `item:test_instance_block`, `item:tipped_arrow{luck}`, `item:torchflower`, `item:torchflower_seeds`, `item:trader_llama_spawn_egg`, `item:trial_spawner`, `item:tropical_fish_spawn_egg`, `item:turtle_egg`, `item:turtle_helmet`, `item:turtle_helmet{aqua_affinity}`, `item:turtle_helmet{binding_curse}`, `item:turtle_helmet{blast_protection}`, `item:turtle_helmet{fire_protection}`, `item:turtle_helmet{mending}`, `item:turtle_helmet{projectile_protection}`, `item:turtle_helmet{protection}`, `item:turtle_helmet{respiration}`, `item:turtle_helmet{thorns}`, `item:turtle_helmet{unbreaking}`, `item:turtle_helmet{vanishing_curse}`, `item:turtle_scute`, `item:turtle_spawn_egg`, `item:vault`, `item:verdant_froglight`, `item:vex_spawn_egg`, `item:villager_spawn_egg`, `item:vindicator_spawn_egg`, `item:wandering_trader_spawn_egg`, `item:warden_spawn_egg`, `item:witch_spawn_egg`, `item:wither_rose`, `item:wither_skeleton_spawn_egg`, `item:wither_spawn_egg`, `item:wolf_spawn_egg`, `item:written_book`, `item:zoglin_spawn_egg`, `item:zombie_head`, `item:zombie_head{binding_curse}`, `item:zombie_head{vanishing_curse}`, `item:zombie_horse_spawn_egg`, `item:zombie_nautilus_spawn_egg`, `item:zombie_spawn_egg`, `item:zombie_villager_spawn_egg`, `item:zombified_piglin_spawn_egg`, `loot:chests/spawn_bonus_chest`, `loot:chests/trial_chambers/reward_common`, `loot:chests/trial_chambers/reward_ominous_common`, `loot:chests/trial_chambers/reward_ominous_rare`, `loot:chests/trial_chambers/reward_ominous_unique`, `loot:chests/trial_chambers/reward_rare`, `loot:chests/trial_chambers/reward_unique`, `loot:dispensers/trial_chambers/water`, `loot:spawners/trial_chamber/consumables`, `loot:spawners/trial_chamber/items_to_drop_when_ominous`, `loot:spawners/trial_chamber/key`, `mob:bee`, `mob:camel_husk`, `mob:cat{tame}`, `mob:chicken{variant=cold}`, `mob:chicken{variant=temperate}`, `mob:chicken{variant=warm}`, `mob:copper_golem`, `mob:creaking`, `mob:creeper`, `mob:creeper{charged}`, `mob:endermite`, `mob:frog{variant=cold}`, `mob:frog{variant=temperate}`, `mob:frog{variant=warm}`, `mob:frostbite`, `mob:giant`, `mob:happy_ghast`, `mob:husk{riding=camel_husk}`, `mob:illusioner`, `mob:mannequin`, `mob:mooshroom{variant=brown}`, `mob:mooshroom{variant=red}`, `mob:mule`, `mob:ocelot`, `mob:panda{baby}`, `mob:parched`, `mob:phantom`, `mob:pillager{captain}`, `mob:player`, `mob:ravager`, `mob:sheep{color=black}`, `mob:sheep{color=blue}`, `mob:sheep{color=brown}`, `mob:sheep{color=cyan}`, `mob:sheep{color=gray}`, `mob:sheep{color=green}`, `mob:sheep{color=light_blue}`, `mob:sheep{color=light_gray}`, `mob:sheep{color=lime}`, `mob:sheep{color=magenta}`, `mob:sheep{color=orange}`, `mob:sheep{color=pink}`, `mob:sheep{color=purple}`, `mob:sheep{color=red}`, `mob:sheep{color=white}`, `mob:sheep{color=yellow}`, `mob:skeleton_horse`, `mob:sniffer`, `mob:snow_golem`, `mob:sulfur_cube`, `mob:tadpole`, `mob:trader_llama`, `mob:turtle{baby}`, `mob:vex`, `mob:villager{baby}`, `mob:wandering_trader`, `mob:warden`, `mob:wither`, `mob:zoglin`, `mob:zombie_horse`, `mob:zombie_nautilus`, `mob:zombie{baby,riding=chicken}`, `mob:zombie{riding=zombie_horse}`, `other:bed`, `other:dark`, `other:fire`
+`block:air`, `block:barrier`, `block:bubble_column`, `block:cave_air`, `block:chain_command_block`, `block:chipped_anvil`, `block:command_block`, `block:infested_cracked_stone_bricks`, `block:jigsaw`, `block:light`, `block:moving_piston`, `block:nether_portal`, `block:petrified_oak_slab`, `block:piglin_head`, `block:piglin_wall_head`, `block:player_head`, `block:player_wall_head`, `block:repeating_command_block`, `block:structure_block`, `block:structure_void`, `block:test_block`, `block:test_instance_block`, `block:void_air`, `block:zombie_head`, `block:zombie_wall_head`, `effect:blindness`, `effect:breath_of_the_nautilus`, `effect:conduit_power`, `effect:darkness`, `effect:dolphins_grace`, `effect:freezing`, `effect:glowing`, `effect:haste`, `effect:health_boost`, `effect:levitation`, `effect:luck`, `effect:mining_fatigue`, `effect:saturation`, `effect:slow_falling`, `effect:trial_omen`, `effect:unluck`, `effect:wither`, `item:air`, `item:allay_spawn_egg`, `item:armadillo_spawn_egg`, `item:axolotl_spawn_egg`, `item:barrier`, `item:bat_spawn_egg`, `item:bedrock`, `item:bee_spawn_egg`, `item:blaze_spawn_egg`, `item:bogged_spawn_egg`, `item:breeze_spawn_egg`, `item:budding_amethyst`, `item:camel_husk_spawn_egg`, `item:camel_spawn_egg`, `item:cat_spawn_egg`, `item:cave_spider_spawn_egg`, `item:chain_command_block`, `item:chicken_spawn_egg`, `item:chipped_anvil`, `item:chorus_plant`, `item:cod_spawn_egg`, `item:command_block`, `item:command_block_minecart`, `item:copper_golem_spawn_egg`, `item:cow_spawn_egg`, `item:creaking_spawn_egg`, `item:creeper_spawn_egg`, `item:debug_stick`, `item:dirt_path`, `item:dolphin_spawn_egg`, `item:donkey_spawn_egg`, `item:drowned_spawn_egg`, `item:elder_guardian_spawn_egg`, `item:end_portal_frame`, `item:ender_dragon_spawn_egg`, `item:enderman_spawn_egg`, `item:endermite_spawn_egg`, `item:evoker_spawn_egg`, `item:farmland`, `item:filled_map`, `item:fox_spawn_egg`, `item:frog_spawn_egg`, `item:frogspawn`, `item:frostbite_spawn_egg`, `item:ghast_spawn_egg`, `item:glow_squid_spawn_egg`, `item:goat_spawn_egg`, `item:guardian_spawn_egg`, `item:happy_ghast_spawn_egg`, `item:hoglin_spawn_egg`, `item:horse_spawn_egg`, `item:husk_spawn_egg`, `item:ice_ball`, `item:infested_chiseled_stone_bricks`, `item:infested_cobblestone`, `item:infested_cracked_stone_bricks`, `item:infested_deepslate`, `item:infested_mossy_stone_bricks`, `item:infested_stone`, `item:infested_stone_bricks`, `item:iron_golem_spawn_egg`, `item:jigsaw`, `item:knowledge_book`, `item:light`, `item:lingering_potion{freezing}`, `item:lingering_potion{long_freezing}`, `item:lingering_potion{long_slow_falling}`, `item:lingering_potion{luck}`, `item:lingering_potion{slow_falling}`, `item:llama_spawn_egg`, `item:magma_cube_spawn_egg`, `item:mooshroom_spawn_egg`, `item:mule_spawn_egg`, `item:music_disc_11`, `item:music_disc_blocks`, `item:music_disc_chirp`, `item:music_disc_far`, `item:music_disc_mall`, `item:music_disc_mellohi`, `item:music_disc_stal`, `item:music_disc_strad`, `item:music_disc_wait`, `item:music_disc_ward`, `item:nautilus_spawn_egg`, `item:ocelot_spawn_egg`, `item:panda_spawn_egg`, `item:parched_spawn_egg`, `item:parrot_spawn_egg`, `item:petrified_oak_slab`, `item:phantom_membrane`, `item:phantom_spawn_egg`, `item:pig_spawn_egg`, `item:piglin_brute_spawn_egg`, `item:piglin_head`, `item:piglin_head{binding_curse}`, `item:piglin_head{vanishing_curse}`, `item:piglin_spawn_egg`, `item:pillager_spawn_egg`, `item:player_head`, `item:player_head{binding_curse}`, `item:player_head{vanishing_curse}`, `item:polar_bear_spawn_egg`, `item:potion{freezing}`, `item:potion{long_freezing}`, `item:potion{long_slow_falling}`, `item:potion{luck}`, `item:potion{slow_falling}`, `item:pufferfish_spawn_egg`, `item:rabbit_spawn_egg`, `item:ravager_spawn_egg`, `item:reinforced_deepslate`, `item:repeating_command_block`, `item:salmon_spawn_egg`, `item:sheep_spawn_egg`, `item:shulker_spawn_egg`, `item:silverfish_spawn_egg`, `item:skeleton_horse_spawn_egg`, `item:skeleton_spawn_egg`, `item:slime_spawn_egg`, `item:sniffer_spawn_egg`, `item:snow_golem_spawn_egg`, `item:spawner`, `item:spider_spawn_egg`, `item:splash_potion{freezing}`, `item:splash_potion{long_freezing}`, `item:splash_potion{long_slow_falling}`, `item:splash_potion{luck}`, `item:splash_potion{slow_falling}`, `item:squid_spawn_egg`, `item:stray_spawn_egg`, `item:strider_spawn_egg`, `item:structure_block`, `item:structure_void`, `item:sulfur_cube_bucket`, `item:sulfur_cube_spawn_egg`, `item:suspicious_gravel`, `item:suspicious_sand`, `item:tadpole_spawn_egg`, `item:test_block`, `item:test_instance_block`, `item:tipped_arrow{luck}`, `item:trader_llama_spawn_egg`, `item:trial_spawner`, `item:tropical_fish_spawn_egg`, `item:turtle_spawn_egg`, `item:vault`, `item:vex_spawn_egg`, `item:villager_spawn_egg`, `item:vindicator_spawn_egg`, `item:wandering_trader_spawn_egg`, `item:warden_spawn_egg`, `item:witch_spawn_egg`, `item:wither_skeleton_spawn_egg`, `item:wither_spawn_egg`, `item:wolf_spawn_egg`, `item:written_book`, `item:zoglin_spawn_egg`, `item:zombie_head`, `item:zombie_head{binding_curse}`, `item:zombie_head{vanishing_curse}`, `item:zombie_horse_spawn_egg`, `item:zombie_nautilus_spawn_egg`, `item:zombie_spawn_egg`, `item:zombie_villager_spawn_egg`, `item:zombified_piglin_spawn_egg`, `loot:chests/spawn_bonus_chest`, `loot:chests/trial_chambers/reward_common`, `loot:chests/trial_chambers/reward_ominous_common`, `loot:chests/trial_chambers/reward_ominous_rare`, `loot:chests/trial_chambers/reward_ominous_unique`, `loot:chests/trial_chambers/reward_rare`, `loot:chests/trial_chambers/reward_unique`, `loot:dispensers/trial_chambers/water`, `loot:spawners/trial_chamber/consumables`, `loot:spawners/trial_chamber/items_to_drop_when_ominous`, `loot:spawners/trial_chamber/key`, `mob:creaking`, `mob:creeper`, `mob:creeper{charged}`, `mob:frostbite`, `mob:giant`, `mob:illusioner`, `mob:mannequin`, `mob:ocelot`, `mob:phantom`, `mob:player`, `mob:sulfur_cube`, `mob:villager{baby}`, `mob:zombie_horse`, `mob:zombie{riding=zombie_horse}`, `other:bed`, `other:dark`, `other:fire`
 
 ## Not to be had in survival
 
@@ -72,44 +72,19 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 11. dig 8 item:cobblestone from 8 block:stone, with item:wooden_pickaxe; 248 ticks
 12. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
 
-### white_bed: 11307 ticks
+### white_bed: 5648 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 1 block:water with place:overworld; 5 ticks
-4. find 11 block:stone with place:overworld; 55 ticks
-5. find 10 block:gravel with place:overworld; 55 ticks
-6. find 10 block:lava with place:overworld; 85 ticks
-7. dig 1 item:flint from 10 block:gravel, with other:hand; 260 ticks
-8. find 7 block:iron_ore with place:overworld; 350 ticks
-9. find 3 block:deepslate_diamond_ore with place:overworld; 941 ticks
-10. find 9 block:oak_log with place:overworld; 1370 ticks
-11. dig 9 item:oak_log from 9 block:oak_log, with other:hand; 612 ticks
-12. smelt 1500 other:heat from 5 item:oak_log
-13. craft 16 item:oak_planks from 4 item:oak_log; 80 ticks
-14. craft 8 item:stick from 4 item:oak_planks; 40 ticks
-15. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
-16. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
-17. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
-18. dig 11 item:cobblestone from 11 block:stone, with item:wooden_pickaxe; 341 ticks
-19. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
-20. place 1 block:furnace from 1 item:furnace; 10 ticks
-21. craft 1 item:stone_pickaxe from 3 item:cobblestone, 2 item:stick, with block:crafting_table; 60 ticks
-22. dig 7 item:raw_iron from 7 block:iron_ore, with item:stone_pickaxe; 217 ticks
-23. smelt 7 item:iron_ingot from 7 item:raw_iron, 1400 other:heat, with block:furnace; 14 ticks; wait 1400
-24. craft 1 item:bucket from 3 item:iron_ingot, with block:crafting_table; 60 ticks
-25. craft 1 item:flint_and_steel from 1 item:iron_ingot, 1 item:flint; 20 ticks
-26. use on block 1 item:water_bucket from 1 item:bucket, 1 block:water; 10 ticks
-27. use on block 10 block:obsidian from 10 block:lava, with item:water_bucket; 600 ticks
-28. craft 1 item:iron_pickaxe from 3 item:iron_ingot, 2 item:stick, with block:crafting_table; 60 ticks
-29. dig 3 item:diamond from 3 block:deepslate_diamond_ore, with item:iron_pickaxe; 93 ticks
-30. craft 1 item:diamond_pickaxe from 3 item:diamond, 2 item:stick, with block:crafting_table; 60 ticks
-31. dig 10 item:obsidian from 10 block:obsidian, with item:diamond_pickaxe; 1960 ticks
-32. enter portal 1 place:the_nether from 10 item:obsidian, with place:overworld, with item:flint_and_steel; 2000 ticks
-33. find 4 mob:strider with place:the_nether; 808 ticks
-34. kill 14 item:string from 4 mob:strider, with other:hand; 520 ticks
-35. craft 3 item:white_wool from 12 item:string; 60 ticks
-36. craft 1 item:white_bed from 3 item:white_wool, 3 item:oak_planks, with block:crafting_table; 60 ticks
+3. find 2 block:oak_log with place:overworld; 1065 ticks
+4. dig 2 item:oak_log from 2 block:oak_log, with other:hand; 136 ticks
+5. craft 8 item:oak_planks from 2 item:oak_log; 40 ticks
+6. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+7. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+8. find 4 mob:sheep with place:overworld; 4107 ticks
+9. is 3 mob:sheep{color=white} from 3.67 mob:sheep
+10. kill 3 item:white_wool from 3 mob:sheep{color=white}, with other:hand; 210 ticks
+11. craft 1 item:white_bed from 3 item:white_wool, 3 item:oak_planks, with block:crafting_table; 60 ticks
 
 ### iron_pickaxe: 2711 ticks
 
@@ -584,17 +559,63 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 3. find 49 loot:chests/trial_chambers/reward with 17 place:trial_chambers; 1960 ticks
 4. open 1 item:trident from 48.01 loot:chests/trial_chambers/reward; 2880 ticks
 
-### totem_of_undying: 402150 ticks
+### totem_of_undying: 66722 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 1 place:mansion with place:overworld; 400200 ticks
-4. find 1 mob:evoker with place:mansion; 200 ticks
-5. kill 1 item:totem_of_undying from 1 mob:evoker, with other:hand; 150 ticks
+3. wait 1 mob:pillager{captain}; wait 63000
+4. kill 1 item:ominous_bottle from 1 mob:pillager{captain}, with other:hand; 150 ticks
+5. drink 1 effect:bad_omen from 1 item:ominous_bottle; 32 ticks
+6. find 1 place:villages with place:overworld; 41950 ticks
+7. wait 1 other:raid from 1 effect:bad_omen, with place:villages; wait 600
+8. wait 1 mob:evoker with other:raid; wait 6000
+9. kill 1 item:totem_of_undying from 1 mob:evoker, with other:hand; 150 ticks
 
-### beacon
+### beacon: 136755 ticks
 
-Missing.
+1. is 1 other:hand
+2. is 1 place:overworld
+3. find 1 block:water with place:overworld; 5 ticks
+4. find 5 block:sand with place:overworld; 31 ticks
+5. find 10 block:gravel with place:overworld; 55 ticks
+6. find 11 block:stone with place:overworld; 55 ticks
+7. find 13 block:lava with place:overworld; 111 ticks
+8. dig 5 item:sand from 5 block:sand, with other:hand; 115 ticks
+9. dig 1 item:flint from 10 block:gravel, with other:hand; 260 ticks
+10. find 7 block:iron_ore with place:overworld; 350 ticks
+11. find 5 block:deepslate_diamond_ore with place:overworld; 1568 ticks
+12. find 12 block:oak_log with place:overworld; 1501 ticks
+13. dig 12 item:oak_log from 12 block:oak_log, with other:hand; 816 ticks
+14. smelt 2400 other:heat from 8 item:oak_log
+15. craft 16 item:oak_planks from 4 item:oak_log; 80 ticks
+16. craft 12 item:stick from 6 item:oak_planks; 60 ticks
+17. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+18. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+19. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
+20. dig 11 item:cobblestone from 11 block:stone, with item:wooden_pickaxe; 341 ticks
+21. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
+22. place 1 block:furnace from 1 item:furnace; 10 ticks
+23. smelt 5 item:glass from 5 item:sand, 1000 other:heat, with block:furnace; 10 ticks; wait 1000
+24. craft 1 item:stone_pickaxe from 3 item:cobblestone, 2 item:stick, with block:crafting_table; 60 ticks
+25. dig 7 item:raw_iron from 7 block:iron_ore, with item:stone_pickaxe; 217 ticks
+26. smelt 7 item:iron_ingot from 7 item:raw_iron, 1400 other:heat, with block:furnace; 14 ticks; wait 1400
+27. craft 1 item:bucket from 3 item:iron_ingot, with block:crafting_table; 60 ticks
+28. craft 1 item:flint_and_steel from 1 item:iron_ingot, 1 item:flint; 20 ticks
+29. use on block 1 item:water_bucket from 1 item:bucket, 1 block:water; 10 ticks
+30. use on block 13 block:obsidian from 13 block:lava, with item:water_bucket; 780 ticks
+31. craft 1 item:iron_pickaxe from 3 item:iron_ingot, 2 item:stick, with block:crafting_table; 60 ticks
+32. dig 5 item:diamond from 5 block:deepslate_diamond_ore, with item:iron_pickaxe; 155 ticks
+33. craft 1 item:diamond_pickaxe from 3 item:diamond, 2 item:stick, with block:crafting_table; 60 ticks
+34. craft 1 item:diamond_sword from 2 item:diamond, 1 item:stick, with block:crafting_table; 60 ticks
+35. dig 13 item:obsidian from 13 block:obsidian, with item:diamond_pickaxe; 2548 ticks
+36. enter portal 1 place:the_nether from 10 item:obsidian, with place:overworld, with item:flint_and_steel; 2000 ticks
+37. find 4 block:soul_sand with place:the_nether; 20 ticks
+38. find 1 place:fortress with place:the_nether; 57340 ticks
+39. find 120 mob:wither_skeleton with place:fortress; 36000 ticks
+40. kill 3 item:wither_skeleton_skull from 120 mob:wither_skeleton, with item:diamond_sword; 8100 ticks
+41. build mob 1 mob:wither from 4 block:soul_sand, 3 item:wither_skeleton_skull; 80 ticks
+42. kill 1 item:nether_star from 1 mob:wither, with item:diamond_sword; 592 ticks
+43. craft 1 item:beacon from 5 item:glass, 1 item:nether_star, 3 item:obsidian, with block:crafting_table; 60 ticks
 
 ### conduit: 4154076 ticks
 
@@ -748,12 +769,35 @@ Missing.
 17. dig 1 item:wet_sponge from 1 block:wet_sponge, with other:hand; 26 ticks
 18. smelt 1 item:sponge from 1 item:wet_sponge, 200 other:heat, with block:furnace; 2 ticks; wait 200
 
-### honey_bottle: 47732 ticks
+### honey_bottle: 13124 ticks
 
-1. is 1 place:overworld
-2. find 1 place:trial_chambers with place:overworld; 47460 ticks
-3. find 3 loot:chests/trial_chambers/reward with place:trial_chambers; 120 ticks
-4. open 1 item:honey_bottle from 2.53 loot:chests/trial_chambers/reward; 152 ticks
+1. is 1 other:hand
+2. is 1 place:overworld
+3. find 8 block:stone with place:overworld; 40 ticks
+4. find 3 block:sand with place:overworld; 18 ticks
+5. dig 3 item:sand from 3 block:sand, with other:hand; 69 ticks
+6. find 1 block:coal_ore with place:overworld; 62 ticks
+7. find 1 block:poppy with place:overworld; 836 ticks
+8. find 8 block:oak_log with place:overworld; 1327 ticks
+9. dig 8 item:oak_log from 8 block:oak_log, with other:hand; 544 ticks
+10. smelt 600 other:heat from 2 item:oak_log
+11. craft 12 item:oak_planks from 3 item:oak_log; 60 ticks
+12. craft 8 item:stick from 4 item:oak_planks; 40 ticks
+13. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+14. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+15. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
+16. dig 8 item:cobblestone from 8 block:stone, with item:wooden_pickaxe; 248 ticks
+17. dig 1 item:coal from 1 block:coal_ore, with item:wooden_pickaxe; 53 ticks
+18. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
+19. place 1 block:furnace from 1 item:furnace; 10 ticks
+20. smelt 3 item:glass from 3 item:sand, 600 other:heat, with block:furnace; 6 ticks; wait 600
+21. find 2 block:bee_nest with place:overworld; 7571 ticks
+22. craft 1 item:campfire from 3 item:stick, 1 item:coal, 3 item:oak_log, with block:crafting_table; 60 ticks
+23. place 1 block:campfire from 1 item:campfire; 10 ticks
+24. wait 3 mob:bee with block:bee_nest; wait 1200
+25. craft 3 item:glass_bottle from 3 item:glass, with block:crafting_table; 60 ticks
+26. wait 1 block:bee_nest{honey_level=5} from 1 block:bee_nest, with mob:bee, with block:poppy; wait 6000
+27. use on block 1 item:honey_bottle from 1 block:bee_nest{honey_level=5}, 1 item:glass_bottle, with block:campfire; 10 ticks
 
 ### cake: 47560 ticks
 
