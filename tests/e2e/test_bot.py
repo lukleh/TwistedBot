@@ -656,7 +656,8 @@ def night(arena):
     """Mobs live only when the server is not peaceful, and the sun burns some of them."""
     arena("difficulty normal", "time set midnight")
     yield
-    arena("difficulty peaceful", "time set noon", "kill @e[tag=mob]")
+    arena("difficulty peaceful", "time set noon")
+    arena.rcon("kill @e[tag=mob]")  # those that are not hostile; there may be none
 
 
 def summon(arena, name, x, z):
@@ -1202,6 +1203,17 @@ def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
         time.sleep(0.2)
     assert not bot.count("I am dead")
     arena(f"effect clear {BOT}")
+
+
+@pytest.mark.parametrize("name", ["blaze", "polar_bear"])
+def test_runs_from_who_hits_it_from_afar(bot, arena, commander, night, name):
+    """Also when the server has not sent its health, because it is 1."""
+    arena(f"clear {BOT}", f"summon {name} ~19.5 {FLOOR} 0.5 {{NoAI:1b,Health:1f,Tags:[mob]}}")
+    time.sleep(1)
+    assert not bot.count("defend myself")
+    arena(f"damage {BOT} 1 mob_attack by @e[tag=mob,limit=1]")
+    bot.wait_for("defend myself", 5)
+    wait_until(lambda: arena.distance(19.5, 0.5) > 21, 10, "it is far from there")
 
 
 def test_steps_out_of_fire(healthy, arena):
