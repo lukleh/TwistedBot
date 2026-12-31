@@ -1629,14 +1629,13 @@ def test_lives_alone(bot, arena, commander, morning):
 
 
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
-    """Round a wall, farther than it would see without the ways that it knows."""
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, options=options)
     try:
         commander.say("remember camp")
         bot.wait_for("camp is at", 10)
         arena(f"tp {COMMANDER} ~14 {FLOOR} 0")
-        commander.say("come")
+        commander.say("follow")
         wait_until(lambda: arena.position()[0] > 10, 20, "it comes")
     finally:
         bot.stop()
