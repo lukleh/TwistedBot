@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import config, gamedata, logbot, utils
 from .connection import stay_connected
+from .memory import Memory
 from .world import World
 
 log = logbot.getlogger("MAIN")
@@ -87,6 +88,9 @@ def parse_args(argv=None):
     parser.add_argument("--log2file", action="store_true", help="save log data to file")
     parser.add_argument("--attempts", type=attempts_file, default=config.ATTEMPTS, metavar="FILE",
                         help="where to add the result of every command (default: %(default)s)")
+    parser.add_argument("--memory", type=lambda name: Path(name).expanduser(), default=config.MEMORY, metavar="FOLDER",
+                        help="where to keep what the bot remembers of each server (default: %(default)s)")
+    parser.add_argument("--forgets", action="store_true", help="remember nothing from before, and keep nothing")
     parser.add_argument("--debug", action="store_true", help="log every packet")
     return parser.parse_args(argv)
 
@@ -107,6 +111,9 @@ async def run(args):
     utils.stop_on_signals(stop)
     world = World(commander_name=args.commandername, bot_name=args.botname, attempts=args.attempts)
     world.bot.jobs.lives_by_default = not args.idle
+    if not args.forgets:
+        world.bot.memory = Memory.of(args.memory, args.serverhost, args.serverport, args.botname)
+        world.bot.memory.load(world.bot.places)
     Console(world).start()
     clock = utils.spawn(world.run())
     connection = utils.spawn(stay_connected(args.serverhost, args.serverport, args.botname, world.updates))
@@ -116,6 +123,8 @@ async def run(args):
     for task in (clock, connection):
         task.cancel()
     await asyncio.wait([clock, connection])
+    if world.bot.memory is not None:
+        world.bot.memory.save(world.bot.places)
     world.bot.jobs.close("the bot has ended because of an error" if failed else "the bot has ended")
     return 1 if failed or not connection.cancelled() else 0
 

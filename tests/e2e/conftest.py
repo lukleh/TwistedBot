@@ -130,7 +130,7 @@ class Bot(Process):
         self.name = name
         self.teleports = 0  # how many times the server is expected to say where the bot is
         super().__init__("bot.py", "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
-                         "--attempts", ATTEMPTS, *options, *args)
+                         "--attempts", ATTEMPTS, *([] if "--memory" in options else ["--forgets"]), *options, *args)
 
 
 @pytest.fixture(autouse=True)

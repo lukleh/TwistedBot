@@ -57,6 +57,7 @@ class BotEntity:
         self.tree_logs = {}  # of the trees that it has found: {name of the dimension: {coords: state}}
         self.seen = {}  # chunks that the server has shown it, by the name of the dimension
         self.places = Places()
+        self.memory = None  # the file for them, if there is one
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.placed_bed = None  # where its own bed stands, until it takes it again
@@ -112,6 +113,8 @@ class BotEntity:
             b_obj = self.bot_object
             self.is_holding_position = True  # unless the job moves the bot
             self.places.look(self.world)
+            if self.memory is not None:
+                self.memory.look(self.world.game_ticks, self.places)
             self.jobs.step()
             if self.is_holding_position:
                 self.hold_position(b_obj)

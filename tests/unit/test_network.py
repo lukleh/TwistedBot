@@ -149,7 +149,7 @@ def chunk_with(number):
 
 
 def start_bot(programs, listener, *args, **kwargs):
-    return programs(str(ROOT / "bot.py"), "--serverport", str(listener.getsockname()[1]), *args, **kwargs)
+    return programs(str(ROOT / "bot.py"), "--forgets", "--serverport", str(listener.getsockname()[1]), *args, **kwargs)
 
 
 # ---- bot
@@ -374,7 +374,8 @@ def test_leaves_the_terminal_as_it_was(listener):
     """The output often goes to the same terminal, and there every write has to succeed."""
     ours, theirs = os.openpty()
     try:
-        bot = subprocess.Popen([sys.executable, "bot.py", "--serverport", str(listener.getsockname()[1])], cwd=ROOT,
+        bot = subprocess.Popen([sys.executable, "bot.py", "--forgets", "--serverport", str(listener.getsockname()[1])],
+                               cwd=ROOT,
                                stdin=theirs, stdout=subprocess.DEVNULL)
         try:
             accept(listener).expect("hello")
