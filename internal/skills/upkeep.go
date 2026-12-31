@@ -12,5 +12,6 @@ func Upkeep(b *bot.Bot) {
 	b.Need("night", false, night)
 	b.Need("night alone", false, nightAlone)
 	b.Need("well again", false, healAlone)
+	b.Need("room", false, makeRoom)
 	b.Alarm("hut in the way", beforeOrders, hutInTheWay)
 }
