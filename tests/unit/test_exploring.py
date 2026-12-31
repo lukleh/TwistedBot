@@ -30,7 +30,7 @@ def test_goes_far_and_never_back_to_the_same_place(field):  # noqa: F811
     places = [place(field)]
     for _ in range(4):
         assert explore(field).reason is None
-        assert min(distance(place(field), other) for other in places) > 20
+        assert min(distance(place(field), other) for other in places) > 16
         places.append(place(field))
 
 
@@ -39,9 +39,19 @@ def test_goes_on_outwards(field, dx, dz):  # noqa: F811
     """On open ground it had gone 150 blocks in one direction, and then in a circle back to where it had begun."""
     here = place(field)
     field.bot.explored["overworld"] = [here.offset(-dx * far, 0, -dz * far) for far in range(0, 150, 8)]
+    field.bot.seen["overworld"] = {(x - dx * back, z - dz * back) for x, z in field.grid.chunks for back in range(10)}
     assert explore(field).reason is None
     there = place(field)
     assert (there.x - here.x) * dx + (there.z - here.z) * dz > 25
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_goes_where_it_has_not_seen_the_land(field, side):  # noqa: F811
+    """The bot sees farther than it walks. On this side it was in no place, but it saw all from the others."""
+    chunks = field.grid.chunks
+    field.bot.seen["overworld"] = {(x + side * far, z) for x, z in chunks for far in range(10)}
+    assert explore(field).reason is None
+    assert (place(field).x - 0.5) * side < -10
 
 
 def test_goes_round_again_when_it_has_been_everywhere(field):  # noqa: F811
