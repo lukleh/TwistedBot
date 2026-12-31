@@ -308,3 +308,26 @@ func TestLooksOverAnEdgeAndDownALadder(t *testing.T) {
 		}
 	}
 }
+
+// From the roof the bot falls into the doorway, but its hand does not reach the door from there. It went to a place from
+// where it does, over the same way, and so on without an end.
+func TestTheWayOverTheRoofLeadsThroughAClosedDoor(t *testing.T) {
+	for _, side := range []int{0, 1, -1} {
+		world := testworld.Flat()
+		from := ground(world, 5, 6)
+		testworld.Fill(world, from.Offset(-3, 0, -3), from.Offset(3, 1, 3), "stone")
+		testworld.Fill(world, from.Offset(-2, 0, -2), from.Offset(2, 1, 2), "air")
+		testworld.Fill(world, from.Offset(-3, 1, -3), from.Offset(3, 1, 3), "stone")
+		doorway := from.Offset(side, 0, 3)
+		testworld.Put(world, doorway, door)
+		testworld.Put(world, doorway.Offset(0, 1, 0), strings.Replace(door, "lower", "upper", 1))
+		g := start(t, world, from.Offset(0, 2, 2))
+		g.Jobs.Give(trip(doorway))
+		for range 600 {
+			g.Tick()
+		}
+		if at := g.Body.Position.Distance(middle(doorway)); at > 1 {
+			t.Error("the door at", doorway, "the bot is at", g.Body.Position)
+		}
+	}
+}

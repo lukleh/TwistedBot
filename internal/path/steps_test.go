@@ -44,6 +44,11 @@ func bit(value int, conditions ...bool) (out int) {
 	return out
 }
 
+// fallsIntoADoor: the Python bot took such a step, and could not open the door from there.
+func fallsIntoADoor(space *path.Space, from, to geom.Cell) bool {
+	return space.At(to).Block.IsClosedDoor && space.At(from).FloorY-space.At(to).FloorY > 1
+}
+
 func TestStepsAreThoseOfThePythonBot(t *testing.T) {
 	name := "testdata/steps.json.gz"
 	if other := os.Getenv("STEPS"); other != "" { // a longer one
@@ -84,6 +89,9 @@ func TestStepsAreThoseOfThePythonBot(t *testing.T) {
 				next = append(next, [4]int{to.Cell.X, to.Cell.Y, to.Cell.Z,
 					bit(1, space.IsDangerBehind(place, to), path.SpoilsFarmland(place, to))})
 			}
+			want.next = slices.DeleteFunc(want.next, func(to [4]int) bool {
+				return fallsIntoADoor(space, place.Cell, cell(to[0], to[1], to[2]))
+			})
 			if !slices.Equal(next, want.next) {
 				t.Fatalf("world %d, start %v: from %v to %v instead of %v", n, start, place.Cell, next, want.next)
 			}
@@ -93,6 +101,9 @@ func TestStepsAreThoseOfThePythonBot(t *testing.T) {
 					before = append(before, [3]int{from.Cell.X, from.Cell.Y, from.Cell.Z})
 				}
 			}
+			want.before = slices.DeleteFunc(want.before, func(from [3]int) bool {
+				return fallsIntoADoor(space, cell(from[0], from[1], from[2]), place.Cell)
+			})
 			if !slices.Equal(before, want.before) {
 				t.Fatalf("world %d, start %v: to %v from %v instead of %v", n, start, place.Cell, before, want.before)
 			}

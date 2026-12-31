@@ -368,6 +368,9 @@ func (s *Space) CanGo(from, to *Place) bool {
 	if -rise > MaxFall || isDiagonal && !s.isCornerHarmless(from, to) {
 		return false
 	}
+	if to.Block.IsClosedDoor && geom.Gt(-rise, 1) { // no hand reaches the door from above
+		return false
+	}
 	level := max(start, end)
 	highest := level + geom.PlayerHeight // what the head can touch on the way
 	if geom.Gt(rise, StepHeight) {

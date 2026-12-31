@@ -258,6 +258,10 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 		for _, cell := range []geom.Cell{s.from, s.to} {
 			if j.Bot.Grid.At(cell).IsClosedDoor {
 				standStill(j)
+				// Not from another place: the way there could lead through the same door.
+				if _, ok := onBlock(cell)(&j.Bot.Grid.View, j.Bot.Body.Eyes()); !ok {
+					t.stuck(s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
+				}
 				setOpen(j, cell, true)
 				opened[cell] = true
 			}
