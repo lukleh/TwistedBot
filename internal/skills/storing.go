@@ -24,6 +24,7 @@ const (
 	manyStacks = 6 // that the way would free, which are always worth it
 
 	enoughRubble = 256 // of one kind in the chest: more than the bot ever takes for its stock
+	uselessStone = 64  // of all kinds together that it never takes out again; there are more kinds than room in a chest
 	outside      = 3   // blocks before the entrance, from where on it throws the rest away
 )
 
@@ -165,23 +166,23 @@ func putAway(j *bot.Job) {
 			for _, name := range rubbleLast(more) {
 				count := more[name]
 				if isRubble(name) {
-					count = min(count, enoughRubble-placesOf(j.Bot).chest[name])
+					count = min(count, roomForRubble(placesOf(j.Bot).chest, name))
 				}
 				if count > 0 {
 					moved[name] += w.move(name, count, w.shared(), w.own())
+					lookInto(w) // the next kind may share its room with this one
 				}
 			}
-			lookInto(w)
 		}
 		lookInto(w)
 		put()
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(notNeeded(j.Bot))), isNoRubble) {
 			return
 		}
-		there := placesOf(j.Bot).chest
+		there := maps.Clone(placesOf(j.Bot).chest)
 		for _, name := range slices.Sorted(maps.Keys(there)) {
-			if tooMuch := there[name] - enoughRubble; isRubble(name) && tooMuch > 0 {
-				w.move(name, tooMuch, w.own(), w.shared())
+			if tooMuch := min(-roomForRubble(there, name), there[name]); isRubble(name) && tooMuch > 0 {
+				there[name] -= w.move(name, tooMuch, w.own(), w.shared())
 			}
 		}
 		lookInto(w)
@@ -208,6 +209,24 @@ func listOf(items map[string]int) string {
 // isRubble is whether it is earth or stone, which the bot gets with every hole that it digs.
 func isRubble(name string) bool {
 	return isEarthOrStone(name) || name == "cobblestone" || name == "cobbled_deepslate"
+}
+
+// roomForRubble is how much more of the rubble the bot wants in the chest, where that is there already. Below zero it is
+// too much.
+func roomForRubble(there map[string]int, name string) int {
+	isUsed := func(name string) bool {
+		return slices.ContainsFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
+	}
+	if isUsed(name) {
+		return enoughRubble - there[name]
+	}
+	room := uselessStone
+	for other, count := range there {
+		if isRubble(other) && !isUsed(other) {
+			room -= count
+		}
+	}
+	return room
 }
 
 func isNoRubble(name string) bool { return !isRubble(name) }
