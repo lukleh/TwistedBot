@@ -77,6 +77,18 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
 - [x] when a block changes, its section is forgotten, and divided again only when a search comes there
 - [ ] the ways that the bot has walked stay in the graph when the chunks are gone
 
+## While something is under way
+
+A step ends when its result is there, so the bot stands at the furnace until everything is smelted. Much in the game goes on without it: smelting, crops, young animals, saplings, leaves that decay after a tree is cut.
+
+- [ ] a step can start something and end. What will come of it, where and when, is kept, also over a restart
+- [ ] the planner counts on it: it does not start the same again, and plans what needs it for later
+- [ ] fetching it is a step of its own, worth it when the bot needs it or comes near anyway. Time to wait has a price like all other time, so it waits only when nothing else is worth doing, or for a few seconds
+- [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
+- [ ] what it left can be gone, taken by somebody or not ready: then it plans again
+- [ ] a night without a bed is such a wait too: closed in, it can dig for stone and ore from its room, craft and smelt, instead of standing for seven minutes
+- [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
+
 ## The price of digging and building
 
 The search takes the world as it is. To reach ore it asks for one block after another whether there is a way, and only then digs stairs somewhere. It cannot see that three blocks of a bridge are better than eighty steps around.
@@ -94,6 +106,7 @@ Cases from runs that this has to solve, and that get no patch of their own:
 - coal everywhere in a mountain: 108 seconds of choosing among blocks that it cannot get to
 - its own stairs, closed at the top by its night room: the way out was a routine of its own
 - "there is no room for my crafting table" in a tunnel one block wide: a niche costs two blocks
+- ore that it cannot come back from, tried again some minutes later: what was refused is forgotten with each new step
 
 ## Building, after the first home
 
