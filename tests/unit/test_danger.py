@@ -246,3 +246,17 @@ def test_runs_through_the_water_when_there_is_nothing_else(field):
     mob(field, "creeper", 5.5)
     run(field, 100)
     assert field.bot.bot_object.position.x < -3
+
+
+def test_does_not_wait_for_a_zombie_that_was_fenced_in_after_the_flight(field):
+    mob(field, "zombie", 5.5)
+    run(field, 15)
+    assert field.bot.jobs.urgent is not None
+    fill(field.grid, (4, 1, -1), (6, 2, 1), "oak_fence")
+    fill(field.grid, (5, 1, 0), (5, 2, 0), "air")
+    field.inventory.set_slot(0, 36, stack("iron_sword"))
+    busy = 0
+    for _ in range(300):
+        run(field, 1)
+        busy += field.bot.jobs.urgent is not None
+    assert busy < 60

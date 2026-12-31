@@ -92,7 +92,7 @@ class Dangers:
 
 def threats(world, extra=0, followers=()):
     """The mobs that are dangerous now with their kind, the nearest first. The followers are those from which the bot
-    runs away already: they come after it also when it does not see them."""
+    runs away already and that it cannot fight: they come after it also when it does not see them."""
     body, now, found = world.bot.bot_object, world.game_ticks, []
     for entity in world.entities.entities.values():
         mob = MOBS.get(entity.name)
@@ -171,7 +171,7 @@ async def defend(job):
         if can_win(job.world, enemies):
             await fight(job, *enemies[0], enemies)
         else:
-            followers.update(entity for entity, _ in enemies)
+            followers.update(entity for entity, mob in enemies if not mob.can_fight)
             await get_away(job, enemies)
         await job.tick()
 
