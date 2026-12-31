@@ -405,3 +405,32 @@ def test_rough_terrain(seed):
 def test_does_not_touch_harm_after_a_step(seed):
     """The bot must not go too far where there is something harmful behind the place it goes to."""
     Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1))
+
+
+def cocoa_over_a_vine():
+    """From a jungle: the bot hung on the vine, and there was no way from there."""
+    grid = make_grid(radius=1)
+    fill(grid, (1, 1, 0), (1, 6, 0), "jungle_log")
+    fill(grid, (0, 1, 0), (0, 1, 0), "vine", east="true")
+    fill(grid, (0, 2, 0), (0, 2, 0), "cocoa", facing="east", age="1")
+    fill(grid, (0, 1, 1), (0, 1, 1), "vine", north="true")
+    walker = Walker(grid, (-1, 1, 0))
+    walker.body.set_xyz(0.2625, 1.921, 0.5012)
+    return walker
+
+
+def test_gets_out_of_a_cell_in_which_it_does_not_fit():
+    walker = cocoa_over_a_vine()
+    walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
+    assert walker.world.grid.standing_on(walker.body.aabb).tuple == (-5, 1, 4)
+
+
+@pytest.mark.parametrize("block", ["stone", "fire"])
+def test_does_not_get_out_through_something(block):
+    walker = cocoa_over_a_vine()
+    fill(walker.world.grid, (-1, 1, -1), (-1, 2, 1), block)
+    fill(walker.world.grid, (0, 1, -1), (0, 2, -1), "stone")
+    fill(walker.world.grid, (0, 1, 1), (0, 2, 1), "stone")
+    with pytest.raises(Failed) as failed:
+        walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
+    assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(0.2625)
