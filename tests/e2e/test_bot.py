@@ -779,7 +779,7 @@ def ask(commander, command, end="finished", timeout=40):
     time.sleep(0.3)  # until the bot gets the blocks; a message in the chat can come sooner
     before = len(commander.chat)
     commander.say(command)
-    ends = [end, "cannot", "did not", "does not", "there is no", "don't have", "error"]
+    ends = [end, "do not have", "cannot", "did not", "does not", "there is no", "don't have", "error"]
     wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), timeout)
     said = [m for name, m in commander.chat[before:] if name == BOT]
     assert any(end in m for m in said), said
@@ -1515,6 +1515,51 @@ def test_says_where_a_log_lies_that_the_commander_did_not_get(bot, arena, comman
         assert f"2 logs did not get to you, they lie at <{x} {y} {z}>" in text
         assert logs_of(arena, COMMANDER) == 3 and logs_on_the_ground(arena) == 2 + others
     assert logs_of(arena, BOT) == 4
+
+
+def test_crafts_without_a_table(bot, arena, commander):
+    """From logs to a crafting table. The places for crafting are empty at the end."""
+    arena(f"give {BOT} oak_log 2", f"give {BOT} birch_log 1")
+    ask(commander, "debug craft 9 oak planks", end="do not have")  # not from birch
+    assert (held(arena, "oak_planks"), held(arena, "oak_log"), held(arena, "birch_log")) == (8, 0, 1)
+    ask(commander, "debug craft 1 birch planks")
+    ask(commander, "debug craft 1 crafting table")
+    ask(commander, "debug craft 5 stick")
+    planks = held(arena, "oak_planks") + held(arena, "birch_planks")
+    assert (planks, held(arena, "crafting_table"), held(arena, "stick")) == (4, 1, 8)
+    ask(commander, "debug craft 1 furnace", end="I need a crafting table")
+
+
+def test_crafts_at_a_table(bot, arena, commander):
+    """More than a stack at once, from two kinds of stone, and what is left of the milk."""
+    y = FLOOR
+    arena(f"setblock ~3 {y} 3 crafting_table", f"give {BOT} cobblestone 13", f"give {BOT} blackstone 6",
+          f"give {BOT} stick 40", f"give {BOT} coal 30", *[f"give {BOT} milk_bucket"] * 3, f"give {BOT} sugar 2",
+          f"give {BOT} wheat 3", f"give {BOT} egg")
+    at = f"at {MIDDLE + 3} {y} 3"
+    ask(commander, f"debug craft 1 stone pickaxe {at}")
+    ask(commander, f"debug craft 2 furnace {at}")
+    ask(commander, f"debug craft 70 torch {at}")
+    ask(commander, f"debug craft 1 cake {at}")
+    assert held(arena, "cobblestone") + held(arena, "blackstone") == 0
+    assert [held(arena, name) for name in ("stone_pickaxe", "furnace", "torch", "coal", "stick", "cake", "bucket")] == [
+        1, 2, 72, 12, 20, 1, 3]
+    ask(commander, f"debug craft 1 furnace {at}", end="do not have")
+
+
+def test_crafts_nothing_that_would_fall_to_the_ground(bot, arena, commander):
+    arena(*(f"item replace entity {BOT} inventory.{i} with dirt 64" for i in range(27)),
+          *(f"item replace entity {BOT} hotbar.{i} with dirt 64" for i in range(8)),
+          f"item replace entity {BOT} hotbar.8 with oak_log 2")
+    time.sleep(0.5)
+    ask(commander, "debug craft 4 oak planks", end="no room")
+    time.sleep(0.5)
+    assert (held(arena, "oak_log"), held(arena, "oak_planks")) == (2, 0)
+    arena(f"item replace entity {BOT} hotbar.8 with honey_bottle 4")  # the empty bottles come back
+    ask(commander, "debug craft 1 honey block", end="no room")
+    time.sleep(0.5)
+    assert (held(arena, "honey_bottle"), held(arena, "honey_block")) == (4, 0)
+    assert "Test failed" in arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 if entity @e[type=item,distance=..9]")
 
 
 @pytest.mark.alone

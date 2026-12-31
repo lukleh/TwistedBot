@@ -6,7 +6,7 @@ Only the content that the server sends says what has really moved, because hoppe
 import contextlib
 
 from . import logbot
-from .inventory import MAIN_SLOT, OFFHAND_SLOT, QUICK_MOVE
+from .inventory import CLICK, MAIN_SLOT, OFFHAND_SLOT, QUICK_MOVE
 from .jobs import Failed, Reason, skill
 from .using import use_block
 
@@ -53,6 +53,9 @@ class Window:
         if self.inventory.opened_window != self.number:
             raise Failed(Reason.MOVED, f"{self.title} was closed")
 
+    def click(self, slot, button, mode):
+        self.inventory.click_window(slot, button, mode)
+
     async def answers(self):
         def is_answered():
             self.check()
@@ -97,7 +100,7 @@ class Window:
             if target is None:
                 break
             if source in self.results:  # what has no room stays there
-                self.inventory.click_window(source, LEFT, QUICK_MOVE)
+                self.click(source, LEFT, QUICK_MOVE)
                 await self.answers()
             else:
                 await self.carry(source, target, min(left, item.count), item.count)
@@ -124,21 +127,21 @@ class Window:
         same."""
         if self.inventory.cursor_item is not None:
             raise Failed(Reason.REFUSED, f"I hold {self.inventory.cursor_item}")
-        self.inventory.click_window(source, LEFT)
+        self.click(source, LEFT, CLICK)
         if count == available:
-            self.inventory.click_window(target, LEFT)
+            self.click(target, LEFT, CLICK)
         else:
             for _ in range(count):
-                self.inventory.click_window(target, RIGHT)
+                self.click(target, RIGHT, CLICK)
         await self.answers()
         if self.inventory.cursor_item is not None:  # with an empty hand it would take what has come there meanwhile
-            self.inventory.click_window(source, LEFT)
+            self.click(source, LEFT, CLICK)
             await self.answers()
         while (item := self.inventory.cursor_item) is not None:  # somebody else has put something there
             place = self.place_for(item, self.content(), self.shared_slots())
             if place is None:
                 raise Failed(Reason.REFUSED, f"{item} does not go to {self.title}")
-            self.inventory.click_window(place, LEFT)
+            self.click(place, LEFT, CLICK)
             await self.answers()
 
 

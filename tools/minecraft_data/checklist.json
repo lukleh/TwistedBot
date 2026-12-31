@@ -117,7 +117,10 @@
   "left_out": "only an operator or creative mode"
  },
  "use block: crafting table": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_at_a_table"
+  ]
  },
  "use block: door": {
   "first": true,
@@ -227,7 +230,10 @@
   "first": true
  },
  "window: crafting": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_at_a_table"
+  ]
  },
  "window: furnace": {
   "first": true,
@@ -249,10 +255,17 @@
   ]
  },
  "recipe: crafting_shaped": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table",
+   "test_crafts_at_a_table"
+  ]
  },
  "recipe: crafting_shapeless": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table"
+  ]
  },
  "recipe: smelting": {
   "first": true,
@@ -445,7 +458,10 @@
   "first": true
  },
  "body: own window: craft in its 2x2 grid": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table"
+  ]
  },
  "body: own window: put on armour and take it off": {},
  "body: own window: the slot of the off hand": {},

@@ -6,6 +6,7 @@ SKILLS = {"use": ("use block", {}), "break": ("break", {}), "open": ("open", {"i
           "close": ("open", {"is_open": False})}
 WINDOWS = {"put", "take", "smelt"}
 MAX_COORDINATE = 30_000_000
+MAX_COUNT = 2304  # as much as the bot can carry
 
 
 class Debug(PluginChatBase):
@@ -17,7 +18,8 @@ class Debug(PluginChatBase):
     def help(self):
         return ("'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', "
                 "'debug place item x y z', 'debug use x y z', also break, open and close, "
-                "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z'")
+                "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', "
+                "'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table")
 
     def command(self, verb, args):
         if not args:
@@ -29,6 +31,8 @@ class Debug(PluginChatBase):
                 self.send_chat_message("specify item")
             elif item_name := self.item(args):
                 self.world.bot.jobs.order("hold item", item_name=item_name)
+        elif subject == "craft":
+            self.craft(args)
         elif subject != "place" and subject not in SKILLS and subject not in WINDOWS:
             self.send_chat_message("unknown subject")
         elif (coords := coordinates(args[-3:])) is None:
@@ -43,6 +47,19 @@ class Debug(PluginChatBase):
         elif item_name := self.item(args[:-3]):
             self.world.bot.jobs.order("place", item_name=item_name, coords=coords)
 
+    def craft(self, args):
+        coords = None
+        if "at" in args:
+            args, place = args[:args.index("at")], args[args.index("at") + 1:]
+            if (coords := coordinates(place)) is None:
+                self.send_chat_message("where? Three whole numbers, for example 10 64 -3")
+                return
+        count, *words = args or [""]
+        if not (is_count(count) and words):
+            self.send_chat_message("craft how many of what?")
+        elif item_name := self.item(words):
+            self.world.bot.jobs.order("craft", item_name=item_name, count=int(count), coords=coords)
+
     def window(self, subject, args, coords):
         count, *words = args or [""]
         fuel = {}
@@ -52,7 +69,7 @@ class Debug(PluginChatBase):
             if fuel_name is None:
                 return
             fuel = {"fuel": fuel_name}
-        if not (count.isdecimal() and 0 < int(count) <= 2304 and words) or subject == "smelt" and not fuel:
+        if not (is_count(count) and words) or subject == "smelt" and not fuel:
             self.send_chat_message(f"{subject} how many of what?")
         elif item_name := self.item(words):
             self.world.bot.jobs.order(subject, item_name=item_name, count=int(count), coords=coords, **fuel)
@@ -63,6 +80,10 @@ class Debug(PluginChatBase):
             return name
         self.send_chat_message(f"unknown item {name}")
         return None
+
+
+def is_count(word):
+    return word.isdecimal() and 0 < int(word) <= MAX_COUNT
 
 
 def coordinates(words):
