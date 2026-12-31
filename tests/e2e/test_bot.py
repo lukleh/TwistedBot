@@ -1655,6 +1655,18 @@ def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
         print(bot.log)
         bot.stop()
         arena("difficulty peaceful")
+def test_lives_without_an_order(arena, commander, morning):
+    grow(arena, (8, 6), (-7, 7), (2, 13), kind="birch")
+    bot = join(arena, options=())
+    try:
+        bot.wait_for("start: live on my own")
+        wait_until(lambda: held(arena, "birch_log"), 60, "it cuts a tree")
+        commander.say("stop")
+        bot.wait_for("cancelled: live on my own")
+        time.sleep(3)
+        assert bot.count("start: live on my own") == 1
+    finally:
+        bot.stop()
 
 
 @pytest.mark.alone

@@ -125,11 +125,12 @@ class Process:
 
 
 class Bot(Process):
-    def __init__(self, *args, port=PORT, name=BOT):
+    def __init__(self, *args, port=PORT, name=BOT, options=("--idle",)):
+        """Idle, otherwise it cuts the trees of the tests as soon as it has no order."""
         self.name = name
         self.teleports = 0  # how many times the server is expected to say where the bot is
         super().__init__("bot.py", "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
-                         "--attempts", ATTEMPTS, *args)
+                         "--attempts", ATTEMPTS, *options, *args)
 
 
 @pytest.fixture(autouse=True)
