@@ -33,7 +33,6 @@ TOO_NEAR = 3  # blocks from a mob, not to run past it
 IN_A_HURRY = 4  # blocks from a mob
 ROOM = 6  # of the eight cells around one, that are free and level
 AROUND = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if x or z]
-HERE = 0.5  # to each side from the middle of a cell
 LOOK_AHEAD = 6  # steps of the way that a mob must not come near
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
@@ -276,7 +275,7 @@ async def get_away(job, enemies, followers):
     start = job.world.grid.standing_on(job.body.aabb)
     if start is None:  # in the air, for example after a blow
         return
-    path = first_step(job, start, enemies) or await way_out(job, start, enemies)
+    path = first_step(job.world.grid, start, enemies) or await way_out(job, start, enemies)
     if job.world.grid.standing_on(job.body.aabb) != start:  # a blow has thrown it away meanwhile
         return
     if len(path) < 2:  # nowhere to go
@@ -288,18 +287,18 @@ async def get_away(job, enemies, followers):
         log.msg(e.detail)
 
 
-def first_step(job, start, enemies):
+def first_step(grid, start, enemies):
     """Straight away from a mob that is near, on open ground: there it can look for the way while it runs. None when
     there is not much room, because it could be a dead end."""
     def distance(cell):
         return min(entity.position.distance(cell.offset(0.5, 0, 0.5)) for entity, _ in enemies)
 
     def open_around(cell):
-        return [beside for x, z in AROUND if is_open(job.world.grid, cell, beside := cell.offset(x, 0, z))]
+        return [beside for x, z in AROUND if is_open(grid, cell, beside := cell.offset(x, 0, z))]
     if distance(start) > IN_A_HURRY:
         return None
     cells = [cell for cell in open_around(start) if distance(cell) > distance(start)
-             and not comes_near(job.body, enemies, [cell]) and len(open_around(cell)) >= ROOM]
+             and not leads_past(enemies, start, cell) and len(open_around(cell)) >= ROOM]
     return [start, max(cells, key=distance)] if cells else None
 
 
@@ -317,8 +316,7 @@ async def run_along(job, path, followers):
         step = Step(job.world, path[i - 1], path[i], sprints=True)
         for _ in range(MAX_STEP_TICKS):
             enemies = threats(job.world, 2, followers)
-            ahead = path[i:i + LOOK_AHEAD]
-            if not enemies or dangers.hits != hits or comes_near(job.body, enemies, ahead):
+            if not enemies or dangers.hits != hits or leads_past(enemies, *path[i - 1:i + LOOK_AHEAD]):
                 return
             if search is None and not is_at_end and len(path) - i <= LOOK_AHEAD:
                 search = way_out(job, path[-1], enemies)
@@ -350,12 +348,12 @@ def is_open(grid, start, target, *others):
     return start.y == target.y and all(state.can_stand and state.platform_y == around[0].platform_y for state in around)
 
 
-def comes_near(body, enemies, cells):
-    """Whether the way leads nearer to a mob that is near then. Not by the cell where the bot is already."""
+def leads_past(enemies, *cells):
+    """Whether one of the steps goes nearer to a mob that is already near. The plan and the run have to ask the same,
+    or the bot makes a plan and gives it up for ever."""
     middles = [cell.offset(0.5, 0, 0.5) for cell in cells]
-    return any(entity.position.distance(middle) < min(TOO_NEAR, entity.position.distance(body.position))
-               for middle in middles if max(abs(middle.x - body.x), abs(middle.z - body.z)) > HERE
-               for entity, _ in enemies)
+    return any(there.distance(entity.position) < min(TOO_NEAR, here.distance(entity.position))
+               for here, there in itertools.pairwise(middles) for entity, _ in enemies)
 
 
 async def way_out(job, start, enemies):
@@ -367,11 +365,6 @@ async def way_out(job, start, enemies):
         """0 where it is safe, 1 at the mob."""
         middle = coords.offset(0.5, 0, 0.5)
         return sum(max(0, 1 - middle.distance(place) / mob.safe) for place, mob in places)
-
-    def leads_past(current, coords):
-        """Whether the step goes nearer to a mob that is already near."""
-        here, there = current.offset(0.5, 0, 0.5), coords.offset(0.5, 0, 0.5)
-        return any(there.distance(place) < min(TOO_NEAR, here.distance(place)) for place, _ in places)
 
     came_from, costs = {start: None}, {start: 0}
     heap, closed = [(0, next(order), start)], set()
@@ -386,7 +379,7 @@ async def way_out(job, start, enemies):
             best, least = current, worst
         for state in space.neighbours_of(current):
             coords = state.coords
-            if leads_past(current, coords):
+            if leads_past(enemies, current, coords):
                 continue
             total = (cost + edge_cost(current, coords) + 10 * max(0, fear(coords) - fear(current))
                      + config.COST_WATER * state.block.is_water)

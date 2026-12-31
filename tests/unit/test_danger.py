@@ -1,7 +1,6 @@
 """Mobs that attack the bot. The numbers and the order of the packets are those of the official server."""
 
 import math
-from types import SimpleNamespace
 
 import pytest
 from builder import fill, make_grid
@@ -315,10 +314,9 @@ def test_first_step_away_does_not_lead_into_a_dead_end(field):
     fill(field.grid, (-4, 1, -1), (0, 3, 1), "stone")
     fill(field.grid, (-3, 1, 0), (0, 3, 0), "air")
     enemies = [(mob(field, "creeper", 2.5), danger.MOBS["creeper"])]
-    job = SimpleNamespace(world=field, body=field.bot.bot_object)
-    assert danger.first_step(job, Vector(0, 1, 0), enemies) is None
+    assert danger.first_step(field.grid, Vector(0, 1, 0), enemies) is None
     fill(field.grid, (-4, 1, -1), (0, 3, 1), "air")
-    assert danger.first_step(job, Vector(0, 1, 0), enemies)[1].x == -1
+    assert danger.first_step(field.grid, Vector(0, 1, 0), enemies)[1].x == -1
 
 
 @pytest.fixture
@@ -342,6 +340,12 @@ def test_first_step_away_does_not_lead_to_another_mob(field):
     mobs = [mob(field, "creeper", 2.5), mob(field, "creeper", -2.5, -0.5, eid=21)]
     run(field, 40)
     assert min(field.bot.bot_object.position.distance(entity.position) for entity in mobs) > 6
+
+
+@pytest.mark.parametrize("x,is_past", [(6.5, False), (3.5, True), (-0.5, False)])
+def test_way_may_lead_towards_a_mob_that_is_far(field, x, is_past):
+    enemies = [(mob(field, "creeper", x), danger.MOBS["creeper"])]
+    assert danger.leads_past(enemies, *[Vector(x, 1, 0) for x in range(3)]) == is_past
 
 
 def test_does_not_sprint_in_a_jump(field):
