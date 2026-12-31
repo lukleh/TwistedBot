@@ -1895,6 +1895,57 @@ def test_makes_room_in_a_chest_with_all_kinds_of_stone(arena, commander, morning
 
 
 @pytest.mark.alone
+def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning, tmp_path):
+    """It remembers a second, larger one. What has no room at home goes there, and it gets things from there."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+    finally:
+        print(bot.log)
+        bot.stop()
+    file, = tmp_path.glob("*.json")
+    memory = json.loads(file.read_text())
+    dimension = memory["home"][0]
+    own = {thing["kind"]: thing for thing in memory["things"] if thing["own"]}
+    assert own.keys() == {"chest", "furnace", "crafting_table", "bed"}, own
+    assert own["chest"]["at"] == [dimension, [x, y, z]], own
+    assert own["chest"]["chest"]["slots"] == 27 and own["chest"]["chest"]["content"] == memory["chest"], own
+    arena(*(f"item replace block ~{x - MIDDLE} {y} {z} container.{slot} with leather 64" for slot in range(27)))
+    far = -16 if x - MIDDLE > 0 else 16
+    arena(f"setblock ~{far} {FLOOR} -16 chest[facing=north,type=left]",
+          f"setblock ~{far + 1} {FLOOR} -16 chest[facing=north,type=right]",
+          f"item replace block ~{far} {FLOOR} -16 container.0 with cobblestone 64")
+    own["chest"]["chest"] |= {"content": {"leather": 27 * 64}, "free": 0}
+    memory["things"].append({"kind": "chest", "at": [dimension, [MIDDLE + far, FLOOR, -16]], "own": True,
+                             "chest": {"content": {}}})
+    file.write_text(json.dumps(memory))
+    bot = Bot(options=options)
+    try:
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
+        bot.wait_for("raw_copper: 7", 90)
+        assert held(arena, "raw_copper") == 0 and "my chest is full" not in bot.log
+        there = [*content(arena, far, FLOOR, -16).values(), *content(arena, far + 1, FLOOR, -16).values()]
+        assert ("raw_copper", 7) in there, there
+        arena(f"clear {BOT} cobblestone")
+        bot.wait_for("next: take out cobblestone 64", 90)
+        wait_until(lambda: held(arena, "cobblestone") == 64, 60, "it gets them from there")
+    finally:
+        print(bot.log)
+        bot.stop()
+    chests = [thing["chest"] for thing in json.loads(file.read_text())["things"] if thing["kind"] == "chest"]
+    assert len(chests) == 2 and {27, 54} == {chest["slots"] for chest in chests}, chests
+
+
+@pytest.mark.alone
 def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
     """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
     options = "--memory", str(tmp_path)

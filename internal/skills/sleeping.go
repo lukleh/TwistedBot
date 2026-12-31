@@ -113,6 +113,11 @@ func sleep(j *bot.Job) {
 	}
 	place(j, item, cell)
 	h.placedBed = &placedThing{b.Dimension.Name, cell}
+	for _, side := range sidesOfCell {
+		if head := cell.Add(side); sideName(side) == b.Grid.At(cell).Property("facing") {
+			placesOf(b).hasPlaced(b, head)
+		}
+	}
 	sleepIn(j, cell)
 }
 

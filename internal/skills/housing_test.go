@@ -32,8 +32,9 @@ type lot struct {
 	allows     func() bool // whether the next click counts
 	useBed     func(cell geom.Cell)
 	getUp      func()
-	bites      int // begun
-	changes    int // clicks on slots
+	inChest    []protocol.Stack // what its window shows, with that of the bot
+	bites      int              // begun
+	changes    int              // clicks on slots
 	gotUp      int
 	isSilent   bool // does what it is told, but the answer gets lost
 	broken     []string
@@ -138,6 +139,12 @@ func (y *lot) uses(cell geom.Cell, face protocol.Face) {
 		for up, half := range []string{"lower", "upper"} {
 			testworld.Put(y.Grid, cell.Offset(0, up, 0), state.Name+"[facing="+state.Property("facing")+",half="+half+
 				",open="+choice(state.Property("open") == "true", "false", "true")+"]")
+		}
+		return
+	}
+	if state.Name == "chest" && !y.isSneaking {
+		if y.inChest != nil {
+			y.Apply(protocol.OpenScreen{Window: 4, Menu: "generic_9x3"}, protocol.ContainerSetContent{Window: 4, Slots: y.inChest})
 		}
 		return
 	}

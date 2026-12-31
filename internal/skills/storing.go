@@ -14,8 +14,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// The chest at home: what the bot does not need to carry, and what it gets back from there. It remembers what is in it, so
-// that it can count on that when it plans. It looks again each time it opens it, because others can use the chest too.
+// What the bot does not need to carry goes into a chest, and it gets it back from there. It remembers what is in it, so
+// that it can count on that when it plans.
 
 var storingLog = logbook.Log("STORING")
 
@@ -50,19 +50,6 @@ var kept = func() []keptItems {
 type keptItems struct {
 	names []string
 	most  int
-}
-
-// chestAtHome is where it is, if there is one.
-func chestAtHome(b *bot.Bot) (cell geom.Cell, ok bool) {
-	mine, ok := homeOf(b)
-	if !ok || placesOf(b).chest == nil {
-		return cell, false
-	}
-	if state := b.Grid.At(mine.chest()); state.IsKnown() && state.Name != "chest" {
-		placesOf(b).chest = nil
-		return cell, false
-	}
-	return mine.chest(), true
 }
 
 // notNeeded is what the bot does not need to carry, with how many. Food it keeps, and what it wears does not count.
@@ -105,31 +92,27 @@ func surplus(b *bot.Bot) map[string]int {
 		}
 	}
 	slices.SortStableFunc(stacks, func(a, b protocol.Stack) int { return a.Count - b.Count })
-	freed, left := 0, maps.Clone(more)
+	freed, left, fits := 0, maps.Clone(more), 0
+	if c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 }); ok {
+		fits = c.store.room(b)
+	}
 	for _, item := range stacks { // the small ones first, that makes the most room
-		if left[item.Name()] >= item.Count {
-			left[item.Name()] -= item.Count
-			freed++
+		if left[item.Name()] < item.Count {
+			continue
 		}
+		if !isRubble(item.Name()) { // that the bot can throw away
+			if fits == 0 {
+				continue
+			}
+			fits--
+		}
+		left[item.Name()] -= item.Count
+		freed++
 	}
 	if freed >= manyStacks || free < fewFree && freed >= max(1, free) {
 		return more
 	}
 	return nil
-}
-
-func goToChest(j *bot.Job) geom.Cell {
-	cell, ok := chestAtHome(j.Bot)
-	if !ok {
-		routine.Fail(routine.NotFound, "I have no chest")
-	}
-	mine, _ := homeOf(j.Bot)
-	goHome(j, mine)
-	if _, ok := chestAtHome(j.Bot); !ok { // from far it could not see that
-		routine.Fail(routine.NotFound, "my chest is not there any more")
-	}
-	standIn(j, mine.at(0, 1))
-	return cell
 }
 
 // placeChest at home. The bot has one.
@@ -143,54 +126,50 @@ func placeChest(j *bot.Job) {
 	if j.Bot.Grid.At(mine.chest()).Name != "chest" {
 		place(j, "chest", mine.chest())
 	}
-	placesOf(j.Bot).chest = map[string]int{}
+	placesOf(j.Bot).hasPlaced(j.Bot, mine.chest())
 }
 
-// lookInto the open window, what the server shows there.
-func lookInto(w *window) {
-	found, content := map[string]int{}, w.content()
-	for _, slot := range w.own() {
-		if item := content[slot]; !item.IsEmpty() {
-			found[item.Name()] += item.Count
-		}
-	}
-	placesOf(w.j.Bot).chest = found
-}
-
-// putAway the surplus. In a full chest the rubble makes room for it: what is too much of that ends outside.
+// putAway the surplus into the nearest chest with room, or at home when none has any.
+// In a full chest the rubble makes room for it: what is too much of that ends outside.
 func putAway(j *bot.Job) {
-	cell, moved := goToChest(j), map[string]int{}
-	withWindow(j, cell, func(w *window) {
+	b, moved := j.Bot, map[string]int{}
+	c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 })
+	if !ok {
+		c, ok = chestAtHome(b)
+	}
+	if !ok {
+		routine.Fail(routine.NotFound, "I have no chest")
+	}
+	openChest(j, c, func(w *window) {
 		put := func() {
 			more := notNeeded(j.Bot)
 			for _, name := range rubbleLast(more) {
 				count := more[name]
 				if isRubble(name) {
-					count = min(count, roomForRubble(placesOf(j.Bot).chest, name))
+					count = min(count, roomForRubble(c.store.content, name))
 				}
 				if count > 0 {
 					moved[name] += w.move(name, count, w.shared(), w.own())
-					lookInto(w) // the next kind may share its room with this one
+					c.store.lookInto(w) // the next kind may share its room with this one
 				}
 			}
 		}
-		lookInto(w)
 		put()
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(notNeeded(j.Bot))), isNoRubble) {
 			return
 		}
-		there := maps.Clone(placesOf(j.Bot).chest)
+		there := maps.Clone(c.store.content)
 		for _, name := range slices.Sorted(maps.Keys(there)) {
-			if tooMuch := min(-roomForRubble(there, name), there[name]); isRubble(name) && tooMuch > 0 {
+			if tooMuch := tooMuchRubble(there, name); tooMuch > 0 {
 				there[name] -= w.move(name, tooMuch, w.own(), w.shared())
 			}
 		}
-		lookInto(w)
+		c.store.lookInto(w)
 		put()
 	})
 	maps.DeleteFunc(moved, func(_ string, count int) bool { return count == 0 })
 	if len(moved) > 0 {
-		storingLog.Msg("put away {%s} in the chest at %v", listOf(moved), cell)
+		storingLog.Msg("put away {%s} in the chest at %v", listOf(moved), c.Cell)
 	}
 	thrown := throwAway(j)
 	if len(moved) == 0 && len(thrown) == 0 {
@@ -227,6 +206,14 @@ func roomForRubble(there map[string]int, name string) int {
 		}
 	}
 	return room
+}
+
+// tooMuchRubble is how much of it has to get out of the chest where that is there.
+func tooMuchRubble(there map[string]int, name string) int {
+	if !isRubble(name) {
+		return 0
+	}
+	return max(0, min(-roomForRubble(there, name), there[name]))
 }
 
 func isNoRubble(name string) bool { return !isRubble(name) }
@@ -300,14 +287,21 @@ func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) 
 	}
 }
 
-// takeOut of the chest at home.
+// takeOut of the nearest chests that have it, of one if that has enough.
 func takeOut(j *bot.Job, item string, count int) {
-	cell, moved := goToChest(j), 0
-	withWindow(j, cell, func(w *window) {
-		moved = w.move(item, count, w.own(), w.shared())
-		lookInto(w)
-	})
-	if moved < count {
-		routine.Fail(routine.Missing, "there were only %d %s in my chest", moved, item)
+	b, moved, tried := j.Bot, 0, map[*landmark]bool{}
+	for moved < count {
+		with := func(least int) func(*landmark) bool {
+			return func(t *landmark) bool { return !tried[t] && t.store.content[item] >= least }
+		}
+		c, ok := ownChest(b, with(count-moved))
+		if !ok {
+			c, ok = ownChest(b, with(1))
+		}
+		if !ok {
+			routine.Fail(routine.Missing, "there were only %d %s in my chests", moved, item)
+		}
+		tried[c] = true
+		openChest(j, c, func(w *window) { moved += w.move(item, count-moved, w.own(), w.shared()) })
 	}
 }

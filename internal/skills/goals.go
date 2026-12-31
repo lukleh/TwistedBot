@@ -488,7 +488,7 @@ func factsOf(b *bot.Bot) facts {
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning = isInUse(b, home.furnace())
 		if _, ok := chestAtHome(b); ok {
-			f.hasChest, f.chest, f.isTooFull = true, maps.Clone(placesOf(b).chest), len(surplus(b)) > 0
+			f.hasChest, f.chest, f.isTooFull = true, inChests(b), len(surplus(b)) > 0
 		}
 	} else {
 		f.repair = toRepair(b)

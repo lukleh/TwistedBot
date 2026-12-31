@@ -36,14 +36,17 @@ type knownPlace struct {
 
 // places are what the bot remembers, also when it is started again.
 type places struct {
-	home  *home
-	chest map[string]int // how many of each it has put into the chest at home; nil without a chest
+	home   *home
+	things map[knownPlace]*landmark // by each cell of them
 
 	named  map[string]knownPlace
 	trails map[string]*trails     // by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 
 	underWay underWay
+
+	watched *grid.Grid
+	unwatch func()
 
 	hadThings   bool
 	hadThingsAt int // tick
@@ -112,6 +115,7 @@ func (p *places) mineNear(b *bot.Bot, most float64) (mine geom.Cell, ok bool) {
 // ---- what it notices on its own
 
 func (p *places) look(b *bot.Bot) {
+	p.watch(b)
 	if b.Ticks%lookEvery != 0 {
 		return
 	}
