@@ -14,6 +14,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -235,6 +236,9 @@ func somePlaces() *places {
 		home: &home{"overworld", cellAt(1, 64, 2), geom.Cell{Z: 1}}, trails: map[string]*trails{"overworld": {}, "the_nether": {}},
 		mines: map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
+	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000, true)
+	burning.dimension = "overworld"
+	p.underWay = underWay{all: []*started{burning}, last: 8000}
 	return p
 }
 
@@ -252,6 +256,10 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	b, _ := after.toJSON()
 	if string(a) != string(b) || *after.home != *before.home || after.chest["dirt"] != 70 || len(after.mines["overworld"]) != 2 {
 		t.Errorf("%s\n%s", a, b)
+	}
+	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||
+		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 || !s[0].isOwn {
+		t.Error("the furnace is forgotten", s)
 	}
 	route := after.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})
 	if len(route) < 3 || !slices.Equal(route, before.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})) {

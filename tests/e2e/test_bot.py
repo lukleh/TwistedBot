@@ -1812,6 +1812,29 @@ def test_makes_room_in_a_full_chest(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
+    """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
+        bot.wait_for("is under way for", 60)
+    finally:
+        print(bot.log)
+        bot.stop()
+    bot = Bot(options=options)
+    try:
+        bot.wait_for("done: fetch iron_ingot", 90)
+        assert "is gone" not in bot.log
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1 or held(arena, "iron_ingot") == 3, 60, "it has its iron")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
     """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
     bot = join(arena, options=())
