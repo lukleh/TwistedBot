@@ -33,6 +33,7 @@ type yard struct {
 	bites      int // begun
 	changes    int // clicks on slots
 	gotUp      int
+	isSilent   bool // does what it is told, but the answer gets lost
 	broken     []string
 	clicked    []geom.Cell
 }
@@ -93,7 +94,9 @@ func (y *yard) hears(name string, body []byte) {
 		if y.allows() {
 			y.uses(cell, face)
 		}
-		y.Acknowledged = r.VarInt()
+		if !y.isSilent {
+			y.Acknowledged = r.VarInt()
+		}
 	case "player_action":
 		action, cell := protocol.DigAction(r.VarInt()), r.Position()
 		state := y.Grid.At(cell)
@@ -406,6 +409,55 @@ func TestStaysInItsHutAfterANewConnection(t *testing.T) {
 	y.setTime(noon)
 	y.ticks(1500)
 	y.wants("in the bag again", y.held("oak_planks"), 12)
+}
+
+// The connection ends right after a click, so the bot has never heard whether the block is there.
+func TestKnowsABlockWhoseAnswerWasLost(t *testing.T) {
+	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y.setTime(midnight)
+	y.Jobs.Give(TakeShelter())
+	y.isSilent = true
+	for range 200 {
+		if y.Tick(); len(y.clicked) > 0 {
+			break
+		}
+	}
+	y.Jobs.Stop()
+	world := testworld.New(0, "")
+	for _, column := range y.Grid.Columns() {
+		world.Load(y.Grid.Chunk(column))
+	}
+	y.isSilent = false
+	y.joins(world, origin)
+	y.setTime(noon)
+	y.ticks(500)
+	y.wants("in the bag again", y.held("oak_planks"), 12)
+}
+
+// Something has pushed it out of the open hut at night. It takes its blocks first and does not lie down on the way.
+func TestTakesItsHutBeforeItGoesToBed(t *testing.T) {
+	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "white_bed": 1})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.useBed = func(geom.Cell) {
+		y.wants("in the bag before it lies down", y.held("oak_planks"), 11)
+	}
+	testworld.Put(y.Grid, origin.Offset(1, 0, 0), "air")
+	testworld.Put(y.Grid, origin.Offset(1, 1, 0), "air")
+	y.gets("oak_planks") // one of the two that are lost
+	y.Apply(protocol.PlayerPosition{Position: middle(geom.Cell{X: 7, Y: 1})})
+	y.ticks(2000)
+	y.wants("went to bed", y.held("white_bed"), 0)
+}
+
+// The plan was made for what it sees from there.
+func TestStandsInTheMiddle(t *testing.T) {
+	y := inYard(t, testworld.Flat(), origin, nil)
+	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.31, Y: 1, Z: 0.69}})
+	y.wantsEnd(bot.Order{Skill: "stand", Title: "stand", Run: func(j *bot.Job) { standIn(j, origin) }}, "", "")
+	if y.Body.Position.Distance(middle(origin)) > aboutTheMiddle {
+		t.Error("at", y.Body.Position)
+	}
 }
 
 func TestLeavesAHutThatIsFarAway(t *testing.T) {
