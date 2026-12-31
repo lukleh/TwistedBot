@@ -552,6 +552,15 @@ def is_asleep(arena):
     return "Found no elements" not in arena(f"data get entity {BOT} sleeping_pos")
 
 
+def wait_for_sleep(bot, arena, timeout=20):
+    """When a step is still on its way as the bot lies down, the server says once more where the bed is. That is no
+    disagreement about the physics, and it is allowed only here and for the same place."""
+    wait_until(lambda: is_asleep(arena), timeout, "the bot sleeps")
+    time.sleep(0.5)
+    *_, before, last = re.findall(r"received location (<.*?>)", bot.log)
+    bot.teleports += before == last
+
+
 @pytest.mark.alone
 @pytest.mark.parametrize("is_own", [False, True])
 def test_sleeps_at_night_until_an_order_comes(bot, arena, commander, is_own):
@@ -569,7 +578,7 @@ def test_sleeps_at_night_until_an_order_comes(bot, arena, commander, is_own):
     assert not is_asleep(arena)
     arena("time set midnight")
     try:
-        wait_until(lambda: is_asleep(arena), 20, "the bot sleeps")
+        wait_for_sleep(bot, arena)
         time.sleep(3)
         assert is_asleep(arena)
         go(arena, commander, 0, y, 9)
@@ -586,7 +595,7 @@ def test_sleeping_skips_the_night(bot, arena, commander):
     arena(f"clear {BOT}", f"give {BOT} red_bed", "gamerule players_sleeping_percentage 50",
           "gamerule advance_time true", "time set midnight")
     try:
-        wait_until(lambda: is_asleep(arena), 20, "the bot sleeps")
+        wait_for_sleep(bot, arena)
         wait_until(lambda: not is_asleep(arena), 10, "the bot has got up")
         assert int(re.search(r"at (\d+) tick", arena("time query day"))[1]) % 24000 < 1000
     finally:
@@ -603,7 +612,7 @@ def test_own_bed_when_another_one_is_walled_in(bot, arena, commander):
     time.sleep(1)
     arena("time set midnight")
     try:
-        wait_until(lambda: is_asleep(arena), 40, "the bot sleeps")
+        wait_for_sleep(bot, arena, 40)
         bot.stop()
     finally:
         arena("time set noon")
