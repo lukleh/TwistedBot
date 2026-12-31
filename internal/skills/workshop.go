@@ -128,11 +128,13 @@ func smeltAtFurnace(result string, count int) bot.Order {
 			}
 			panic(failed)
 		}
-		underWayOf(j.Bot).add(j.Bot, &started{what: result, cell: cell, isThere: isFurnace,
-			gives: []plan.Amount{{Item: result, Count: count}, {Item: "furnace", Count: 1}},
-			ready: j.Bot.GameTime + ticks + arrivalMargin,
-			fetch: func(j *bot.Job, s *started) { fetchSmelted(j, s, isOwn) }})
+		underWayOf(j.Bot).add(j.Bot, inFurnace(result, count, cell, j.Bot.GameTime+ticks+arrivalMargin, isOwn))
 	}}
+}
+
+func inFurnace(result string, count int, cell geom.Cell, ready int, isOwn bool) *started {
+	return &started{what: result, cell: cell, isThere: isFurnace, ready: ready, isOwn: isOwn, fetch: fetchSmelted,
+		gives: []plan.Amount{{Item: result, Count: count}, {Item: "furnace", Count: 1}}}
 }
 
 // toSmelt chooses what goes to the furnace, at most a stack. Plain things only: what has a name is not used up.
@@ -156,7 +158,7 @@ func toSmelt(inventory *bot.Inventory, from []string, count int) (item, fuel str
 }
 
 // fetchSmelted takes what is done. The furnace stays while something is in it, and at home for ever.
-func fetchSmelted(j *bot.Job, s *started, isOwn bool) {
+func fetchSmelted(j *bot.Job, s *started) {
 	b := j.Bot
 	comesHomeFor(j, s.cell)
 	if name := b.Grid.At(s.cell).Name; !isFurnace(name) {
@@ -171,7 +173,7 @@ func fetchSmelted(j *bot.Job, s *started, isOwn bool) {
 		return
 	}
 	underWayOf(b).forget(s)
-	if isOwn {
+	if s.isOwn {
 		if failed := routine.Try(func() { takeAway(j, s.cell, isNamed("furnace")) }); failed != nil {
 			livingLog.Msg("I leave my furnace at %v: %s", s.cell, failed.Detail)
 		}

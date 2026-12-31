@@ -57,6 +57,9 @@ func Memory(file string) bot.Plugin {
 		}
 		kept := &memoryFile{name: file}
 		kept.load(known)
+		if len(known.underWay.all) > 0 {
+			known.underWay.begin(b)
+		}
 		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
 		seen.loadSeen(b)
 		b.EachTick(func() {
@@ -299,6 +302,22 @@ type remembered struct {
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Chest   map[string]int           `json:"chest"`
 	Home    *homeInFile              `json:"home"`
+	Burning *burningInFile           `json:"burning,omitempty"`
+}
+
+// burningInFile is what is under way in furnaces, and the game time when the bot was there last.
+type burningInFile struct {
+	Last     int             `json:"last"`
+	Furnaces []furnaceInFile `json:"furnaces"`
+}
+
+type furnaceInFile struct {
+	What      string     `json:"what"`
+	Count     int        `json:"count"`
+	Dimension string     `json:"dimension"`
+	Cell      cellInFile `json:"cell"`
+	Ready     int        `json:"ready"`
+	IsOwn     bool       `json:"own"`
 }
 
 func (p *places) toJSON() ([]byte, error) {
@@ -326,10 +345,18 @@ func (p *places) toJSON() ([]byte, error) {
 		}
 		out.Mines[dimension] = cells
 	}
+	for _, s := range p.underWay.all {
+		if out.Burning == nil {
+			out.Burning = &burningInFile{Last: p.underWay.last}
+		}
+		out.Burning.Furnaces = append(out.Burning.Furnaces,
+			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready, s.isOwn})
+	}
 	return json.Marshal(out)
 }
 
-// fromJSON changes nothing when there is an error. Mines and the chest came later than the rest, so they can be missing.
+// fromJSON changes nothing when there is an error. Mines, the chest and the furnaces came later than the rest, so
+// they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -366,6 +393,20 @@ func (p *places) fromJSON(text []byte) error {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
 		}
 	}
+	burning := underWay{}
+	if in.Burning == nil {
+		in.Burning = &burningInFile{}
+	}
+	burning.last = in.Burning.Last
+	for _, f := range in.Burning.Furnaces {
+		if f.What == "" || f.Count < 1 {
+			return fmt.Errorf("nothing is in the furnace at %v", f.Cell)
+		}
+		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready, f.IsOwn)
+		s.dimension = f.Dimension
+		burning.all = append(burning.all, s)
+	}
+	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.named, p.trails, p.mines, p.chest, p.home = named, all, mines, in.Chest, (*home)(in.Home)
 	return nil
 }

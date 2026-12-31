@@ -1727,11 +1727,12 @@ def test_remembers_what_it_has_seen_when_it_is_started_again(arena, commander, t
 @pytest.mark.alone
 def test_builds_a_home_and_stays_there(arena, commander, morning):
     """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""
-    bot = join(arena, options=())
+    bot = join(arena)  # idle until it has all, or it would go away and build among the houses of earlier tests
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door")))
+        commander.say("live")
         bot.wait_for("my home is at", 100)
         x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
 
@@ -1806,6 +1807,29 @@ def test_makes_room_in_a_full_chest(arena, commander, morning):
         time.sleep(4)  # it may walk over some of them again, but not over most
         assert held(arena, "raw_copper") == 0 and held(arena, "cobblestone") + held(arena, "diorite") <= 640
         assert "my chest is full" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
+    """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
+        bot.wait_for("is under way for", 60)
+    finally:
+        print(bot.log)
+        bot.stop()
+    bot = Bot(options=options)
+    try:
+        bot.wait_for("done: fetch iron_ingot", 90)
+        assert "is gone" not in bot.log
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1 or held(arena, "iron_ingot") == 3, 60, "it has its iron")
     finally:
         print(bot.log)
         bot.stop()
