@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
@@ -205,6 +206,11 @@ func TestNothingGoesOnWithoutTheBot(t *testing.T) {
 	a.Tick()
 	if s := underWayOf(a.Bot).all[0]; s.ready-a.GameTime != 400 {
 		t.Error("it went on", s.ready-a.GameTime)
+	}
+	a.Grid.Change(cell, blocks.UnseenID) // the bot has forgotten what it has seen, and not what it has put there
+	pass(20)
+	if len(arrivals(a.Bot)) != 1 {
+		t.Error("it does not count on a furnace that it does not see")
 	}
 	testworld.Put(a.Grid, cell, "air")
 	pass(20)

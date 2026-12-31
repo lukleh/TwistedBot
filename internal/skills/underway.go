@@ -29,7 +29,8 @@ type started struct {
 	cell      geom.Cell
 	isThere   func(name string) bool // whether the block there is still the one
 	gives     []plan.Amount
-	ready     int // tick of the game time
+	ready     int  // tick of the game time
+	isOwn     bool // it stands there only for this, and the bot takes it with it afterwards
 	fetch     func(*bot.Job, *started)
 	failed    int
 }
@@ -42,16 +43,22 @@ type underWay struct {
 	last  int // game time
 }
 
-func underWayOf(b *bot.Bot) *underWay { return bot.State[underWay](b) }
+// underWayOf the bot is kept with its places, so that a furnace is not forgotten when the bot is started again.
+func underWayOf(b *bot.Bot) *underWay { return &placesOf(b).underWay }
 
 func (u *underWay) add(b *bot.Bot, s *started) {
 	s.dimension = b.Dimension.Name
 	u.all = append(u.all, s)
 	livingLog.Msg("%v is under way for %d s", s, (s.ready-b.GameTime)/20)
 	if !u.watch {
-		u.watch, u.last = true, b.GameTime
-		b.EachTick(func() { u.look(b) })
+		u.last = b.GameTime
+		u.begin(b)
 	}
+}
+
+func (u *underWay) begin(b *bot.Bot) {
+	u.watch = true
+	b.EachTick(func() { u.look(b) })
 }
 
 func (u *underWay) forget(s *started) {
@@ -60,15 +67,18 @@ func (u *underWay) forget(s *started) {
 
 // look what has become of all: nothing goes on where the bot is not near, and what is gone is forgotten.
 func (u *underWay) look(b *bot.Bot) {
-	passed := b.GameTime - u.last
+	if b.GameTime == 0 { // it has just been started again, and the server has not said it yet
+		return
+	}
+	passed := b.GameTime - u.last // also the time in which the bot was not there
 	u.last = b.GameTime
 	for _, s := range slices.Clone(u.all) {
 		if s.dimension != b.Dimension.Name || !b.Grid.IsLoaded(s.cell.X, s.cell.Z) || !s.isNear(b) || passed > mostGameSteps {
 			s.ready += max(0, passed)
 			continue
 		}
-		if name := b.Grid.At(s.cell).Name; !s.isThere(name) {
-			livingLog.Msg("%v is gone, there is %s", s, name)
+		if state := b.Grid.At(s.cell); state.IsKnown() && !s.isThere(state.Name) {
+			livingLog.Msg("%v is gone, there is %s", s, state.Name)
 			u.forget(s)
 		}
 	}

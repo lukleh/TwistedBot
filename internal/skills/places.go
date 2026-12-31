@@ -43,6 +43,8 @@ type places struct {
 	trails map[string]*trails     // by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 
+	underWay underWay
+
 	hadThings   bool
 	hadThingsAt int // tick
 }

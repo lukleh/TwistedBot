@@ -1727,11 +1727,12 @@ def test_remembers_what_it_has_seen_when_it_is_started_again(arena, commander, t
 @pytest.mark.alone
 def test_builds_a_home_and_stays_there(arena, commander, morning):
     """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""
-    bot = join(arena, options=())
+    bot = join(arena)  # idle until it has all, or it would go away and build among the houses of earlier tests
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door")))
+        commander.say("live")
         bot.wait_for("my home is at", 100)
         x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
 
@@ -1768,14 +1769,67 @@ def test_uses_a_chest_at_home(arena, commander, morning):
             "iron_leggings", "iron_helmet", "iron_boots")))
         bot.wait_for("my home is at", 100)
         arena(f"give {BOT} cobblestone 576", f"give {BOT} granite 5")
-        bot.wait_for("put away {", 60)
+        bot.wait_for("thrown away {", 60)  # what is more than it ever takes for its stock
         assert held(arena, "chest") == held(arena, "granite") == 0 and 60 <= held(arena, "cobblestone") <= 64
         x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
         there = arena(f"data get block ~{x - MIDDLE} {y} {z} Items")
-        assert "granite" in there and there.count("cobblestone") == 9, there
+        assert "granite" in there and there.count("cobblestone") == 4, there
         arena(f"clear {BOT} cobblestone")
         wait_until(lambda: held(arena, "cobblestone") == 64, 60, "it takes them out again")
         assert bot.count("next: take out cobblestone 64") == 1 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_makes_room_in_a_full_chest(arena, commander, morning):
+    """The chest is full of stone. What is worth more goes in, and the stone that is too much ends outside."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("put away {", 60)
+        bot.wait_for("thrown away {", 20)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        chest = f"~{x - MIDDLE} {y} {z}"
+        arena(*(f"item replace block {chest} container.{slot} with cobblestone 64" for slot in range(27)))
+        count = bot.count("put away {")
+        arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
+        wait_until(lambda: bot.count("put away {") > count, 60, "it puts them away")
+        wait_until(lambda: bot.count("thrown away {") == 2, 20, "it throws the rest away")
+        there = arena(f"data get block {chest} Items")
+        assert "raw_copper" in there and there.count("cobblestone") < 20, there  # as much as it can carry at once
+        time.sleep(4)  # it may walk over some of them again, but not over most
+        assert held(arena, "raw_copper") == 0 and held(arena, "cobblestone") + held(arena, "diorite") <= 640
+        assert "my chest is full" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
+    """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
+        bot.wait_for("is under way for", 60)
+    finally:
+        print(bot.log)
+        bot.stop()
+    bot = Bot(options=options)
+    try:
+        bot.wait_for("done: fetch iron_ingot", 90)
+        assert "is gone" not in bot.log
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1 or held(arena, "iron_ingot") == 3, 60, "it has its iron")
     finally:
         print(bot.log)
         bot.stop()
@@ -1872,7 +1926,8 @@ def test_gets_food_and_a_bed_of_one_colour(bot, arena, commander, morning):
 @pytest.mark.alone
 def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     """Something has hurt it. It closes itself in, heals as the server does it, and opens the hut again."""
-    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}")
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true")
     commander.say("live")
     bot.wait_for("start: live on my own")
     arena(f"damage {BOT} 14 minecraft:generic")

@@ -27,7 +27,6 @@ const (
 	safeTicks       = 3  // out of it, on the ground
 	keptTicks       = 5  // then it looks again
 	mostHazardTicks = 600
-	mostFlyingTicks = 40
 	waterNear       = 8  // blocks
 	mostWayToWater  = 20 // steps
 	hazardPatience  = 100
@@ -270,8 +269,7 @@ func hasNear(view *grid.View, cell geom.Cell, is func(*blocks.State) bool) bool 
 func putOutFlames(j *bot.Job) {
 	getUp(j.Bot)
 	b := j.Bot
-	j.Until(func() bool { return standsOn(b).found }, mostFlyingTicks, routine.Moved, "in the air")
-	here := standsOn(b).cell
+	here := lands(j)
 	var cells []geom.Cell
 	for x := -waterNear; x <= waterNear; x++ {
 		for y := -3; y < 3; y++ {
