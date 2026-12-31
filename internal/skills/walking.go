@@ -35,18 +35,23 @@ type Trip struct {
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
-	avoid []path.Step
+	avoid   []path.Step
+	reached int // cells, by the last search
 }
 
 // Go returns when the bot is there.
 func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
-	for {
+	for hasGotOut := false; ; {
 		interruptions, start := j.Interruptions, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
 		if failed == nil {
 			return
+		}
+		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
+			hasGotOut = true
+			continue
 		}
 		if j.Interruptions == interruptions || t.StopsAtDanger ||
 			failed.Reason == routine.NoPath && start == standsOn(j.Bot) { // another search would find the same
@@ -83,6 +88,7 @@ func (t *Trip) once(j *bot.Job) {
 		routine.Fail(routine.Moved, "in the air")
 	}
 	result := Search(j, path.Query{Start: start.cell, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
+	t.reached = result.Reached.Len()
 	if result.Outcome != path.Found {
 		t.avoid = nil
 		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start.cell, oneOf(t.Goals), result.Outcome,

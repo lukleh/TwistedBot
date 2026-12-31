@@ -19,12 +19,12 @@ const (
 func Debug(b *bot.Bot) {
 	b.Command(bot.Command{Verb: "debug", Help: []string{
 		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', " +
-			"'debug place item x y z', 'debug use x y z', also break, open and close, " +
+			"'debug get 5 beef' or 'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close, " +
 			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z'"},
 		Do: func(args []string) {
 			if len(args) == 0 {
 				b.Chat.Say("debug what?")
-			} else if order, problem := debugOrder(args[0], args[1:]); problem != "" {
+			} else if order, problem := debugOrder(b, args[0], args[1:]); problem != "" {
 				b.Chat.Say(problem)
 			} else {
 				b.Jobs.Give(order)
@@ -32,13 +32,27 @@ func Debug(b *bot.Bot) {
 		}})
 }
 
-func debugOrder(what string, args []string) (order bot.Order, problem string) {
+func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, problem string) {
 	if what == "inventoryselect" {
 		if len(args) == 0 {
 			return order, "specify item"
 		}
 		item, problem := itemOf(args)
 		return HoldItem(item), problem
+	}
+	if what == "get" {
+		count, ok := 0, false
+		if len(args) >= 2 {
+			count, ok = countOf(args[0])
+		}
+		if !ok {
+			return order, "get how many of what?"
+		}
+		item := strings.Join(args[1:], "_")
+		if _, _, ok := sourceOf(b, item); !ok {
+			return order, "I do not know where " + item + " comes from"
+		}
+		return Get(item, count), ""
 	}
 	if !slices.Contains([]string{"place", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
 		return order, "unknown subject"
