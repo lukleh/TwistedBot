@@ -70,6 +70,7 @@ type outlook struct {
 	readyIn   int // ticks until the next blow has its full strength
 	flees     bool
 	commander *geom.Vec // whom the bot does not want to draw the mobs to
+	shields   bool      // it wants to stand between the commander and the target, to throw that back from there
 }
 
 // press is what the bot does in the next ticks, as a function of where it is then.
@@ -116,7 +117,11 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 			h, u := o.meet(&foes[i], &body, t, i == o.target)
 			harm, unease = harm+h, unease+u
 		}
-		if o.commander != nil {
+		if o.commander != nil && o.shields {
+			toBot, toFoe := body.Position.Sub(*o.commander), foes[o.target].at.Sub(*o.commander)
+			toBot, toFoe = toBot.Normalized(), toFoe.Normalized()
+			unease += 0.15 * (1 - float64(toBot.X*toFoe.X) - float64(toBot.Z*toFoe.Z))
+		} else if o.commander != nil {
 			unease += 0.1 * max(0, 2.5-body.Position.Distance(*o.commander))
 		}
 		if harm > 40 {

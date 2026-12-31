@@ -98,7 +98,9 @@ func canWin(b *bot.Bot, foes []foe) bool {
 	health, hasCreeper, isBesideArcher, isForCommander := healthOf(b), false, false, false
 	for _, f := range foes {
 		isNear := isNearCommander(b, f.Entity)
-		if !f.kind.canFight && !(f.kind.explodes && isNear) {
+		// A creeper only for the commander, and then to the end, also when it has followed the bot far away.
+		mayExplode := f.kind.explodes && (isNear || dangersOf(b).about(f.Entity).isAngryUntil > b.Ticks)
+		if !f.kind.canFight && !mayExplode {
 			return false
 		}
 		hasCreeper = hasCreeper || f.kind.explodes

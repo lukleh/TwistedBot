@@ -121,17 +121,18 @@ func isDying(e *bot.Entity) bool {
 
 // acquaintance is what the bot remembers about somebody. The first of it are ticks until which something is so.
 type acquaintance struct {
-	hasHitUntil     int // the bot
-	isAngryUntil    int // because the bot has hit it
-	harmlessUntil   int // it has no way to the bot
-	checkedUntil    int
-	outOfReachUntil int // the bot has no way to it
-	flights         int // of the bot from it
-	flightsUntil    int
-	at              geom.Vec
-	drawsSince      int // tick; the bow
-	stillSince      int // tick
-	swelling        int // ticks that a creeper has swollen, as far as the bot has seen it
+	hasHitUntil        int // the bot
+	isAngryUntil       int // because the bot has hit it
+	harmlessUntil      int // it has no way to the bot
+	checkedUntil       int
+	outOfReachUntil    int // the bot has no way to it
+	flights            int // of the bot from it
+	flightsUntil       int
+	at                 geom.Vec
+	staysWithCommander bool // a creeper, whatever the bot does
+	drawsSince         int  // tick; the bow
+	stillSince         int  // tick
+	swelling           int  // ticks that a creeper has swollen, as far as the bot has seen it
 }
 
 // dangers is what the bot remembers of them, by the number of the entity. It ends with the entity.
