@@ -22,8 +22,12 @@ func Gt(a, b float64) bool  { return a-b > Tolerance }
 func Lte(a, b float64) bool { return a-b <= Tolerance }
 func Gte(a, b float64) bool { return b-a <= Tolerance }
 
+// farthest coordinate of a cell, much more than a world has. Beyond the range of an int each processor makes another
+// number of it, and a loop up to the highest one never ends.
+const farthest = 1 << 40
+
 // Floor is the number of the cell with this coordinate.
-func Floor(v float64) int { return int(math.Floor(v)) }
+func Floor(v float64) int { return int(math.Floor(max(-farthest, min(farthest, v)))) }
 
 // Vec is a point or a direction.
 type Vec struct{ X, Y, Z float64 }

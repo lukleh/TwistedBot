@@ -57,7 +57,7 @@ func (b Box) String() string {
 // Span are the cells from low to high, without high. At least one, also for something flat.
 func Span(low, high float64) (first, end int) {
 	first = Floor(low + Tolerance)
-	return first, max(first+1, int(math.Ceil(high-Tolerance)))
+	return first, max(first+1, -Floor(Tolerance-high))
 }
 
 // Hits is whether the ray meets the box.

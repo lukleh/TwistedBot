@@ -67,3 +67,24 @@ func TestBoxes(t *testing.T) {
 		}
 	}
 }
+
+// The server can send any number. A loop over the cells of a box there has to end, on each processor.
+func TestCellsOfNumbersThatAreTooLarge(t *testing.T) {
+	for _, v := range []float64{1e19, 1e300, -1e19, -1e300, math.Inf(1), math.Inf(-1)} {
+		cell := Floor(v)
+		if cell > 0 != (v > 0) || cell+1 <= cell || cell-1 >= cell || Floor(v) != cell || max(cell, -cell) > 1<<50 {
+			t.Errorf("the cell of %v is %d", v, cell)
+		}
+		if first, end := Span(v, v); first != cell || end != cell+1 {
+			t.Errorf("the cells of %v are from %d to %d", v, first, end)
+		}
+	}
+	for v, want := range map[float64]int{-0.5: -1, -1: -1, 0.99: 0, 29999999.5: 29999999} {
+		if Floor(v) != want {
+			t.Errorf("the cell of %v is %d", v, Floor(v))
+		}
+	}
+	if first, end := Span(-1.5, 2.5); first != -2 || end != 3 {
+		t.Errorf("from %d to %d", first, end)
+	}
+}
