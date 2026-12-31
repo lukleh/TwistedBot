@@ -20,6 +20,7 @@ type field struct {
 	*game
 	attacks []int // who was hit
 	digs    int
+	wakesUp int
 }
 
 func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone"), geom.Cell{Y: 1}) }
@@ -739,5 +740,97 @@ func TestStepsAsideWhenAnArcherShoots(t *testing.T) {
 	f.has(bot.FirstRowSlot, "iron_sword")
 	if hits := f.archery(55); hits > 0 || len(f.attacks) == 0 {
 		t.Error(hits, "hits", f.attacks, f.Body.Position)
+	}
+}
+
+// creeper as the official one goes for somebody: for the nearest player at first, and a blow does not change that. It
+// swells within 3 blocks and stops beyond 7, stands meanwhile, and explodes after 30 ticks. A blow throws it back.
+// [Creeper, SwellGoal, NearestAttackableTargetGoal] How far a blow throws it is as recorded on the server.
+type creeper struct {
+	*bot.Entity
+	prey    *bot.Entity // nil for the bot
+	wakesUp int
+	swell   int
+	health  float64
+	hitAt   int
+	thrown  geom.Vec
+	isSwell bool
+}
+
+// creepers go for the commander. It returns how much the explosions do to the commander and to the bot.
+func (f *field) creepers(ticks int, boss *bot.Entity, at ...geom.Vec) (toBoss, toBot float64, left int) {
+	var all []*creeper
+	for i, at := range at {
+		all = append(all, &creeper{Entity: f.mobAt(20+i, "creeper", at), prey: boss, wakesUp: f.wakesUp + 4*i, health: 20, hitAt: -20})
+	}
+	hitBefore := -100
+	for tick := range ticks {
+		seen, sprints := len(f.attacks), f.Body.IsSprinting
+		f.run(1)
+		all = slices.DeleteFunc(all, func(c *creeper) bool {
+			here := c.Position()
+			if tick == c.wakesUp && here.Distance(f.Body.Position) < here.Distance(boss.Position()) {
+				c.prey = nil
+			}
+			if slices.Contains(f.attacks[seen:], c.ID) && tick-c.hitAt >= mobCooldown {
+				strength := min(1, float64(tick-hitBefore)/13)
+				c.health -= 5 * (0.2 + 0.8*strength*strength)
+				away := here.Sub(f.Body.Position)
+				c.hitAt, c.thrown = tick, geom.Vec{X: away.X, Z: away.Z}.Normalized().Mul(0.25)
+				if sprints && strength > 0.9 {
+					c.thrown = c.thrown.Mul(1.8)
+				}
+			}
+			if len(f.attacks) > seen {
+				hitBefore = tick
+			}
+			target := f.Body.Position
+			if c.prey != nil {
+				target = c.prey.Position()
+			}
+			way := target.Sub(here)
+			if c.isSwell = way.Size() < 3 || c.isSwell && way.Size() <= 7; c.isSwell {
+				c.swell++
+				c.Data["swell_dir"] = 1
+			} else {
+				c.swell = max(0, c.swell-1)
+				c.Data["swell_dir"] = -1
+			}
+			if c.thrown.Size() > 0.1 {
+				here = here.Add(c.thrown)
+				c.thrown = c.thrown.Mul(0.85)
+			} else if tick > c.wakesUp && !c.isSwell {
+				here = here.Add(way.Normalized().Mul(0.138))
+			}
+			f.put(c.Entity, here)
+			if c.swell >= fuseTicks {
+				toBoss += 43 * max(0, 1-boss.Position().Distance(here)/6)
+				toBot += 43 * max(0, 1-f.Body.Position.Distance(here)/6)
+			}
+			if c.health <= 0 || c.swell >= fuseTicks {
+				f.Apply(protocol.RemoveEntities{Entities: []int{c.ID}})
+				return true
+			}
+			return false
+		})
+	}
+	return toBoss, toBot, len(all)
+}
+
+// Two at once. When both have gone for the commander before the bot comes to them, it cannot save who only stands there: a
+// stone sword needs four blows for each.
+func TestKeepsCreepersFromTheCommander(t *testing.T) {
+	for _, wakesUp := range []int{16, 24} { // ticks
+		for x := 8.5; x < 11; x += 2 {
+			for z := -3.0; z < 3; z += 2 {
+				f := newField(t)
+				f.wakesUp = wakesUp
+				f.has(bot.FirstRowSlot, "stone_sword")
+				toBoss, toBot, left := f.creepers(500, f.boss(3.5, 0.5), geom.Vec{X: x, Y: 1, Z: z}, geom.Vec{X: x, Y: 1, Z: z + 2})
+				if toBoss > 0 || toBot > 8 || left > 0 {
+					t.Errorf("%d %.1f %.1f: commander %.0f, bot %.0f, left %d", wakesUp, x, z, toBoss, toBot, left)
+				}
+			}
+		}
 	}
 }

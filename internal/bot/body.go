@@ -62,6 +62,13 @@ func (b *Bot) Tick() {
 	b.Ticks++
 }
 
+// SprintEnds is what a blow of full strength does to who sprints: the server ends the sprint and brakes the bot.
+// [Player.causeExtraKnockback]
+func (b *Bot) SprintEnds() {
+	b.toldSprint, b.Body.IsSprinting = false, false
+	b.Body.Velocity.X, b.Body.Velocity.Z = b.Body.Velocity.X*0.6, b.Body.Velocity.Z*0.6
+}
+
 // tellKeys: from the keys the server learns about sneaking, of sprinting from a packet of its own.
 func (b *Bot) tellKeys() {
 	if b.keys.Sprint != b.toldSprint {

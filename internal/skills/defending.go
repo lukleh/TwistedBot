@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"math"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -25,13 +26,14 @@ const (
 
 const (
 	mostDefendTicks = 600
-	lookAgainTicks  = 15  // after which the bot looks for a better way
-	pathsAhead      = 2   // cells: from there on the next way begins, the bot runs on meanwhile
-	comingCells     = 400 // in which a mob has to find its way to the bot
-	beginsToStep    = 5   // blocks to the target, from which the bot looks for the right distance
-	lastFuseTicks   = 18  // of a creeper that swells: until then the bot can hit it and still get away
-	waitsTicks      = 10  // without a step, then the bot does not think that the mob comes
-	worthLeaving    = 1   // health, that another step has to spare the bot to leave the way
+	lookAgainTicks  = 15   // after which the bot looks for a better way
+	pathsAhead      = 2    // cells: from there on the next way begins, the bot runs on meanwhile
+	comingCells     = 400  // in which a mob has to find its way to the bot
+	beginsToStep    = 5    // blocks to the target, from which the bot looks for the right distance
+	lastFuseTicks   = 18   // of a creeper that swells: until then the bot can hit it and still get away
+	sprintPace      = 0.25 // blocks in a tick, with the first ones that are slower
+	waitsTicks      = 10   // without a step, then the bot does not think that the mob comes
+	worthLeaving    = 1    // health, that another step has to spare the bot to leave the way
 )
 
 func defendMyself(b *bot.Bot) *bot.Order {
@@ -125,24 +127,54 @@ func (c *combat) whoCanCome(foes []foe) []foe {
 }
 
 // firstToHit: a mob goes for who has hit it. So each one that is near the commander gets a blow first, and after that
-// the bot kills them one after another. [HurtByTargetGoal]
+// the bot kills them one after another. A creeper stays with the commander, so the nearest one to them is thrown back.
 func (c *combat) firstToHit(foes []foe) foe {
-	b, first, found := c.j.Bot, foes[0], false
-	for _, f := range foes {
+	b := c.j.Bot
+	first, least := foes[0], math.Inf(1)
+	for i, f := range foes {
 		if !isNearCommander(b, f.Entity) || c.isAngry(f) {
 			continue
 		}
-		if distanceBetween(b.Body.Eyes(), f.Entity, f.kind) <= swordReach {
-			return f
+		order := float64(100 + i)
+		if f.kind.explodes {
+			order = f.Position().Distance(b.Commander.Entity().Position())
+		} else if distanceBetween(b.Body.Eyes(), f.Entity, f.kind) <= swordReach {
+			order = 50 + float64(i)
 		}
-		if !found {
-			first, found = f, true
+		if order < least {
+			first, least = f, order
 		}
 	}
 	return first
 }
 
-func (c *combat) isAngry(f foe) bool { return c.d.about(f.Entity).isAngryUntil > c.j.Bot.Ticks }
+// isAngry is whether it goes for the bot and leaves the commander alone. A blow makes every monster do that, but a creeper
+// that has seen the commander first stays with them. [HurtByTargetGoal comes before the choice of the nearest player, and
+// for a creeper after it]
+func (c *combat) isAngry(f foe) bool {
+	known := c.d.about(f.Entity)
+	return known.isAngryUntil > c.j.Bot.Ticks && !known.staysWithCommander
+}
+
+// watch what a mob does, in every tick of the combat.
+func (c *combat) watch(f foe) *acquaintance {
+	known, tick, at := c.d.of(f.Entity), c.j.Bot.Ticks, f.Position()
+	if at != known.at {
+		known.at, known.stillSince = at, tick
+	}
+	if f.kind.explodes && isSwelling(f.Entity) {
+		if known.swelling == 0 {
+			known.staysWithCommander = f.distance > swellFrom+0.5 // it is not the bot that it swells at
+		}
+		known.swelling = min(known.swelling+1, fuseTicks-1)
+	} else {
+		known.swelling = max(0, known.swelling-1)
+	}
+	if flags, _ := f.Data["living_entity_flags"].(int); flags&usesItem == 0 {
+		known.drawsSince = tick
+	}
+	return known
+}
 
 // ---- fight
 
@@ -150,23 +182,28 @@ func (c *combat) isAngry(f foe) bool { return c.d.about(f.Entity).isAngryUntil >
 // because they may go there. The others come. False when it should go nearer and there is no way; nothing is done then.
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
-	for _, f := range foes {
-		if f.kind.explodes && isSwelling(f.Entity) && isNearCommander(b, f.Entity) && !c.isAngry(f) &&
-			c.d.of(f.Entity).swelling < lastFuseTicks {
-			target = f // it swells at the commander. A blow makes it go for the bot, which is away in time
-		}
+	target, isTooLate := c.fuses(target, foes)
+	if isTooLate { // first away from there
+		c.dropWay()
+		c.tick(c.footwork(foes, -1, 0, true))
+		return true
 	}
 	mayGo := target.kind.shoots || isNearCommander(b, target.Entity) && !c.isAngry(target)
 	arm := takeWeapon(c.j, nil)
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
 	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
-	if mayGo && !target.kind.shoots { // a weak blow makes it go for the bot too
+	if mayGo && !target.kind.shoots && !target.kind.explodes { // a weak blow makes it go for the bot too
 		readyIn = 0
 	}
 	if distance <= swordReach && readyIn == 0 && sees(&b.Grid.View, b.Body.Eyes(), target.Position(), target.kind) {
 		c.dropWay()
+		keys := c.footwork(foes, target.ID, 0, false)
+		if target.kind.explodes && c.isOpenWayTo(target) { // out of a sprint a blow throws it back twice as far
+			way := target.Position().Sub(b.Body.Position)
+			keys = physics.Keys{Direction: geom.Vec2{X: way.X, Z: way.Z}.Normalized(), Sprint: true}
+		}
 		b.LookAt(chestOf(b, target.Entity, target.kind))
-		c.tick(c.footwork(foes, target.ID, 0, false))
+		c.tick(keys)
 		blow(b, target.Entity, target.kind)
 		return true
 	}
@@ -181,6 +218,38 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	b.LookTowards(chestOf(b, target.Entity, target.kind))
 	c.tick(keys)
 	return true
+}
+
+// fuses looks at the creepers that swell. One that swells at the commander is the next to hit: blows throw it back
+// until it is too far away from them. The bot hits another one first only when it still gets away from the others after it.
+func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
+	b, most := c.j.Bot, -1
+	isAtCommander := func(f foe) bool { return isNearCommander(b, f.Entity) && !c.isAngry(f) }
+	for _, f := range foes {
+		if !f.kind.explodes || !isSwelling(f.Entity) {
+			continue
+		}
+		if isAtCommander(f) && !(isAtCommander(target) && isSwelling(target.Entity)) {
+			target = f
+		}
+		if f.distance < swellEnds+0.5 {
+			most = max(most, c.d.of(f.Entity).swelling)
+		}
+	}
+	if most < 0 {
+		return target, false
+	}
+	way := max(0, distanceBetween(b.Body.Eyes(), target.Entity, target.kind)-swordReach)
+	return target, !isAtCommander(target) || most+int(way/sprintPace) >= lastFuseTicks
+}
+
+// isOpenWayTo is whether the bot can run straight at it.
+func (c *combat) isOpenWayTo(f foe) bool {
+	b := c.j.Bot
+	cell, ok := cellOfMob(&b.Grid.View, f.Entity, f.kind)
+	here := standsOn(b)
+	return ok && here.found && here.cell.Y == cell.Y &&
+		path.NewSpace(&b.Grid.View).IsOpenWay(b.Body.Position, cell, path.Touched)
 }
 
 func (c *combat) dropWay() {
@@ -343,30 +412,17 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 	sprints := flees
 	for _, f := range foes[:min(len(foes), mostFoes)] {
 		if f.ID == target {
-			o.target = len(o.foes)
+			o.target, o.shields = len(o.foes), f.kind.explodes && !c.isAngry(f)
 		}
-		known := c.d.of(f.Entity)
-		g := ghost{kind: f.kind, at: f.Position(), pace: f.kind.pace(f.Entity), isSwell: f.kind.explodes && isSwelling(f.Entity)}
-		if g.at != known.at {
-			known.at, known.stillSince = g.at, b.Ticks
-		} else if b.Ticks-known.stillSince > waitsTicks { // not every one comes
+		known := c.watch(f)
+		g := ghost{kind: f.kind, at: f.Position(), pace: f.kind.pace(f.Entity), swelling: known.swelling, shootsIn: -1,
+			isSwell: f.kind.explodes && isSwelling(f.Entity)}
+		if b.Ticks-known.stillSince > waitsTicks { // not every one comes
 			g.pace = 0
 		}
-		if g.isSwell {
-			known.swelling = min(known.swelling+1, fuseTicks-1)
-			sprints = true
-		} else {
-			known.swelling = max(0, known.swelling-1)
-		}
-		g.swelling = known.swelling
-		g.shootsIn = -1
-		if f.kind.shoots {
-			if flags, _ := f.Data["living_entity_flags"].(int); flags&usesItem == 0 {
-				known.drawsSince = b.Ticks
-			} else {
-				g.shootsIn = max(0, known.drawsSince+drawTicks-b.Ticks)
-			}
-			sprints = sprints || f.distance > beginsToStep
+		sprints = sprints || g.isSwell || f.kind.shoots && f.distance > beginsToStep
+		if f.kind.shoots && known.drawsSince < b.Ticks {
+			g.shootsIn = max(0, known.drawsSince+drawTicks-b.Ticks)
 		}
 		o.foes = append(o.foes, g)
 	}
@@ -437,6 +493,9 @@ func blow(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
 	}
 	b.Game.Attack(e.ID)
 	b.Game.Punch() // after it: a blow starts from nothing again
+	if b.Body.IsSprinting {
+		b.SprintEnds()
+	}
 	d := dangersOf(b)
 	d.lastBlow = b.Ticks
 	d.of(e).isAngryUntil = b.Ticks + angryTicks
