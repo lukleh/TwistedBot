@@ -30,8 +30,8 @@ class WindowServer(UsingServer):
         self.latency, self.random = latency, random.Random(seed)
         self.now, self.queue = 0, []
         self.opens = True
-        self.lit = self.cooked = 0
-        self.burns = {"coal": 1600, "stick": 100, "lava_bucket": 20000}
+        self.lit = self.cooked = self.cooled = 0
+        self.burns = {"coal": 1600, "stick": 100, "bamboo": 25, "lava_bucket": 20000}
         self.smelts = {"raw_iron": "iron_ingot"}
         self.at = {}  # tick after the opening: what happens then
         self.opened_at = None
@@ -136,6 +136,7 @@ class WindowServer(UsingServer):
                     self.own[0] = stack(raw.name, raw.count - 1) if raw.count > 1 else None
                     self.own[2] = stack(self.smelts[raw.name], 1 + (result.count if result else 0))
             else:  # it cools down, and what was cooked is lost
+                self.cooled += min(2, self.cooked)
                 self.cooked = max(0, self.cooked - 2)
         if self.is_open:
             for slot, item in enumerate(self.own):
@@ -257,14 +258,37 @@ def test_smelts(world, server, fuel, given, left, latency):  # noqa: F811
     assert server.own == [None] * 3
 
 
-@pytest.mark.parametrize("latency", [0, 3])
-def test_fire_does_not_go_out_between_two_pieces_of_fuel(world, server, latency):  # noqa: F811
-    """It went out until the bot saw it, and the furnace cooled down: 18 sticks were too few for 9."""
-    give(world, (20, stack("raw_iron", 9)), (21, stack("stick", 18)))
+@pytest.mark.parametrize("latency", [0, 4, 10])
+@pytest.mark.parametrize("fuel,needed", [("stick", 18), ("bamboo", 72)])
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(world, server, fuel, needed, latency):  # noqa: F811
+    """It went out until the bot saw it, and the furnace cooled down: 18 sticks were too few for 9. The bamboo burns as
+    in a smoker."""
+    give(world, (20, stack("raw_iron", 9)), (21, stack(fuel, needed - 8)), (22, stack(fuel, 8)))
     server = WindowServer(world, "furnace", size=3, latency=latency)
-    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel="stick", coords=PLACE)
+    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel=fuel, coords=PLACE)
     assert result(world).reason is None, result(world)
-    assert (server.count("iron_ingot"), server.count("stick")) == (9, 0) and server.own == [None] * 3
+    assert (server.count("iron_ingot"), server.count(fuel)) == (9, 0) and server.own == [None] * 3
+
+
+@pytest.mark.parametrize("lit", [195, 198, 200, 202, 203, 204, 205, 206, 207, 208, 209, 210, 215, 230, 299, 301])
+def test_uses_the_fire_that_burns_already(world, server, lit):  # noqa: F811
+    """Whatever is left of it, the furnace does not cool down, and no stick is lost."""
+    give(world, (20, stack("raw_iron")), (21, stack("stick", 30)))
+    server = WindowServer(world, "furnace", size=3)
+    server.lit = lit
+    do(world, server, "smelt", ticks=1000, item_name="raw_iron", count=1, fuel="stick", coords=PLACE)
+    assert result(world).reason is None and server.count("iron_ingot") == 1 and server.own == [None] * 3
+    assert server.cooled == 0 and server.count("stick") >= 29
+
+
+def test_smelts_with_what_it_burns(world, server):  # noqa: F811
+    """The reserve in the furnace is not from what is still to be smelted."""
+    give(world, (20, stack("coal", 64)), (21, stack("coal", 26)))
+    server = WindowServer(world, "furnace", size=3)
+    server.smelts = {"coal": "diamond"}
+    do(world, server, "smelt", ticks=20000, item_name="coal", count=80, fuel="coal", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert server.count("diamond") == 80 and server.own == [None] * 3
 
 
 def test_smelts_more_than_a_stack(world, server):  # noqa: F811

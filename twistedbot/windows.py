@@ -18,7 +18,8 @@ MAX_ROUNDS = 100  # stacks for one order
 
 FURNACES = "furnace", "blast_furnace", "smoker"
 INPUT, FUEL, RESULT = range(3)
-BURNING, COOKED, TO_COOK = 0, 2, 3  # numbers of the window: ticks until the fuel is burnt, done of a piece, for a piece
+BURNING = 0  # number of the window: ticks until the fuel is burnt
+RESERVE = 8  # pieces of fuel in the furnace; the worst, bamboo in a smoker, burns 25 ticks
 SMELTING_TICKS = 200
 CHECK_TICKS = 20
 
@@ -170,7 +171,7 @@ async def take(job, item_name, count, coords):
 
 @skill("smelt", title=lambda world, item_name, count, fuel, coords: f"smelt {count} {item_name} at {coords}")
 async def smelt(job, item_name, count, fuel, coords):
-    """Puts one piece of fuel after another, waits and takes what comes out. The furnace has to be empty."""
+    """Puts it in with some fuel, waits and takes what comes out. The furnace has to be empty."""
     name = job.world.grid.get_state(*coords.tuple).name
     if name not in FURNACES:
         raise Failed(Reason.NOT_FOUND, f"there is no furnace at {coords}, but {name}")
@@ -202,11 +203,8 @@ async def smelt(job, item_name, count, fuel, coords):
                     continue
                 if slots[FUEL] is not None and slots[FUEL].name != fuel:
                     await take_back(window, FUEL)  # the bucket of the lava
-                    slots = inventory.window_slots
-                if (slots[FUEL] is None and not will_burn_long_enough(inventory)
-                        and await window.move(fuel, 1, window.shared_slots(), [FUEL]) == 0
-                        and not inventory.window_data.get(BURNING)):
-                    raise Failed(Reason.MISSING, f"I have no {fuel} to burn")
+                await add_fuel(window, fuel, window.held(fuel) - to_do * (fuel == item_name))
+                slots = inventory.window_slots
                 before = slots[RESULT].count if slots[RESULT] else 0
                 await job.wait(CHECK_TICKS)
                 window.check()
@@ -221,13 +219,17 @@ async def smelt(job, item_name, count, fuel, coords):
             raise
 
 
-def will_burn_long_enough(inventory):
-    """For all that is in the furnace. When the fire goes out, what is half cooked cools down."""
-    data, raw = inventory.window_data, inventory.window_slots[INPUT]
-    burning = data.get(BURNING, 0)
-    if not burning or raw is None:
-        return burning > 0
-    return burning + 1 >= raw.count * data.get(TO_COOK, 0) - data.get(COOKED, 0)
+async def add_fuel(window, fuel, spare):
+    """Keeps a reserve in the furnace, so that the fire does not go out before the bot sees it: then what is half cooked
+    cools down. The furnace takes a piece only when it needs one, and at the end the bot takes back what is left."""
+    inventory = window.inventory
+    item = inventory.window_slots[FUEL]
+    there = item.count if item else 0
+    if there > RESERVE // 2:
+        return
+    added = await window.move(fuel, min(spare, RESERVE - there), window.shared_slots(), [FUEL])
+    if not there and not added and not inventory.window_data.get(BURNING):
+        raise Failed(Reason.MISSING, f"I have no {fuel} to burn")
 
 
 async def take_back(window, *slots):

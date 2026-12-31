@@ -1089,6 +1089,22 @@ def test_fire_does_not_go_out_between_two_pieces_of_fuel(bot, arena, commander):
     assert (held(arena, "cooked_beef"), held(arena, "stick")) == (4, 0) and content(arena, 5, y, 5) == {}
 
 
+def test_fire_does_not_go_out_on_a_slow_connection(arena, commander):
+    """Bamboo burns 25 ticks in a smoker, and an answer needs 4."""
+    y, connection = FLOOR, SlowConnection(HOST, PORT, 0.1)
+    bot = join(arena, port=connection.port)
+    try:
+        time.sleep(1)
+        arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} bamboo 16")
+        time.sleep(1)
+        ask(commander, f"debug smelt 4 beef with bamboo {MIDDLE + 5} {y} 5", timeout=60)
+        assert (held(arena, "cooked_beef"), held(arena, "bamboo")) == (4, 0) and content(arena, 5, y, 5) == {}
+    finally:
+        bot.stop()
+        connection.close()
+        wait_until(lambda: BOT not in arena.players())
+
+
 def test_places_where_it_stands(bot, arena, commander):
     """It has to go away first."""
     arena(f"give {BOT} cobblestone")
