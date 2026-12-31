@@ -85,6 +85,13 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
       areas that those exits lead to. A cave deep below, with no way in, costs nothing until something opens it
 - [ ] what is seen but not joined to the mesh, such as the other side of a ravine, is known as "seen, no way yet". It is
       joined when a bridge, a stair or a dug block makes a link, or when the bot gets there another way
+- [ ] a piece depends on nothing but its blocks and those just outside its border. After a change it is thrown away and made
+      again when it is needed, never repaired
+- [ ] whether the bot can get to an area is not stored. It is worked out over the links when somebody asks. So nothing has
+      to be deleted when a wall cuts a part off, and nothing found again when the wall is gone
+- [ ] the test comes first: thousands of random changes in small worlds and in recorded ones (blocks placed and dug, doors,
+      water, chunks gone and back). After each, the mesh has to be the same as one made from nothing, and has to say
+      "there is a way" exactly where the exact search finds one
 - [ ] when the chunk is unloaded, the piece stays, marked as "as it was then". So a way can lead through land that is not
       loaded. It is checked when the chunk comes back. How many to keep is a limit; saving to a file only if it pays
 - [ ] a search goes over the areas first and then finds the exact steps, a piece at a time while the bot walks. The exact
