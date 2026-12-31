@@ -28,6 +28,35 @@ func (b Block) String() string { return b.Name() + " at " + b.Cell.String() }
 type View struct {
 	chunks  map[Column]*Chunk
 	instead map[geom.Cell]*blocks.State
+	table   *table // of a frozen view, nil when it has none
+}
+
+// table has the chunks once more, because a search asks for millions of blocks and a map is slow.
+type table struct {
+	first       Column
+	width, long int
+	chunks      []*Chunk
+}
+
+const biggestTable = 1 << 14 // chunks; when they are far from each other, the map has to do
+
+func newTable(chunks map[Column]*Chunk) *table {
+	if len(chunks) == 0 {
+		return nil
+	}
+	low, high := Column{math.MaxInt, math.MaxInt}, Column{math.MinInt, math.MinInt}
+	for c := range chunks {
+		low, high = Column{min(low.X, c.X), min(low.Z, c.Z)}, Column{max(high.X, c.X), max(high.Z, c.Z)}
+	}
+	t := &table{first: low, width: high.X - low.X + 1, long: high.Z - low.Z + 1}
+	if t.width > biggestTable || t.long > biggestTable || t.width*t.long > biggestTable {
+		return nil
+	}
+	t.chunks = make([]*Chunk, t.width*t.long)
+	for c, chunk := range chunks {
+		t.chunks[(c.X-low.X)*t.long+c.Z-low.Z] = chunk
+	}
+	return t
 }
 
 // With is the same world with other blocks at some places, to find out what would be if the bot changed them.
@@ -37,13 +66,22 @@ func (v *View) With(instead map[geom.Cell]*blocks.State) *View {
 		all = map[geom.Cell]*blocks.State{}
 	}
 	maps.Copy(all, instead)
-	return &View{v.chunks, all}
+	return &View{v.chunks, all, v.table}
 }
 
-func (v *View) IsLoaded(x, z int) bool { return v.chunks[ColumnOf(x, z)] != nil }
+func (v *View) IsLoaded(x, z int) bool { return v.Chunk(ColumnOf(x, z)) != nil }
 
 // Chunk is nil when the server has not sent it.
-func (v *View) Chunk(column Column) *Chunk { return v.chunks[column] }
+func (v *View) Chunk(column Column) *Chunk {
+	if t := v.table; t != nil {
+		x, z := column.X-t.first.X, column.Z-t.first.Z
+		if uint(x) >= uint(t.width) || uint(z) >= uint(t.long) {
+			return nil
+		}
+		return t.chunks[x*t.long+z]
+	}
+	return v.chunks[column]
+}
 
 // Columns of all chunks, in order.
 func (v *View) Columns() []Column {
@@ -58,12 +96,12 @@ func (v *View) Columns() []Column {
 func (v *View) At(c geom.Cell) *blocks.State { return v.State(c.X, c.Y, c.Z) }
 
 func (v *View) State(x, y, z int) *blocks.State {
-	if v.instead != nil {
+	if len(v.instead) > 0 {
 		if state := v.instead[geom.Cell{X: x, Y: y, Z: z}]; state != nil {
 			return state
 		}
 	}
-	chunk := v.chunks[ColumnOf(x, z)]
+	chunk := v.Chunk(ColumnOf(x, z))
 	if chunk == nil {
 		return blocks.Unknown
 	}
@@ -232,7 +270,7 @@ func New() *Grid { return &Grid{View: View{chunks: map[Column]*Chunk{}}} }
 // Freeze returns the world as it is now, for other threads. It costs little: what changes later is copied before that.
 func (g *Grid) Freeze() *View {
 	g.edit++
-	return &View{maps.Clone(g.chunks), maps.Clone(g.instead)}
+	return &View{maps.Clone(g.chunks), maps.Clone(g.instead), newTable(g.chunks)}
 }
 
 // Observe until the returned function is called.

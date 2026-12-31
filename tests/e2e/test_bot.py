@@ -270,9 +270,9 @@ def test_new_command_interrupts_a_search(bot, arena, commander):
 
 
 def test_go_nowhere(bot, arena, commander):
-    """Behind a wall that is too high the bot gives up and stays able to listen."""
+    """Behind a wall that is too high the bot gives up and stays able to listen. It sees the sign through the glass."""
     y = FLOOR
-    arena(f"fill ~5 {y} 5 ~9 {y + 3} 9 stone hollow", f"fill ~6 {y} 6 ~8 {y + 5} 8 air")
+    arena(f"fill ~5 {y} 5 ~9 {y + 3} 9 glass hollow", f"fill ~6 {y} 6 ~8 {y + 5} 8 air")
     arena.sign(7, y, 7, "waypoint", BASE)
     before = commander.say(f"go {BASE}")
     answer(commander, before, f"cannot get to {BASE}", 60)

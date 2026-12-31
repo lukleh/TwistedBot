@@ -16,8 +16,11 @@ import (
 // how it was when it saw it last. Everybody else uses only that.
 
 const (
-	ticksOfLook   = 5  // between two looks, when the bot has moved or something has changed
-	ticksOfStare  = 20 // when nothing has; each look finds a little more
+	ticksOfLook   = 5   // between two looks, when the bot has moved
+	ticksOfChange = 10  // when it stands and a block has changed, which it may not even see
+	ticksOfStare  = 20  // when nothing has; each look finds a little more
+	longestStare  = 160 // twice as long after each look that has found nothing
+	closeBlocks   = 20  // where the bot notices at once what a broken block has hidden
 	movedALittle  = 0.3
 	rememberMob   = 100 // ticks after it has gone out of sight
 	nameTagRange  = 64  // blocks, one sees the name of a player through a wall
@@ -27,15 +30,16 @@ const (
 
 // eyesight is what belongs to looking around.
 type eyesight struct {
-	sent    *grid.Grid
-	known   *grid.Grid // Bot.Grid; a test can put another one there, and then the bot sees all of that
-	seen    map[string]map[grid.Column]grid.Seen
-	news    chan []geom.Cell // from the look that is under way, or nil
-	from    geom.Vec         // where the eyes were
-	lookAt  int              // tick of the next look
-	changed bool
-	count   uint64
-	done    int // looks
+	sent     *grid.Grid
+	known    *grid.Grid // Bot.Grid; a test can put another one there, and then the bot sees all of that
+	seen     map[string]map[grid.Column]grid.Seen
+	news     chan []geom.Cell // from the look that is under way, or nil
+	from     geom.Vec         // where the eyes were
+	lookedAt int              // tick
+	stare    int              // ticks until the next look, when nothing happens
+	changed  bool
+	count    uint64
+	done     int // looks
 }
 
 func (b *Bot) newSight() {
@@ -100,7 +104,7 @@ func (b *Bot) blocksChanged(changes []protocol.BlockChange) {
 			continue
 		}
 		b.learn(change.Cell)
-		if !blocks.Of(change.State).IsSeeThrough || eyes.Distance(change.Cell.Vec()) > ticksOfStare {
+		if !blocks.Of(change.State).IsSeeThrough || eyes.Distance(change.Cell.Vec()) > closeBlocks {
 			continue
 		}
 		for _, side := range [...]geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}} {
@@ -140,21 +144,30 @@ func (b *Bot) lookAround() {
 			}
 			b.news = nil
 			b.done++
+			if len(cells) > 0 {
+				b.stare = ticksOfStare
+			} else {
+				b.stare = min(max(2*b.stare, ticksOfStare), longestStare)
+			}
 		default:
 		}
 		return
 	}
 	eyes := b.Body.Eyes()
-	if b.changed || eyes.Distance(b.from) > movedALittle {
-		b.lookAt = min(b.lookAt, b.Ticks)
+	wait := b.stare
+	if b.changed {
+		wait = min(wait, ticksOfChange)
 	}
-	if b.Ticks < b.lookAt {
+	if eyes.Distance(b.from) > movedALittle {
+		wait = min(wait, ticksOfLook)
+	}
+	if b.done > 0 && b.Ticks < b.lookedAt+wait {
 		return
 	}
 	news, world, known := make(chan []geom.Cell, 1), b.sent.Freeze(), b.known.Freeze()
 	b.count++
 	seed := b.count
-	b.news, b.from, b.changed, b.lookAt = news, eyes, false, b.Ticks+ticksOfStare
+	b.news, b.from, b.changed, b.lookedAt = news, eyes, false, b.Ticks
 	go func() { news <- sight.Look(world, known, eyes, seed) }()
 }
 
