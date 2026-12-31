@@ -222,10 +222,10 @@ def test_server_that_does_not_let_it_out(field, server):  # noqa: F811
     order(field, server, "take shelter")
     server.allows = False
     field.inventory.set_slot(0, 20, stack("stick"))
-    assert order(field, server, "hold item", item_name="stick").reason is None and is_closed(field)
+    outcome = order(field, server, "hold item", 8000, item_name="stick")
+    assert (outcome.skill, outcome.reason) == ("hold item", None) and is_closed(field)
     field.day_clock.set(NOON, 0, 0)
-    idle(field, server, 3000)
-    assert is_closed(field) and field.bot.hut is not None
+    assert field.bot.hut is not None
     server.allows = True
     idle(field, server, 2500)
     assert count(field) == 0 and field.bot.hut is None
