@@ -21,7 +21,8 @@ class Debug(PluginChatBase):
                 "'debug get 5 beef', 'debug place item x y z', 'debug use x y z', also break, open and close, "
                 "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', "
                 "'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, "
-                "'debug explore' goes where it has not been")
+                "'debug explore' goes where it has not been, "
+                "'debug shelter' builds a hut for the night around the bot")
 
     def command(self, verb, args):
         if not args:
@@ -33,6 +34,8 @@ class Debug(PluginChatBase):
                 self.send_chat_message("specify item")
             elif item_name := self.item(args):
                 self.world.bot.jobs.order("hold item", item_name=item_name)
+        elif subject == "shelter":
+            self.world.bot.jobs.order("take shelter")
         elif subject == "get":
             if len(args) < 2 or not is_count(args[0]):
                 self.send_chat_message("get how many of what?")
