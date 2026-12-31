@@ -2,6 +2,7 @@ package bot
 
 import (
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -115,4 +116,50 @@ func (s *Signs) Find(g *grid.Grid, name string) (Sign, bool) {
 		}
 	}
 	return Sign{}, false
+}
+
+func (s Sign) String() string {
+	return fmt.Sprintf("sign at %v group:%s value:%v name:%s", s.Cell, s.Group, s.Value, s.Name)
+}
+
+// Tour goes over the signs of a group in their order, also when they change meanwhile.
+type Tour struct {
+	Group    string
+	GoesBack bool // at the end it turns, otherwise the first sign comes after the last
+
+	current    *Sign
+	isBackward bool
+}
+
+// Next sign of the tour. IsOther is false when there is only the one where the tour is, and ok when there is a group.
+func (t *Tour) Next(s *Signs, g *grid.Grid) (next Sign, isOther, ok bool) {
+	signs := s.InGroup(g, t.Group)
+	if len(signs) == 0 {
+		return Sign{}, false, false
+	}
+	if t.current == nil {
+		t.current = &signs[0]
+		return signs[0], true, true
+	}
+	last := *t.current
+	if i := slices.IndexFunc(signs, func(sign Sign) bool { return sign.Cell == last.Cell }); i >= 0 {
+		last = signs[i] // its number may have been changed
+	}
+	after := slices.IndexFunc(signs, func(sign Sign) bool { return sign.compare(last) > 0 }) // -1 when it is the last
+	before := -1
+	for i, sign := range signs {
+		if sign.compare(last) < 0 {
+			before = i
+		}
+	}
+	if !t.isBackward && after < 0 || t.isBackward && before < 0 {
+		t.isBackward = t.GoesBack && !t.isBackward
+	}
+	i := after
+	if t.isBackward {
+		i = before
+	}
+	next = signs[max(0, i)]
+	t.current = &next
+	return next, next.Cell != last.Cell, true
 }

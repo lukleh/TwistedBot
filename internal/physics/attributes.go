@@ -71,7 +71,7 @@ type Modifier struct {
 	Operation Operation
 }
 
-const sprintingID = "minecraft:sprinting"
+const sprintingID = "sprinting" // names are without "minecraft:"
 
 // Update sets an attribute, by its name in the registry, as the server has sent it. It is false for one that the bot
 // does not use. The server sends the speed of who sprints with the sprint in it. That is left out, because the body

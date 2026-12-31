@@ -171,6 +171,14 @@ func (js *Jobs) Command() (Order, bool) {
 	return js.command.Order, true
 }
 
+// Current is what the bot does now. Not ok when there is nothing.
+func (js *Jobs) Current() (Order, bool) {
+	if js.job == nil {
+		return Order{}, false
+	}
+	return js.job.order.Order, true
+}
+
 // History are the last outcomes, the newest at the end.
 func (js *Jobs) History() []Outcome { return js.history }
 

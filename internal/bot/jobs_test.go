@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
 // harness is a bot without a server.
@@ -20,10 +22,21 @@ type harness struct {
 
 func newHarness(t *testing.T, plugins ...Plugin) *harness {
 	h := &harness{Bot: New("Boss", plugins...), t: t}
-	h.Status.GameMode, h.LoggedIn, h.commanderIsHere = Survival, true, true
+	h.apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	h.Jobs.sleepUntil = 0
+	h.commanderComes()
 	h.Jobs.Attempts = &h.attempts
 	return h
 }
+
+const bossID = 5
+
+func (h *harness) commanderComes() {
+	h.apply(protocol.PlayerInfoUpdate{Players: []protocol.PlayerInfo{{UUID: wire.UUID{1}, Name: "Boss", GameMode: 1}}})
+	h.apply(protocol.AddEntity{Entity: bossID, UUID: wire.UUID{1}, Type: playerType, Position: geom.Vec{X: 5, Y: 64}})
+}
+
+func (h *harness) commanderLeaves() { h.apply(protocol.RemoveEntities{Entities: []int{bossID}}) }
 
 func (h *harness) steps(ticks int) {
 	for range ticks {
@@ -81,20 +94,20 @@ func TestStartsAgainElsewhere(t *testing.T) {
 	order.NeedsCommander, order.Patience = true, 50
 	h.Jobs.Give(order)
 	h.steps(2)
-	h.commanderIsHere = false
+	h.commanderLeaves()
 	h.Jobs.restart()
 	h.steps(arrivalTicks)
 	h.wants("a", "/a")
 	h.steps(30)
 	h.wants() // it waits for the commander
-	h.commanderIsHere = true
+	h.commanderComes()
 	h.steps(1)
 	h.wants("a")
-	h.commanderIsHere = false
+	h.commanderLeaves()
 	h.Jobs.restart()
 	h.steps(arrivalTicks + 52)
 	h.wants("/a")
-	h.commanderIsHere = true
+	h.commanderComes()
 	h.steps(2)
 	h.wants()
 	if _, ok := h.Jobs.Command(); ok {
@@ -263,10 +276,9 @@ func TestBugs(t *testing.T) {
 
 func TestAttempts(t *testing.T) {
 	h := newHarness(t)
-	h.Dimension = "overworld"
 	h.Jobs.Give(Order{Skill: "go", Args: map[string]any{"to": geom.Cell{X: 1, Y: 2, Z: 3}}, Title: "go", Run: func(j *Job) {
 		j.Wait(2)
-		h.Position = geom.Vec{X: 1.26, Y: 64, Z: -3.5}
+		h.Body.Position = geom.Vec{X: 1.26, Y: 64, Z: -3.5}
 		j.Tick()
 		routine.Fail(routine.Stuck, "a hole")
 	}})

@@ -8,7 +8,12 @@ import (
 )
 
 func (h *harness) said() (all []string) {
-	h.Chat.send = func(text string) { all = append(all, text) }
+	h.Chat.send = func(to, text string) {
+		if to != "" {
+			text = "/tell " + to + " " + text
+		}
+		all = append(all, text)
+	}
 	for range 3000 {
 		h.Chat.tick()
 	}
@@ -50,7 +55,7 @@ func TestIsNotKicked(t *testing.T) {
 		h.Chat.Say("hello")
 	}
 	spam, most, sent := 0, 0, 0
-	h.Chat.send = func(string) { spam += 20; sent++ }
+	h.Chat.send = func(string, string) { spam += 20; sent++ }
 	for range 5000 {
 		h.Chat.tick()
 		most = max(most, spam)
@@ -69,9 +74,9 @@ func TestReplacesWhatIsOld(t *testing.T) {
 	if got := h.said(); !reflect.DeepEqual(got, []string{"hello", "at 2"}) {
 		t.Error(got)
 	}
-	h.commanderIsHere = false
+	h.commanderLeaves()
 	h.Chat.Say("nobody")
-	h.commanderIsHere = true
+	h.commanderComes()
 	if got := h.said(); got != nil {
 		t.Error(got)
 	}
@@ -106,7 +111,7 @@ func TestEvents(t *testing.T) {
 		On(b, func(Died) { got = append(got, "died") })
 	})
 	h.fire(Heard{"A", "hi"})
-	h.fire(Connected{})
+	h.fire(NewSurroundings{})
 	if strings.Join(got, ",") != "A: hi" {
 		t.Error(got)
 	}

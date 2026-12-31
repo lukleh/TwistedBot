@@ -1,0 +1,391 @@
+// Package skills has what the bot can do, and the commands for it. A skill is a function that makes a bot.Order, and a
+// part of one is a function that gets the job.
+package skills
+
+import (
+	"context"
+	"math"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/physics"
+	"github.com/lukleh/TwistedBot/internal/routine"
+)
+
+var movingLog = logbook.Log("MOVING")
+
+const (
+	mostWalked       = 20000 // cells, the bot can follow somebody for days
+	mostStepTicks    = 100   // after that the bot is stuck
+	mostSqueezeTicks = 40
+	cellsAhead       = 5   // where the bot looks
+	nearCell         = 1.5 // blocks
+	slow             = 0.02
+	mostPush         = 3 // blocks in what is one tick for the job
+	eyeLevel         = 1.62
+)
+
+// Trip is a way to somewhere. It remembers between which cells the bot could not get, for the next attempt.
+type Trip struct {
+	Goals         []geom.Cell // it goes to the one that is the easiest to get to
+	Near          *geom.Vec   // somebody to go to: the bot stops a little before the end, but close to them
+	Return        path.Return // for what the bot does on its own: not where it could not get back from
+	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
+
+	avoid []path.Step
+}
+
+// Go returns when the bot is there.
+func (t *Trip) Go(j *bot.Job) {
+	defer j.Doing("go to %s", place(t.Goals))()
+	j.LookAfterItself()
+	for {
+		interruptions, start := j.Interruptions, standsOn(j.Bot)
+		failed := routine.Try(func() { t.once(j) })
+		if failed == nil {
+			return
+		}
+		if j.Interruptions == interruptions || t.StopsAtDanger ||
+			failed.Reason == routine.NoPath && start == standsOn(j.Bot) { // another search would find the same
+			panic(failed)
+		}
+		movingLog.Msg("on the way again after a danger: %s", failed.Detail)
+		t.avoid = nil
+		j.Tick()
+	}
+}
+
+func place(goals []geom.Cell) string {
+	if len(goals) == 1 {
+		return goals[0].String()
+	}
+	return "one of " + plural(len(goals), "cell")
+}
+
+// spot is the cell that carries the bot, if there is one.
+type spot struct {
+	cell  geom.Cell
+	found bool
+}
+
+func standsOn(b *bot.Bot) spot {
+	cell, ok := b.Grid.StandingOn(b.Body.Box())
+	return spot{cell, ok}
+}
+
+func (t *Trip) once(j *bot.Job) {
+	getFree(j)
+	start := standsOn(j.Bot)
+	if !start.found {
+		routine.Fail(routine.Moved, "in the air")
+	}
+	result := Search(j, path.Query{Start: start.cell, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
+	if result.Outcome != path.Found {
+		t.avoid = nil
+		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start.cell, place(t.Goals), result.Outcome,
+			result.Reached.Len())
+	}
+	if start != standsOn(j.Bot) {
+		routine.Fail(routine.Moved, "the bot has moved during the search")
+	}
+	way := result.Way
+	if t.Near != nil {
+		way = path.Shorten(way, *t.Near)
+	}
+	t.walk(j, way)
+	t.avoid = nil
+}
+
+// Search for a way, on another thread, in the world as it is now.
+func Search(j *bot.Job, query path.Query) path.Result {
+	defer j.Doing("search a way to %s", place(query.Goals))()
+	view := j.Bot.Grid.Freeze()
+	return routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
+}
+
+// ---- out of a cell where it does not fit
+
+// getFree: all ways go through the middle of the cells. When the bot has got to a cell with something in its middle or
+// over it, such as a vine with cocoa above, it first goes to a neighbouring one in a straight line.
+func getFree(j *bot.Job) {
+	b := j.Bot
+	start := standsOn(b)
+	if !start.found {
+		return
+	}
+	for _, place := range path.PlacesToGetFree(&b.Grid.View, start.cell, b.Body.Position) {
+		if !comesTo(&b.Grid.View, b.Body, place) {
+			continue
+		}
+		movingLog.Msg("get out of the cell %v to %v", start.cell, place.Cell)
+		for range mostSqueezeTicks {
+			if isIn(&b.Grid.View, &b.Body, place) {
+				return
+			}
+			b.GoTowards(place.Middle().X, place.Middle().Z, false)
+			j.Tick()
+		}
+		return
+	}
+}
+
+// isIn: not only above or below it, a fall from there could hurt.
+func isIn(view *grid.View, body *physics.Body, place *path.Place) bool {
+	cell, ok := view.StandingOn(body.Box())
+	return ok && cell == place.Cell && place.IsUnderAllOf(body.Box())
+}
+
+// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it.
+func comesTo(view *grid.View, body physics.Body, place *path.Place) bool {
+	for range mostSqueezeTicks {
+		if isIn(view, &body, place) {
+			return true
+		}
+		body.Tick(view, physics.Keys{Direction: body.SteerTo(view, place.Middle().X, place.Middle().Z, false)})
+		for _, block := range view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) { // also under it
+			if block.State.IsHarmful {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// ---- along a way
+
+func middle(c geom.Cell) geom.Vec { return c.Vec().Offset(0.5, 0, 0.5) }
+
+func (t *Trip) stuck(from, to geom.Cell, format string, args ...any) {
+	t.avoid = append(t.avoid, path.Step{From: from, To: to})
+	routine.Fail(routine.Stuck, format, args...)
+}
+
+func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
+	walked := j.Walked()
+	if len(walked) > mostWalked {
+		clear(walked)
+	}
+	opened := map[geom.Cell]bool{}
+	for i := 0; i < len(way); {
+		if len(t.avoid) == 0 {
+			if next := t.walkStraight(j, way, i); next > i {
+				i = next
+				continue
+			}
+		}
+		// The first step only gets the bot to the middle of the block it stands on.
+		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i)}
+		if i+1 < len(way) {
+			s.after = &way[i+1]
+		}
+		for _, cell := range []geom.Cell{s.from, s.to} {
+			if j.Bot.Grid.At(cell).IsClosedDoor {
+				standStill(j)
+				setOpen(j, cell, true)
+				opened[cell] = true
+			}
+		}
+		t.step(j, s)
+		walked[s.to] = true
+		if opened[s.from] && s.from != s.to { // behind it, so that nothing comes after it
+			delete(opened, s.from)
+			if failed := routine.Try(func() { setOpen(j, s.from, false) }); failed != nil {
+				movingLog.Msg("%s", failed.Detail) // it does not matter much
+			}
+		}
+		i++
+	}
+}
+
+// ahead is the cell to look at on the way to this one. The next cells are in turn straight ahead and at an angle.
+func ahead(way []geom.Cell, i int) geom.Cell { return way[min(max(0, i+cellsAhead), len(way)-1)] }
+
+func lookAhead(b *bot.Bot, cell geom.Cell) { b.LookTowards(middle(cell).Offset(0, eyeLevel, 0)) }
+
+// walkStraight over open ground at a cell further along, instead of from the middle of one to that of the next, as long
+// as nothing is near. It returns the index of the next cell to go to. That is left to a step of its own, which knows
+// whether the bot has to stop there.
+func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
+	b := j.Bot
+	if middle(way[i]).Distance(b.Body.Position) > mostPush { // something has driven it off the way
+		return i
+	}
+	isOpen := func(space *path.Space, k int, near float64) bool {
+		return space.IsOpenWay(b.Body.Position, way[k], near)
+	}
+	goal, ticks := i, 0
+	for {
+		space, before := path.NewSpace(&b.Grid.View), goal
+		for goal+1 < len(way) && isOpen(space, goal+1, path.Around) {
+			goal++
+		}
+		if goal == before && goal == i { // nothing to gain
+			return i
+		}
+		ticks++
+		if goal != before {
+			ticks = 0
+		}
+		target := middle(way[goal])
+		direction := geom.Vec2{X: target.X - b.Body.Position.X, Z: target.Z - b.Body.Position.Z}
+		if direction.Size() < nearCell {
+			return goal
+		}
+		if goal == before && !isOpen(space, goal, path.Touched) { // it has drifted, or there is a change
+			nearest := i
+			for k := i; k <= goal; k++ {
+				if middle(way[k]).Distance(b.Body.Position) < middle(way[nearest]).Distance(b.Body.Position) {
+					nearest = k
+				}
+			}
+			if !isOpen(space, nearest, path.Touched) {
+				routine.Fail(routine.Blocked, "the way from %v to %v is not open any more", b.Body.Position, way[goal])
+			}
+			return nearest
+		}
+		if ticks > mostStepTicks {
+			k := max(i, 1)
+			t.stuck(way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
+		}
+		b.Press(physics.Keys{Direction: direction.Normalized()})
+		lookAhead(b, ahead(way, goal-cellsAhead))
+		position := b.Body.Position
+		j.Tick()
+		if b.Body.Position.Distance(position) > mostPush { // what goes before the job has run meanwhile
+			routine.Fail(routine.Stuck, "driven from %v to %v on the way to %v", position, b.Body.Position, way[goal])
+		}
+		if here := standsOn(b); here.found {
+			j.Walked()[here.cell] = true
+		}
+	}
+}
+
+func (t *Trip) step(j *bot.Job, s stride) {
+	b := j.Bot
+	for range mostStepTicks {
+		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
+		if isThere {
+			return
+		}
+		if !ok {
+			break
+		}
+		b.Press(keys)
+		lookAhead(b, s.ahead)
+		j.Tick()
+	}
+	t.stuck(s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
+}
+
+// stride is one step of a way, from the middle of a cell to a neighbouring one.
+type stride struct {
+	from, to geom.Cell
+	after    *geom.Cell // the next one, nil at the end
+	ahead    geom.Cell  // where the bot looks
+}
+
+// keys for the next tick. Not ok when the bot is too far from there.
+func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, isThere, ok bool) {
+	space := path.NewSpaceFrom(view, s.from)
+	from, to := space.At(s.from), space.At(s.to)
+	if s.from != s.to && !space.CanGo(from, to) {
+		routine.Fail(routine.Blocked, "cannot go from %v (%s) to %v (%s) any more", s.from, from.Block.Name, s.to, to.Block.Name)
+	}
+	target := to.Middle()
+	away := geom.Vec2{X: target.X - body.Position.X, Z: target.Z - body.Position.Z}
+	if max(math.Abs(away.X), math.Abs(away.Z)) > mostPush {
+		return keys, false, false
+	}
+	stops := s.hasToStop(space, from, to)
+	if to.IsUnderAllOf(body.Box()) && to.Carries(body.Position.Y) &&
+		(!stops || away.Size() < 0.1 && math.Hypot(body.Velocity.X, body.Velocity.Z) < slow) {
+		return keys, true, true
+	}
+
+	rise := to.FloorY - body.Position.Y
+	isOnLadder := body.OnLadder(view)
+	isUnder := func(p *path.Place) bool { return p.IsUnderAllOf(body.Box()) }
+	switch {
+	case isOnLadder || body.InWater(view):
+		if geom.Gt(rise, 0) {
+			keys.Jump = true
+		} else if isOnLadder && !body.OnGround {
+			if !geom.Eq(rise, 0) {
+				// Whoever touches a wall while on a ladder climbs up, so the bot keeps in the middle of the column. It
+				// leaves for another one only below the ceiling that may be over the way there.
+				if to.IsUnder(body.Position.X, body.Position.Z) {
+					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
+				} else if geom.Lte(body.Position.Y, from.FloorY) {
+					keys.Direction = s.direction(space, view, body, from, to, stops)
+				}
+				return keys, false, true
+			}
+			keys.Sneak = true
+		}
+	case body.OnGround && geom.Gt(rise, 0) && !canStepUp(view, body, to, rise) && (isUnder(from) || isUnder(to)):
+		keys.Jump = true
+	}
+	keys.Direction = s.direction(space, view, body, from, to, stops)
+	return keys, false, true
+}
+
+func (s stride) turn() geom.Vec2 {
+	return geom.Vec2{X: float64(s.to.X - s.from.X), Z: float64(s.to.Z - s.from.Z)}
+}
+
+func (s stride) direction(space *path.Space, view *grid.View, body *physics.Body, from, to *path.Place, stops bool) geom.Vec2 {
+	x, z := to.Middle().X, to.Middle().Z
+	isOnIce := from.IsSlippery || to.IsSlippery
+	// Only then the bot may slide over the target with speed: along a level way that does not turn there.
+	goesOn := s.after != nil && to.FloorY == from.FloorY &&
+		(geom.Vec2{X: float64(s.after.X - s.to.X), Z: float64(s.after.Z - s.to.Z)}) == s.turn()
+	switch {
+	case stops || space.IsDangerBehind(from, to) || isOnIce && !goesOn:
+		return body.SteerTo(view, x, z, false)
+	case isOnIce: // do not slide to the side
+		return body.SteerTo(view, x+s.turn().X, z+s.turn().Z, false)
+	}
+	return geom.Vec2{X: x - body.Position.X, Z: z - body.Position.Z}.Normalized()
+}
+
+// hasToStop is whether the bot could miss the next cell when it arrives with speed.
+func (s stride) hasToStop(space *path.Space, from, to *path.Place) bool {
+	if to.CanHold {
+		return false
+	}
+	if s.after == nil {
+		return to.IsSlippery
+	}
+	after := space.At(*s.after)
+	turn := geom.Vec2{X: float64(s.after.X - s.to.X), Z: float64(s.after.Z - s.to.Z)}
+	rises := after.FloorY-to.FloorY > path.StepHeight
+	if to.IsSlippery && turn != s.turn() {
+		return true
+	}
+	if (rises || turn != s.turn()) && space.IsDangerBehind(to, after) {
+		return true
+	}
+	return turn.X != 0 && turn.Z != 0 && rises
+}
+
+// canStepUp is whether it is enough to walk: the step is low and there is floor all the way to it.
+func canStepUp(view *grid.View, body *physics.Body, to *path.Place, rise float64) bool {
+	if rise > path.StepHeight || !to.CanStand {
+		return false
+	}
+	x, z := to.Middle().X-body.Position.X, to.Middle().Z-body.Position.Z
+	count := max(1, math.Ceil(math.Hypot(x, z)/0.05))
+	for i := 0.0; i <= count; i++ {
+		box := body.Box().Offset(x*i/count, 0, z*i/count)
+		if !view.IsFree(box) {
+			return true
+		}
+		if view.IsFree(box.Offset(0, -0.01, 0)) {
+			return false
+		}
+	}
+	return true
+}

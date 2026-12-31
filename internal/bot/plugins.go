@@ -18,7 +18,7 @@ type Plugin func(*Bot)
 type Command struct {
 	Verb    string
 	Aliases []string
-	Help    string
+	Help    []string // lines
 	Do      func(args []string)
 }
 
@@ -76,11 +76,8 @@ type Heard struct{ Sender, Message string }
 // Died is the death of the bot.
 type Died struct{}
 
-// Connected and Disconnected are about the server.
-type (
-	Connected    struct{}
-	Disconnected struct{}
-)
+// NewSurroundings means that the bot is somewhere else: it has joined, died, gone through a portal or lost the connection.
+type NewSurroundings struct{}
 
 // Obey does what stands on a line from the commander or from the terminal.
 func (b *Bot) Obey(line string) {

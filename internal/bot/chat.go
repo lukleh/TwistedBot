@@ -65,18 +65,19 @@ type outgoing struct{ text, replaces string }
 
 // Chat is what the bot says to the commander.
 type Chat struct {
-	Whisper   bool // answer only to the commander, not in the public chat
-	send      func(text string)
+	Whisper   bool                  // answer only to the commander, not in the public chat
+	send      func(to, text string) // to nobody is to the public chat
 	commander func() (name string, inGame bool)
 	waiting   []outgoing
 	spam      float64
 }
 
-func (c *Chat) prefix(name string) string {
+// size of the text that fits in a message.
+func (c *Chat) size(name string) int {
 	if c.Whisper {
-		return "/tell " + name + " "
+		return maxMessage - len("/tell "+name+" ")
 	}
-	return ""
+	return maxMessage
 }
 
 func (c *Chat) tick() {
@@ -87,7 +88,10 @@ func (c *Chat) tick() {
 	}
 	if len(c.waiting) > 0 && c.spam+spamPerMessage <= spamLimit {
 		c.spam += spamPerMessage
-		c.send(c.prefix(name) + c.waiting[0].text)
+		if !c.Whisper {
+			name = ""
+		}
+		c.send(name, c.waiting[0].text)
 		c.waiting = c.waiting[1:]
 	}
 }
@@ -105,6 +109,25 @@ func (c *Chat) SayInstead(kind, line string) {
 	c.say(line, kind)
 }
 
+// SayList puts as many of the parts on a line as fit, because the chat is slow.
+func (c *Chat) SayList(parts []string) {
+	name, _ := c.commander()
+	line := ""
+	for _, part := range parts {
+		if line == "" {
+			line = part
+		} else if longer := line + ", " + part; len(longer) <= c.size(name) {
+			line = longer
+		} else {
+			c.Say(line)
+			line = part
+		}
+	}
+	if line != "" {
+		c.Say(line)
+	}
+}
+
 func (c *Chat) say(line, kind string) {
 	chatLog.Msg("out| %s", line)
 	name, inGame := c.commander()
@@ -112,7 +135,7 @@ func (c *Chat) say(line, kind string) {
 		c.waiting = nil
 		return
 	}
-	for _, part := range divide(line, maxMessage-len(c.prefix(name))) {
+	for _, part := range divide(line, c.size(name)) {
 		c.waiting = append(c.waiting, outgoing{part, kind})
 	}
 }

@@ -397,7 +397,7 @@ func TestAttributesFromTheServer(t *testing.T) {
 		want      float64
 	}{
 		// the body adds the sprint itself
-		{"movement_speed", 0.1, []Modifier{{"minecraft:sprinting", 0.3, AddMultipliedTotal}, speed},
+		{"movement_speed", 0.1, []Modifier{{"sprinting", 0.3, AddMultipliedTotal}, speed},
 			func(a *Attributes) float64 { return a.MovementSpeed }, 0.12},
 		{"mining_efficiency", 2, []Modifier{speed,
 			{"a", 0.5, AddMultipliedBase}, {"b", 0.5, AddMultipliedBase}, {"c", 1, AddValue}},

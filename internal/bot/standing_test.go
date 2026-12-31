@@ -17,7 +17,7 @@ func TestStanding(t *testing.T) {
 	h.Jobs.Give(Order{Skill: "a", Title: "bring 3 logs", Run: func(j *Job) {
 		defer j.Doing("search a way to %v", geom.Cell{X: 1})()
 		j.Wait(200)
-		h.Position = geom.Vec{X: 5}
+		h.Body.Position = geom.Vec{X: 5}
 		j.Wait(30)
 	}})
 	h.steps(230)
