@@ -396,11 +396,16 @@ func TestCountsAtNightOnlyOnTheChestAtHome(t *testing.T) {
 		mine, _ := homeOf(a.Bot)
 		a.goesTo(mine.at(0, 1))
 		a.hasChest(mine.chest(), 0, map[string]int{"raw_iron": 2})
-		a.hasChest(mine.Entrance.Offset(-9, 0, -9), 9, map[string]int{"raw_iron": 5})
+		a.hasChest(mine.Entrance.Offset(-9, 0, -9), 9, map[string]int{"raw_iron": 5, "string": 1})
 		a.until(now, now+1)
 		f := factsOf(a.Bot)
 		a.wants("in the house", f.isInHome, true)
 		a.wants("iron", f.chest["raw_iron"], map[bool]int{false: 7, true: 2}[isNight])
 		a.wants("has to go out to put things away", f.throws, isNight)
+		a.wants("a chest with room", f.chests.hasRoom, !isNight)
+		_, isThere := f.chests.toItem["string"]
+		a.wants("a way to what is only in the other one", isThere, !isNight)
+		_, isThere = f.chests.toItem["raw_iron"]
+		a.wants("a way to the iron", isThere, true)
 	}
 }
