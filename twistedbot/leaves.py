@@ -1,8 +1,8 @@
 """Getting out of a tree. While the bot cuts one it climbs on the leaves and into them, and then there may be no way for
 it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something.
 
-The leaves go away when the trunk is cut. Then it can stand on the rest of the trunk, too high to jump down, and cuts that
-below itself.
+The leaves go away when the trunk is cut. Then it can stand on the rest of the trunk, too high to jump down, and cuts
+that below itself.
 
 When it lives alone it also digs itself out of a pit, through earth and stone as they are in nature."""
 
