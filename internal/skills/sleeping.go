@@ -221,7 +221,7 @@ func placedBed(b *bot.Bot) (cell geom.Cell, ok bool) {
 	if placed == nil || placed.dimension != b.Dimension.Name {
 		return cell, false
 	}
-	if state := b.Grid.At(placed.cell); state != blocks.Unknown && !isBed(state.Name) { // somebody has taken it
+	if state := b.Grid.At(placed.cell); state.IsKnown() && !isBed(state.Name) { // somebody has taken it
 		housingOf(b).placedBed = nil
 		return cell, false
 	}

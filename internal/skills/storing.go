@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
@@ -53,7 +52,7 @@ func chestAtHome(b *bot.Bot) (cell geom.Cell, ok bool) {
 	if !ok || placesOf(b).chest == nil {
 		return cell, false
 	}
-	if state := b.Grid.At(mine.chest()); state != blocks.Unknown && state.Name != "chest" {
+	if state := b.Grid.At(mine.chest()); state.IsKnown() && state.Name != "chest" {
 		placesOf(b).chest = nil
 		return cell, false
 	}

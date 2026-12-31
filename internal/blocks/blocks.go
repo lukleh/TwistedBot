@@ -83,6 +83,9 @@ var (
 	Unseen = &states[UnseenID]
 )
 
+// IsKnown is whether the bot has seen what is there. What it remembers of the other places still holds.
+func (s *State) IsKnown() bool { return s != Unknown && s != Unseen }
+
 // Of is the state with this number, which has to be lower than gamedata.StateCount.
 func Of(id int) *State { return &states[id] }
 

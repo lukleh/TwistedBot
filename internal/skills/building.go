@@ -111,8 +111,8 @@ func (h *building) look(b *bot.Bot) bool {
 	isAll := len(h.sent) == 0
 	h.blocks = slices.DeleteFunc(h.blocks, func(own ownBlock) bool {
 		state := b.Grid.At(own.cell)
-		isAll = isAll && state != blocks.Unknown
-		return state != blocks.Unknown && !own.isIt(state)
+		isAll = isAll && state.IsKnown()
+		return state.IsKnown() && !own.isIt(state)
 	})
 	return isAll
 }

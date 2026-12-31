@@ -815,3 +815,36 @@ func TestSeesItAlsoWhenItStandsABitBeside(t *testing.T) {
 		}
 	}
 }
+
+// After a start the bot has not seen all of its house yet. It still has one, until it sees that something is missing.
+func TestHasItsHomeWhenItDoesNotSeeAllOfIt(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, forHome)
+	y.setTime(1000)
+	y.wantsEnd(BuildHome(), "", "")
+	mine, _ := homeOf(y.Bot)
+	hidden := map[geom.Cell]int{}
+	for dx := -8; dx <= 8; dx++ {
+		for dz := -8; dz <= 8; dz++ {
+			for dy := -2; dy <= 5; dy++ {
+				cell := mine.Entrance.Offset(dx, dy, dz)
+				was := y.Grid.At(cell).ID
+				hidden[cell] = was
+				y.Grid.Change(cell, blocks.UnseenID)
+				if _, ok := homeOf(y.Bot); !ok {
+					t.Error("no home without seeing", cell, blocks.Of(was).Name)
+				}
+				y.Grid.Change(cell, was)
+			}
+		}
+	}
+	for cell := range hidden {
+		y.Grid.Change(cell, blocks.UnseenID)
+	}
+	if _, ok := homeOf(y.Bot); !ok || !factsOf(y.Bot).hasHome {
+		t.Error("no home when it sees nothing of it")
+	}
+	y.Grid.Change(mine.table(), 0)
+	if _, ok := homeOf(y.Bot); ok {
+		t.Error("it sees that the table is gone")
+	}
+}
