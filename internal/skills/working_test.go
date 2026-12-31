@@ -182,3 +182,20 @@ func TestTicksToCut(t *testing.T) {
 		}
 	}
 }
+
+// The ground beside water it leaves, and what is over the water it digs.
+func TestWaterDoesNotRise(t *testing.T) {
+	cell := geom.Cell{Y: 1}
+	for side, want := range map[geom.Cell]bool{{Y: -1}: true, {Y: 1}: false, {X: 1}: false, {Z: -1}: false} {
+		world := testworld.New(2, "dirt")
+		testworld.Put(world, cell, "dirt")
+		testworld.Put(world, cell.Add(side), "water")
+		if isEarth(&world.View, cell) != want {
+			t.Error("water at", side)
+		}
+		testworld.Put(world, cell.Add(side), "lava")
+		if isEarth(&world.View, cell) {
+			t.Error("lava at", side)
+		}
+	}
+}

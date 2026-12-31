@@ -37,14 +37,15 @@ const (
 
 var fallingEnds = []string{"sand", "gravel", "_powder", "anvil"}
 
-// isEarth is whether the block is as it is in nature, and nothing comes in or falls down when it is gone.
+// isEarth is whether the block is as it is in nature, and nothing comes in or falls down when it is gone. Water below it
+// does not rise.
 func isEarth(view *grid.View, cell geom.Cell) bool {
 	if !isEarthOrStone(view.At(cell).Name) || endsWithAny(view.At(cell.Offset(0, 1, 0)).Name, fallingEnds) {
 		return false
 	}
 	return !slices.ContainsFunc(normals[:], func(side geom.Cell) bool {
 		state := view.At(cell.Add(side))
-		return state == blocks.Unknown || state.FluidAmount > 0
+		return state == blocks.Unknown || state.FluidAmount > 0 && (side.Y >= 0 || !state.IsWater)
 	})
 }
 
