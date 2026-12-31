@@ -7,7 +7,7 @@ from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 from test_hunting import animal
 
-from twistedbot import living
+from twistedbot import jobs, living
 from twistedbot.jobs import Failed, Reason, skill
 from twistedbot.utils import Vector
 
@@ -146,3 +146,16 @@ def test_forgets_a_bed_that_is_gone(field):  # noqa: F811
     field.bot.jobs.order("get a bed for the test")
     play(field, DiggingServer(field), 100)
     assert field.bot.placed_bed is None and "too few sheep" in field.bot.jobs.history[-1].detail
+
+
+def test_goes_on_after_any_number_of_deaths(world):
+    world.bot.jobs.order(jobs.LIVE_ALONE)
+    for _ in range(jobs.MAX_DEATHS + 2):
+        world.bot.jobs.on_death()
+        world.bot.jobs.on_alive()
+    assert jobs.is_alone(world)
+    world.bot.jobs.order("explore")
+    for _ in range(jobs.MAX_DEATHS):
+        world.bot.jobs.on_death()
+        world.bot.jobs.on_alive()
+    assert world.bot.jobs.command is None

@@ -12,14 +12,13 @@ from .collecting import collect, pick_up, source_of
 from .crafting import craft
 from .exploring import explore
 from .hunting import COLOURS, MEAT, is_wild
-from .jobs import Failed, Reason, need, skill
+from .jobs import LIVE_ALONE, Failed, Reason, is_alone, need, skill
 from .shelter import stay
 from .sleeping import BEDS, is_dark, is_free, own_bed, sleep
 from .using import break_block, place
 
 log = logbot.getlogger("LIVING")
 
-NAME = "live alone"
 TABLE = "crafting_table"
 WOODS = [name.removesuffix("_planks") for name in gamedata.ITEM_IDS if name.endswith("_planks")]
 LOGS = {name: f"{wood}_planks" for wood in WOODS for name in (f"{wood}_log", f"{wood}_stem")
@@ -189,9 +188,7 @@ GOALS = [
 @need
 def night_alone(world):
     """Whatever it is doing."""
-    command = world.bot.jobs.command
-    is_alone = command is not None and command.skill.name == NAME
-    return spend_night if is_alone and world.dimension.name == "overworld" and is_dark(world.day_clock) else None
+    return spend_night if is_alone(world) and world.dimension.name == "overworld" and is_dark(world.day_clock) else None
 
 
 async def spend_night(job):
@@ -225,7 +222,7 @@ async def take_bed(job):
 
 # ---- the day
 
-@skill(NAME, title=lambda world: "live on my own")
+@skill(LIVE_ALONE, title=lambda world: "live on my own", goes_on=True)
 async def live(job):
     later = {}  # goals that did not work: until which tick it does the others
     while True:

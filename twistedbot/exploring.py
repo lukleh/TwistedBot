@@ -7,7 +7,7 @@ import math
 from . import config, logbot
 from .gridspace import GridSpace
 from .jobs import Failed, Reason, skill
-from .moving import get_free, walk
+from .moving import MAX_POCKET, get_free, walk
 from .pathfinding import edge_cost
 
 log = logbot.getlogger("EXPLORING")
@@ -26,8 +26,19 @@ async def explore(job):
     it has been everywhere else: then it also jumps down from a ledge or a treetop."""
     await job.look_after_itself()
     places = job.bot.explored.setdefault(job.world.dimension.name, [])
+    has_got_out = False
     for _ in range(MAX_INTERRUPTIONS):
-        path = await way_to_new_place(job, places)
+        try:
+            path = await way_to_new_place(job, places)
+        except Failed as e:
+            start = job.world.grid.standing_on(job.body.aabb)
+            if e.reason is not Reason.NO_PATH or has_got_out or start is None or job.bot.no_way_from != start:
+                raise
+            has_got_out = True
+            await job.look_after_itself()  # it can cut a way out
+            if job.world.grid.standing_on(job.body.aabb) == start:
+                raise
+            continue
         log.msg(f"explore from {path[0]} to {path[-1]}")
         interruptions = job.interruptions
         try:
@@ -50,10 +61,12 @@ async def way_to_new_place(job, places):
     start = job.world.grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    path = await way_to_farthest(job, start, places) or await way_to_farthest(job, start, places, comes_back=False)
-    if path is None:
-        raise Failed(Reason.NO_PATH, "I have been everywhere I can get to from here")
-    return path
+    for known in (places, []):  # when it has been everywhere, it goes where it was the longest ago
+        for comes_back in (True, False):
+            if path := await way_to_farthest(job, start, known, comes_back):
+                return path
+        places.clear()
+    raise Failed(Reason.NO_PATH, "there is nowhere to go from here")
 
 
 async def way_to_farthest(job, start, places, comes_back=True):
@@ -81,6 +94,8 @@ async def way_to_farthest(job, start, places, comes_back=True):
     if best is None:
         log.msg(f"nothing among {len(closed)} cells from {start}"
                 f", the bot is at {job.body.position}, {space.get_state_coords(start)}")
+        if not comes_back and len(closed) < MAX_POCKET:
+            job.bot.no_way_from = start
         return None
     path = [best]
     while came_from[path[-1]] is not None:

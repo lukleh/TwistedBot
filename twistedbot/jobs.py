@@ -60,8 +60,10 @@ class Skill:
     title: object
     needs_commander: bool  # nothing to do when they are not around
     patience: int | None  # ticks to wait for them when it starts again, None for ever
+    goes_on: bool = False  # after any number of deaths
 
 
+LIVE_ALONE = "live alone"  # the skill without a commander, in which the bot may also change the ground
 SKILLS = {}
 NEEDS = []
 ALARMS = []
@@ -69,12 +71,17 @@ QUIET = 600  # ticks
 PATIENCE = 200  # ticks after a need that could not be met
 
 
-def skill(name, title, needs_commander=False, patience=None):
+def is_alone(world):
+    command = world.bot.jobs.command
+    return command is not None and command.skill.name == LIVE_ALONE
+
+
+def skill(name, title, needs_commander=False, patience=None, goes_on=False):
     """Registers a skill. Title gets the world and the arguments, and says what the bot is doing."""
     def register(run):
         if name in SKILLS:
             raise ValueError(f"there already is a skill {name}")
-        SKILLS[name] = Skill(name, run, title, needs_commander, patience)
+        SKILLS[name] = Skill(name, run, title, needs_commander, patience, goes_on)
         return run
     return register
 
@@ -256,7 +263,7 @@ class Jobs:
             return
         now = self.world.game_ticks
         order.deaths = [tick for tick in order.deaths if now - tick < DEATHS_TICKS] + [now]
-        if len(order.deaths) >= MAX_DEATHS:
+        if len(order.deaths) >= MAX_DEATHS and not order.skill.goes_on:
             if self.job is None or self.job.order is not order:
                 self.record(order, Reason.DIED)
             self.command = None

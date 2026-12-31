@@ -263,11 +263,15 @@ async def go_nearer(job, entity, mob):
     path = goal and await find_path(job, start, [goal], ())
     if not path:
         return False
+    await take_steps(job, path[:3])
+    return True
+
+
+async def take_steps(job, path):
     try:
-        await walk(job, path[:3], set())
+        await walk(job, path, set())
     except Failed as e:
         log.msg(e.detail)
-    return True
 
 
 async def get_away(job, enemies, followers):

@@ -1,14 +1,16 @@
 """Getting out of a tree. While the bot cuts one it climbs on the leaves and into them, and then there may be no way for
-it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something."""
+it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something.
+
+When it lives alone it also digs itself out of a pit, through earth and stone as they are in nature."""
 
 import heapq
 import itertools
 
 from . import logbot, utils
-from .attached import holds_something
+from .attached import SIDES, holds_something
 from .digging import aim_at, dig, stand_still
 from .gridspace import MAX_FALL, GridSpace
-from .jobs import Failed, Reason, need
+from .jobs import Failed, Reason, is_alone, need
 from .moving import MAX_POCKET, Step, walk_step
 
 log = logbot.getlogger("LEAVES")
@@ -17,6 +19,10 @@ MAX_CELLS = 600  # through which it looks for a way
 COST_OF_CUTTING = 3  # steps, for each block
 MAX_CUTS = 40
 MAX_FALL_TICKS = 40
+EARTH = {"dirt", "grass_block", "coarse_dirt", "podzol", "rooted_dirt", "mud", "clay", "moss_block", "snow_block",
+         "stone", "granite", "diorite", "andesite", "tuff", "calcite", "dripstone_block", "sandstone", "terracotta",
+         "deepslate"}  # sand and gravel would fall on the bot
+FALLS = "sand", "gravel", "_powder", "anvil"  # how the names end
 
 
 def is_grown_leaf(state):
@@ -39,10 +45,11 @@ async def cut_a_way_out(job):
     way = await way_out(job, start, pocket)
     if way is None:
         raise Failed(Reason.NO_PATH, "I cannot get out of here")
-    log.msg(f"cut a way through the leaves from {start} to {way[-1][0]}")
+    through = {"leaves" if is_leaf(grid, coords) else "ground" for _, blocks in way for coords in blocks}
+    log.msg(f"cut a way through the {' and '.join(sorted(through))} from {start} to {way[-1][0]}")
     for cell, leaves in way:
         for coords in leaves:
-            if is_grown_leaf(grid.get_state(*coords.tuple)):
+            if can_cut(job.world, coords):
                 await cut(job, coords)
         await go(job, cell)
 
@@ -101,7 +108,7 @@ def steps_from(world, cell):
             if dy:
                 way.append(cell.offset(dy=2))  # to jump
             if all(can_pass(world, coords) for coords in way):
-                leaves = [coords for coords in way if is_leaf(grid, coords)]
+                leaves = [coords for coords in way if grid.get_state(*coords.tuple).collision]
                 yield from fall(world, beside, leaves, 0 if dy else MAX_FALL)
     below = cell.offset(dy=-1)
     if is_leaf(grid, below) and can_pass(world, below):
@@ -128,20 +135,31 @@ def is_leaf(grid, coords):
 
 def can_pass(world, coords):
     state = world.grid.get_state(*coords.tuple)
+    if state.collision:
+        return can_cut(world, coords)
+    return not (state.is_harmful or state.fluid_amount)
+
+
+def can_cut(world, coords):
+    state = world.grid.get_state(*coords.tuple)
     if is_grown_leaf(state):
         return not holds_something(world, coords)
-    return not (state.collision or state.is_harmful or state.fluid_amount)
+    if state.name not in EARTH or not is_alone(world) or holds_something(world, coords):
+        return False
+    beside = [world.grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
+    above = world.grid.get_state(*coords.offset(dy=1).tuple)
+    return not above.name.endswith(FALLS) and all(s.block_id is not None and not s.fluid_amount for s in beside)
 
 
 async def cut(job, coords):
     """With what is before it."""
     def may_cut(block):
-        return is_grown_leaf(block.state) and not holds_something(job.world, block.coords)
+        return can_cut(job.world, block.coords)
     for _ in range(MAX_CUTS):
         await stand_still(job)
         aim = aim_at(job.world.grid, job.body.position_eyelevel, coords, may_cut)
         if aim is None:
-            raise Failed(Reason.BLOCKED, f"I cannot cut the leaves at {coords}")
+            raise Failed(Reason.BLOCKED, f"I cannot cut the block at {coords}")
         hit, point = aim
         await dig(job, hit.coords, point)
         if hit.coords == coords:
