@@ -108,21 +108,21 @@ func TestStepThatNeverWorks(t *testing.T) {
 	}
 }
 
-// It goes elsewhere for what it needs when the place is what is wrong, but not for a few more logs in its stock, and not
-// away from what is under way.
+// What is not here waits until the rest is done. Then the bot looks elsewhere and tries again, but not away from what is
+// under way.
 func TestLooksElsewhere(t *testing.T) {
-	step := plan.Step{Key: "get more logs", Elsewhere: true}
 	for _, test := range []struct {
-		name, goal string
-		step       plan.Step
+		name       string
+		elsewhere  int
 		reason     routine.Reason
 		isUnderWay bool
-		want       int
+		want       []string
 	}{
-		{"needs it", "hut", step, routine.NotFound, false, 1}, {"no way", "hut", step, routine.NoPath, false, 1},
-		{"another reason", "hut", step, routine.Refused, false, 0}, {"stock", "stock", step, routine.NotFound, false, 0},
-		{"the same everywhere", "hut", plan.Step{Key: "get more logs"}, routine.NotFound, false, 0},
-		{"has to stay", "hut", step, routine.NotFound, true, 0},
+		{"not here", 600, routine.NotFound, false, []string{"wood", "other", "look", "wood"}},
+		{"no way", 600, routine.NoPath, false, []string{"wood", "other", "look", "wood"}},
+		{"another reason", 600, routine.Refused, false, []string{"wood", "other"}},
+		{"the same everywhere", 0, routine.NotFound, false, []string{"wood", "other"}},
+		{"has to stay", 600, routine.NotFound, true, []string{"wood", "other"}},
 	} {
 		a := startAlone(t)
 		if test.isUnderWay {
@@ -130,16 +130,55 @@ func TestLooksElsewhere(t *testing.T) {
 			testworld.Put(a.Grid, cell, "furnace")
 			a.hasStarted(cell, 600)
 		}
-		l := livingOf(a.Bot)
-		a.Jobs.Give(bot.Order{Skill: "look", Run: func(j *bot.Job) {
-			l.looksElsewhere(j, &plan.Plan{For: []string{test.goal}}, test.step, &routine.Failed{Reason: test.reason})
-		}})
-		for range 5 {
-			a.Tick()
+		does := func(name string, run func()) func(int) bot.Order {
+			return func(int) bot.Order {
+				return bot.Order{Run: func(j *bot.Job) { a.did = append(a.did, name); j.Tick(); run() }}
+			}
 		}
-		if got := l.searches[step.Key]; got != test.want {
-			t.Errorf("%s: it has looked %d times", test.name, got)
+		planner, hasLooked, isDone := livingOf(a.Bot).planner, false, map[string]bool{}
+		planner.LooksWith(plan.Step{Key: "explore", Leaves: true, Do: does("look", func() { hasLooked = true })})
+		goal := func(step plan.Step) {
+			planner.Goal(step.Key, func(facts) []plan.Way {
+				if isDone[step.Key] {
+					return []plan.Way{{}}
+				}
+				return []plan.Way{{step}}
+			})
 		}
+		goal(plan.Step{Key: "wood", Ticks: 9, Elsewhere: test.elsewhere, Do: does("wood", func() {
+			if !hasLooked {
+				routine.Fail(test.reason, "there is none")
+			}
+			isDone["wood"] = true
+		})})
+		goal(plan.Step{Key: "other", Ticks: 9, Do: does("other", func() { isDone["other"] = true })})
+		a.lives(150)
+		if !slices.Equal(a.did, test.want) {
+			t.Errorf("%s: %q", test.name, a.did)
+		}
+	}
+}
+
+// What was not here may be at another place, but it is not tried again after each step there.
+func TestForgetsWhatWasMissingAtAnotherPlace(t *testing.T) {
+	a := startAlone(t)
+	l := livingOf(a.Bot)
+	l.misses(a.Bot, "logs")
+	isMissing := func() bool { return l.searchesNow(a.Bot)["logs"].Missing }
+	begin := a.Ticks
+	a.Ticks += refusedTicks
+	if !isMissing() {
+		t.Error("it is at the same place")
+	}
+	a.Body.Position.X += otherPlace + 1
+	if isMissing() {
+		t.Error("here it has not tried")
+	}
+	if a.Ticks = begin + 1; !isMissing() {
+		t.Error("it has just tried")
+	}
+	if l.hasLooked(a.Bot, []string{"logs"}); isMissing() || l.searches["logs"].failed != 1 {
+		t.Error(l.searches["logs"])
 	}
 }
 
@@ -281,7 +320,7 @@ func TestFindsRoomForItsTable(t *testing.T) {
 
 func TestSaysWhatItLivesFor(t *testing.T) {
 	names := strings.Join(newPlanner().Goals(), " ")
-	if !strings.HasPrefix(names, "hut tools food bed fetch shelter stone tools") || !strings.HasSuffix(names,
+	if !strings.HasPrefix(names, "hunger hut tools food bed fetch shelter stone tools") || !strings.HasSuffix(names,
 		"chestplate leggings helmet boots more stock what comes new land") {
 		t.Error(names)
 	}

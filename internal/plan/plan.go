@@ -23,6 +23,8 @@ import (
 const (
 	ticksToCraft = 20 // guesses
 	ticksAtTable = 60
+	ticksToRoom  = 600 // until there is room for a table
+	mostDoubled  = 3   // times that the price of a search doubles
 	ShortWait    = 100 // ticks; for so long the bot just waits
 	mostDepth    = 12  // items that are made for each other, an axe from a stick from planks
 	mostTrials   = 4000
@@ -57,7 +59,10 @@ type Step struct {
 	Ticks     int                       // how long it takes, with the time to wait
 	Wait      int                       // how much of that the bot would only wait for something that goes on without it
 	Leaves    bool                      // goes far away from what is under way
-	Elsewhere bool                      // what is not found here can be somewhere else
+	Elsewhere int                       // how long the bot looks for a place for it when this is none; 0 when all are the same
+	Unseen    bool                      // the bot sees nothing here for which it could do it
+	Search    int                       // the price of looking for it now, in Ticks too; the planner sets it, 0 when it is here
+	LooksFor  []string                  // when it is the way to look for something: the keys of the steps that need it
 	Adds      bool                      // later steps of the same kind can be done at once with it
 	Do        func(count int) bot.Order // what to run
 }
@@ -82,11 +87,13 @@ type Planner[W any] struct {
 	sources []func(w W, d *Draft, item string, count int) []Way
 	gathers map[string]bool
 	craft   func(item string, count int, atTable bool) bot.Order
+	looks   Step
 }
 
 type goal[W any] struct {
-	name string
-	ways func(W) []Way
+	name    string
+	ways    func(W) []Way
+	endless bool
 }
 
 // New planner. Craft makes the order for what comes from a recipe.
@@ -97,8 +104,17 @@ func New[W any](craft func(item string, count int, atTable bool) bot.Order) *Pla
 // Goal adds one that is less important than those before. Its method returns the ways to reach it, one empty Way when it
 // is reached, and nothing when it does not know any now.
 func (p *Planner[W]) Goal(name string, ways func(W) []Way) {
-	p.goals = append(p.goals, goal[W]{name, ways})
+	p.goals = append(p.goals, goal[W]{name: name, ways: ways})
 }
+
+// EndlessGoal is one that is never reached for long, such as more of a stock. The bot does not work for it while it could
+// look for what another goal needs: it would never go.
+func (p *Planner[W]) EndlessGoal(name string, ways func(W) []Way) {
+	p.goals = append(p.goals, goal[W]{name, ways, true})
+}
+
+// LooksWith the step: that is what the bot does for a step for which there is nothing here.
+func (p *Planner[W]) LooksWith(step Step) { p.looks = step }
 
 // GoalBefore adds one that is more important than the other.
 func (p *Planner[W]) GoalBefore(other, name string, ways func(W) []Way) {
@@ -106,7 +122,7 @@ func (p *Planner[W]) GoalBefore(other, name string, ways func(W) []Way) {
 	if at < 0 {
 		panic("no goal " + other)
 	}
-	p.goals = slices.Insert(p.goals, at, goal[W]{name, ways})
+	p.goals = slices.Insert(p.goals, at, goal[W]{name: name, ways: ways})
 }
 
 // Goals are their names, the most important one first.
@@ -133,9 +149,33 @@ type Question struct {
 	Special  map[string]int  // with damage or a name: they are tools, but no material
 	Stored   []string        // items that a source can get now, besides those that it always can, such as from a chest
 	Refused  map[string]bool // keys of steps that did not work just now
-	Goals    []string        // all of the planner when it is nil
-	Together int             // the first ones that are planned at once
-	Stays    bool            // the bot does not go far away now
+	Searches map[string]Search
+	Goals    []string // all of the planner when it is nil
+	Together int      // the first ones that are planned at once
+	Stays    bool     // the bot does not go far away now
+	Late     bool     // it goes to look for something only when nothing else can be done, such as at night
+}
+
+// Search is what the bot knows of looking for a step, by the key.
+type Search struct {
+	Missing bool // it has tried here, and there was nothing
+	Failed  int  // how often it has gone to look and has not found it
+	Rested  int  // ticks since then
+}
+
+// priced is the step with the price of looking for it, when it is not here. The price doubles each time that the bot has
+// looked in vain, so that the rest gets its turn, and falls with the time that it does the rest, so that it looks again.
+func (q *Question) priced(step Step) Step {
+	about := q.Searches[step.Key]
+	if step.Elsewhere == 0 || !step.Unseen && !about.Missing {
+		return step
+	}
+	step.Search = step.Elsewhere
+	if about.Failed > 0 {
+		step.Search = max(step.Elsewhere/4, step.Elsewhere<<min(about.Failed, mostDoubled)-about.Rested)
+	}
+	step.Ticks += step.Search
+	return step
 }
 
 // Plan is the answer.
@@ -147,6 +187,7 @@ type Plan struct {
 	Trials int // how many ways it has looked at
 	steps  []planned
 	stays  bool
+	looks  Step
 }
 
 // Steps are all of them, in the order in which they are needed.
@@ -164,6 +205,9 @@ func (p *Plan) String() string {
 		if i > 0 {
 			out.WriteString(", ")
 		}
+		if s.Search > 0 {
+			out.WriteString("look for ")
+		}
 		out.WriteString(s.String())
 	}
 	if out.Len() == 0 {
@@ -176,10 +220,14 @@ func (p *Plan) String() string {
 	return out.String()
 }
 
-// Next is the first step that does not have to wait for something, with what later steps get of the same. When there is
-// none, it is the one with the shortest time to wait. Not ok when there is nothing to do.
+// Next is the first step that can be done here and does not have to wait for something, with what later steps get of the
+// same. When there is none, the bot looks for the one that is the cheapest to look for, or takes the one with the shortest
+// time to wait. Not ok when there is nothing to do.
 func (p *Plan) Next() (next Step, ok bool) {
-	at := p.first()
+	at, looks := p.ready()
+	if at < 0 && looks >= 0 {
+		return p.looking(), true
+	}
 	if at < 0 {
 		for i, s := range p.steps {
 			if s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
@@ -194,7 +242,7 @@ func (p *Plan) Next() (next Step, ok bool) {
 	if next.Adds {
 		next.Gives = slices.Clone(next.Gives)
 		for _, s := range p.steps[at+1:] {
-			if s.Key == next.Key {
+			if s.Key == next.Key && s.Search == 0 {
 				next.Count += s.Count
 				next.Ticks += s.Ticks
 				next.Gives = append(next.Gives, s.Gives...)
@@ -204,38 +252,70 @@ func (p *Plan) Next() (next Step, ok bool) {
 	return next, true
 }
 
-// first step that can be done now, or -1.
-func (p *Plan) first() int {
+// ready is the first step that can be done now, and the one that is the cheapest to look for. Each is -1 when there is none.
+func (p *Plan) ready() (first, looks int) {
+	looks = -1
 	waits := make([]bool, len(p.steps))
 	for i, s := range p.steps {
 		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || slices.Contains(waits[s.from:i], true) ||
 			slices.ContainsFunc(s.uses, func(k int) bool { return waits[k] })
-		if !waits[i] {
-			return i
+		if waits[i] {
+			continue
+		}
+		if s.Search == 0 {
+			return i, looks
+		}
+		if waits[i] = true; !p.stays && (looks < 0 || s.Search < p.steps[looks].Search) {
+			looks = i
 		}
 	}
-	return -1
+	return -1, looks
+}
+
+// looking is one step for all that is missing: whatever the bot goes for, it sees the rest too.
+func (p *Plan) looking() Step {
+	step := p.looks
+	for _, s := range p.steps {
+		if s.Search > 0 && !slices.Contains(step.LooksFor, s.Key) {
+			step.LooksFor = append(slices.Clip(step.LooksFor), s.Key)
+		}
+	}
+	return step
 }
 
 // Make a plan for all goals for which there is a way. The first ones are planned together, so that the bot gets the wood
 // for all of them at once. Of the others it takes only the first that is not reached: otherwise it would get the wood for a
 // stock before it has a sword. While what this one needs is still under way it goes on with the next ones.
+//
+// It does the same while something for this one has to be looked for, as long as the next goal takes less time than the
+// price of the search. So the bot first does what it can do from here, and what it sees comes in its order again. A long
+// goal does not put the search off for ever, nor does an endless one.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	s := newSearch(ctx, p, w, q)
-	plan := &Plan{stays: q.Stays}
+	plan := &Plan{stays: q.Stays, looks: p.looks}
 	draft := newDraft(q)
 	names := q.Goals
 	if names == nil {
 		names = p.Goals()
 	}
 	for number, name := range names {
-		if number >= q.Together && plan.first() >= 0 {
+		first, looks := plan.ready()
+		if number >= q.Together && first >= 0 {
 			break
+		}
+		if first >= 0 || q.Late {
+			looks = -1
+		}
+		if looks >= 0 && p.isEndless(name) {
+			continue
 		}
 		done := s.reach(draft, name)
 		if done == nil {
 			plan.NoWay = append(plan.NoWay, name)
 			continue
+		}
+		if looks >= 0 && done.work()-draft.work() > plan.steps[looks].Search {
+			break
 		}
 		if len(done.steps) > len(draft.steps) {
 			plan.For = append(plan.For, name)
@@ -245,6 +325,10 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	}
 	plan.Ticks, plan.Trials, plan.Bugs = draft.ticks, s.all, s.bugs
 	return plan
+}
+
+func (p *Planner[W]) isEndless(name string) bool {
+	return slices.ContainsFunc(p.goals, func(g goal[W]) bool { return g.name == name && g.endless })
 }
 
 // ---- what a plan has so far
@@ -279,6 +363,15 @@ func newDraft(q Question) *Draft {
 // copy that can be changed. The lists are cut, so that what is added to one does not get to the other.
 func (d *Draft) copy() *Draft {
 	return &Draft{slices.Clone(d.items), slices.Clip(d.steps), d.ticks, slices.Clip(d.uses)}
+}
+
+// work is the time without the searches.
+func (d *Draft) work() int {
+	ticks := d.ticks
+	for _, s := range d.steps {
+		ticks -= s.Search
+	}
+	return ticks
 }
 
 // Planned is how many times the step is in the plan already. What is there only once, such as the things in a chest, is

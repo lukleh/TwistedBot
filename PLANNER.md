@@ -11,6 +11,7 @@ CHECKLIST.md has all mechanics of the game, this has only what the bot plans.
 
 A goal gets only what the goals before it do not need.
 
+- [~] hunger: when what it carries and what is in its stomach fill less than 16, it gets food before all else
 - [x] hut: 10 planks for a shelter
 - [x] tools: a sword and an axe, of whatever there is
 - [x] food: enough to fill 24
@@ -37,7 +38,7 @@ A goal gets only what the goals before it do not need.
 - [x] cut trees, for logs
 - [x] hunt, for meat and wool
 - [x] take its own bed again
-- [x] explore, for what it does not see
+- [x] explore, for what it does not see: animals, sheep, and trees, stone or room for a table when there are none here
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
 - [x] smelt charcoal and iron
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
@@ -63,9 +64,32 @@ A goal gets only what the goals before it do not need.
 ## How it chooses
 
 - [x] the way that takes the least time, by guesses for each step
+- [~] what it first has to look for waits, see below
 - [ ] times from the records of what the bot has done, so that it learns
 - [ ] danger and distance as a part of the cost
 - [ ] a log of plan, step and result, one line each
+
+### What is not here waits
+
+In the first ten minutes a player cuts trees, makes tools of wood and stone, and digs coal. He takes the sheep and cows that he
+meets, and goes to look for a bed while it is still day. He does not walk through the country without a pickaxe because he has
+seen no sheep. Eight bots did: of 308 minutes awake 159 went for meat and wool, and four of them had no pickaxe for 49 minutes and more.
+
+- [~] a step for which there is nothing here has a price for the search beside its own time. For animals and wool the bot sees
+      that before it goes; for trees, stone, ore and room for a table it knows it after it has tried
+- [~] while a goal waits for a search, the planner goes on with the next ones, as long as each takes less time than the search.
+      So tools of stone and torches come before the first look for sheep, and iron for armor does not
+- [~] the price is 2400 ticks for a thing and 600 for room. It doubles with each way in vain, three times at most, and falls with
+      the time that the bot does something else. So each side gets its turn, and a goal is not left in the middle
+- [~] goals without an end, such as more stock, do not count, or it would never go. In the evening and at night they do, and it
+      goes to look only when nothing else can be done
+- [~] one way is for all that is missing, because it sees all of it on the way
+- [~] what comes into sight has no such price any more, so its goal is in its old order again with the next step. Of white sheep
+      it takes also one or two, and looks for the rest later
+- [~] a reserve that is not full waits like the rest. Hunger does not: its search costs 125 ticks, so only what takes a moment
+      comes before it. After some ways in vain the first tools get their turns too
+- [ ] a step in hand is not broken off when a sheep comes into sight, nor is a way that it explores
+- [ ] the price is a guess. It could come from how long it took before, and be lower where there is grass
 
 ## Ways: a graph over the search
 

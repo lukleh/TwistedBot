@@ -19,12 +19,14 @@ type life struct {
 	t       *testing.T
 	refused map[string]bool
 	done    []string
+	meets   func(leg int) // what comes into sight when it explores, three sheep if this is nil
+	legs    int
 }
 
 type itemCounts = map[string]int
 
 func newLife(t *testing.T, has itemCounts) *life {
-	return &life{t: t, refused: map[string]bool{}, has: withItems(has), freeSlots: 20,
+	return &life{t: t, refused: map[string]bool{}, has: withItems(has), freeSlots: 20, stomach: fullFood, seesMeat: true, searches: map[string]plan.Search{},
 		sheep: itemCounts{}, forRoom: append([]string{"dirt", "cobblestone"}, plankNames...),
 		forHome: append([]string{"cobblestone"}, plankNames...)}
 }
@@ -43,7 +45,7 @@ func (l *life) plan(goals ...string) *plan.Plan {
 
 func (l *life) ask(q plan.Question) *plan.Plan {
 	l.t.Helper()
-	q.Has, q.Refused, q.Stored = maps.Clone(l.has), l.refused, l.stored()
+	q.Has, q.Refused, q.Searches, q.Stored = maps.Clone(l.has), l.refused, l.searches, l.stored()
 	made := newPlanner().Make(context.Background(), l.look(), q)
 	if len(made.Bugs) > 0 {
 		l.t.Fatal(made.Bugs)
@@ -70,6 +72,10 @@ func nextOf(made *plan.Plan) string {
 func (l *life) do(step plan.Step) {
 	l.t.Helper()
 	l.done = append(l.done, step.String())
+	for key, s := range l.searches {
+		s.Rested += step.Ticks
+		l.searches[key] = s
+	}
 	what := step.Key[strings.LastIndex(step.Key, " ")+1:]
 	switch {
 	case strings.HasPrefix(step.Key, "craft at my table"):
@@ -82,9 +88,30 @@ func (l *life) do(step plan.Step) {
 	case step.Key == "get more logs":
 		l.has["birch_log"] += step.Count
 	case step.Key == "get more meat":
+		if !l.seesMeat {
+			l.t.Fatal("there are no animals", l.done)
+		}
 		l.has["beef"] += step.Count
 	case step.Key == "explore":
-		l.sheep["white_wool"] = 3
+		for _, key := range step.LooksFor {
+			l.searches[key] = plan.Search{Failed: l.searches[key].Failed + 1}
+		}
+		l.legs++
+		if l.meets != nil {
+			l.meets(l.legs)
+		} else {
+			l.sheep["white_wool"] = 3
+		}
+	case strings.HasSuffix(what, "_wool"):
+		if l.sheep[what] < step.Count {
+			l.t.Fatal("there are not so many sheep", l.done)
+		}
+		l.sheep[what] -= step.Count
+		l.has[what] += step.Count
+	case strings.HasPrefix(step.Key, "smelt at my furnace"): // it is ready at once
+		l.has[smelted[what][0]] -= step.Count
+		l.has["coal"] -= (step.Count*smeltingTicks + 1599) / 1600
+		l.has[what] += step.Count
 	case strings.HasPrefix(step.Key, "get more"):
 		l.has[what] += step.Count
 	default:
@@ -268,11 +295,12 @@ func TestColourOfTheBed(t *testing.T) {
 		held, sheep itemCounts
 		want        string
 	}{
-		{nil, itemCounts{"white_wool": 1, "red_wool": 3}, "get more red_wool 3"}, {nil, itemCounts{"white_wool": 1, "red_wool": 2}, "explore"},
+		{nil, itemCounts{"white_wool": 1, "red_wool": 3}, "get more red_wool 3"},
+		{nil, itemCounts{"white_wool": 1, "red_wool": 2}, "get more white_wool 1"}, {nil, itemCounts{"red_wool": 2}, "explore"},
 		{nil, nil, "explore"}, {itemCounts{"white_wool": 1}, itemCounts{"white_wool": 2}, "get more white_wool 2"},
 		{itemCounts{"red_wool": 3}, nil, "craft at my table red_bed 1"},
 		{itemCounts{"red_wool": 2, "white_wool": 1}, itemCounts{"white_wool": 2, "red_wool": 1}, "get more red_wool 1"},
-		{itemCounts{"red_wool": 1}, itemCounts{"white_wool": 1, "red_wool": 1}, "explore"},
+		{itemCounts{"red_wool": 1}, itemCounts{"white_wool": 1, "red_wool": 1}, "get more white_wool 1"}, // and looks for the rest
 		{itemCounts{"blue_bed": 1}, itemCounts{"white_wool": 3}, ""},
 	} {
 		l := newLife(t, withItems(itemCounts{"oak_planks": 13, "crafting_table": 1}, test.held))
@@ -437,6 +465,149 @@ func TestFetchesWhatIsReadyBeforeItGoesAway(t *testing.T) {
 	l.smelts(3, 5000, 0) // too far for what nobody needs
 	if got := nextOf(l.nextGoals()); strings.HasPrefix(got, "fetch") {
 		t.Error(got)
+	}
+}
+
+// ---- what it has to look for
+
+const forMeat, forWool = "get more meat", "get more white_wool"
+
+// untilItHas the item it does one step after another.
+func (l *life) untilItHas(item string) {
+	l.t.Helper()
+	for range 200 {
+		if l.has[item] > 0 {
+			return
+		}
+		l.do(mustNext(l.nextGoals()))
+	}
+	l.t.Fatalf("it never gets %s: %q", item, l.done)
+}
+
+func meetsNothing(int) {} // however far it goes
+
+// Eight bots alone: without sheep or animals in sight four had no pickaxe for 49 minutes and more.
+func TestMakesItsToolsBeforeItLooksForAnimals(t *testing.T) {
+	l := newLife(t, nil)
+	l.seesMeat, l.meets = false, meetsNothing
+	l.untilItHas("stone_axe")
+	l.untilItHas("torch")
+	if l.legs > 0 {
+		t.Errorf("it went to look first: %q", l.done)
+	}
+	for l.legs == 0 {
+		l.do(mustNext(l.nextGoals()))
+	}
+	if l.has["iron_pickaxe"] > 0 {
+		t.Errorf("it needs a bed before the night, and looks for sheep only after hours of work: %q", l.done)
+	}
+	if at := mustNext(l.nextGoals()).LooksFor; len(at) > 0 && !slices.Equal(at, []string{forMeat, forWool}) {
+		t.Error("one way is for all that is missing", at)
+	}
+}
+
+// Each time that it finds nothing the rest gets a longer turn. It does not leave a goal in the middle and come back.
+func TestDoesNotGoBackAndForthBetweenLookingAndWork(t *testing.T) {
+	l := newLife(t, nil)
+	l.seesMeat, l.meets = false, meetsNothing
+	l.untilItHas("iron_boots")
+	turns := 0
+	for i, step := range l.done[1:] {
+		if step == "explore" && l.done[i] != "explore" {
+			turns++
+		}
+	}
+	if l.legs < 3 || l.legs > 8 || turns > 5 {
+		t.Errorf("%d legs in %d turns: %q", l.legs, turns, l.done)
+	}
+}
+
+// More of a stock is always possible. That does not keep it from what it still needs.
+func TestGoesToLookWhenAllIsDoneHere(t *testing.T) {
+	l := newLife(t, withItems(forIron, itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
+		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1}))
+	delete(l.has, "white_bed")
+	l.has["oak_planks"] = 13 // three are for the bed
+	l.meets = func(leg int) { l.sheep["white_wool"] = max(0, leg-19) }
+	l.untilItHas("white_bed")
+	if l.legs != 21 || l.done[20] != "get more white_wool 1" {
+		t.Errorf("%d: %q", l.legs, l.done)
+	}
+}
+
+func TestTakesWhatItSeesOnTheWay(t *testing.T) {
+	l := newLife(t, forIron)
+	delete(l.has, "white_bed")
+	l.has["oak_planks"] = 13 // three are for the bed
+	l.has["beef"], l.seesMeat = 5, false
+	l.searches[forWool], l.searches[forMeat] = plan.Search{Failed: 3}, plan.Search{Failed: 3}
+	if got := nextOf(l.nextGoals()); got == "explore" || strings.Contains(got, "wool") {
+		t.Fatal(got)
+	}
+	l.sheep["white_wool"] = 2
+	l.wants(nextOf(l.nextGoals()), "get more white_wool 2")
+	l.do(mustNext(l.nextGoals()))
+	if got := nextOf(l.nextGoals()); got == "explore" || strings.Contains(got, "wool") {
+		t.Error("it leaves its work for the last sheep", got)
+	}
+	l.seesMeat = true
+	l.wants(nextOf(l.nextGoals()), "get more meat 3")
+}
+
+// A reserve that is not full can wait. When it soon cannot run any more nothing else is as important.
+func TestLooksForFoodFirstOnlyWhenItNeedsIt(t *testing.T) {
+	for _, test := range []struct {
+		stomach, beef int
+		seesMeat      bool
+		failed        int
+		want          string
+	}{
+		{20, 0, false, 0, "get more logs 6"}, {20, 1, true, 0, "get more logs 6"}, {15, 1, false, 0, "get more logs 6"},
+		{15, 0, false, 0, "explore"}, {15, 0, true, 0, "get more meat 3"}, {3, 4, false, 0, "explore"}, {3, 5, false, 0, "get more logs 6"},
+		{3, 0, false, 1, "explore"}, {3, 0, false, 9, "get more logs 3"}, // it hunts better with a sword, so this gets a turn too
+	} {
+		l := newLife(t, itemCounts{"beef": test.beef})
+		l.stomach, l.seesMeat, l.sheep = test.stomach, test.seesMeat, itemCounts{"white_wool": 3}
+		l.searches[forMeat] = plan.Search{Failed: test.failed}
+		got := nextOf(l.nextGoals())
+		if want := test.want; got != want && !(strings.HasPrefix(want, "get more logs") && strings.HasPrefix(got, "get more logs")) {
+			t.Error(test, got)
+		}
+	}
+	l := newLife(t, nil)
+	l.stomach, l.seesMeat, l.meets = 10, false, meetsNothing
+	l.untilItHas("stone_axe") // where there are no animals at all it does not only walk
+	if l.legs < 3 {
+		t.Errorf("it does not look for food: %q", l.done)
+	}
+}
+
+func TestDoesNotGoToLookInTheDark(t *testing.T) {
+	l := newLife(t, withItems(forIron, itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
+		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1}))
+	delete(l.has, "white_bed")
+	l.has["oak_planks"] = 13 // three are for the bed
+	ask := func(isLate bool) string { return nextOf(l.ask(plan.Question{Together: len(basicGoals), Late: isLate})) }
+	l.wants(ask(false), "explore")
+	if got := ask(true); !strings.HasPrefix(got, "get more") {
+		t.Error(got)
+	}
+	l.freeSlots = 0
+	l.wants(ask(true), "explore") // it is never idle
+}
+
+// The same for what it does not see before it tries, such as trees.
+func TestDoesTheRestWhenThereAreNoTrees(t *testing.T) {
+	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "stick": 9}))
+	l.searches["get more logs"] = plan.Search{Missing: true, Failed: 2}
+	l.has["oak_planks"] = 9
+	if got := nextOf(l.nextGoals()); got != "get more cobblestone 8" {
+		t.Error(got)
+	}
+	for _, way := range moreStock(l.look()) {
+		if way[len(way)-1].(plan.Step).Key == "get more logs" {
+			t.Error("there is other stock to get")
+		}
 	}
 }
 

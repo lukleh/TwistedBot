@@ -2,6 +2,7 @@ package plan
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -80,5 +81,38 @@ func TestMethodThatPanics(t *testing.T) {
 	made := p.Make(context.Background(), prices, Question{})
 	if step, _ := made.Next(); step.Key != "get oak_log" || len(made.Bugs) != 1 {
 		t.Error(made, made.Bugs)
+	}
+}
+
+// Of two woods one is not here. Its price doubles with each way in vain and falls with the time after it.
+func TestPriceOfASearch(t *testing.T) {
+	prices := price{"oak_log": 100, "birch_log": 1000}
+	p := New[price](func(string, int, bool) bot.Order { return bot.Order{} })
+	p.LooksWith(Step{Key: "look"})
+	p.Source([]string{"oak_log", "birch_log"}, func(w price, _ *Draft, item string, count int) []Way {
+		if w[item] == 0 {
+			return nil
+		}
+		return []Way{{Step{Key: "get " + item, Gives: []Amount{{item, count}}, Ticks: w[item], Unseen: item == "oak_log", Elsewhere: 400}}}
+	})
+	p.Goal("wood", func(price) []Way { return []Way{{Have{Items: []string{"oak_log", "birch_log"}, Count: 1}}} })
+	for _, test := range []struct {
+		about   Search
+		refused string
+		want    string
+	}{
+		{Search{}, "", "look for get oak_log; 500 ticks"}, {Search{Failed: 1}, "", "look for get oak_log; 900 ticks"},
+		{Search{Failed: 2}, "", "get birch_log; 1000 ticks"}, {Search{Failed: 2, Rested: 800}, "", "look for get oak_log; 900 ticks"},
+		{Search{Failed: 9, Rested: 9999}, "", "look for get oak_log; 200 ticks"}, {Search{}, "look", "get birch_log; 1000 ticks"},
+	} {
+		made := p.Make(context.Background(), prices, Question{Searches: map[string]Search{"get oak_log": test.about},
+			Refused: map[string]bool{test.refused: true}})
+		if made.String() != test.want {
+			t.Errorf("%v: %v", test, made)
+		}
+		step, _ := made.Next()
+		if looks := step.Key == "look"; looks != (len(step.LooksFor) == 1) || looks != strings.HasPrefix(test.want, "look") {
+			t.Errorf("%v: %v for %q", test, step, step.LooksFor)
+		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 
 const (
 	planksForHut   = 10
+	scarceFood     = 16 // with what is in its stomach. With 6 it cannot run any more, and in a day it uses about 10
 	enoughFood     = 24 // what it fills, of the 20 that a player has
 	meatAtOnce     = 3
 	wantedTorches  = 16
@@ -32,14 +33,17 @@ const (
 	ticksForLog    = 80
 	ticksForAnimal = 200
 	ticksToExplore = 600
-	ticksForBlock  = 5 // on the way
-	waitingCosts   = 4 // it is a fourth of the same time at work
-	ticksWayHome   = 7 // for a block of the way home, which is not straight
+	ticksToFind    = 2400 // some legs of a way, until there are animals, trees or ore
+	ticksToFindNow = 125  // the same when it cannot wait: only what takes a moment comes first
+	ticksForBlock  = 5    // on the way
+	waitingCosts   = 4    // it is a fourth of the same time at work
+	ticksWayHome   = 7    // for a block of the way home, which is not straight
 )
 
 // facts are what the bot knows when it begins to plan.
 type facts struct {
-	food      int
+	food      int // that it carries
+	stomach   int // 20 is full
 	freeSlots int
 	hasHome   bool
 	toHome    int  // ticks
@@ -52,11 +56,13 @@ type facts struct {
 	bed       string         // that the bot has placed somewhere, empty for none
 	toBed     int            // ticks
 	sheep     map[string]int // that it sees, by the wool
+	seesMeat  bool
 	has       map[string]int // all that it carries, also what is damaged
 	forRoom   []string       // what a room or a hut can be made of
 	forHome   []string
 	underWay  []arriving
 	refused   map[string]bool // steps, by the key
+	searches  map[string]plan.Search
 }
 
 // arriving is something under way as the planner sees it.
@@ -90,7 +96,8 @@ var (
 	}{{logNames, "logs", 16}, {[]string{"cobblestone"}, "cobblestone", 32}, {[]string{"coal", "charcoal"}, "coal", 8},
 		{[]string{"raw_iron", "iron_ingot"}, "raw_iron", 8}}
 
-	basicGoals = []string{"hut", "tools", "food", "bed"} // planned together, so that it gets the wood for all of them at once
+	// Planned together, so that it gets the wood for all of them at once.
+	basicGoals = []string{"hunger", "hut", "tools", "food", "bed"}
 	armors     = []string{"chestplate", "leggings", "helmet", "boots"}
 )
 
@@ -132,6 +139,7 @@ func newPlanner() *plan.Planner[facts] {
 		}
 		return Craft(item, count, nil)
 	})
+	p.LooksWith(exploringStep())
 	addGoals(p)
 	addSources(p)
 	return p
@@ -145,14 +153,22 @@ func addGoals(p *plan.Planner[facts]) {
 	wants := func(name string, parts ...plan.Part) {
 		p.Goal(name, func(facts) []plan.Way { return []plan.Way{parts} })
 	}
+	p.Goal("hunger", func(f facts) []plan.Way { // this cannot wait, but a reserve can
+		if !f.isShortOfFood() {
+			return isReached
+		}
+		step := moreMeat(f)
+		step.Elsewhere = ticksToFindNow
+		return []plan.Way{{step}}
+	})
 	wants("hut", plan.Have{Items: plankNames, Count: planksForHut})
 	wants("tools", plan.Tool(swords...), plan.Tool(axes...))
 	p.Goal("food", func(f facts) []plan.Way {
 		// Nothing is put aside for it: how much the bot needs is in what the food fills, and not in how many.
-		if f.food >= enoughFood {
+		if f.food >= enoughFood || f.isShortOfFood() { // then it is planned already
 			return isReached
 		}
-		return []plan.Way{{moreMeat()}}
+		return []plan.Way{{moreMeat(f)}}
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
 		if f.hasHome {
@@ -205,7 +221,7 @@ func addGoals(p *plan.Planner[facts]) {
 	p.Goal("stock", func(f facts) []plan.Way { // something to do and something to build with
 		way := plan.Way{}
 		if f.food < stockOfFood {
-			way = append(way, moreMeat())
+			way = append(way, moreMeat(f))
 		}
 		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
 			plan.Have{Items: []string{"cobblestone"}, Count: stockOfStone, Stays: true})}
@@ -214,8 +230,8 @@ func addGoals(p *plan.Planner[facts]) {
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
-	p.Goal("more stock", moreStock) // it is never idle, and more of this is always of use
-	p.Goal("what comes", func(f facts) []plan.Way {
+	p.EndlessGoal("more stock", moreStock) // it is never idle, and more of this is always of use
+	p.EndlessGoal("what comes", func(f facts) []plan.Way {
 		way := plan.Way{}
 		for _, a := range f.underWay {
 			if a.way <= nearHome*ticksForBlock {
@@ -224,7 +240,7 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{way}
 	})
-	p.Goal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
+	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
 }
 
 // moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in
@@ -240,7 +256,7 @@ func moreStock(f facts) (ways []plan.Way) {
 				there += f.has[name] + f.chest[name]
 			}
 			switch {
-			case there >= stock.count*times || f.refused["get more "+stock.get]:
+			case there >= stock.count*times || f.refused["get more "+stock.get] || f.searches["get more "+stock.get].Missing:
 			case stock.get == "logs":
 				ways = append(ways, plan.Way{gettingStep("logs", "", stock.count, ticksForLog)})
 			default:
@@ -265,7 +281,7 @@ func simpleStep(key string, ticks int, do func(*bot.Job)) plan.Step {
 
 // gettingStep is to get so many more. Item is what comes from it for the plan, empty when that is nothing that it could count on.
 func gettingStep(what, item string, count, ticksForOne int) plan.Step {
-	step := plan.Step{Key: "get more " + what, Count: count, Ticks: ticksForOne * count, Adds: true, Elsewhere: true,
+	step := plan.Step{Key: "get more " + what, Count: count, Ticks: ticksForOne * count, Adds: true, Elsewhere: ticksToFind,
 		Do: func(count int) bot.Order { return getMore(what, count) }}
 	if item != "" {
 		step.Gives = []plan.Amount{{Item: item, Count: count}}
@@ -273,7 +289,13 @@ func gettingStep(what, item string, count, ticksForOne int) plan.Step {
 	return step
 }
 
-func moreMeat() plan.Step { return gettingStep("meat", "", meatAtOnce, ticksForAnimal) }
+func moreMeat(f facts) plan.Step {
+	step := gettingStep("meat", "", meatAtOnce, ticksForAnimal)
+	step.Unseen = !f.seesMeat
+	return step
+}
+
+func (f facts) isShortOfFood() bool { return f.stomach+f.food < scarceFood }
 
 func exploringStep() plan.Step {
 	step := simpleStep("explore", ticksToExplore, explore)
@@ -330,22 +352,23 @@ func addSources(p *plan.Planner[facts]) {
 	p.Source(nil, fetching)
 }
 
-// wool of a colour of which the bot sees enough sheep. When there is none it goes on looking, white ones are the most
-// common.
-func wool(f facts, _ *plan.Draft, item string, count int) (ways []plan.Way) {
+// wool of a colour of which the bot sees enough sheep. White ones are the most common: of those it takes what is there, and
+// looks for the rest.
+func wool(f facts, d *plan.Draft, item string, count int) []plan.Way {
 	if !strings.HasSuffix(item, "_wool") {
 		return nil
 	}
-	if f.sheep[item] >= count {
-		ways = append(ways, plan.Way{gettingStep(item, item, count, ticksForAnimal)})
+	_, planned := d.Planned("get more " + item)
+	left := f.sheep[item] - planned
+	if left < count && item != "white_wool" {
+		return nil
 	}
-	if item == "white_wool" {
-		step := exploringStep()
-		step.Ticks += ticksForAnimal * count // it still has to get it there
-		step.Gives = []plan.Amount{{Item: item, Count: count}}
-		ways = append(ways, plan.Way{step})
+	if 0 < left && left < count {
+		count = left
 	}
-	return ways
+	step := gettingStep(item, item, count, ticksForAnimal)
+	step.Unseen = left <= 0
+	return []plan.Way{{step}}
 }
 
 // bedAgain is the one that the bot has placed, also when a mob has driven it away from there.
@@ -407,8 +430,8 @@ func smelting(_ facts, _ *plan.Draft, item string, count int) (ways []plan.Way) 
 	}
 	for _, fuel := range fuels {
 		furnace := plan.Have{Items: []string{"furnace"}, Count: 1}
-		load := plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace, Adds: true, Elsewhere: true,
-			Do: func(count int) bot.Order { return smeltAtFurnace(item, count) }}
+		load := plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace, Adds: true,
+			Elsewhere: ticksToExplore, Do: func(count int) bot.Order { return smeltAtFurnace(item, count) }}
 		later := arriving{key: "fetch " + item, wait: count * smeltingTicks,
 			gives: []plan.Amount{{Item: item, Count: count}, {Item: "furnace", Count: 1}}}.step()
 		later.Ticks = ticksAtFurnace + later.Wait // nothing is won yet, other ways can be quicker
@@ -437,15 +460,19 @@ func (f facts) stored() (names []string) {
 // ---- what is true now
 
 func factsOf(b *bot.Bot) facts {
-	f := facts{food: foodOf(b), has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
-		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial)}
+	f := facts{food: foodOf(b), stomach: fullFood, has: b.Inventory.Counts(), sheep: map[string]int{},
+		canBuild: !isTooLateToBuild(b), forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial)}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {
 			f.freeSlots++
 		}
 	}
-	for _, entity := range b.Entities.All() {
-		if name, ok := woolOf(entity); ok && isWild(entity) {
+	if canStarve(b) && b.Status.IsKnown {
+		f.stomach = b.Status.Food
+	}
+	for _, animal := range animalsNear(b) { // the same that it hunts
+		f.seesMeat = true // all of them have some
+		if name, ok := woolOf(animal); ok {
 			f.sheep[name]++
 		}
 	}

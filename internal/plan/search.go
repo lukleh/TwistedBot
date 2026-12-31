@@ -11,7 +11,7 @@ type search[W any] struct {
 	*Planner[W]
 	ctx     context.Context
 	facts   W
-	refused map[string]bool
+	asked   Question
 	special map[int32]int
 	canGet  []bool
 	trials  int // for the goal: wool can be dyed in endless ways
@@ -20,7 +20,7 @@ type search[W any] struct {
 }
 
 func newSearch[W any](ctx context.Context, p *Planner[W], w W, q Question) *search[W] {
-	s := &search[W]{Planner: p, ctx: ctx, facts: w, refused: q.Refused, special: map[int32]int{}, canGet: known(p.gathers, q)}
+	s := &search[W]{Planner: p, ctx: ctx, facts: w, asked: q, special: map[int32]int{}, canGet: known(p.gathers, q)}
 	for item, count := range q.Special {
 		s.special[numberOf(item)] = count
 	}
@@ -89,7 +89,8 @@ func (s *search[W]) follow(d *Draft, way Way, inner *goals, limit int) *Draft {
 	s.all++
 	for _, part := range way {
 		if step, ok := part.(Step); ok {
-			if s.refused[step.Key] {
+			step = s.asked.priced(step)
+			if s.asked.Refused[step.Key] || step.Search > 0 && s.asked.Refused[s.looks.Key] {
 				return nil
 			}
 			limit -= step.Ticks // what still comes counts from the beginning, so that a bad way ends soon
@@ -109,8 +110,9 @@ func (s *search[W]) follow(d *Draft, way Way, inner *goals, limit int) *Draft {
 		case There:
 			d.give(part, 0)
 		case Step:
-			limit += part.Ticks
-			d.add(part, from)
+			step := s.asked.priced(part)
+			limit += step.Ticks
+			d.add(step, from)
 		}
 		if d == nil {
 			return nil
