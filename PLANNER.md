@@ -149,6 +149,22 @@ The bot knows only what a player would have seen, so what it has seen is worth r
 - [ ] the planner compares the way to iron that it remembers with the cost of looking for new iron
 - [ ] ends of what it has seen are places to explore, the near ones first; a dead end is remembered as one
 
+## Light
+
+After the move to Go. The bot sees in the dark, so it digs without torches. A player sees next to nothing there.
+
+- [ ] a block is seen only when light falls on the side that the bot looks at, or when it shines itself. Dark air is known
+      only when something lit is seen through it
+- [ ] what counts is how bright the game draws it: light from blocks from about level 3 on, light from the sky in the day
+      the same, and at night only under the open sky or close to it. In the Nether and the End there is always some
+- [ ] the blocks that the body touches are known without light, so that it can get out of a dark hole
+- [ ] mobs in the dark are noticed only from close by, or when they hit
+- [ ] the server sends the light with each new chunk. To find out: whether it also sends it after a torch or a dug block.
+      If not, the bot has to work it out around the change, from how much each block gives and lets through
+- [ ] torches become a need: some before it goes down, one whenever it gets too dark to see where it digs, charcoal when
+      there is no coal. A dark cave is a place to light up, not to walk into
+- [ ] the same light says where monsters can appear
+
 ## Water and falls
 
 Cases from runs, for when swimming is done:
