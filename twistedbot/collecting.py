@@ -36,7 +36,7 @@ LANDS_NEAR = 1.3  # from the middle of the commander, to each side
 MAX_FLIGHT_TICKS = 60
 # Up to 0.02 to a side and 0.1 up or down, see LivingEntity.createItemStackToDrop. The ends are rare.
 PUSHES = [(0, 0, 0), *itertools.product((-0.014, 0.014), (-0.07, 0.07), (-0.014, 0.014))]
-SPECIAL = {}  # by the name of an item: what makes the wanted thing and the class for its blocks
+SPECIAL = {}  # by the name of an item that is not from a tree: what makes the wanted thing and the class for its source
 TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
@@ -111,12 +111,12 @@ class Wanted:
 @skill("bring", title=lambda world, what, count: f"bring {count} {what.replace('_', ' ')}", needs_commander=True,
        patience=WAIT_FOR_COMMANDER)
 async def bring(job, what, count):
-    wanted, blocks_class = SPECIAL[what](job.world, what) if what in SPECIAL else (Wanted(job.world, what), Blocks)
+    wanted, source = source_of(job.world, what)
     count -= job.order.given
     if count > 0:
         meeting_place = cell_below(job.world.grid, place_of(job.world.grid, commander_entity(job))[0])
         try:
-            await collect(job, wanted, count, blocks_class)
+            await collect(job, wanted, count, source)
             await hand_over(job, wanted, count, meeting_place)
         except Failed as e:
             confirmed = job.order.given - job.order.unconfirmed
@@ -284,9 +284,19 @@ def is_trunk(blocks):
 
 # ---- collecting
 
-async def collect(job, wanted, count, blocks_class):
+def source_of(world, what):
+    return SPECIAL[what](world, what) if what in SPECIAL else (Wanted(world, what), Blocks)
+
+
+@skill("get", title=lambda world, what, count: f"get {count} {what.replace('_', ' ')}")
+async def get(job, what, count):
+    wanted, source = source_of(job.world, what)
+    await collect(job, wanted, count, source)
+
+
+async def collect(job, wanted, count, source):
     """Until the bot has so many of them, with those it had before."""
-    blocks = blocks_class(job, wanted)
+    blocks = source(job, wanted)
     with job.world.grid.watching() as watched:
         watched.append(blocks.trees)
         await collect_from(job, wanted, count, blocks)
@@ -343,7 +353,7 @@ async def collect_from(job, wanted, count, blocks):
             continue
         if why := blocks.why_no_more():
             raise Failed(Reason.MISSING, f"I have {held} and {why}")
-        if blocks.trees.keys() - blocks.unreachable:
+        if blocks.has_some_without_room():
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
@@ -395,6 +405,10 @@ class Blocks:
                 await self.job.pause()
         distances.sort()
         return [coords for *_, coords in distances]
+
+    def has_some_without_room(self):
+        """Asked when there is nothing more to dig."""
+        return bool(self.trees.keys() - self.unreachable)
 
     def are_far(self, nearest):
         return not nearest or distance_to_block(self.job.body.position_eyelevel, nearest[0]) > FAR

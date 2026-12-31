@@ -12,11 +12,11 @@ import math
 
 from . import blocks, config, logbot
 from .attached import SIDES
-from .collecting import SPECIAL, Blocks, Wanted, collect, is_plain_log, pick_up
+from .collecting import SPECIAL, Blocks, Wanted, is_plain_log, pick_up
 from .digging import aim_at, dig, stand_still, tool_rules
 from .grid import Grid
 from .gridspace import GridSpace
-from .jobs import Failed, Reason, skill
+from .jobs import Failed, Reason
 from .leaves import is_grown_leaf
 from .moving import find_path, travel
 from .pathfinding import AStar
@@ -302,16 +302,3 @@ def cells_of_step(to):
 
 
 SPECIAL.update({name: lambda world, what: (Mined(world, what), Ground) for name in SOURCES})
-
-
-@skill("get", title=lambda world, what, count: f"get {count} {what.replace('_', ' ')}")
-async def get(job, what, count):
-    """Until the bot has so many of them, with those it had before."""
-    await collect(job, *wanted_for(job.world, what, count))
-
-
-def wanted_for(world, what, count):
-    if what in SPECIAL:
-        wanted, blocks_class = SPECIAL[what](world, what)
-        return wanted, count, blocks_class
-    return Wanted(world, what), count, Blocks
