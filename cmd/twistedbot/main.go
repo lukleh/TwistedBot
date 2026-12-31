@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,7 +23,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/skills"
 )
 
-// What the bot can do.
+// What the bot can do, besides skills.Memory, which needs a file.
 var plugins = []bot.Plugin{skills.Basics, skills.Debug, skills.Safety, skills.Upkeep, skills.Gathering,
 	skills.Living}
 
@@ -35,8 +36,8 @@ var mainLog = logbook.Log("MAIN")
 
 type settings struct {
 	protocol.Options
-	commander, attempts      string
-	idle, whisper, logToFile bool
+	commander, attempts, memory       string
+	idle, whisper, logToFile, forgets bool
 }
 
 func parse(args []string) (s settings, err error) {
@@ -56,7 +57,9 @@ func parse(args []string) (s settings, err error) {
 	flags.BoolVar(&s.logToFile, "log2file", false, "save log data to file")
 	flags.StringVar(&s.attempts, "attempts", filepath.Join(home, ".local/state/twistedbot/attempts.jsonl"),
 		"`file` where to add the result of every command")
-	flags.Bool("forgets", true, "remember nothing from before, and keep nothing (it cannot remember yet)")
+	flags.StringVar(&s.memory, "memory", filepath.Join(home, ".local/state/twistedbot/memory"),
+		"`folder` where to keep what the bot remembers of each server")
+	flags.BoolVar(&s.forgets, "forgets", false, "remember nothing from before, and keep nothing")
 	if err := flags.Parse(args); err != nil {
 		return s, err
 	}
@@ -133,7 +136,11 @@ func run(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	b := bot.New(s.commander, plugins...)
+	memory := ""
+	if !s.forgets {
+		memory = skills.MemoryFile(s.memory, s.Host, s.Port, s.Name)
+	}
+	b := bot.New(s.commander, append(slices.Clone(plugins), skills.Memory(memory))...)
 	b.Chat.Whisper = s.whisper
 	b.Jobs.Attempts = attempts
 	lines := make(chan string)

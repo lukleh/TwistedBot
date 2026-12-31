@@ -195,6 +195,7 @@ const (
 
 // Run is the bot from now on, until the context or the events end. Lines are commands from the terminal.
 func (b *Bot) Run(ctx context.Context, events <-chan []protocol.Event, lines <-chan string) {
+	defer b.fire(Ending{})
 	defer b.Jobs.close("the bot has ended")
 	next := time.Now()
 	timer := time.NewTimer(0)

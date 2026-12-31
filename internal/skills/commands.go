@@ -19,12 +19,16 @@ func Basics(b *bot.Bot) {
 	give("follow", "bot starts following you", func() bot.Order { return Follow(b) })
 	b.Command(bot.Command{Verb: "stop", Help: []string{"cancel current activity and wait for the next order"},
 		Do: func([]string) { b.Jobs.Stop() }})
-	b.Command(bot.Command{Verb: "go", Help: []string{"go to specific sign, can be group name and order separated with space"},
+	b.Command(bot.Command{Verb: "go", Help: []string{"go to specific sign, can be group name and order separated with space, " +
+		"or to a place that you told me to remember"},
 		Do: func(args []string) {
+			name := strings.Join(args, " ")
 			if len(args) == 0 {
 				b.Chat.Say("go where?")
+			} else if _, ok := placesOf(b).find(b, name); ok {
+				b.Jobs.Give(GoToPlace(name))
 			} else {
-				b.Jobs.Give(GoToSign(strings.Join(args, " ")))
+				b.Jobs.Give(GoToSign(name))
 			}
 		}})
 	b.Command(bot.Command{Verb: "look", Help: []string{"'look at me' bot keep looking at you"}, Do: func(args []string) {
