@@ -589,6 +589,31 @@ def test_whoever_hits_the_bot_is_a_danger(field, name, data, is_danger):
     assert names(field) == [name] * is_danger
 
 
+@pytest.mark.parametrize("bear_at,cub_at,is_danger", [
+    (10, 14, True), (10, 18, True), (10, 20, False), (13, 14, False), (10, None, False)])
+def test_grown_bear_is_a_danger_near_its_cub(field, bear_at, cub_at, is_danger):
+    mob(field, "polar_bear", bear_at)
+    if cub_at is not None:
+        mob(field, "polar_bear", cub_at, eid=21).data["baby"] = True
+    assert names(field) == ["polar_bear"] * is_danger
+
+
+def test_two_cubs_are_no_danger(field):
+    for eid, x in (20, 3), (21, 5):
+        mob(field, "polar_bear", x, eid=eid).data["baby"] = True
+    assert names(field) == []
+
+
+def test_runs_from_a_bear_with_a_cub_before_it_comes(field):
+    bear = mob(field, "polar_bear", 10)
+    mob(field, "polar_bear", 12, eid=21).data["baby"] = True
+    nearest = 10
+    for _ in range(200):
+        follow(field, bear, 1, speed=0.21)
+        nearest = min(nearest, field.bot.bot_object.position.distance(bear.position))
+    assert nearest > 4
+
+
 def test_runs_from_who_shoots_from_afar(field):
     blaze = mob(field, "blaze", 19.5)
     field.bot.dangers.on_hit(blaze, field.game_ticks)

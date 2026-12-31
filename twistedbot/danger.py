@@ -72,6 +72,8 @@ MOBS = {
     "wither_skeleton": Mob(8, height=2.4, notice=10, safe=16, can_fight=False),
     "enderman": Mob(7, health=40, height=2.9, is_neutral=True, can_fight=False),
 }
+BEAR_NOTICE = 12  # two more than its own, to be away before it comes
+NEAR_CUB = 9  # blocks to each side, with half of both bodies
 # such as a polar bear, or a blaze that shoots
 STRANGER = Mob(7, health=30, height=1.4, width=1.4, notice=22, safe=22, is_neutral=True, can_fight=False)
 
@@ -106,8 +108,9 @@ def threats(world, extra=0, followers=()):
     body, now, found = world.bot.bot_object, world.game_ticks, []
     for entity in world.entities.entities.values():
         has_hit = world.bot.dangers.has_hit(entity, now)
+        is_angry = has_hit or guards_a_cub(world, entity, extra)
         mob = MOBS.get(entity.name)
-        if mob is None and (has_hit or entity in followers) and entity.name != "player" and is_living(entity):
+        if mob is None and (is_angry or entity in followers) and entity.name != "player" and is_living(entity):
             mob = STRANGER
         if mob is None or entity.data.get("health", 1) <= 0:
             continue
@@ -115,13 +118,23 @@ def threats(world, extra=0, followers=()):
         if entity in followers and distance <= mob.safe:
             found.append((distance, entity, mob))
             continue
-        if distance > max(mob.notice, 16 * has_hit) + extra or mob.is_neutral and not has_hit:
+        if distance > max(mob.notice, 16 * has_hit) + extra or mob.is_neutral and not is_angry:
             continue
         if distance > mob.from_afar and world.bot.dangers.is_harmless(entity, now):
             continue
         if has_hit or sees(world.grid, body.position_eyelevel, entity, mob):
             found.append((distance, entity, mob))
     return [(entity, mob) for _, entity, mob in sorted(found, key=lambda threat: threat[0])]
+
+
+def guards_a_cub(world, entity, extra):
+    """A grown polar bear goes for a player within 10 blocks when a cub is near it, see PolarBearAttackPlayersGoal."""
+    if (entity.name != "polar_bear" or entity.data.get("baby")
+            or entity.position.distance(world.bot.bot_object.position) > BEAR_NOTICE + extra):
+        return False
+    ways = [other.position - entity.position for other in world.entities.entities.values()
+            if other.name == "polar_bear" and other.data.get("baby")]
+    return any(max(abs(way.x), abs(way.z)) < NEAR_CUB and abs(way.y) < NEAR_CUB / 2 + 1 for way in ways)
 
 
 def is_living(entity):
