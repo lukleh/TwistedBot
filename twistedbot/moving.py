@@ -3,12 +3,11 @@
 import copy
 import itertools
 import math
-from collections import deque
 from dataclasses import dataclass, field
 
 from . import config, fops, logbot, utils
 from .axisbox import AABB
-from .gridspace import MAX_FALL, GridSpace
+from .gridspace import GridSpace
 from .jobs import Failed, Reason
 from .pathfinding import AStar
 from .physics import Physics
@@ -21,7 +20,6 @@ MAX_WALKED = 20000  # cells, the bot can follow somebody for days
 MAX_DEPTH = 64  # of the ground under those who fly
 MAX_PLACES = 3  # to which there is a way, but none back
 MAX_WAY_BACK = 3000  # cells of the search for it
-CELLS_AT_ONCE = 10  # of it, then others can run
 MAX_POCKET = 300  # cells; who can get to more is not caught
 MAX_STEP_TICKS = 100  # after that the bot is stuck
 MAX_SQUEEZE_TICKS = 40
@@ -118,7 +116,7 @@ async def travel_once(job, coords, near, avoid, area, both_ways):
     path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area, both_ways)
     if path is None:
         avoid.clear()
-        if area.is_whole and 0 < len(area.cells) < MAX_POCKET:  # none when the search does not tell
+        if area.is_whole and len(area.cells) < MAX_POCKET:
             job.bot.no_way_from = start
         raise Failed(Reason.NO_PATH, "no path")
     if start != grid.standing_on(job.body.aabb):
@@ -173,51 +171,12 @@ def comes_to(grid, body, cell):
 
 
 async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None):
-    """Both_ways: only where the bot can get back from, if it has to on another way."""
+    """Both_ways: only over steps that the bot can also go back."""
     grid = job.world.grid
     astar = await search(job, AStar(grid, start, goals, avoid, both_ways, among))
-    if both_ways and astar.path is None:
-        goals = set(goals)
-        good = await cells_with_a_way_to(job, start)
-        if good is not None:
-            goals &= good
-        while goals:
-            astar = await search(job, AStar(grid, start, goals, avoid))
-            if astar.path is None:
-                break
-            if good is not None:
-                return astar.path
-            back = await search(job, AStar(grid, astar.path[-1], [start]))
-            if back.path is not None:
-                return astar.path
-            goals -= {astar.path[-1], *back.closed}  # from there it does not get back either
-        else:
-            return None  # the area is not known, the last search has ended at a goal
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
-
-
-async def cells_with_a_way_to(job, end):
-    """All of them, or None when they are too many. It searches from the end: up on a ledge there are few, and a search
-    from below would go over the whole plain before it knows that there is no way."""
-    space = GridSpace(job.world.grid, start=end)
-    cells, waiting = {end}, deque([end])
-    for searched in itertools.count(1):
-        if not waiting:
-            return cells
-        if len(cells) >= MAX_WAY_BACK:
-            return None
-        if searched % CELLS_AT_ONCE == 0:
-            await job.pause()
-        coords = waiting.popleft()
-        here = space.get_state_coords(coords)
-        for dx, dz in (*utils.adjacency, (0, 0)):
-            for dy in range(-2, MAX_FALL + 1):
-                before = space.get_state_coords(coords.offset(dx, dy, dz))
-                if before.coords not in cells and before.is_reachable and space.can_go(before, here):
-                    cells.add(before.coords)
-                    waiting.append(before.coords)
 
 
 async def search(job, astar, max_cells=math.inf):
