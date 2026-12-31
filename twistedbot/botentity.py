@@ -2,6 +2,8 @@ from . import (  # noqa: F401, they register what the bot can do
     collecting,
     crafting,
     eating,
+    exploring,
+    hunting,
     logbot,
     packets,
     skills,
@@ -39,6 +41,7 @@ class BotEntity:
         self.is_holding_position = True
         self.dangers = Dangers()
         self.hazards = Hazards()
+        self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.no_way_from = None  # the cell from which a search has found nearly no other
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
@@ -102,9 +105,10 @@ class BotEntity:
         self.world.protocol.send("client_tick_end")
 
     def can_sprint(self, b_obj):
-        """The server does not check it. Not in water, where it would swim, and not to jump, which pushes it on."""
+        """The server does not check it. Not in water, where it would swim, and not in a jump, which it makes longer."""
         food = self.status.food
         return (food is not None and food > TOO_HUNGRY_TO_SPRINT and not b_obj.is_jumping and not b_obj.is_sneaking
+                and (b_obj.on_ground or self.was_sprinting)
                 and not self.is_in_water(b_obj))
 
     def hold_position(self, b_obj):
