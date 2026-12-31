@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from builder import fill, make_grid
 
-from twistedbot import jobs, utils
+from twistedbot import jobs, moving, utils
 from twistedbot.botentity import BotEntity
 from twistedbot.dayclock import DayClock
 from twistedbot.jobs import Failed, Job, Reason, next_tick
@@ -133,6 +133,16 @@ def test_climbs_both_ways(kind, height, above, x, z):
     walker = Walker(shaft(kind, height, above), (x, height + 1, z))
     walker.go((5, 1, 2))
     walker.go((x, height + 1, z))
+
+
+def test_does_not_search_long_for_a_way_back_that_is_not_there(monkeypatch):
+    """From a ledge above a wide plain. A search of all of it takes ten seconds, and the bot stands there meanwhile."""
+    walker, searches = Walker(make_grid([((0, 1, 0), (2, 3, 2), "stone")], radius=5), (1, 4, 1)), []
+    monkeypatch.setattr(moving, "AStar", lambda *args: searches.append(AStar(*args)) or searches[-1])
+    start, goals = utils.Vector(1, 4, 1), [utils.Vector(6, 1, 1)]
+    assert walker.run(find_path(walker.job, start, goals, both_ways=True)) is None
+    assert walker.run(find_path(walker.job, start, goals)) is not None
+    assert 1000 < max(len(search.closed) for search in searches) < 4000
 
 
 @pytest.mark.parametrize("kind,side", [("ladder", {"facing": "west"}), ("vine", {"east": "true"})])

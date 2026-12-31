@@ -131,7 +131,7 @@ async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, amo
             astar = await search(job, AStar(grid, start, goals, avoid))
             if astar.path is None:
                 break
-            back = await search(job, AStar(grid, astar.path[-1], [start]))
+            back = await search(job, AStar(grid, astar.path[-1], [start]), MAX_WAY_BACK)
             if back.path is not None:
                 return astar.path
             goals -= {astar.path[-1], *back.closed}  # from there it does not get back either
@@ -142,8 +142,10 @@ async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, amo
     return astar.path
 
 
-async def search(job, astar):
+async def search(job, astar, max_cells=math.inf):
     for _ in astar:
+        if len(astar.closed) >= max_cells:
+            break
         await job.pause()
     return astar
 
@@ -169,12 +171,7 @@ async def can_come_back(job, path):
     states = [space.get_state_coords(coords) for coords in reversed(path)]
     if all(space.can_go(state, following) for state, following in itertools.pairwise(states)):
         return True
-    way = AStar(grid, path[-1], [path[0]])
-    for _ in way:
-        if len(way.closed) >= MAX_WAY_BACK:
-            break
-        await job.pause()
-    return way.path is not None
+    return (await search(job, AStar(grid, path[-1], [path[0]]), MAX_WAY_BACK)).path is not None
 
 
 def shorten(path, near):
