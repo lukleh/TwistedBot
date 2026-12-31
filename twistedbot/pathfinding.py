@@ -36,9 +36,9 @@ class AStar:
     when there is no path these are all that the bot can get to, unless the search `was_cut_off` by a limit.
     """
 
-    def __init__(self, grid, start, goals, avoid=()):
+    def __init__(self, grid, start, goals, avoid=(), cost_of_water=config.COST_WATER):
         """The path leads to the goal that is the easiest to get to. Avoid has pairs of neighbouring cells between which
-        the bot is not to go."""
+        the bot is not to go. For the way of a mob, water costs nothing."""
         self.graph = GridSpace(grid, start=start)
         self.start = start
         self.goals = frozenset(goals)
@@ -48,26 +48,31 @@ class AStar:
         self.path = None
         self.closed = set()
         self.was_cut_off = False
-        self.has_spoiled = False  # whether any step of the search falls on farmland
+        self.cost_of_farmland, self.cost_of_water = config.COST_FARMLAND, cost_of_water
+        self.has_spoiled = self.has_swum = False  # whether any step of the search costs more than its length for that
 
     def _estimate(self, coords):
         return min(heuristics(coords, goal) for goal in self.goals)
 
     def __iter__(self):
         t_start = time.monotonic()
-        yield from self._search(config.COST_FARMLAND)
-        if self.was_cut_off and self.path is None and self.has_spoiled:
-            self.closed, self.was_cut_off = set(), False
-            yield from self._search(0)  # when the ways around fields are too long
+        yield from self._search()
+        while self.was_cut_off and self.path is None and (self.has_swum or self.has_spoiled):
+            if self.has_swum:  # the ways around lakes are too long
+                self.cost_of_water = 0
+            else:  # and those around fields
+                self.cost_of_farmland = 0
+            self.closed, self.was_cut_off, self.has_spoiled, self.has_swum = set(), False, False, False
+            yield from self._search()
         result = "no path" if self.path is None else f"path {len(self.path)} steps long"
         log.msg(f"{result} from {self.start} to {self._goals_text()}, "
                 f"{time.monotonic() - t_start:.2f} sec, {len(self.closed)} nodes")
 
-    def _search(self, cost_of_farmland):
+    def _search(self):
         order = itertools.count()  # breaks ties, coordinates cannot be compared
         came_from = {self.start: None}
         costs = {self.start: 0}
-        lengths = {self.start: 0}  # the same without what the fields cost
+        lengths = {self.start: 0}  # the same without what the fields and the water cost
         closed = self.closed
         heap = [(self._estimate(self.start), next(order), self.start)]
         while heap:
@@ -85,9 +90,12 @@ class AStar:
                 coords = state.coords
                 step = edge_cost(current, coords)
                 length, cost = lengths[current] + step, costs[current] + step
-                if self.graph.spoils_farmland(self.graph.get_state_coords(current), state):
-                    cost += cost_of_farmland
+                if self.cost_of_farmland and self.graph.spoils_farmland(self.graph.get_state_coords(current), state):
+                    cost += self.cost_of_farmland
                     self.has_spoiled = True
+                if self.cost_of_water and state.block.is_water:
+                    cost += self.cost_of_water
+                    self.has_swum = True
                 if length > self.max_length:
                     self.was_cut_off = True
                     continue

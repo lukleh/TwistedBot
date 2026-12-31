@@ -374,6 +374,37 @@ def test_follow(bot, arena, commander):
     assert arena.position() == stopped
 
 
+@pytest.mark.parametrize("persistent", ["false", "true"])
+def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
+    """As after cutting the trunk in the middle of a tree. It does not cut what somebody has placed."""
+    y, leaves = FLOOR, f"oak_leaves[persistent={persistent},distance=1]"
+    arena(f"fill ~-2 {y + 1} -2 ~2 {y + 2} 2 {leaves}", f"fill ~-1 {y + 3} -1 ~1 {y + 3} 1 {leaves}",
+          f"setblock ~0 {y} 0 oak_log", f"fill ~0 {y + 1} 0 ~0 {y + 2} 0 air",
+          f"fill ~-3 {y + 1} -3 ~-3 {y + 3} 3 oak_log")  # beside a log the leaves do not go away on their own
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.5 {y + 1} 0.5", f"tp {COMMANDER} ~8.5 {y} 0.5")
+    commander.say("follow")
+    if persistent == "false":
+        wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
+        assert "cut a way through the leaves" in bot.log
+    else:
+        time.sleep(8)
+        assert arena.distance(0.5, 0.5) < 1
+
+
+def test_goes_around_a_lake(bot, arena, commander):
+    """It is shorter through the water."""
+    arena(f"fill ~3 {FLOOR - 2} -7 ~9 {FLOOR - 1} 7 water")
+    arena(f"tp {COMMANDER} ~13.5 {FLOOR} 0.5")
+    commander.say("follow")
+    end = time.monotonic() + 20
+    while arena.position()[0] < 10:
+        assert time.monotonic() < end, "the bot is there"
+        assert arena.position()[1] >= FLOOR
+        time.sleep(0.05)
+
+
 def test_follows_commander_in_a_minecart(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",
@@ -658,6 +689,18 @@ def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
         time.sleep(0.5)
     assert mobs_of(arena) == 1
     assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) > 5
+
+
+@pytest.mark.alone
+def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
+    """On one side is a lake, where the bot is slower. It ran there, and only some blocks each time."""
+    arena(f"clear {BOT}", f"fill ~-16 {FLOOR - 2} -9 ~-6 {FLOOR - 1} 9 water")
+    summon(arena, "creeper", 6.5, 0.5)
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        assert arena.health() == 20 and arena.position()[1] >= FLOOR
+        time.sleep(0.2)
+    assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
 
 
 @pytest.mark.alone
