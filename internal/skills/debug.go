@@ -20,7 +20,8 @@ func Debug(b *bot.Bot) {
 	b.Command(bot.Command{Verb: "debug", Help: []string{
 		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', " +
 			"'debug get 5 beef' or 'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close, " +
-			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z'"},
+			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', " +
+			"'debug shelter' builds a hut for the night around the bot"},
 		Do: func(args []string) {
 			if len(args) == 0 {
 				b.Chat.Say("debug what?")
@@ -53,6 +54,9 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 			return order, "I do not know where " + item + " comes from"
 		}
 		return Get(item, count), ""
+	}
+	if what == "shelter" {
+		return TakeShelter(), ""
 	}
 	if !slices.Contains([]string{"place", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
 		return order, "unknown subject"

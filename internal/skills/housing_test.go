@@ -1,0 +1,817 @@
+package skills
+
+import (
+	"maps"
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/blocks"
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+	"github.com/lukleh/TwistedBot/internal/wire"
+)
+
+const (
+	midnight = 18000
+	noon     = 6000
+)
+
+// lot is a server that places and breaks blocks as the official one does, see ServerPlayerGameMode.useItemOn and
+// BlockItem.place. What a block drops gets to the bot at once, without lying on the ground.
+type lot struct {
+	*game
+	isSneaking bool
+	allows     func() bool // whether the next click counts
+	useBed     func(cell geom.Cell)
+	getUp      func()
+	bites      int // begun
+	changes    int // clicks on slots
+	gotUp      int
+	isSilent   bool // does what it is told, but the answer gets lost
+	broken     []string
+	clicked    []geom.Cell
+}
+
+func onLot(t *testing.T, world *grid.Grid, cell geom.Cell, items map[string]int) *lot {
+	y := &lot{game: &game{Bot: bot.New("Boss", Basics, Upkeep), t: t}, allows: func() bool { return true }}
+	y.joins(world, cell)
+	slot := bot.MainSlot
+	for _, name := range slices.Sorted(maps.Keys(items)) {
+		for left := items[name]; left > 0; slot++ {
+			stack := protocol.Stack{Item: protocol.ItemNamed(name)}
+			stack.Count = min(left, stack.MaxStack())
+			y.Inventory.Slots[slot], left = stack, left-stack.Count
+		}
+	}
+	return y
+}
+
+// joins also again, after a lost connection.
+func (y *lot) joins(world *grid.Grid, cell geom.Cell) {
+	slots := y.Inventory.Slots
+	y.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	replaceable := []int{}
+	for _, name := range []string{"air", "water", "lava", "short_grass", "snow", "fire"} {
+		replaceable = append(replaceable, blocks.Of(testworld.State(name)).BlockID)
+	}
+	y.Tags = protocol.Tags{"block": {"replaceable": replaceable, "small_flowers": {blocks.Of(testworld.State("poppy")).BlockID}}}
+	y.Game = protocol.NewGame(y.hears, func(event protocol.Event, err error) { y.t.Errorf("%T: %v", event, err) })
+	y.Grid, y.Inventory.Slots = world, slots
+	y.Apply(protocol.PlayerPosition{Position: middle(cell)})
+	y.ticks(25)
+}
+
+func (y *lot) ticks(count int) {
+	for range count {
+		y.Tick()
+	}
+}
+
+func (y *lot) setTime(ticks int) {
+	y.Apply(protocol.SetTime{Clocks: map[string]protocol.Clock{"overworld": {Ticks: int64(ticks)}}})
+}
+
+func (y *lot) hears(name string, body []byte) {
+	r := wire.NewReader(body)
+	switch name {
+	case "player_input":
+		y.isSneaking = body[0]&32 != 0
+	case "use_item_on":
+		r.VarInt()
+		cell, face := r.Position(), protocol.Face(r.VarInt())
+		r.Bytes(3*4 + 2) // the point, inside, at the border
+		hit, ok := y.Grid.Ray(y.Body.Eyes(), geom.Direction(y.Body.Yaw, y.Body.Pitch), reachDistance+0.01, false)
+		if !y.isSneaking && (!ok || hit.Cell != cell) { // it aims before it bends down
+			y.t.Errorf("clicks on %v and looks at %v", cell, hit)
+		}
+		y.clicked = append(y.clicked, cell)
+		if y.allows() {
+			y.uses(cell, face)
+		}
+		if !y.isSilent {
+			y.Acknowledged = r.VarInt()
+		}
+	case "player_action":
+		action, cell := protocol.DigAction(r.VarInt()), r.Position()
+		state := y.Grid.At(cell)
+		if action == protocol.DigStop || action == protocol.DigStart && ticksToDig(y.Bot, state) == 0 {
+			y.breaks(cell, state)
+		}
+		r.U8() // face
+		y.Acknowledged = max(y.Acknowledged, r.VarInt())
+	case "use_item":
+		y.bites++
+	case "player_command":
+		if y.gotUp++; y.getUp != nil {
+			y.getUp()
+		}
+	case "container_click":
+		y.changes++
+		r.VarInt()
+		r.VarInt()
+		slot, button, mode := int(int16(r.U16())), int(r.U8()), r.VarInt()
+		slots := y.Inventory.Slots
+		if to := bot.FirstRowSlot + button; mode == bot.Swap && y.allows() {
+			slots[slot], slots[to] = slots[to], slots[slot]
+		}
+		y.Apply(protocol.ContainerSetContent{Slots: slots[:]})
+	}
+}
+
+func (y *lot) uses(cell geom.Cell, face protocol.Face) {
+	state, held := y.Grid.At(cell), y.Inventory.Held()
+	if state.Property("open") != "" && !y.isSneaking {
+		if state.Property("half") == "upper" {
+			cell.Y--
+		}
+		for up, half := range []string{"lower", "upper"} {
+			testworld.Put(y.Grid, cell.Offset(0, up, 0), state.Name+"[facing="+state.Property("facing")+",half="+half+
+				",open="+choice(state.Property("open") == "true", "false", "true")+"]")
+		}
+		return
+	}
+	if isBed(state.Name) && !y.isSneaking {
+		if y.useBed != nil {
+			y.useBed(cell)
+		}
+		return
+	}
+	if held.IsEmpty() || !blockNames[held.Name()] {
+		return
+	}
+	replaces := replaceableBlocks(y.Bot)
+	if !replaces.isFor(state, held.Name()) {
+		cell = cell.Add(normals[face])
+	}
+	if !replaces.isFor(y.Grid.At(cell), held.Name()) {
+		return
+	}
+	way := mainDirection(geom.Direction(y.Body.Yaw, 0))
+	side := sideName(way)
+	switch name := held.Name(); {
+	case strings.HasSuffix(name, "_door"):
+		for up, half := range []string{"lower", "upper"} {
+			testworld.Put(y.Grid, cell.Offset(0, up, 0), name+"[facing="+side+",half="+half+",open=false]")
+		}
+	case isBed(name):
+		testworld.Put(y.Grid, cell, name+"[facing="+side+",part=foot,occupied=false]")
+		testworld.Put(y.Grid, cell.Add(way), name+"[facing="+side+",part=head,occupied=false]")
+	default:
+		if blocks.Of(testworld.State(name)).IsFull && y.Body.Box().Collides(geom.CellBox(cell)) {
+			return // nothing solid into a player
+		}
+		testworld.Put(y.Grid, cell, name)
+	}
+	stack := &y.Inventory.Slots[bot.FirstRowSlot+y.Inventory.ActiveSlot]
+	if stack.Count--; stack.Count == 0 {
+		*stack = protocol.Stack{}
+	}
+}
+
+func (y *lot) breaks(cell geom.Cell, state *blocks.State) {
+	y.broken = append(y.broken, state.Name)
+	testworld.Put(y.Grid, cell, "air")
+	if isBed(state.Name) {
+		for _, side := range sidesOfCell {
+			if isBed(y.Grid.At(cell.Add(side)).Name) {
+				testworld.Put(y.Grid, cell.Add(side), "air")
+			}
+		}
+	}
+	name := state.Name
+	if name == "grass_block" {
+		name = "dirt"
+	}
+	if _, drops := toolFor(y.Bot, state, y.Inventory.Held()); drops {
+		y.gets(name)
+	}
+}
+
+func (y *lot) gets(name string) {
+	empty := -1
+	for i := bot.MainSlot; i < bot.OffhandSlot; i++ {
+		stack := &y.Inventory.Slots[i]
+		if stack.IsEmpty() && empty < 0 {
+			empty = i
+		} else if !stack.IsEmpty() && stack.Name() == name && stack.Count < stack.MaxStack() {
+			stack.Count++
+			return
+		}
+	}
+	y.Inventory.Slots[empty] = protocol.Stack{Item: protocol.ItemNamed(name), Count: 1}
+}
+
+func (y *lot) placed(names ...string) (count int) {
+	for x := -20; x <= 20; x++ {
+		for z := -20; z <= 20; z++ {
+			for up := -3; up < 8; up++ {
+				if slices.Contains(names, y.Grid.At(geom.Cell{X: x, Y: up, Z: z}).Name) {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
+func (y *lot) held(name string) int { return y.Inventory.Counts()[name] }
+
+// isSafe is whether nothing as small as a baby zombie or a spider gets from the outside to the bot: a search through all
+// cells without a full block, which does not ask the code that builds.
+func (y *lot) isSafe() bool {
+	start := y.Body.Position.Offset(0, 0.01, 0).Cell()
+	seen, waiting := map[geom.Cell]bool{start: true}, []geom.Cell{start}
+	for i := 0; i < len(waiting); i++ {
+		if waiting[i].Distance(start) > 8 {
+			return false
+		}
+		for _, way := range normals {
+			next := waiting[i].Add(way)
+			if state := y.Grid.At(next); !seen[next] && !state.IsFull && !strings.HasSuffix(state.Name, "_door") {
+				seen[next] = true
+				waiting = append(waiting, next)
+			}
+		}
+	}
+	return true
+}
+
+func (y *lot) wants(what string, got, want any) {
+	y.t.Helper()
+	if got != want {
+		y.t.Errorf("%s: %v instead of %v", what, got, want)
+	}
+}
+
+func (y *lot) wantsEnd(order bot.Order, reason routine.Reason, detail string) {
+	y.t.Helper()
+	if outcome := y.ends(order, 6000); outcome.Reason != reason || !strings.Contains(outcome.Detail, detail) {
+		y.t.Fatalf("%s: %q %s instead of %q %s", outcome.Title, outcome.Reason, outcome.Detail, reason, detail)
+	}
+}
+
+// alone is the order to live alone, of which here only the needs count.
+func alone() bot.Order {
+	return bot.Order{Skill: liveAlone, Title: liveAlone, GoesOn: true, Run: func(j *bot.Job) {
+		for {
+			j.LookAfterItself()
+			j.Tick()
+		}
+	}}
+}
+
+var origin = geom.Cell{Y: 1}
+
+func shelterAt(what design) bot.Order {
+	return bot.Order{Skill: "shelter for test", Title: "shelter", Run: func(j *bot.Job) { takeShelter(j, what) }}
+}
+
+// ---- a hut
+
+// Eight blocks around the bot, the roof, and one that holds it.
+func TestHutInTheOpen(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.wants("safe", y.isSafe(), true)
+	y.wants("in the walls", y.placed("oak_planks"), 10)
+	y.ticks(300)
+	y.wants("it stays", y.placed("oak_planks"), 10)
+	y.setTime(noon)
+	y.ticks(1500)
+	y.wants("left in the morning", y.placed("oak_planks"), 0)
+	y.wants("in the bag again", y.held("oak_planks"), 12)
+	if housingOf(y.Bot).hut != nil {
+		t.Error("it still thinks of the hut")
+	}
+}
+
+// The trunk is a part of the wall and holds the roof. Exactly enough blocks are enough.
+func TestHutBesideATree(t *testing.T) {
+	world := testworld.Flat()
+	testworld.Fill(world, geom.Cell{X: 4, Y: 1}, geom.Cell{X: 4, Y: 5}, "oak_log")
+	y := onLot(t, world, origin, map[string]int{"oak_planks": 7})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.wants("safe", y.isSafe(), true)
+	y.wants("in the walls", y.placed("oak_planks"), 7)
+}
+
+func TestDoesNotBeginAHutThatWouldStayOpen(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 9})
+	y.wantsEnd(TakeShelter(), routine.Missing, "need 10")
+	y.wants("placed", y.placed("oak_planks"), 0)
+}
+
+// Stone would be lost without a pickaxe, so it comes last.
+func TestTakesStoneLast(t *testing.T) {
+	y := onLot(t, testworld.New(2, "dirt"), origin, map[string]int{"oak_planks": 8, "cobblestone": 20})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.wants("stone in the walls", y.placed("cobblestone"), 2)
+}
+
+func TestNoHutOnSlabs(t *testing.T) {
+	world := testworld.New(2, "oak_slab[type=bottom]")
+	testworld.Fill(world, geom.Cell{X: -32, Y: -1, Z: -32}, geom.Cell{X: 31, Y: -1, Z: 31}, "sand")
+	y := onLot(t, world, geom.Cell{}, map[string]int{"oak_planks": 30})
+	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.5, Y: 0.5, Z: 0.5}})
+	y.wantsEnd(TakeShelter(), routine.NotFound, "no place")
+	y.wants("placed", y.placed("oak_planks"), 0)
+}
+
+// Also before one for which the bot does not have to walk.
+func TestOpensItsHutBeforeAnOrder(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.wantsEnd(HoldItem("stick"), "", "")
+	y.wants("left", y.placed("oak_planks"), 0)
+	y.wants("in the bag again", y.held("oak_planks"), 12)
+}
+
+// What somebody else has placed there stays, also when it is of the same kind.
+func TestTakesOnlyItsOwnBlocks(t *testing.T) {
+	for _, name := range []string{"bricks", "oak_planks"} {
+		y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
+		y.setTime(midnight)
+		y.wantsEnd(TakeShelter(), "", "")
+		cell := housingOf(y.Bot).hut.blocks[2].cell
+		testworld.Put(y.Grid, cell, "air")
+		testworld.Put(y.Grid, cell, name)
+		y.wantsEnd(HoldItem("stick"), "", "")
+		y.wants("the other one", y.Grid.At(cell).Name, name)
+		y.wants("in the bag again", y.held("oak_planks"), 11)
+	}
+}
+
+// Earth in a wall becomes grass when it is light. It is still that of the bot, and drops earth.
+func TestGrassGrowsOverItsHut(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	testworld.Put(y.Grid, housingOf(y.Bot).hut.plan.inside[0].Offset(0, 2, 0), "grass_block")
+	y.setTime(noon)
+	y.ticks(1500)
+	y.wants("in the bag again", y.held("dirt"), 12)
+	y.wants("left", y.placed("dirt", "grass_block"), 0)
+}
+
+// Whatever ends the order, nothing is left of a hut that is not closed.
+func TestNothingIsLeftOfHalfAHut(t *testing.T) {
+	for _, ends := range []string{"stop", "order", "refused"} {
+		y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
+		y.setTime(midnight)
+		y.Jobs.Give(TakeShelter())
+		if ends == "refused" {
+			y.allows = func() bool { return len(y.clicked) < 5 }
+		}
+		for range 1000 {
+			if y.Tick(); len(y.clicked) >= 4 {
+				break
+			}
+		}
+		switch ends {
+		case "stop":
+			y.Jobs.Stop()
+		case "order":
+			y.Jobs.Give(HoldItem("stick"))
+		}
+		y.ticks(100)
+		y.ticks(3000)
+		y.wants(ends+": left", y.placed("oak_planks"), 0)
+		y.wants(ends+": in the bag again", y.held("oak_planks"), 12)
+	}
+}
+
+// After a new connection it still knows its blocks and stays in until the morning.
+func TestStaysInItsHutAfterANewConnection(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	cell := standsOn(y.Bot).cell
+	world := testworld.New(0, "")
+	for _, column := range y.Grid.Columns() {
+		world.Load(y.Grid.Chunk(column))
+	}
+	y.joins(world, cell)
+	y.ticks(100) // the time is not known yet
+	y.wants("in the walls", y.placed("oak_planks"), 10)
+	y.setTime(midnight)
+	y.ticks(300)
+	y.wants("in the walls", y.placed("oak_planks"), 10)
+	y.setTime(noon)
+	y.ticks(1500)
+	y.wants("in the bag again", y.held("oak_planks"), 12)
+}
+
+// The connection ends right after a click, so the bot has never heard whether the block is there.
+func TestKnowsABlockWhoseAnswerWasLost(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y.setTime(midnight)
+	y.Jobs.Give(TakeShelter())
+	y.isSilent = true
+	for range 200 {
+		if y.Tick(); len(y.clicked) > 0 {
+			break
+		}
+	}
+	y.Jobs.Stop()
+	world := testworld.New(0, "")
+	for _, column := range y.Grid.Columns() {
+		world.Load(y.Grid.Chunk(column))
+	}
+	y.isSilent = false
+	y.joins(world, origin)
+	y.setTime(noon)
+	y.ticks(500)
+	y.wants("in the bag again", y.held("oak_planks"), 12)
+}
+
+// Something has pushed it out of the open hut at night. It takes its blocks first and does not lie down on the way.
+func TestTakesItsHutBeforeItGoesToBed(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "white_bed": 1})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.useBed = func(geom.Cell) {
+		y.wants("in the bag before it lies down", y.held("oak_planks"), 11)
+	}
+	testworld.Put(y.Grid, origin.Offset(1, 0, 0), "air")
+	testworld.Put(y.Grid, origin.Offset(1, 1, 0), "air")
+	y.gets("oak_planks") // one of the two that are lost
+	y.Apply(protocol.PlayerPosition{Position: middle(geom.Cell{X: 7, Y: 1})})
+	y.ticks(2000)
+	y.wants("went to bed", y.held("white_bed"), 0)
+}
+
+// The plan was made for what it sees from there.
+func TestStandsInTheMiddle(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, nil)
+	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.31, Y: 1, Z: 0.69}})
+	y.wantsEnd(bot.Order{Skill: "stand", Title: "stand", Run: func(j *bot.Job) { standIn(j, origin) }}, "", "")
+	if y.Body.Position.Distance(middle(origin)) > aboutTheMiddle {
+		t.Error("at", y.Body.Position)
+	}
+}
+
+func TestLeavesAHutThatIsFarAway(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 20.5, Y: 1, Z: 20.5}})
+	y.ticks(200)
+	y.wants("left", y.placed("oak_planks"), 10)
+	if housingOf(y.Bot).hut != nil {
+		t.Error("it still thinks of the hut")
+	}
+}
+
+// On a small island in a swamp the walls stand in shallow water.
+func TestHutInASwamp(t *testing.T) {
+	world := testworld.New(2, "water[level=0]")
+	testworld.Fill(world, geom.Cell{X: -32, Y: -1, Z: -32}, geom.Cell{X: 31, Y: -1, Z: 31}, "clay")
+	testworld.Put(world, geom.Cell{}, "clay")
+	testworld.Put(world, geom.Cell{X: 1, Y: 1}, "lily_pad")
+	y := onLot(t, world, origin, map[string]int{"oak_planks": 20})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	y.wants("safe", y.isSafe(), true)
+	y.setTime(noon)
+	y.ticks(2500)
+	y.wants("in the bag again", y.held("oak_planks"), 20)
+}
+
+// ---- a room
+
+func TestRoomInTheOpen(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": blocksForRoom, "white_bed": 1})
+	y.setTime(duskTicks)
+	y.wantsEnd(shelterAt(roomDesign), "", "")
+	y.wants("safe", y.isSafe(), true)
+	y.wants("in the walls", y.placed("oak_planks"), blocksForRoom)
+	foot, ok := placedBed(y.Bot)
+	if !ok || y.Grid.At(foot).Property("part") != "foot" || standsOn(y.Bot).cell.Distance(foot) != 1 {
+		t.Error("the bed:", foot, y.Grid.At(foot))
+	}
+	y.setTime(noon)
+	y.ticks(3000)
+	y.wants("in the bag again", y.held("oak_planks"), blocksForRoom)
+	y.wants("beds", y.held("white_bed"), 1)
+	if _, ok := placedBed(y.Bot); ok {
+		t.Error("it still thinks that its bed stands there")
+	}
+}
+
+func TestTooFewBlocksForARoom(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": blocksForRoom - 1, "white_bed": 1})
+	y.wantsEnd(shelterAt(roomDesign), routine.Missing, "need 20")
+	y.wants("placed", y.placed("oak_planks"), 0)
+}
+
+// Among trees, stones, pools and steps. In the morning nothing is left.
+func TestRoomWhereverItIs(t *testing.T) {
+	places := 0
+	for seed := range 60 {
+		random, world := rand.New(rand.NewSource(int64(seed))), testworld.Flat()
+		testworld.Fill(world, geom.Cell{X: -20, Y: -1, Z: -20}, geom.Cell{X: 20, Y: -1, Z: 20}, "stone")
+		for range 25 {
+			x, z := random.Intn(19)-9, random.Intn(19)-9
+			if max(x, -x)+max(z, -z) <= 1 {
+				continue
+			}
+			if random.Intn(4) == 0 {
+				testworld.Put(world, geom.Cell{X: x, Z: z}, "water[level=0]")
+			} else {
+				testworld.Fill(world, geom.Cell{X: x, Y: 1, Z: z}, geom.Cell{X: x + random.Intn(2), Y: 1 + random.Intn(4), Z: z}, "stone")
+			}
+		}
+		y := onLot(t, world, origin, map[string]int{"oak_planks": 26, "white_bed": 1})
+		y.setTime(duskTicks)
+		outcome := y.ends(shelterAt(roomDesign), 6000)
+		if outcome.Reason == routine.NotFound {
+			y.wants("placed", y.placed("oak_planks"), 0)
+			continue
+		}
+		places++
+		if outcome.Reason != "" || !y.isSafe() {
+			t.Error(seed, outcome.Reason, outcome.Detail, y.isSafe())
+		}
+		y.setTime(noon)
+		y.ticks(3000)
+		if y.placed("oak_planks") != 0 || y.held("oak_planks") != 26 || y.held("white_bed") != 1 {
+			t.Error(seed, "left:", y.placed("oak_planks"), "in the bag:", y.held("oak_planks"), y.held("white_bed"))
+		}
+	}
+	if places < 45 {
+		t.Error("only", places, "rooms of 60")
+	}
+}
+
+// ---- out of a closed place
+
+func closedBox(world *grid.Grid, name string) {
+	testworld.Fill(world, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 1, Y: 3, Z: 1}, name)
+	testworld.Fill(world, origin, geom.Cell{Y: 2}, "air")
+}
+
+// The program was started again, and it does not know that these are its walls.
+func TestGetsOutOfAHutThatItHasForgotten(t *testing.T) {
+	for _, name := range []string{"oak_planks", "dirt", "stone", "bricks"} {
+		world := testworld.Flat()
+		closedBox(world, name)
+		y := onLot(t, world, origin, nil)
+		y.setTime(midnight)
+		y.Jobs.Give(alone())
+		y.ticks(300)
+		y.wants(name+": broken at night", len(y.broken), 0)
+		y.setTime(noon)
+		y.ticks(2000)
+		y.wants(name+": it is closed in", y.isSafe(), name == "bricks")
+		if len(y.broken) > 2 {
+			t.Error(name, "it has broken more than its way:", y.broken)
+		}
+	}
+}
+
+func TestDoesNotDigOutOfAPlayersRoom(t *testing.T) {
+	world := testworld.Flat()
+	closedBox(world, "oak_planks")
+	testworld.Fill(world, geom.Cell{X: 1, Y: 1}, geom.Cell{X: 1, Y: 2}, "air")
+	testworld.Fill(world, geom.Cell{X: 2, Y: 1}, geom.Cell{X: 2, Y: 2}, "oak_planks")
+	y := onLot(t, world, origin, nil)
+	y.setTime(noon)
+	y.Apply(protocol.AddEntity{Entity: 5, UUID: wire.UUID{1}, Type: 0, Position: middle(geom.Cell{X: 1, Y: 1})})
+	y.Entities.Get(5).Name = "player"
+	y.Jobs.Give(alone())
+	y.ticks(500)
+	y.wants("broken", len(y.broken), 0)
+}
+
+// Water behind the wall comes in when it is dug.
+func TestDoesNotDigIntoWater(t *testing.T) {
+	world := testworld.Flat()
+	testworld.Fill(world, geom.Cell{X: -8, Y: 1, Z: -8}, geom.Cell{X: 8, Y: 8, Z: 8}, "water[level=0]")
+	closedBox(world, "dirt")
+	y := onLot(t, world, origin, nil)
+	y.setTime(noon)
+	y.Jobs.Give(alone())
+	y.ticks(500)
+	y.wants("broken", len(y.broken), 0)
+}
+
+// ---- the night
+
+// In the evening it builds its room and lies down when it is dark. In the morning it goes with all of it.
+func TestNightInARoom(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 24, "white_bed": 1})
+	y.setTime(duskTicks + 100)
+	y.Jobs.Give(alone())
+	y.ticks(1500)
+	y.wants("safe", y.isSafe(), true)
+	foot, _ := placedBed(y.Bot)
+	y.wants("clicks on the bed before it is dark", slices.Contains(y.clicked, foot), false)
+	y.setTime(darkTicks)
+	y.ticks(200)
+	y.wants("clicks on the bed", slices.Contains(y.clicked, foot), true)
+	y.setTime(24000) // as after sleeping
+	y.ticks(3000)
+	y.wants("in the bag again", y.held("dirt"), 24)
+	y.wants("beds", y.held("white_bed"), 1)
+}
+
+// Without a bed it is closed in, and there it does what somebody has given it to do, but only as long as it is dark.
+func TestDoesSomethingMeanwhile(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
+	did := 0
+	housingOf(y.Bot).meanwhile = func(j *bot.Job) {
+		if did++; !y.isSafe() {
+			t.Error("not closed in")
+		}
+		if did == 3 {
+			routine.Fail(routine.Missing, "nothing left to do")
+		}
+	}
+	y.setTime(midnight)
+	y.Jobs.Give(alone())
+	y.ticks(1000)
+	if did < 5 {
+		t.Error("only", did, "times")
+	}
+	y.setTime(noon)
+	y.ticks(1500)
+	before := did
+	y.ticks(500)
+	y.wants("by day", did, before)
+	y.wants("in the bag again", y.held("dirt"), 12)
+}
+
+// Something has blown a hole into the wall.
+func TestClosesItsHutAgain(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 14})
+	y.setTime(midnight)
+	y.Jobs.Give(alone())
+	y.ticks(1000)
+	y.wants("safe", y.isSafe(), true)
+	testworld.Put(y.Grid, standsOn(y.Bot).cell.Offset(1, 0, 0), "air")
+	testworld.Put(y.Grid, standsOn(y.Bot).cell.Offset(1, 1, 0), "air")
+	y.ticks(500)
+	y.wants("safe again", y.isSafe(), true)
+	y.setTime(noon)
+	y.ticks(2000)
+	y.wants("left", y.placed("dirt"), 0)
+}
+
+// ---- a home
+
+var forHome = map[string]int{"oak_planks": blocksForHome, "oak_door": 1, "crafting_table": 1, "furnace": 1,
+	"torch": torchesInHome, "white_bed": 1, "wooden_axe": 1}
+
+func TestBuildsAHome(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, forHome)
+	y.setTime(1000)
+	y.wantsEnd(BuildHome(), "", "")
+	mine, ok := homeOf(y.Bot)
+	if !ok {
+		t.Fatal("it has no home")
+	}
+	y.wants("torches", y.placed("torch"), 3)
+	for cell, name := range map[geom.Cell]string{mine.door(): "oak_door", mine.table(): "crafting_table",
+		mine.furnace(): "furnace", mine.bed(): "white_bed", mine.bed().Add(mine.Inwards): "white_bed"} {
+		y.wants("at "+cell.String(), y.Grid.At(cell).Name, name)
+	}
+	if way := y.Grid.At(mine.door()).Property("facing"); (way == "north" || way == "south") != (mine.Inwards.X == 0) {
+		t.Error("the door stands across", way, mine.Inwards)
+	}
+	y.wantsEnd(trip(mine.at(3, -6)), "", "")
+	y.wantsEnd(bot.Order{Skill: "home", Title: "home", Run: func(j *bot.Job) { goHome(j, mine) }}, "", "")
+	y.wants("safe", y.isSafe(), true)
+	y.wants("it stays", y.placed("oak_planks") > 30, true)
+
+	// A creeper has made a hole. Only that is built again, and no second house.
+	testworld.Put(y.Grid, mine.at(2, 1), "air")
+	testworld.Put(y.Grid, mine.table(), "air")
+	if _, ok := homeOf(y.Bot); ok {
+		t.Error("a home with a hole")
+	}
+	y.gets("crafting_table")
+	y.gets("oak_planks")
+	clicks := len(y.clicked)
+	y.wantsEnd(BuildHome(), "", "")
+	if again, ok := homeOf(y.Bot); !ok || again != mine || len(y.clicked)-clicks > 4 {
+		t.Error("not the same home:", again, mine, len(y.clicked)-clicks)
+	}
+}
+
+// The order ends in the middle, and the bot goes on with the same house later.
+func TestGoesOnWithItsHome(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, forHome)
+	y.setTime(1000)
+	y.Jobs.Give(BuildHome())
+	for range 3000 {
+		if y.Tick(); len(y.clicked) >= 20 {
+			break
+		}
+	}
+	y.Jobs.Stop()
+	y.ticks(300)
+	y.wants("broken", len(y.broken), 0)
+	y.Apply(protocol.PlayerPosition{Position: middle(geom.Cell{X: 14, Y: 1, Z: 14})})
+	y.wantsEnd(BuildHome(), "", "")
+	if _, ok := homeOf(y.Bot); !ok || len(y.broken) > 0 {
+		t.Error("it is not whole, or something was taken away:", y.broken)
+	}
+}
+
+func TestDoesNotBeginAHomeWithoutADoor(t *testing.T) {
+	items := maps.Clone(forHome)
+	delete(items, "oak_door")
+	y := onLot(t, testworld.Flat(), origin, items)
+	y.wantsEnd(BuildHome(), routine.Missing, "no door")
+	y.wants("placed", y.placed("oak_planks"), 0)
+}
+
+// ---- the checks of a plan
+
+func TestChecksOfAPlan(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, nil)
+	view, rules := y.Grid.Freeze(), rulesFor(y.Bot)
+	of := func(change func(*blueprint)) string {
+		plan := homePlan(home{Dimension: "overworld", Entrance: origin, Inwards: geom.Cell{Z: 1}})
+		change(plan)
+		return plan.settle(t.Context(), view, rules)
+	}
+	without := func(is func(part) bool) func(*blueprint) {
+		return func(p *blueprint) { p.parts = slices.DeleteFunc(p.parts, is) }
+	}
+	h := home{Entrance: origin, Inwards: geom.Cell{Z: 1}}
+	for _, c := range []struct {
+		name   string
+		change func(*blueprint)
+		wants  string
+	}{
+		{"as it is", func(*blueprint) {}, ""},
+		{"without a wall", without(func(p part) bool { return p.cell == h.at(2, 1) }), "open"},
+		{"a dark one", func(p *blueprint) {
+			for i := range p.parts {
+				if p.parts[i].of == torchStuff && !p.parts[i].isOutside {
+					p.parts[i].cell = h.at(1, 0).Offset(0, 1, 0) // nothing holds it there
+				}
+			}
+		}, "dark"},
+		{"a cell that nobody gets to", func(p *blueprint) {
+			for i := range p.parts {
+				if p.parts[i].of == furnaceStuff {
+					p.parts[i].cell = h.at(0, 2)
+				}
+				if p.parts[i].of == tableStuff {
+					p.parts[i].cell = h.at(1, 3)
+				}
+			}
+			p.parts = append(p.parts, part{cell: h.at(1, 2), of: homeStuff, isInner: true}, part{cell: h.at(1, 2).Offset(0, 1, 0), of: homeStuff, isInner: true},
+				part{cell: h.at(0, 2).Offset(0, 1, 0), of: homeStuff, isInner: true})
+		}, "reached"},
+	} {
+		if got := of(c.change); got != c.wants && (c.wants == "" || !strings.Contains(got, c.wants)) {
+			t.Errorf("%s: %q instead of %q", c.name, got, c.wants)
+		}
+	}
+}
+
+// A door and a bed stand as the bot looks when it places them, so from beside them it must not click.
+func TestLooksTheRightWay(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, nil)
+	replaces, cell := replaceableBlocks(y.Bot), geom.Cell{Y: 1, Z: 2}
+	for _, c := range []struct {
+		from  geom.Cell
+		sees  bool
+		looks geom.Cell
+	}{{geom.Cell{Y: 1}, true, geom.Cell{Z: 1}}, {geom.Cell{X: 3, Y: 1, Z: 1}, false, geom.Cell{Z: 1}},
+		{geom.Cell{X: 3, Y: 1, Z: 1}, true, geom.Cell{X: -1}}} {
+		for _, of := range []*stuff{bedStuff, doorStuff} {
+			find := part{cell: cell, of: of, facing: c.looks}.finder(of.items[0], replaces)
+			_, sees := find(&y.Grid.View, middle(c.from).Offset(0, eyeLevel, 0))
+			y.wants(of.name, sees, c.sees)
+		}
+	}
+}
+
+func TestSeesItAlsoWhenItStandsABitBeside(t *testing.T) {
+	onlyFrom := func(isRight func(geom.Vec) bool) finder {
+		return func(_ *grid.View, eyes geom.Vec) (touch, bool) { return touch{}, isRight(eyes) }
+	}
+	for _, c := range []struct {
+		is   func(geom.Vec) bool
+		sees bool
+	}{{func(geom.Vec) bool { return true }, true}, {func(eyes geom.Vec) bool { return eyes.X < 0.55 }, false},
+		{func(eyes geom.Vec) bool { return eyes.Z > 0.45 }, false}} {
+		if isSeen(nil, onlyFrom(c.is), origin, eyeLevel) != c.sees {
+			t.Error("not", c.sees)
+		}
+	}
+}

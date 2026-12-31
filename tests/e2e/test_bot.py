@@ -1626,6 +1626,27 @@ def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
     wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
 
 
+def test_gets_out_of_a_hut_that_it_does_not_remember(bot, arena, commander):
+    """The program was started again. It knows neither that it has built this nor when."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"fill ~-1 {y} -1 ~1 {y + 2} 1 oak_planks", f"fill ~ {y} 0 ~ {y + 1} 0 air")
+    arena.sign(0, y, 9, "waypoint", BASE)
+    time.sleep(1)
+    go(arena, commander, 0, y, 9)
+
+
+@pytest.mark.alone
+def test_takes_shelter_on_an_island_in_a_swamp(bot, arena, commander, night):
+    """The walls stand in the water, and nothing comes in under them."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 20", f"setblock ~ {y - 1} 0 clay",
+          f"fill ~-6 {y - 1} -6 ~6 {y - 1} 6 water replace grass_block", f"setblock ~1 {y} 0 lily_pad")
+    ask(commander, "debug shelter", timeout=60)
+    assert is_closed_in(arena)
+    arena("time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 20, 90, "the bot has its blocks back")
+
+
 # ---- alone
 
 @pytest.fixture

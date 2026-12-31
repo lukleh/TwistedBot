@@ -68,6 +68,11 @@ func takesItIn(state *blocks.State, face protocol.Face, item string) bool {
 
 // toPlace finds a side of a neighbouring block, or the grass that is there.
 func toPlace(cell geom.Cell, item string, replaces replaceable) finder {
+	return toPlaceFrom(cell, item, replaces, func(geom.Vec) bool { return true })
+}
+
+// toPlaceFrom uses only those where the bot looks the right way: a bed and a door stand as it looks.
+func toPlaceFrom(cell geom.Cell, item string, replaces replaceable, isRight func(way geom.Vec) bool) finder {
 	return func(view *grid.View, eyes geom.Vec) (touch, bool) {
 		state := view.At(cell)
 		if !replaces.isFor(state, item) {
@@ -76,7 +81,7 @@ func toPlace(cell geom.Cell, item string, replaces replaceable) finder {
 		if len(state.Outline) > 0 { // it is in the way of all others
 			click, ok := onBlock(cell)(view, eyes)
 			click.face = protocol.Up
-			return click, ok
+			return click, ok && isRight(click.point.Sub(eyes))
 		}
 		for _, face := range facesToPlace {
 			normal := normals[face]
@@ -88,7 +93,7 @@ func toPlace(cell geom.Cell, item string, replaces replaceable) finder {
 			for _, box := range neighbour.Outline {
 				point := middleOfSide(box.At(at), normal)
 				way := point.Sub(eyes)
-				if way.X*float64(normal.X)+way.Y*float64(normal.Y)+way.Z*float64(normal.Z) >= 0 || way.Size() > reachDistance {
+				if way.X*float64(normal.X)+way.Y*float64(normal.Y)+way.Z*float64(normal.Z) >= 0 || way.Size() > reachDistance || !isRight(way) {
 					continue
 				}
 				if hit, ok := view.Ray(eyes, way, 1+inside, false); ok && hit.Cell == at {
