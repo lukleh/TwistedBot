@@ -1970,6 +1970,42 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 
 @pytest.mark.alone
+def test_makes_a_double_chest_when_its_chest_is_full(arena, commander, morning, tmp_path):
+    """Nothing in it is rubble. Until there is room the bot does not go home for nothing, and it remembers the room."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    trifles = ["arrow", "feather", "leather", "bone", "bow", "egg", "acacia_door", "black_wool", "white_wool",
+               "oak_sapling", "acacia_sapling", "white_banner", "string", "gunpowder", "clay_ball", "flint", "ink_sac",
+               "glowstone_dust", "redstone", "lapis_lazuli", "quartz", "paper", "book", "slime_ball", "blaze_rod",
+               "ghast_tear", "gold_nugget"]
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        chest = f"~{x - MIDDLE} {y} {z}"
+        arena(*(f"item replace block {chest} container.{slot} with {name}" for slot, name in enumerate(trifles)))
+        arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
+        bot.wait_for("made a double chest at", 90)
+        arena(*(f"give {BOT} {name}" for name in trifles[:6]))  # that is worth the way
+        wait_until(lambda: held(arena, "raw_copper") == 0, 60, "it puts away what had no room")
+        assert any("passed" in arena(f"execute if block {chest} chest[type={side}]") for side in ("left", "right"))
+        assert bot.count("made a double chest at") == 1
+        assert bot.count("my chest is full") <= 1, "it goes home for nothing"
+        assert held(arena, "chest") == 0 and bot.count("my home is at") == 1
+    finally:
+        print(bot.log)
+        bot.stop()
+    file, = tmp_path.glob("*.json")
+    things = json.loads(file.read_text())["things"]
+    assert [thing["chest"]["slots"] for thing in things if thing["kind"] == "chest"] == [54]
+
+
+@pytest.mark.alone
 def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
     """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
     options = "--memory", str(tmp_path)

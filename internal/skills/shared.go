@@ -113,6 +113,9 @@ func (h home) table() geom.Cell   { return h.at(1, 3) }
 func (h home) furnace() geom.Cell { return h.at(1, 2) }
 func (h home) chest() geom.Cell   { return h.at(1, 1) }
 
+// otherHalf is where a second chest makes a double chest of the first one.
+func (h home) otherHalf() geom.Cell { return h.at(1, 0) }
+
 // furniture that is of use to the bot, for the bed where its head is. The chest comes later.
 func (h home) furniture() []geom.Cell {
 	return []geom.Cell{h.table(), h.furnace(), h.bed().Add(h.Inwards)}

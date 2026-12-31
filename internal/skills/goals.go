@@ -53,6 +53,7 @@ type facts struct {
 	chest     map[string]int
 	hasChest  bool
 	isTooFull bool           // there is something to put away
+	needsHalf bool           // the chest is full, and there is room to make a double chest of it
 	bed       string         // that the bot has placed somewhere, empty for none
 	toBed     int            // ticks
 	sheep     map[string]int // that it sees, by the wool
@@ -210,7 +211,7 @@ func addGoals(p *plan.Planner[facts]) {
 			simpleStep("build my home", ticksToBuild, buildHome)}}
 	})
 	p.Goal("chest", func(f facts) []plan.Way {
-		if !f.hasHome || f.hasChest {
+		if !f.hasHome || f.hasChest && !f.needsHalf {
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: []string{"chest"}, Count: 1},
@@ -487,8 +488,9 @@ func factsOf(b *bot.Bot) facts {
 		distance := home.Entrance.Vec().Distance(b.Body.Position)
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning = isInUse(b, home.furnace())
-		if _, ok := chestAtHome(b); ok {
+		if c, ok := chestAtHome(b); ok {
 			f.hasChest, f.chest, f.isTooFull = true, inChests(b), len(surplus(b)) > 0
+			f.needsHalf = needsHalf(b, c)
 		}
 	} else {
 		f.repair = toRepair(b)
