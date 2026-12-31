@@ -1,0 +1,156 @@
+"""Getting out of a tree. While the bot cuts one it climbs on the leaves and into them, and then there may be no way for
+it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something."""
+
+import heapq
+import itertools
+
+from . import logbot, utils
+from .attached import holds_something
+from .digging import aim_at, dig, stand_still
+from .gridspace import MAX_FALL, GridSpace
+from .jobs import Failed, Reason, need
+from .moving import MAX_POCKET, Step, walk_step
+
+log = logbot.getlogger("LEAVES")
+
+MAX_CELLS = 600  # through which it looks for a way
+COST_OF_CUTTING = 3  # steps, for each block
+MAX_CUTS = 40
+MAX_FALL_TICKS = 40
+
+
+def is_grown_leaf(state):
+    return state.name.endswith("_leaves") and state.properties["persistent"] == "false"
+
+
+@need
+def caught(world):
+    """After a search that has not found a way from here."""
+    here = world.grid.standing_on(world.bot.bot_object.aabb)
+    return cut_a_way_out if here is not None and here == world.bot.no_way_from else None
+
+
+async def cut_a_way_out(job):
+    grid = job.world.grid
+    start, job.bot.no_way_from = job.bot.no_way_from, None
+    pocket = await cells_from(job, start)
+    if len(pocket) >= MAX_POCKET:
+        return
+    way = await way_out(job, start, pocket)
+    if way is None:
+        raise Failed(Reason.NO_PATH, "I cannot get out of here")
+    log.msg(f"cut a way through the leaves from {start} to {way[-1][0]}")
+    for cell, leaves in way:
+        for coords in leaves:
+            if is_grown_leaf(grid.get_state(*coords.tuple)):
+                await cut(job, coords)
+        await go(job, cell)
+
+
+async def cells_from(job, start):
+    """All that the bot can get to, but not more than the greatest pocket."""
+    space, found, left = GridSpace(job.world.grid, start), {start}, [start]
+    while left and len(found) < MAX_POCKET:
+        for state in space.neighbours_of(left.pop()):
+            if state.coords not in found:
+                found.add(state.coords)
+                left.append(state.coords)
+        await job.pause()
+    return found
+
+
+async def way_out(job, start, pocket):
+    """Steps with the leaves to cut before each. The way ends where the bot can go on without cutting."""
+    small, order = set(pocket), itertools.count()
+    costs, came_from, heap, closed = {start: 0}, {start: None}, [(0, next(order), start)], set()
+    while heap and len(closed) < MAX_CELLS:
+        cost, _, current = heapq.heappop(heap)
+        if current in closed:
+            continue
+        closed.add(current)
+        if current not in small:
+            cells = await cells_from(job, current)
+            if len(cells) >= MAX_POCKET:
+                return steps_to(came_from, current)
+            small |= cells
+        for cell, leaves in steps_from(job.world, current):
+            total = cost + 1 + COST_OF_CUTTING * len(leaves)
+            if total < costs.get(cell, total + 1):
+                costs[cell], came_from[cell] = total, (current, leaves)
+                heapq.heappush(heap, (total, next(order), cell))
+        await job.pause()
+    return None
+
+
+def steps_to(came_from, cell):
+    steps = []
+    while came_from[cell] is not None:
+        before, leaves = came_from[cell]
+        steps.append((cell, leaves))
+        cell = before
+    return steps[::-1]
+
+
+def steps_from(world, cell):
+    """To the four sides, also up a block, and down through the leaf under the bot."""
+    grid = world.grid
+    for dx, dz in utils.cross:
+        for dy in 1, 0:
+            beside = cell.offset(dx, dy, dz)
+            way = [beside.offset(dy=1), beside]
+            if dy:
+                way.append(cell.offset(dy=2))  # to jump
+            if all(can_pass(world, coords) for coords in way):
+                leaves = [coords for coords in way if is_leaf(grid, coords)]
+                yield from fall(world, beside, leaves, 0 if dy else MAX_FALL)
+    below = cell.offset(dy=-1)
+    if is_leaf(grid, below) and can_pass(world, below):
+        yield from fall(world, below, [below], MAX_FALL - 1)
+
+
+def fall(world, cell, leaves, most):
+    """Where the bot lands when it comes to the cell and has cut the leaves. Other leaves hold it. A fence is too high
+    to jump on it."""
+    for depth in range(most + 1):
+        landing = cell.offset(dy=-depth)
+        if not can_pass(world, landing):
+            return
+        floor = world.grid.get_state(*landing.offset(dy=-1).tuple)
+        if floor.collision:
+            if not floor.is_harmful and max(box[4] for box in floor.collision) <= 1:
+                yield landing, leaves
+            return
+
+
+def is_leaf(grid, coords):
+    return is_grown_leaf(grid.get_state(*coords.tuple))
+
+
+def can_pass(world, coords):
+    state = world.grid.get_state(*coords.tuple)
+    if is_grown_leaf(state):
+        return not holds_something(world, coords)
+    return not (state.collision or state.is_harmful or state.fluid_amount)
+
+
+async def cut(job, coords):
+    """With what is before it."""
+    def may_cut(block):
+        return is_grown_leaf(block.state) and not holds_something(job.world, block.coords)
+    for _ in range(MAX_CUTS):
+        await stand_still(job)
+        aim = aim_at(job.world.grid, job.body.position_eyelevel, coords, may_cut)
+        if aim is None:
+            raise Failed(Reason.BLOCKED, f"I cannot cut the leaves at {coords}")
+        hit, point = aim
+        await dig(job, hit.coords, point)
+        if hit.coords == coords:
+            return
+
+
+async def go(job, cell):
+    grid = job.world.grid
+    start = grid.standing_on(job.body.aabb)
+    if start is not None and start != cell:
+        await walk_step(job, Step(job.world, start, cell))
+    await job.until(lambda: grid.standing_on(job.body.aabb), MAX_FALL_TICKS, Reason.MOVED, "in the air")
