@@ -183,7 +183,7 @@ async def smelt(job, item_name, count, fuel, coords):
         if any(inventory.window_slots[slot] is not None for slot in (INPUT, FUEL, RESULT)):
             raise Failed(Reason.BLOCKED, f"{window.title} is not empty")
         try:
-            done, waited = 0, 0
+            done, waited, seen = 0, 0, 0  # seen: results in the furnace
             to_do = count
             while done < count:
                 window.check()
@@ -193,7 +193,7 @@ async def smelt(job, item_name, count, fuel, coords):
                     got = await window.move(result, slots[RESULT].count, [RESULT], window.shared_slots())
                     if got == 0:
                         raise Failed(Reason.REFUSED, f"I have no room for {result}")
-                    done, waited = done + got, 0
+                    done, waited, seen = done + got, 0, 0
                     continue
                 if slots[INPUT] is None and to_do:
                     put_in = await window.move(item_name, min(to_do, 64), window.shared_slots(), [INPUT])
@@ -204,12 +204,11 @@ async def smelt(job, item_name, count, fuel, coords):
                 if slots[FUEL] is not None and slots[FUEL].name != fuel:
                     await take_back(window, FUEL)  # the bucket of the lava
                 await add_fuel(window, fuel, window.held(fuel) - to_do * (fuel == item_name))
-                slots = inventory.window_slots
-                before = slots[RESULT].count if slots[RESULT] else 0
                 await job.wait(CHECK_TICKS)
                 window.check()
-                now = inventory.window_slots[RESULT]
-                waited = 0 if (now.count if now else 0) > before else waited + CHECK_TICKS
+                result = inventory.window_slots[RESULT]
+                before, seen = seen, result.count if result else 0
+                waited = 0 if seen > before else waited + CHECK_TICKS
                 if waited > 2 * SMELTING_TICKS:
                     raise Failed(Reason.REFUSED, f"nothing comes from {item_name} in {window.title}")
             await take_back(window, FUEL)

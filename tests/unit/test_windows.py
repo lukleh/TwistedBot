@@ -258,7 +258,7 @@ def test_smelts(world, server, fuel, given, left, latency):  # noqa: F811
     assert server.own == [None] * 3
 
 
-@pytest.mark.parametrize("latency", [0, 4, 10])
+@pytest.mark.parametrize("latency", [0, 4, 7, 10, 13])
 @pytest.mark.parametrize("fuel,needed", [("stick", 18), ("bamboo", 72)])
 def test_fire_does_not_go_out_between_two_pieces_of_fuel(world, server, fuel, needed, latency):  # noqa: F811
     """It went out until the bot saw it, and the furnace cooled down: 18 sticks were too few for 9. The bamboo burns as
