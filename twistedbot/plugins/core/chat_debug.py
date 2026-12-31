@@ -1,4 +1,5 @@
 from twistedbot import gamedata
+from twistedbot.collecting import SPECIAL
 from twistedbot.plugins.base import PluginChatBase
 from twistedbot.utils import Vector
 
@@ -17,7 +18,7 @@ class Debug(PluginChatBase):
     @property
     def help(self):
         return ("'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', "
-                "'debug place item x y z', 'debug use x y z', also break, open and close, "
+                "'debug get 5 beef', 'debug place item x y z', 'debug use x y z', also break, open and close, "
                 "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', "
                 "'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, "
                 "'debug explore' goes where it has not been")
@@ -32,6 +33,14 @@ class Debug(PluginChatBase):
                 self.send_chat_message("specify item")
             elif item_name := self.item(args):
                 self.world.bot.jobs.order("hold item", item_name=item_name)
+        elif subject == "get":
+            if len(args) < 2 or not is_count(args[0]):
+                self.send_chat_message("get how many of what?")
+            elif item_name := args[1] if args[1:] == ["meat"] else self.item(args[1:]):
+                if item_name in SPECIAL or item_name.endswith("_log"):
+                    self.world.bot.jobs.order("get", what=item_name, count=int(args[0]))
+                else:
+                    self.send_chat_message(f"I do not know where {item_name} comes from")
         elif subject == "explore":
             self.world.bot.jobs.order("explore")
         elif subject == "craft":

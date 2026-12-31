@@ -1272,6 +1272,84 @@ def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     assert air > 200 and arena.cell()[0] == x + 6
 
 
+# ---- animals
+
+def animal(arena, name, x, z, data=""):
+    arena(f"summon {name} ~{x} {FLOOR} {z} {{Tags:[\"mob\"]{data}}}")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name,item,sword", [
+    ("cow", "beef", True), ("cow", "beef", False), ("pig", "porkchop", False), ("sheep", "mutton", True),
+    ("chicken", "chicken", False)])
+def test_hunts(bot, arena, commander, name, item, sword):
+    """They run away from it. It takes the food to the commander."""
+    if sword:
+        arena(f"give {BOT} stone_sword")
+    for x, z in ((6.5, 6.5), (-7.5, 7.5)):
+        animal(arena, name, x, z)
+    arena(f"clear {COMMANDER}")
+    before = commander.say(f"bring 2 {item}")
+    answer(commander, before, f"bring 2 {item} finished", 120)
+    count = int(re.search(r"Found (\d+)", arena(f"clear {COMMANDER} {item} 0"))[1])
+    assert count == 2
+
+
+@pytest.mark.alone
+def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
+    animal(arena, "cow", 6.5, 6.5)
+    animal(arena, "cow", -3.5, 7.5, ',CustomName:"Berta"')
+    animal(arena, "cow", 2.5, 8.5, ",Age:-20000")
+    animal(arena, "cow", -5.5, 5.5, f",leash:[I;{MIDDLE - 6},{y},6]")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "cannot get to the other beef", 60)
+    assert mobs_of(arena) == 4
+
+
+def healths(arena):
+    """Of the living. Who was killed stays there for a second."""
+    found = re.findall(r"([\d.]+)f", arena("execute as @e[tag=mob] run data get entity @s Health"))
+    return [health for health in found if float(health) > 0]
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("has_name", [True, False])
+def test_does_not_hit_who_stands_beside(bot, arena, commander, has_name):
+    """A blow with a sword would hit both, also over the fence of a pen. So it takes the hand."""
+    y = FLOOR
+    arena(f"give {BOT} diamond_sword")
+    if has_name:
+        animal(arena, "cow", 5.5, 6.5, ',NoAI:1b,CustomName:"Berta"')
+    else:
+        arena(f"fill ~2 {y} 6 ~9 {y} 9 oak_fence", f"fill ~3 {y} 7 ~8 {y} 8 air")
+        animal(arena, "cow", 5.5, 7.15, ",NoAI:1b")
+    animal(arena, "cow", 5.5, 5.5 if has_name else 5.85, ",NoAI:1b")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "get 1 beef finished", 60)
+    assert healths(arena) == ["10.0"]
+
+
+@pytest.mark.alone
+def test_leaves_animals_whose_meat_has_no_room(bot, arena, commander):
+    """There is room for beef, but not for porkchops."""
+    arena(f"give {BOT} beef", f"give {BOT} stone {35 * 64}")
+    for x in (4.5, 6.5, 8.5):
+        animal(arena, "pig", x, 5.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "no room for the other meat", 60)
+    assert healths(arena) == ["10.0"] * 3
+    animal(arena, "cow", -7.5, 7.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "get 2 meat finished", 60)
+    assert healths(arena) == ["10.0"] * 3
+
+
 # ---- where it has not been
 
 @pytest.mark.alone
@@ -1931,4 +2009,4 @@ def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, heigh
         last = json.loads(attempts.readlines()[-1])
     assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
     assert last["ticks"] > 100
-    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")
+    answer(commander, commander.say("bring 5 saddles"), "I can only bring logs so far")
