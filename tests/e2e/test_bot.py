@@ -1205,6 +1205,7 @@ def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
     arena(f"effect clear {BOT}")
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["blaze", "polar_bear"])
 def test_runs_from_who_hits_it_from_afar(bot, arena, commander, night, name):
     """Also when the server has not sent its health, because it is 1."""
