@@ -1,0 +1,7 @@
+// Package data holds what tools/minecraft_data has generated from the official server.
+package data
+
+import _ "embed"
+
+//go:embed minecraft.json.gz
+var Minecraft []byte
