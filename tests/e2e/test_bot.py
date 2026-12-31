@@ -386,6 +386,18 @@ def test_gets_out_of_a_vine_with_cocoa_above(bot, arena, commander):
     wait_until(lambda: arena.distance(-8.5, 0.5) < 3.5, what="the bot is there")
 
 
+def test_goes_around_a_lake(bot, arena, commander):
+    """It is shorter through the water."""
+    arena(f"fill ~3 {FLOOR - 2} -7 ~9 {FLOOR - 1} 7 water")
+    arena(f"tp {COMMANDER} ~13.5 {FLOOR} 0.5")
+    commander.say("follow")
+    end = time.monotonic() + 20
+    while arena.position()[0] < 10:
+        assert time.monotonic() < end, "the bot is there"
+        assert arena.position()[1] >= FLOOR
+        time.sleep(0.05)
+
+
 def test_follows_commander_in_a_minecart(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",
@@ -670,6 +682,18 @@ def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
         time.sleep(0.5)
     assert mobs_of(arena) == 1
     assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) > 5
+
+
+@pytest.mark.alone
+def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
+    """On one side is a lake, where the bot is slower. It ran there, and only some blocks each time."""
+    arena(f"clear {BOT}", f"fill ~-16 {FLOOR - 2} -9 ~-6 {FLOOR - 1} 9 water")
+    summon(arena, "creeper", 6.5, 0.5)
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        assert arena.health() == 20 and arena.position()[1] >= FLOOR
+        time.sleep(0.2)
+    assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
 
 
 @pytest.mark.alone
