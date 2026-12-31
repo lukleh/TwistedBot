@@ -203,21 +203,29 @@ async def path_there_and_back(job, goals, avoid=()):
         raise Failed(Reason.MOVED, "in the air")
     for _ in range(MAX_PLACES):
         path = await find_path(job, start, goals, avoid) if goals else None
-        if path is None or await can_come_back(job, path):
+        if path is None:
+            return None
+        way = await way_back(job, path)
+        if way is None or way.path is not None:
             return path
-        goals.discard(path[-1])
+        goals -= way.closed | {path[-1]}  # from where it could have got to, there is no way back either
     return None
 
 
 async def can_come_back(job, path):
-    """Mostly the same way. It can fall three blocks but climb only about one, then there has to be another way. When
-    the search does not find it soon, there is none."""
+    way = await way_back(job, path)
+    return way is None or way.path is not None
+
+
+async def way_back(job, path):
+    """The search for it, or None when it is just the same way. Mostly it is. The bot can fall three blocks but climb
+    only about one, then there has to be another way. When the search does not find it soon, there is none."""
     grid = job.world.grid
     space = GridSpace(grid, start=path[-1])
     states = [space.get_state_coords(coords) for coords in reversed(path)]
     if all(space.can_go(state, following) for state, following in itertools.pairwise(states)):
-        return True
-    return (await search(job, AStar(grid, path[-1], [path[0]]), MAX_WAY_BACK)).path is not None
+        return None
+    return await search(job, AStar(grid, path[-1], [path[0]]), MAX_WAY_BACK)
 
 
 def shorten(path, near):

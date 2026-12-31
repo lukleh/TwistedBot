@@ -12,17 +12,24 @@ log = logbot.getlogger("ASTAR")
 
 NODES_PER_ITERATION = 50  # how much is done before others get a chance to run
 LOOKS_FROM_GOAL = 300  # cells, after which it checks whether the goal can be got to at all
+LONG_SEARCH = 1000  # cells, after which it goes more directly to the goal
+GREED = 1.5  # the way can be so many times as long as the shortest, but mostly it is nearly as short
+BOX = 8  # blocks
+DIAGONAL_MORE = config.COST_DIAGONAL - config.COST_DIRECT
 MAX_ENCLOSED = 1000  # cells; when so many lead to the goal it is not cut off
 
 
-def heuristics(a, b):
-    adx = abs(a.x - b.x)
-    adz = abs(a.z - b.z)
-    return config.COST_DIAGONAL * min(adx, adz) + config.COST_DIRECT * abs(adx - adz)
+def boxes_around(goals):
+    """The least and greatest x and z of those that are close together."""
+    groups = {}
+    for goal in goals:
+        groups.setdefault((goal.x // BOX, goal.z // BOX), []).append(goal)
+    return [(min(goal.x for goal in group), max(goal.x for goal in group),
+             min(goal.z for goal in group), max(goal.z for goal in group)) for group in groups.values()]
 
 
 def edge_cost(a, b):
-    """Never less than the heuristics, otherwise the path found would not be the shortest one."""
+    """Never less than the estimate, otherwise the path found would not be the shortest one."""
     cost = config.COST_DIRECT * math.hypot(a.x - b.x, a.z - b.z)
     if a.y < b.y:
         cost += config.COST_CLIMB
@@ -56,6 +63,8 @@ class AStar:
         if among is not None:  # they are few, and the way can be long
             self.max_length = math.inf
         self.needs_all = needs_all
+        self.boxes = boxes_around(self.goals)
+        self.greed = 1  # by how much the estimate counts
         self.path = None
         self.closed = set()
         self.was_cut_off = self.is_enclosed = False
@@ -63,7 +72,16 @@ class AStar:
         self.has_spoiled = self.has_swum = False  # whether any step of the search costs more than its length for that
 
     def _estimate(self, coords):
-        return min(heuristics(coords, goal) for goal in self.goals)
+        """To the nearest box with goals in it. There can be a hundred goals, but most of them are close together."""
+        x, z = coords.x, coords.z
+        nearest = math.inf
+        for low_x, high_x, low_z, high_z in self.boxes:
+            dx = low_x - x if x < low_x else x - high_x if x > high_x else 0
+            dz = low_z - z if z < low_z else z - high_z if z > high_z else 0
+            distance = DIAGONAL_MORE * min(dx, dz) + max(dx, dz)
+            if distance < nearest:
+                nearest = distance
+        return nearest * self.greed
 
     def __iter__(self):
         t_start = time.monotonic()
@@ -75,6 +93,7 @@ class AStar:
             else:  # and those around fields
                 self.cost_of_farmland = 0
             self.closed, self.was_cut_off, self.has_spoiled, self.has_swum = set(), False, False, False
+            self.greed = 1
             yield from self._search()
         result = "no path" if self.path is None else f"path {len(self.path)} steps long"
         log.msg(f"{result} from {self.start} to {self._goals_text()}, "
@@ -95,6 +114,11 @@ class AStar:
                 self.path = self._reconstruct(came_from, current)
                 break
             closed.add(current)
+            if len(closed) == LONG_SEARCH:  # from here on rather soon than the shortest way
+                self.greed = GREED
+                heap = [(costs[coords] + self._estimate(coords), number, coords) for _, number, coords in heap
+                        if coords not in closed]
+                heapq.heapify(heap)
             if len(closed) >= config.PATHFIND_MAX_NODES:
                 self.was_cut_off = True
                 break

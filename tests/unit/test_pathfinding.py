@@ -4,7 +4,7 @@ import pytest
 from builder import fill, make_grid
 from test_moving import rough_terrain
 
-from twistedbot import config
+from twistedbot import config, pathfinding
 from twistedbot.gridspace import GridSpace
 from twistedbot.pathfinding import AStar
 from twistedbot.utils import Vector
@@ -250,7 +250,7 @@ def test_soon_knows_that_there_is_no_way_up_to_a_branch():
     astar = search(grid, (3, 5, 0))
     assert astar.path is None and astar.was_cut_off and len(astar.closed) <= 300
     whole = search(grid, (3, 5, 0), needs_all=True)
-    assert whole.path is None and len(whole.closed) > 10000
+    assert whole.path is None and len(whole.closed) > 5000
 
 
 def test_goal_that_only_a_long_way_leads_to():
@@ -277,3 +277,29 @@ def test_leading_to_is_the_way_against():
     there = {pair for pair in there if set(pair) <= inside}
     back = {pair for pair in back if set(pair) <= inside}
     assert len(there) > 200 and there == back
+
+
+def test_long_search_goes_on_to_the_goal(monkeypatch):
+    """Behind walls with one gap in each. It stays near the shortest way, and does not look at everything."""
+    walls = [part for x in range(8, 72, 8) for gap in [12 if x % 16 else -12] for part in (
+        ((x, 1, -40), (x, 4, gap - 1), "stone"), ((x, 1, gap + 1), (x, 4, 40), "stone"))]
+    grid = make_grid(walls, radius=5)
+
+    def search():
+        astar = AStar(grid, Vector(0, 1, 0), [Vector(76, 1, z) for z in range(-3, 4)])
+        for _ in astar:
+            pass
+        return len(astar.closed), len(astar.path)
+    cells, steps = search()
+    monkeypatch.setattr(pathfinding, "LONG_SEARCH", 10 ** 9)
+    all_cells, shortest = search()
+    assert cells < all_cells * 0.7 and steps < shortest * 1.2
+
+
+@pytest.mark.parametrize("goals", [[(9, 1, 4)], [(9, 1, 4), (10, 1, 5), (-20, 1, 3), (0, 1, -30)]])
+def test_estimate_is_never_too_much(goals):
+    astar = AStar(make_grid(), Vector(0, 1, 0), [Vector(*goal) for goal in goals])
+    for x, z in itertools.product(range(-24, 25, 3), repeat=2):
+        ways = [(abs(x - a), abs(z - b)) for a, _, b in goals]
+        least = min(max(way) + (2 ** 0.5 - 1) * min(way) for way in ways)
+        assert astar._estimate(Vector(x, 1, z)) <= least + 1e-9
