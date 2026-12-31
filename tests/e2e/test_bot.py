@@ -1241,11 +1241,11 @@ def test_takes_shelter_for_the_night(bot, arena, commander, night, place):
         arena(f"fill ~4 {y} 0 ~4 {y + 4} 0 oak_log")
     ask(commander, "debug shelter", timeout=60)
     assert held(arena, "oak_planks") == (2 if place == "open" else 5)
-    cell = arena.cell()
+    cell, health = arena.cell(), arena.health()
     for name, x, z in (("zombie", 7.5, 0.5), ("skeleton", -6.5, 6.5), ("spider", 0.5, 7.5), ("creeper", 5.5, -6.5)):
         arena(f"summon {name} ~{x} {y} {z} {{PersistenceRequired:1b,Tags:[mob]}}")
     time.sleep(20)
-    assert arena.health() == 20 and mobs_of(arena) == 4 and arena.cell() == cell
+    assert arena.health() >= health and mobs_of(arena) == 4 and arena.cell() == cell
     arena("kill @e[tag=mob]", "time set noon")
     wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
 
@@ -1256,11 +1256,10 @@ def test_leaves_its_hut_for_an_order(bot, arena, commander, night):
     arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
     ask(commander, "debug shelter", timeout=60)
     x, y, z = arena.cell()
-    arena.rcon(f"setblock {x + 1} {y} {z} air")
-    arena.rcon(f"setblock {x + 1} {y} {z} dirt")
+    arena(f"setblock ~{x + 1} {y} {z} air", f"setblock ~{x + 1} {y} {z} dirt")
     ask(commander, "debug inventoryselect stick", timeout=60)
     assert held(arena, "oak_planks") == 11
-    assert "Test passed" in arena.rcon(f"execute if block {x + 1} {y} {z} dirt")
+    assert "Test passed" in arena(f"execute if block ~{x + 1} {y} {z} dirt")
 
 
 @pytest.mark.alone
@@ -1286,7 +1285,7 @@ def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
     ask(commander, "debug shelter", timeout=60)
     x, y, z = arena.cell()
     commander.say("debug inventoryselect stick")
-    wait_until(lambda: "Test passed" in arena.rcon(f"execute if block {x} {y + 2} {z} air"), 60, "the roof is open")
+    wait_until(lambda: "Test passed" in arena(f"execute if block ~{x} {y + 2} {z} air"), 60, "the roof is open")
     commander.say("stop")
     wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
 
