@@ -5,15 +5,19 @@ import random
 from collections import Counter
 
 import pytest
+from builder import fill
 from fakes import stack
 from test_danger import field  # noqa: F401, a fixture
+from test_hunting import animal
 
 from twistedbot import crafting, gamedata, jobs, living, planning
 from twistedbot.components import ItemStack
 from twistedbot.hunting import COLOURS
 from twistedbot.jobs import Failed, Reason
+from twistedbot.utils import Vector
 
 SWORDS, AXES = ([name for name in gamedata.ITEM_IDS if name.endswith(kind)] for kind in ("_sword", "_axe"))
+WOOD = ["hut", "tools"]
 DONE = {"oak_planks": 10, "wooden_sword": 1, "wooden_axe": 1}
 
 
@@ -58,7 +62,10 @@ def steps(field, monkeypatch):  # noqa: F811
     def craft_at_table(name, count):
         assert living.counts_of(field)["crafting_table"]
         craft(field, name, count, crafting.LARGE)
-    replace(living.GET_MORE, lambda what, more: give(field, living.counts_of(field) + Counter({"birch_log": more})))
+    kinds = {"logs": "birch_log", living.MEAT: "beef"}
+    replace(living.GET_MORE,
+            lambda what, more: give(field, living.counts_of(field) + Counter({kinds.get(what, what): more})))
+    replace(living.EXPLORE, lambda: [animal(field, "sheep", 5.5 + i, eid=40 + i) for i in range(3)])
     replace(planning.CRAFT, lambda name, count: craft(field, name, count))
     replace(planning.CRAFT_AT_TABLE, craft_at_table)
     return done
@@ -82,7 +89,7 @@ def run(coroutine):
     raise AssertionError("it waits for something")
 
 
-def make(world, goals=living.PLANNED, later=None):
+def make(world, goals=WOOD, later=None):
     return run(planning.make(Runner(world), goals, later or {}))
 
 
@@ -90,10 +97,10 @@ def texts(plan):
     return [" ".join(map(str, (step.skill, *step.args))) for step in plan.steps]
 
 
-def live(world):
+def live(world, goals=WOOD):
     """Until there is nothing to do any more."""
     for _ in range(40):
-        plan = make(world)
+        plan = make(world, goals)
         if not plan.steps:
             return
         run(living.do_step(plan.first(), Runner(world)))
@@ -162,7 +169,8 @@ def test_does_not_go_in_circles_with_dyes(field, monkeypatch):  # noqa: F811
         assert {"red_wool", "white_bed"} <= planning.obtainable()
         give(field, DONE)
         runner = Runner(field)
-        assert run(planning.make(runner, ["bed"], {})).steps == []
+        nowhere = {(living.EXPLORE,): field.game_ticks + 9}
+        assert run(planning.make(runner, ["bed"], nowhere)).steps == []
         assert runner.trials <= planning.MAX_TRIALS * len(planning.DEPTHS)
         give(field, {**DONE, "crafting_table": 1, "white_dye": 3, "red_wool": 2, "blue_wool": 1})
         assert texts(make(field, goals=["bed"])) == ["craft white_wool 3", "craft at my table white_bed 1"]
@@ -203,6 +211,51 @@ def test_gets_there_from_anything(field, steps, seed):  # noqa: F811
              "stick", "birch_planks", "oak_log", "red_dye", "white_dye"]
     give(field, {name: rand.randint(1, 5) for name in rand.sample(names, 9)})
     runner = Runner(field)
+    run(planning.make(runner, WOOD, {}))
+    assert runner.trials < 500
+    runner = Runner(field)
     run(planning.make(runner, living.PLANNED, {}))
-    live(field)
-    assert has_all(field) and runner.trials < 500
+    assert runner.trials < 2500
+    live(field, living.PLANNED)
+    assert has_all(field) and living.own_bed(field) and living.food_of(field) >= living.ENOUGH_FOOD
+
+
+@pytest.mark.parametrize("held,colours,expected", [
+    ({}, [0, 14, 14, 14], "get more red_wool 3"), ({}, [0, 14, 14], "explore"), ({}, [], "explore"),
+    ({"white_wool": 1}, [0, 0], "get more white_wool 2"), ({"red_wool": 3}, [], "craft at my table red_bed 1"),
+    ({"red_wool": 2, "white_wool": 1}, [14, 0, 0], "get more red_wool 1"),
+    ({"red_wool": 1}, [0, 14], "explore"), ({"blue_bed": 1}, [0, 0, 0], None),
+    ({}, [16, 16, 16], "explore")])  # sheared
+def test_colour_of_the_bed(field, held, colours, expected):  # noqa: F811
+    give(field, {"oak_planks": 13, "crafting_table": 1, **held})
+    for i, colour in enumerate(colours):
+        animal(field, "sheep", 5.5 + i, eid=40 + i, wool=colour)
+    assert [*texts(make(field, ["hut", "bed"])), None][0] == expected
+
+
+def test_bed_does_not_use_the_planks_of_the_hut(field):  # noqa: F811
+    give(field, {"oak_planks": 10, "crafting_table": 1, "white_wool": 3})
+    assert texts(make(field, ["hut", "bed"]))[0] == "get more logs 1"
+
+
+@pytest.mark.parametrize("is_there", [True, False])
+def test_goes_back_for_its_bed(field, is_there):  # noqa: F811
+    give(field, {"oak_planks": 13, "crafting_table": 1})
+    field.bot.placed_bed = Vector(9, 1, 0)
+    if is_there:
+        fill(field.grid, (9, 1, 0), (9, 1, 0), "red_bed", part="foot", facing="east", occupied="false")
+    assert texts(make(field, ["bed"]))[0] == ("take my bed" if is_there else "explore")
+
+
+@pytest.mark.parametrize("beef,expected", [(8, None), (7, "get more meat 3")])
+def test_food(field, beef, expected):  # noqa: F811
+    give(field, {"beef": beef})
+    assert [*texts(make(field, ["food"])), None][0] == expected
+
+
+def test_whole_life_is_planned_soon(field):  # noqa: F811
+    """From nothing, with all goals. The first tools come before the rest."""
+    runner = Runner(field)
+    plan = run(planning.make(runner, living.PLANNED, {}))
+    assert texts(plan)[0].startswith("get more logs") and texts(plan)[-1].startswith("craft at my table white_bed")
+    assert runner.trials < 2500

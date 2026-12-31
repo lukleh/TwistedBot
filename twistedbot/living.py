@@ -1,18 +1,14 @@
-"""Living alone, without an order for every step: a list of what the bot wants to have, always the first that it does
-not have yet. It looks for a place with trees or animals when it sees none. At night it sleeps or stays in a hut.
-
-For the hut and the tools it plans the steps, see planning.py. The rest is still a routine that is written here.
+"""Living alone, without an order for every step: goals, the most important one first, and the methods for them. The
+planner makes the steps, see planning.py. At night the bot sleeps or stays in a hut, that is still a routine.
 """
 
-import functools
 from collections import Counter
-from dataclasses import dataclass
 
 from . import gamedata, logbot, planning
 from .collecting import collect, pick_up, source_of
 from .crafting import craft
 from .exploring import explore
-from .hunting import COLOURS, MEAT, is_wild
+from .hunting import COLOUR, COLOURS, MEAT, SHEARED, is_wild
 from .jobs import LIVE_ALONE, SKILLS, Failed, Reason, is_alone, need, skill
 from .planning import CRAFT_AT_TABLE, HAVE, Step, have, method
 from .shelter import stay
@@ -27,26 +23,18 @@ LOGS = {name: f"{wood}_planks" for wood in WOODS for name in (f"{wood}_log", f"{
         if name in gamedata.ITEM_IDS}
 PLANKS = 4  # from a log
 FOR_HUT = 10  # planks
-WOOL = 3  # for a bed, of one colour
+WOOL = [f"{colour}_wool" for colour in COLOURS]
 ENOUGH_FOOD = 24  # what it fills, of the 20 that a player has
 MEAT_AT_ONCE = 3
 SEARCHES = 3  # legs of a way to another place, before it looks at the rest of the list
 NEAR = 8  # blocks to its bed, to go back there at night
-GET_MORE = "get more"  # the skill
-TICKS_FOR_A_LOG = 80  # a guess
+GET_MORE, TAKE_BED, EXPLORE = "get more", "take my bed", "explore"  # the skills
+TICKS_FOR_A_LOG, TICKS_FOR_AN_ANIMAL, TICKS_TO_EXPLORE, TICKS_FOR_A_BLOCK = 80, 200, 600, 5  # guesses
 MAX_WAKES = 3  # times that it goes to bed again in a night
 LATER = 300  # ticks until it tries again what did not work
 REST = 100  # ticks, when it has everything
 WAIT_FOR_DROPS = 15
 DROPS_NEAR = 5  # blocks
-
-
-@dataclass(frozen=True)
-class Goal:
-    name: str
-    is_met: object  # from the world
-    reach: object  # an async function that gets the job
-    key: object  # to remember that it did not work
 
 
 # ---- what it has
@@ -71,10 +59,6 @@ async def get(job, what, more):
     await collect(job, wanted, wanted.held() + more, source)
 
 
-async def get_food(job):
-    await get(job, MEAT, MEAT_AT_ONCE)
-
-
 async def make_planks(job, count):
     """So many in all. Of the logs, whatever trees they are from."""
     for name, planks in LOGS.items():
@@ -84,6 +68,16 @@ async def make_planks(job, count):
             return
         if counts[name]:
             await craft(job, planks, min(missing, PLANKS * counts[name]))
+
+
+@skill(TAKE_BED, title=lambda world: "take my bed")
+async def take_my_bed(job):
+    """Whatever goes wrong, it does not come back for it."""
+    try:
+        await take_bed(job)
+    except Failed:
+        job.bot.placed_bed = None
+        raise
 
 
 @skill(CRAFT_AT_TABLE, title=lambda world, item_name, count: f"craft {count} {item_name} at my table")
@@ -129,43 +123,9 @@ async def take(job, coords, names):
             await pick_up(job, entity)
 
 
-def wool_to_get(world):
-    """The colour of which the bot has the most, or that of the sheep it sees. None without any."""
-    held = counts_of(world)
-    in_sight = Counter(COLOURS[entity.data.get("wool", 0) & 15] for entity in world.entities.entities.values()
-                       if entity.name == "sheep" and is_wild(entity) and not entity.data.get("wool", 0) & 16)
-    enough = [colour for colour in COLOURS if held[f"{colour}_wool"] + in_sight[colour] >= WOOL]
-    return max(enough, key=lambda colour: held[f"{colour}_wool"], default=None)
+# ---- what it plans
 
-
-async def get_bed(job):
-    try:
-        await take_bed(job)
-    except Failed as e:
-        log.msg(e.detail)
-        job.bot.placed_bed = None
-    if own_bed(job.world) is not None:
-        return
-    colour = wool_to_get(job.world)
-    if colour is None:
-        raise Failed(Reason.NOT_FOUND, "I see too few sheep of one colour for a bed")
-    wool = f"{colour}_wool"
-    missing = WOOL - counts_of(job.world)[wool]
-    if missing > 0:
-        await get(job, wool, missing)
-    await make_planks(job, WOOL)
-    await at_table(job, lambda coords: craft(job, f"{colour}_bed", 1, coords))
-
-
-GOALS = [
-    Goal("food", lambda world: food_of(world) >= ENOUGH_FOOD, get_food, "food"),
-    Goal("a bed", own_bed, get_bed, "a bed"),
-]
-
-
-# ---- what it plans, before the other goals
-
-PLANNED = ["hut", "tools"]
+PLANNED = ["hut", "tools", "food", "bed"]
 
 
 @method("hut")
@@ -183,6 +143,46 @@ def cut_trees(plan, name, count):
     """Oak stands for whatever trees there are. When the bot has the logs it plans again, for the kind that they are."""
     if name == "oak_log":
         yield [Step(GET_MORE, ("logs", count), ((name, count),), TICKS_FOR_A_LOG * count)]
+
+
+@method("food")
+def meat(plan):
+    """Nothing is put aside for it: how much the bot needs is in what the food fills, and not in how many."""
+    if food_of(plan.job.world) >= ENOUGH_FOOD:
+        yield []
+    else:
+        yield [Step(GET_MORE, (MEAT, MEAT_AT_ONCE), (), TICKS_FOR_AN_ANIMAL * MEAT_AT_ONCE)]
+
+
+@method("bed")
+def any_bed(plan):
+    yield [have(BEDS, stays=True)]
+
+
+@method(HAVE)
+def own_bed_again(plan, name, count):
+    """The one that it has placed, also when a mob has driven it away from there."""
+    world = plan.job.world
+    coords = world.bot.placed_bed
+    if name in BEDS and coords is not None and world.grid.get_state(*coords.tuple).name == name:
+        yield [Step(TAKE_BED, (), ((name, 1),), coords.distance(world.bot.bot_object.position) * TICKS_FOR_A_BLOCK)]
+
+
+@method(HAVE, gathers=WOOL)
+def hunt_sheep(plan, name, count):
+    """Of a colour of which it sees enough. When there is none it goes on looking, white ones are the most common."""
+    if name not in WOOL:
+        return
+    if sheep_in_sight(plan.job.world)[name] >= count:
+        yield [Step(GET_MORE, (name, count), ((name, count),), TICKS_FOR_AN_ANIMAL * count)]
+    if name == "white_wool":
+        yield [Step(EXPLORE, (), ((name, count),), TICKS_TO_EXPLORE)]
+
+
+def sheep_in_sight(world):
+    """How many of each wool."""
+    return Counter(WOOL[entity.data.get("wool", 0) & COLOUR] for entity in world.entities.entities.values()
+                   if entity.name == "sheep" and is_wild(entity) and not entity.data.get("wool", 0) & SHEARED)
 
 
 async def do_step(step, job):
@@ -250,41 +250,31 @@ async def take_bed(job):
 
 @skill(LIVE_ALONE, title=lambda world: "live on my own", goes_on=True)
 async def live(job):
-    later = {}  # goals and steps that did not work: until which tick it does the others
+    later = {}  # steps that did not work: until which tick it does the others
     while True:
         await job.look_after_itself()
-        goal = await next_goal(job, later)
-        if goal is None:
+        plan = await planning.make(job, PLANNED, later)
+        if not plan.steps:
             await job.wait(REST)
             continue
+        step = plan.first()
+        log.msg(f"next: {step}, the first of {len(plan.steps)} steps")
         try:
-            await look_for(job, goal)
+            await look_for(job, step)
         except Failed as e:
-            log.msg(f"{goal.name}: {e.detail}")
-            later[goal.key] = job.world.game_ticks + LATER
+            log.msg(f"{step}: {e.detail}")
+            later[step.key] = job.world.game_ticks + LATER
         await job.tick()
 
 
-async def next_goal(job, later):
-    plan = await planning.make(job, PLANNED, later)
-    if plan.steps:
-        step = plan.first()
-        log.msg(f"next: {' '.join(map(str, (step.skill, *step.args)))}, the first of {len(plan.steps)} steps")
-        return Goal(step.skill, None, functools.partial(do_step, step), step.key)
-    now = job.world.game_ticks
-    goal = next((goal for goal in GOALS if later.get(goal.key, 0) <= now and not goal.is_met(job.world)), None)
-    if goal is not None:
-        log.msg(f"next: {goal.name}")
-    return goal
-
-
-async def look_for(job, goal):
-    """Here, or some way from here."""
+async def look_for(job, step):
+    """Here, or some way from here, where there are trees or room for a table."""
     for search in range(SEARCHES + 1):
         try:
-            return await goal.reach(job)
+            return await do_step(step, job)
         except Failed as e:
-            if search == SEARCHES or e.reason not in (Reason.NOT_FOUND, Reason.NO_PATH):
+            is_place = step.skill not in (EXPLORE, TAKE_BED) and e.reason in (Reason.NOT_FOUND, Reason.NO_PATH)
+            if search == SEARCHES or not is_place:
                 raise
             log.msg(e.detail)
         await explore(job)
