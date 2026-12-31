@@ -22,6 +22,7 @@ from .status import Status
 log = logbot.getlogger("BOT_ENTITY")
 
 RESPAWN_DELAY = 2.0
+TOO_HUNGRY_TO_SPRINT = 6
 
 
 class BotEntity:
@@ -34,6 +35,7 @@ class BotEntity:
         self.i_am_dead = False
         self.location_received = False
         self.last_input = None
+        self.was_sprinting = False
         self.is_loaded = False
         self.jobs = Jobs(world, attempts)
         self.is_holding_position = True
@@ -54,6 +56,7 @@ class BotEntity:
         self.location_received = False
         self.i_am_dead = False
         self.last_input = None
+        self.was_sprinting = False
         self.is_loaded = False
         self.bot_object = BotObject()
         self.jobs.restart()
@@ -91,13 +94,22 @@ class BotEntity:
             self.jobs.step()
             if self.is_holding_position:
                 self.hold_position(b_obj)
+            b_obj.is_sprinting = b_obj.is_sprinting and self.can_sprint(b_obj)
             self.physics.tick(b_obj)
             self.send_input(b_obj)
             self.send_location(b_obj)
             b_obj.direction = utils.Vector2D(0, 0)
             b_obj.is_jumping = False
             b_obj.is_sneaking = False
+            b_obj.is_sprinting = False
         self.world.protocol.send("client_tick_end")
+
+    def can_sprint(self, b_obj):
+        """The server does not check it. Not in water, where it would swim, and not in a jump, which it makes longer."""
+        food = self.status.food
+        return (food is not None and food > TOO_HUNGRY_TO_SPRINT and not b_obj.is_jumping and not b_obj.is_sneaking
+                and (b_obj.on_ground or self.was_sprinting)
+                and not self.is_in_water(b_obj))
 
     def hold_position(self, b_obj):
         """Stay on a ladder, do not drown and do not slide away on ice."""
@@ -109,8 +121,13 @@ class BotEntity:
             b_obj.direction = self.physics.keys_to_reach_velocity(b_obj, 0, 0)
 
     def send_input(self, b_obj):
-        """Tell the server which keys are pressed; that is how it learns about sneaking."""
-        keys = packets.player_input(jump=b_obj.is_jumping, sneak=b_obj.is_sneaking)
+        """Tell the server which keys are pressed; that is how it learns about sneaking. Of sprinting it learns from a
+        packet of its own."""
+        if b_obj.is_sprinting != self.was_sprinting:
+            self.was_sprinting = b_obj.is_sprinting
+            action = packets.START_SPRINTING if b_obj.is_sprinting else packets.STOP_SPRINTING
+            self.world.protocol.send("player_command", packets.player_command(self.eid, action))
+        keys = packets.player_input(jump=b_obj.is_jumping, sneak=b_obj.is_sneaking, sprint=b_obj.is_sprinting)
         if keys != self.last_input:
             self.last_input = keys
             self.world.protocol.send("player_input", keys)

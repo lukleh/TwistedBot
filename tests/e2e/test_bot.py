@@ -704,6 +704,34 @@ def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_sprints_away_from_a_creeper(bot, arena, commander, night):
+    """The server lets it, and does not send it back."""
+    arena(f"clear {BOT}")
+    summon(arena, "creeper", 5.5, 0.5)
+    fastest, corrections, end = 0, bot.count("received location"), time.monotonic() + 8
+    while time.monotonic() < end:
+        now, place = time.monotonic(), arena.position()
+        time.sleep(0.8)
+        fastest = max(fastest, math.dist(arena.position(), place) / (time.monotonic() - now))
+    assert fastest > 4.8 and arena.health() == 20
+    assert bot.count("received location") == corrections
+
+
+@pytest.mark.alone
+def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, night):
+    """The second one comes right in front of it. Both stand still and do not explode."""
+    arena(f"clear {BOT}", *[f"fill ~-16 {FLOOR} {z} ~9 {FLOOR + 2} {z} stone" for z in (-1, 1)])
+    still = "NoAI:1b,PersistenceRequired:1b"
+    arena(f"summon creeper ~5.5 {FLOOR} 0.5 {{{still},Tags:[mob]}}")
+    wait_until(lambda: arena.position()[0] < -0.5, 10, "the bot runs away")
+    arena(f"execute at {BOT} run summon creeper ~-1.6 ~ ~ {{{still},Tags:[mob,second]}}")
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        assert arena.position()[0] > arena.position("@e[tag=second,limit=1]")[0]
+        time.sleep(0.1)
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["zombie", "creeper"])
 def test_sees_a_mob_in_tall_grass(bot, arena, commander, night, name):
     y = FLOOR

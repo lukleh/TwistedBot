@@ -12,6 +12,7 @@ from .status import Status
 log = logbot.getlogger("UPDATES")
 
 DAY_CLOCK = "minecraft:overworld"
+SPRINTING = "minecraft:sprinting"
 CHAT_TYPES = {"minecraft:chat", "minecraft:msg_command_incoming"}
 
 
@@ -129,6 +130,7 @@ class Updates:
         if eid == self.world.bot.eid:
             for attribute, base, modifiers in attributes:
                 name = gamedata.ATTRIBUTES[attribute].rpartition(".")[2]
+                modifiers = [modifier for modifier in modifiers if modifier[0] != SPRINTING]  # the physics adds it
                 self.world.bot.bot_object.set_attribute(name, attribute_value(name, base, modifiers))
 
     # ---- players and chat

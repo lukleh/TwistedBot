@@ -15,11 +15,12 @@ from . import config, logbot, packets
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, alarm, skill
-from .moving import find_path, walk
+from .moving import MAX_STEP_TICKS, Step, find_path, walk
 from .pathfinding import AStar, edge_cost
 from .skills import hold_item
 from .sleeping import get_up
 from .using import free_hand
+from .utils import Vector, grid_shift
 
 log = logbot.getlogger("DANGER")
 
@@ -30,7 +31,11 @@ FIST = 1, 4  # damage, and hits in a second
 ATTACK_DAMAGE, ATTACK_SPEED = 3, 5  # numbers of the attributes
 RESERVE = 6  # the health with which the bot wants to come out of a fight
 TOO_NEAR = 3  # blocks from a mob, not to run past it
-SAFE_STEPS = 6  # of a way before it looks around again
+STRAIGHT_AT = 0.7  # of the distance to a mob is left on a way that goes 45 degrees beside it
+IN_A_HURRY = 4  # blocks from a mob
+ROOM = 6  # of the eight cells around one, that are free and level
+AROUND = [(x, z) for x in (-1, 0, 1) for z in (-1, 0, 1) if x or z]
+LOOK_AHEAD = 6  # steps of the way that a mob must not come near
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
 CHECK_TICKS = 20
@@ -76,9 +81,11 @@ class Dangers:
         self.attackers = WeakKeyDictionary()  # entity: the last tick
         self.checked = WeakKeyDictionary()  # entity: when to look again whether it can come
         self.harmless = WeakKeyDictionary()  # entity: until which tick, because it cannot come to the bot
+        self.hits = 0  # how many the bot got
         self.last_blow = -100  # tick of the bot, for the strength of the next one
 
     def on_hit(self, attacker, now):
+        self.hits += 1
         if attacker is not None:
             self.attackers[attacker] = now
 
@@ -173,7 +180,10 @@ async def defend(job):
             await fight(job, *enemies[0], enemies)
         else:
             followers.update(entity for entity, mob in enemies if not mob.can_fight)
-            await get_away(job, enemies)
+            before = job.world.game_ticks
+            await get_away(job, enemies, followers)
+            if job.world.game_ticks != before:  # no stop between two parts of the way
+                continue
         await job.tick()
 
 
@@ -210,7 +220,7 @@ async def fight(job, entity, mob, enemies):
     """One look or one blow. It goes nearer only to those who shoot, the others come."""
     if not await strike(job, entity, mob) and mob.notice > ZOMBIE.notice:
         if not await go_nearer(job, entity, mob):
-            await get_away(job, enemies)
+            await get_away(job, enemies, set())
 
 
 async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: True):
@@ -257,18 +267,6 @@ async def go_nearer(job, entity, mob):
     return True
 
 
-async def get_away(job, enemies):
-    """Some steps on the way to the place that is best, then it looks again where they are."""
-    start = job.world.grid.standing_on(job.body.aabb)
-    if start is None:  # in the air, for example after a blow
-        return
-    path = await way_out(job, start, enemies)
-    if len(path) < 2:  # nowhere to go
-        await strike(job, *enemies[0])
-        return
-    await take_steps(job, path[:SAFE_STEPS])
-
-
 async def take_steps(job, path):
     try:
         await walk(job, path, set())
@@ -276,20 +274,131 @@ async def take_steps(job, path):
         log.msg(e.detail)
 
 
+async def get_away(job, enemies, followers):
+    """To the place that is best, unless one of them comes in its way. It does not stop to look for a better one: who is
+    right behind it would have it then."""
+    start = job.world.grid.standing_on(job.body.aabb)
+    if start is None:  # in the air, for example after a blow
+        return
+    path = first_step(job.world.grid, start, enemies, job.body) or await way_out(job, start, enemies)
+    if job.world.grid.standing_on(job.body.aabb) != start:  # a blow has thrown it away meanwhile
+        return
+    if len(path) < 2:  # nowhere to go
+        await strike(job, *enemies[0])
+        return
+    try:
+        await run_along(job, path, followers)
+    except Failed as e:
+        log.msg(e.detail)
+
+
+def first_step(grid, start, enemies, body=None):
+    """Straight away from a mob that is near, on open ground: there it can look for the way while it runs. None when
+    there is not much room, because it could be a dead end."""
+    def distance(cell):
+        return min(entity.position.distance(cell.offset(0.5, 0, 0.5)) for entity, _ in enemies)
+
+    def open_around(cell):
+        return [beside for x, z in AROUND if is_open(grid, cell, beside := cell.offset(x, 0, z))]
+    if distance(start) > IN_A_HURRY:
+        return None
+    cells = [cell for cell in open_around(start) if distance(cell) > distance(start)
+             and not leads_past(enemies, *beginning(grid, body, start, cell), body=body and body.position)
+             and len(open_around(cell)) >= ROOM]
+    return [start, max(cells, key=distance)] if cells else None
+
+
+async def run_along(job, path, followers):
+    """Until a mob comes in the way, a blow has thrown the bot off it, or there is no danger any more. Near the end it
+    looks for the rest of the way while it runs."""
+    dangers, search, is_at_end, i = job.bot.dangers, None, False, 1
+    hits = dangers.hits
+    path = beginning(job.world.grid, job.body, *path[:2]) + path[2:]
+    while i < len(path):
+        step = Step(job.world, path[i - 1], path[i], sprints=True)
+        for _ in range(MAX_STEP_TICKS):
+            enemies = threats(job.world, 2, followers)
+            if (not enemies or dangers.hits != hits
+                    or leads_past(enemies, *path[i - 1:i + LOOK_AHEAD], body=job.body.position)):
+                return
+            if search is None and not is_at_end and len(path) - i <= LOOK_AHEAD:
+                search = way_out(job, path[-1], enemies)
+            if search is not None and (rest := do_a_part(search)) is not None:
+                path, search, is_at_end = path + rest[1:], None, len(rest) == 1
+            step.following_coords = path[i + 1] if i + 1 < len(path) else None
+            if step.press_keys():
+                break
+            await job.tick()
+        else:
+            raise step.stuck(job.body)
+        i += 1
+
+
+def do_a_part(search):
+    """As much as fits in this tick. Returns the result at the end, None before."""
+    try:
+        search.send(None)
+    except StopIteration as e:
+        return e.value
+    return None
+
+
+def is_open(grid, start, target, *others):
+    """Whether the bot can go straight to the next cell, without the middle of this one. Others are cells that it
+    touches too."""
+    space, cells = GridSpace(grid, start), [start, target, *others]
+    around = [space.get_state_coords(Vector(x, start.y, z)) for x in {c.x for c in cells} for z in {c.z for c in cells}]
+    return start.y == target.y and all(state.can_stand and state.platform_y == around[0].platform_y for state in around)
+
+
+def beginning(grid, body, start, target):
+    """The first cells of a way. The bot goes to the middle of its own cell first when it cannot go straight on:
+    it touches a third cell, and there is no level floor in all of them."""
+    if body is None:
+        return [start, target]
+    box = body.aabb
+    corners = [Vector(grid_shift(x), start.y, grid_shift(z))
+               for x, z in ((box.min_x, box.min_z), (box.max_x, box.max_z))]
+    columns = {(corner.x, corner.z) for corner in corners}
+    is_on_the_line = columns <= {(start.x, start.z), (target.x, target.z)} and (
+        len(columns) == 1 or start.x == target.x or start.z == target.z)
+    return [start, target] if is_on_the_line or is_open(grid, start, target, *corners) else [start, start, target]
+
+
+def leads_past(enemies, *cells, body=None):
+    """Whether one of the steps ends nearer to a mob that is already near, or goes through one. The first step begins
+    where the body is, if that is given. The plan and the run have to ask the same, or the bot makes a plan and gives it
+    up for ever."""
+    middles = [cell.offset(0.5, 0, 0.5) for cell in cells]
+    places = middles if body is None else [Vector(body.x, middles[0].y, body.z), *middles[1:]]
+    return any(there.distance(entity.position) < min(TOO_NEAR, here.distance(entity.position))
+               or goes_through(entity.position, mob, place, there)
+               for place, (here, there) in zip(places, itertools.pairwise(middles), strict=False)
+               for entity, mob in enemies)
+
+
+def goes_through(position, mob, start, end):
+    """Whether the bot comes much nearer to the mob on the straight way there: it is less than 45 degrees beside it. Who
+    is right beside a mob may go on past it, or the bot could not leave a place between two of them."""
+    if not min(start.y, end.y) - mob.height < position.y < max(start.y, end.y) + config.PLAYER_HEIGHT:
+        return False  # it is above or below the way
+    way, to_mob = (Vector(place.x - start.x, 0, place.z - start.z) for place in (end, position))
+    along = way.x * to_mob.x + way.z * to_mob.z
+    nearest = way * min(1, max(0, along) / (way.size_pow or 1))
+    return nearest.distance(to_mob) < min(TOO_NEAR, STRAIGHT_AT * to_mob.size)
+
+
 async def way_out(job, start, enemies):
     """The path to the cell that is the furthest from all of them, not one that leads near them."""
-    space, order = GridSpace(job.world.grid, start), itertools.count()
+    grid, body = job.world.grid, job.body
+    space, order = GridSpace(grid, start), itertools.count()
+    position = body.position if grid.standing_on(body.aabb) == start else None
     places = [(entity.position, mob) for entity, mob in enemies]
 
     def fear(coords):
         """0 where it is safe, 1 at the mob."""
         middle = coords.offset(0.5, 0, 0.5)
         return sum(max(0, 1 - middle.distance(place) / mob.safe) for place, mob in places)
-
-    def leads_past(current, coords):
-        """Whether the step goes nearer to a mob that is already near."""
-        here, there = current.offset(0.5, 0, 0.5), coords.offset(0.5, 0, 0.5)
-        return any(there.distance(place) < min(TOO_NEAR, here.distance(place)) for place, _ in places)
 
     came_from, costs = {start: None}, {start: 0}
     heap, closed = [(0, next(order), start)], set()
@@ -304,7 +413,11 @@ async def way_out(job, start, enemies):
             best, least = current, worst
         for state in space.neighbours_of(current):
             coords = state.coords
-            if leads_past(current, coords):
+            if position is not None and current == start:
+                is_past = leads_past(enemies, *beginning(grid, body, start, coords), body=position)
+            else:
+                is_past = leads_past(enemies, current, coords)
+            if is_past:
                 continue
             total = (cost + edge_cost(current, coords) + 10 * max(0, fear(coords) - fear(current))
                      + config.COST_WATER * state.block.is_water)
