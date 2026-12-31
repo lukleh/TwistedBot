@@ -2,6 +2,8 @@ from . import (  # noqa: F401, they register what the bot can do
     collecting,
     crafting,
     eating,
+    exploring,
+    hunting,
     logbot,
     packets,
     skills,
@@ -39,6 +41,7 @@ class BotEntity:
         self.is_holding_position = True
         self.dangers = Dangers()
         self.hazards = Hazards()
+        self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.no_way_from = None  # the cell from which a search has found nearly no other
         self.unmet = {}  # needs that could not be met: until which tick it does not try again

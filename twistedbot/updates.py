@@ -221,6 +221,10 @@ class Updates:
     def on_set_passengers(self, vehicle, passengers):
         self.world.entities.set_passengers(vehicle, passengers)
 
+    def on_set_entity_link(self, eid, holder):
+        if (entity := self.world.entities.get_entity(eid)) is not None:
+            entity.is_on_lead = holder != 0
+
     def on_set_entity_motion(self, eid, velocity):
         if eid == self.world.bot.eid:
             self.world.bot.bot_object.velocities = velocity

@@ -19,6 +19,7 @@ from .moving import MAX_STEP_TICKS, Step, find_path, walk
 from .pathfinding import AStar, edge_cost
 from .skills import hold_item
 from .sleeping import get_up
+from .using import free_hand
 from .utils import Vector, grid_shift
 
 log = logbot.getlogger("DANGER")
@@ -222,20 +223,23 @@ async def fight(job, entity, mob, enemies):
             await get_away(job, enemies, set())
 
 
-async def strike(job, entity, mob):
-    """Returns whether the mob is near enough. It hits only when the blow has its full strength."""
+async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: True):
+    """Returns whether the mob is near enough. It hits only when the blow has its full strength, and asks right before
+    it whether it may. May_hold can leave out some of the weapons."""
     world, body = job.world, job.body
-    name, _, ticks = weapon([item for _, item in world.inventory.occupied_slots()])
+    name, _, ticks = weapon([item for _, item in world.inventory.occupied_slots() if may_hold(item)])
     held = world.inventory.held_item
     if name is not None and (held is None or held.name != name):
         await hold_item(job, name)
+    elif not may_hold(held):
+        await free_hand(job, may_hold)
     middle = entity.position.offset(dy=min(mob.height * 0.7, body.position_eyelevel.y - entity.position.y))
     job.bot.turn_to_point(body, middle)
     if distance_to_mob(body.position_eyelevel, entity, mob) > REACH:
         return False
     if world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN):
         await job.tick()  # the server has to know where the bot looks
-        if world.entities.get_entity(entity.eid) is entity:
+        if world.entities.get_entity(entity.eid) is entity and may_hit():
             job.world.protocol.send("attack", packets.attack(entity.eid))
             job.world.protocol.send("punch")  # after it: a blow starts from nothing again
             job.bot.dangers.last_blow = world.game_ticks

@@ -1109,6 +1109,49 @@ def test_smelts_without_enough_fuel(bot, arena, commander):
     assert content(arena, 5, y, 5) == {}
 
 
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(bot, arena, commander):
+    """A stick burns 50 ticks in a smoker, and a piece of beef needs 100."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} stick 8")
+    ask(commander, f"debug smelt 4 beef with stick {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "stick")) == (4, 0) and content(arena, 5, y, 5) == {}
+
+
+def test_fire_does_not_go_out_on_a_slow_connection(arena, commander):
+    """Bamboo burns 25 ticks in a smoker, and an answer needs 4."""
+    y, connection = FLOOR, SlowConnection(HOST, PORT, 0.1)
+    bot = join(arena, port=connection.port)
+    try:
+        time.sleep(1)
+        arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} bamboo 16")
+        time.sleep(1)
+        ask(commander, f"debug smelt 4 beef with bamboo {MIDDLE + 5} {y} 5", timeout=60)
+        assert (held(arena, "cooked_beef"), held(arena, "bamboo")) == (4, 0) and content(arena, 5, y, 5) == {}
+    finally:
+        bot.stop()
+        connection.close()
+        wait_until(lambda: BOT not in arena.players())
+
+
+def test_burns_what_it_has_picked_up(bot, arena, commander):
+    y = FLOOR
+    x, _, z = arena.cell()
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef",
+          f"summon item ~{x} {y} {z} {{Item:{{id:coal,count:2}},PickupDelay:0}}")
+    wait_until(lambda: held(arena, "coal") == 2)
+    ask(commander, f"debug smelt 1 beef with coal {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "coal")) == (1, 1) and content(arena, 5, y, 5) == {}
+
+
+def test_fuel_comes_back_to_a_full_inventory(bot, arena, commander):
+    """Its place is free only while it is in the furnace. The result does not get it."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} dirt {34 * 64}", f"give {BOT} beef 2", f"give {BOT} coal 3")
+    ask(commander, f"debug smelt 1 beef with coal {MIDDLE + 5} {y} 5", "no room for cooked_beef", timeout=60)
+    assert (held(arena, "beef"), held(arena, "coal")) == (1, 2)
+    assert content(arena, 5, y, 5) == {2: ("cooked_beef", 1)}
+
+
 def test_places_where_it_stands(bot, arena, commander):
     """It has to go away first."""
     arena(f"give {BOT} cobblestone")
@@ -1255,6 +1298,112 @@ def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     assert lowest_health(arena, 22) == 20
     air = int(re.search(r"(-?\d+)s", arena.data(BOT, "Air"))[1])
     assert air > 200 and arena.cell()[0] == x + 6
+
+
+# ---- animals
+
+def animal(arena, name, x, z, data=""):
+    arena(f"summon {name} ~{x} {FLOOR} {z} {{Tags:[\"mob\"]{data}}}")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name,item,sword", [
+    ("cow", "beef", True), ("cow", "beef", False), ("pig", "porkchop", False), ("sheep", "mutton", True),
+    ("chicken", "chicken", False)])
+def test_hunts(bot, arena, commander, name, item, sword):
+    """They run away from it. It takes the food to the commander."""
+    if sword:
+        arena(f"give {BOT} stone_sword")
+    for x, z in ((6.5, 6.5), (-7.5, 7.5)):
+        animal(arena, name, x, z)
+    arena(f"clear {COMMANDER}")
+    before = commander.say(f"bring 2 {item}")
+    answer(commander, before, f"bring 2 {item} finished", 120)
+    count = int(re.search(r"Found (\d+)", arena(f"clear {COMMANDER} {item} 0"))[1])
+    assert count == 2
+
+
+@pytest.mark.alone
+def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
+    animal(arena, "cow", 6.5, 6.5)
+    animal(arena, "cow", -3.5, 7.5, ',CustomName:"Berta"')
+    animal(arena, "cow", 2.5, 8.5, ",Age:-20000")
+    animal(arena, "cow", -5.5, 5.5, f",leash:[I;{MIDDLE - 6},{y},6]")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "cannot get to the other beef", 60)
+    assert mobs_of(arena) == 4
+
+
+def healths(arena):
+    """Of the living. Who was killed stays there for a second."""
+    found = re.findall(r"([\d.]+)f", arena("execute as @e[tag=mob] run data get entity @s Health"))
+    return [health for health in found if float(health) > 0]
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("has_name", [True, False])
+def test_does_not_hit_who_stands_beside(bot, arena, commander, has_name):
+    """A blow with a sword would hit both, also over the fence of a pen. So it takes the hand."""
+    y = FLOOR
+    arena(f"give {BOT} diamond_sword")
+    if has_name:
+        animal(arena, "cow", 5.5, 6.5, ',NoAI:1b,CustomName:"Berta"')
+    else:
+        arena(f"fill ~2 {y} 6 ~9 {y} 9 oak_fence", f"fill ~3 {y} 7 ~8 {y} 8 air")
+        animal(arena, "cow", 5.5, 7.15, ",NoAI:1b")
+    animal(arena, "cow", 5.5, 5.5 if has_name else 5.85, ",NoAI:1b")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "get 1 beef finished", 60)
+    assert healths(arena) == ["10.0"]
+
+
+@pytest.mark.alone
+def test_leaves_animals_whose_meat_has_no_room(bot, arena, commander):
+    """There is room for beef, but not for porkchops."""
+    arena(f"give {BOT} beef", f"give {BOT} stone {35 * 64}")
+    for x in (4.5, 6.5, 8.5):
+        animal(arena, "pig", x, 5.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "no room for the other meat", 60)
+    assert healths(arena) == ["10.0"] * 3
+    animal(arena, "cow", -7.5, 7.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "get 2 meat finished", 60)
+    assert healths(arena) == ["10.0"] * 3
+
+
+# ---- where it has not been
+
+@pytest.mark.alone
+def test_explores(bot, arena, commander):
+    """Each time to another place. A pit two blocks deep, from which it could not come back, is on the way."""
+    y = FLOOR
+    arena(f"fill ~-9 {y - 2} 3 ~9 {y - 1} 6 air", f"fill ~-9 {y - 3} 3 ~9 {y - 3} 6 stone")
+    places = [arena.cell()]
+    for _ in range(3):
+        ask(commander, "debug explore", timeout=60)
+        here = arena.cell()
+        assert here[1] == y and min(math.dist(here, place) for place in places) > 20
+        places.append(here)
+        arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
+
+
+def test_explores_elsewhere_when_the_place_is_flooded(bot, arena, commander):
+    """In a corridor. The water comes to its longer end while the bot goes there."""
+    y = FLOOR
+    arena(f"fill ~-11 {y} -1 ~14 {y + 2} 1 glass", f"fill ~-10 {y} 0 ~13 {y + 1} 0 air")
+    time.sleep(0.3)
+    before = commander.say("debug explore")
+    wait_until(lambda: arena.position()[0] > 4)
+    arena(f"setblock ~13 {y} 0 water")
+    answer(commander, before, "explore finished", timeout=60)
+    assert arena.cell() == (-10, y, 0)
 
 
 # ---- life and death
@@ -1888,4 +2037,4 @@ def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, heigh
         last = json.loads(attempts.readlines()[-1])
     assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
     assert last["ticks"] > 100
-    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")
+    answer(commander, commander.say("bring 5 saddles"), "I can only bring logs so far")
