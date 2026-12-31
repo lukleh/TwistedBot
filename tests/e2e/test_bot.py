@@ -1081,6 +1081,14 @@ def test_smelts_without_enough_fuel(bot, arena, commander):
     assert content(arena, 5, y, 5) == {}
 
 
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(bot, arena, commander):
+    """A stick burns 50 ticks in a smoker, and a piece of beef needs 100."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} stick 8")
+    ask(commander, f"debug smelt 4 beef with stick {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "stick")) == (4, 0) and content(arena, 5, y, 5) == {}
+
+
 def test_places_where_it_stands(bot, arena, commander):
     """It has to go away first."""
     arena(f"give {BOT} cobblestone")

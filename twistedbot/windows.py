@@ -18,7 +18,7 @@ MAX_ROUNDS = 100  # stacks for one order
 
 FURNACES = "furnace", "blast_furnace", "smoker"
 INPUT, FUEL, RESULT = range(3)
-BURNING = 0  # number of the window: ticks until the fuel is burnt
+BURNING, COOKED, TO_COOK = 0, 2, 3  # numbers of the window: ticks until the fuel is burnt, done of a piece, for a piece
 SMELTING_TICKS = 200
 CHECK_TICKS = 20
 
@@ -203,8 +203,9 @@ async def smelt(job, item_name, count, fuel, coords):
                 if slots[FUEL] is not None and slots[FUEL].name != fuel:
                     await take_back(window, FUEL)  # the bucket of the lava
                     slots = inventory.window_slots
-                if (slots[FUEL] is None and not inventory.window_data.get(BURNING)
-                        and await window.move(fuel, 1, window.shared_slots(), [FUEL]) == 0):
+                if (slots[FUEL] is None and not will_burn_long_enough(inventory)
+                        and await window.move(fuel, 1, window.shared_slots(), [FUEL]) == 0
+                        and not inventory.window_data.get(BURNING)):
                     raise Failed(Reason.MISSING, f"I have no {fuel} to burn")
                 before = slots[RESULT].count if slots[RESULT] else 0
                 await job.wait(CHECK_TICKS)
@@ -218,6 +219,15 @@ async def smelt(job, item_name, count, fuel, coords):
             if inventory.opened_window == window.number:
                 await take_back(window, RESULT, INPUT, FUEL)
             raise
+
+
+def will_burn_long_enough(inventory):
+    """For all that is in the furnace. When the fire goes out, what is half cooked cools down."""
+    data, raw = inventory.window_data, inventory.window_slots[INPUT]
+    burning = data.get(BURNING, 0)
+    if not burning or raw is None:
+        return burning > 0
+    return burning + 1 >= raw.count * data.get(TO_COOK, 0) - data.get(COOKED, 0)
 
 
 async def take_back(window, *slots):

@@ -121,7 +121,7 @@ class WindowServer(UsingServer):
         self.send_content()
 
     def smelt(self):
-        before = list(self.own), self.lit
+        before = list(self.own), self.lit, self.cooked
         self.lit = max(0, self.lit - 1)
         raw, fuel, result = self.own
         if raw is not None and raw.name in self.smelts:
@@ -135,12 +135,17 @@ class WindowServer(UsingServer):
                     self.cooked = 0
                     self.own[0] = stack(raw.name, raw.count - 1) if raw.count > 1 else None
                     self.own[2] = stack(self.smelts[raw.name], 1 + (result.count if result else 0))
+            else:  # it cools down, and what was cooked is lost
+                self.cooked = max(0, self.cooked - 2)
         if self.is_open:
             for slot, item in enumerate(self.own):
                 if item is not before[0][slot]:
                     self.send("container_set_slot", window_id=self.number, state_id=1, slot=slot, itemstack=item)
             if self.lit != before[1]:
                 self.send("container_set_data", window_id=self.number, index=0, value=self.lit)
+            if self.cooked != before[2]:
+                self.send("container_set_data", window_id=self.number, index=2, value=self.cooked)
+                self.send("container_set_data", window_id=self.number, index=3, value=200)
 
     def count(self, name, where=None):
         return sum(item.count for item in (self.shared if where is None else where) if item and item.name == name)
@@ -250,6 +255,16 @@ def test_smelts(world, server, fuel, given, left, latency):  # noqa: F811
     assert result(world).reason is None, result(world)
     assert (server.count("iron_ingot"), server.count("raw_iron"), server.count(fuel)) == (9, 2, left)
     assert server.own == [None] * 3
+
+
+@pytest.mark.parametrize("latency", [0, 3])
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(world, server, latency):  # noqa: F811
+    """It went out until the bot saw it, and the furnace cooled down: 18 sticks were too few for 9."""
+    give(world, (20, stack("raw_iron", 9)), (21, stack("stick", 18)))
+    server = WindowServer(world, "furnace", size=3, latency=latency)
+    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel="stick", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert (server.count("iron_ingot"), server.count("stick")) == (9, 0) and server.own == [None] * 3
 
 
 def test_smelts_more_than_a_stack(world, server):  # noqa: F811
