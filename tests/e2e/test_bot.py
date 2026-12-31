@@ -1853,6 +1853,28 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_takes_all_the_ore_that_is_right_beside(arena, commander, morning):
+    """It needs four for its torches, and sees twelve in one wall."""
+    ore = f"~6 {FLOOR + 1} -3 ~6 {FLOOR + 2} 2"
+    arena(f"fill ~6 {FLOOR} -4 ~8 {FLOOR + 3} 3 stone", f"fill {ore} coal_ore")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "crafting_table")))
+        commander.say("live")
+        bot.wait_for("next: get more coal 4", 30)
+        bot.wait_for("done: get more coal", 60)
+        left = arena.rcon(f"execute positioned {MIDDLE} 0 0 run fill {ore} stone replace coal_ore")
+        assert "No blocks" in left, f"it has left some: {left}"
+        assert held(arena, "coal") == 12
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
     """At the bottom of the stairs that it digs to ore no cell is free, and its pickaxe gets no iron any more. One hole
     is enough for the table and the furnace."""
