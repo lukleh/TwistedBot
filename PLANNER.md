@@ -62,3 +62,15 @@ A goal gets only what the goals before it do not need.
 - [ ] times from the records of what the bot has done, so that it learns
 - [ ] danger and distance as a part of the cost
 - [ ] a log of plan, step and result, one line each
+
+## Ways: a graph over the search
+
+The search for a way looks at single cells, so a long way takes seconds, and that there is none takes longest of all.
+
+- [ ] each section of 16 x 16 x 16 blocks is divided into areas in which the bot can walk everywhere. A cave and the
+      ground above it are two areas
+- [ ] areas that touch are linked, to all six sides. A drop is a link in one direction only
+- [ ] a long way is first a way through the areas, then a search over cells for the next stretch, while the bot walks
+- [ ] "there is no way" is an answer of the graph, for everything that is loaded
+- [ ] when a block changes, only its section is divided again, and the next ones when it is at the side
+- [ ] the ways that the bot has walked stay in the graph when the chunks are gone

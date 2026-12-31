@@ -7,6 +7,7 @@ import pytest
 from builder import fill, make_grid
 from fakes import came, said, stack
 from test_collecting import DiggingServer, play
+from test_jobs import skill_named  # noqa: F401, a fixture
 
 from twistedbot import gamedata, mining
 from twistedbot.jobs import Reason, skill
@@ -460,3 +461,27 @@ def test_command(world, line, args):
         assert order is None and args in said(world)[-1]
     else:
         assert (order.skill.name, order.args) == ("get", args)
+
+
+def test_leaves_all_places_without_a_way_back_at_once(world, ground, monkeypatch, skill_named):  # noqa: F811
+    """They are down in a pit. The bot searches once more, and not once for each."""
+    fill(world.grid, (4, -2, -6), (16, 0, 6), "air")
+    searches, found = [], []
+    search = mining.find_path
+
+    async def count(*args):
+        searches.append(args)
+        return await search(*args)
+    monkeypatch.setattr(mining, "find_path", count)
+    other_side = Vector(-5, 1, 0)
+
+    @skill_named("look")
+    async def look(job, cells):
+        found.append(await mining.Ground(job, mining.Mined(world, "cobblestone")).with_way_back(cells))
+    pit = {Vector(x, -2, z) for x in range(4, 17) for z in range(-6, 7)}
+    for cells, result in (pit, set()), (pit | {other_side}, {other_side}):
+        searches.clear()
+        world.bot.jobs.order("look", cells=cells)
+        play(world, ground, 100)
+        assert found.pop() == result
+        assert len(searches) <= 2

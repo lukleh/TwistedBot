@@ -211,10 +211,11 @@ class Ground(Blocks):
             path = await find_path(self.job, start, cells, self.avoid, area) if cells else None
             if path is None:
                 break
-            if back := await self.find_way_back(path[-1], start):
-                self.keep(path + back)
+            way = await self.find_way_back(path[-1], start)
+            if way.path:
+                self.keep(path + way.path)
                 return {path[-1]}
-            cells.discard(path[-1])
+            cells -= way.closed | {path[-1]}  # from where it could have got to, there is no way back either
         return set()
 
     def keep(self, cells):
@@ -227,7 +228,7 @@ class Ground(Blocks):
             if len(way.closed) >= MAX_WAY_BACK:
                 break
             await self.job.pause()
-        return way.path
+        return way
 
     async def go_to(self, cells, area):
         goals = await self.with_way_back(cells, area)

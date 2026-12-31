@@ -39,4 +39,4 @@ COST_DIRECT = 1
 COST_DIAGONAL = math.sqrt(2) * COST_DIRECT
 PATHFIND_LIMIT = 400  # roughly in blocks
 PATHFIND_MIN_LIMIT = 150  # for near goals, which can have a long way around
-PATHFIND_MAX_NODES = 20000
+PATHFIND_MAX_NODES = 8000
