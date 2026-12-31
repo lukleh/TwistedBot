@@ -34,6 +34,7 @@ const (
 	sweepReach       = 4
 	outOfSightTicks  = 10 // since the bot has seen it last. One in sight it sees again every few ticks
 	costOfVainHunt   = 32 // blocks; so much farther away it counts for the next choice, for unreachableTicks
+	mostVainHunts    = 2  // for one animal in that time
 	// A blow with a sword also hits who is so near to the animal, to the sides and up, and to the bot. It is 1, 0.25 and
 	// 3 blocks, the rest is for those who walk before the server gets the blow. [Player.doSweepAttack]
 	sweepAside, sweepUp = 1.5, 0.75
@@ -135,11 +136,15 @@ func (h *herd) distanceTo(animal *bot.Entity) float64 {
 
 // cost of the way to it in blocks, and of what has come of the hunts for it so far.
 func (h *herd) cost(animal *bot.Entity) float64 {
-	cost, known := h.distanceTo(animal), dangersOf(h.bot).about(animal)
-	if known.inVainUntil > h.bot.Ticks {
-		cost += float64(costOfVainHunt * known.inVain)
+	return h.distanceTo(animal) + float64(costOfVainHunt*h.vainHunts(animal))
+}
+
+// vainHunts for it not long ago.
+func (h *herd) vainHunts(animal *bot.Entity) int {
+	if known := dangersOf(h.bot).about(animal); known.inVainUntil > h.bot.Ticks {
+		return known.inVain
 	}
-	return cost
+	return 0
 }
 
 // isOutOfSight is whether the bot knows only where the animal was.
@@ -179,11 +184,11 @@ func (h *herd) isUnreachable(animal *bot.Entity) bool {
 	return h.unreachable[animal.ID] == animal || dangersOf(h.bot).about(animal).outOfReachUntil > h.bot.Ticks
 }
 
-// isWorthIt is not so for one that has cost too much already, or that the bot has not seen again since it has lost it.
+// isWorthIt is not so for one that it has lost too often, or that it has not seen again since.
 func (h *herd) isWorthIt(animal *bot.Entity) bool {
 	_, tick := animal.LastSeen()
-	known := dangersOf(h.bot).about(animal)
-	return h.cost(animal) <= seenFrom && (known.inVain == 0 || tick > known.inVainAt)
+	vain := h.vainHunts(animal)
+	return vain == 0 || vain < mostVainHunts && tick > dangersOf(h.bot).about(animal).inVainAt
 }
 
 // next is the animal to hunt now, or nil.
@@ -194,6 +199,15 @@ func (h *herd) next() *bot.Entity {
 		}
 	}
 	return nil
+}
+
+// hasBetter is whether the bot sees another one that is nearer than the place where it has seen this one last.
+func (h *herd) hasBetter(animal *bot.Entity) bool {
+	if !h.isOutOfSight(animal) {
+		return false
+	}
+	other := h.next()
+	return other != nil && other != animal && !h.isOutOfSight(other) && h.cost(other) < h.cost(animal)
 }
 
 func (h *herd) nearest(_ *bot.Job, lying map[string]int) (at geom.Vec, ok bool) {
@@ -231,7 +245,7 @@ func (h *herd) get(j *bot.Job) (falls int, ok bool) {
 	if !h.isPenned(j, animal, kind, true) && h.hunt(j, animal, kind) {
 		return 0, true
 	}
-	if !h.mayHunt(animal) { // it is not the fault of the way
+	if !h.mayHunt(animal) || h.hasBetter(animal) { // it is not the fault of the way
 		return 0, false
 	}
 	at, _ := animal.LastSeen()
@@ -249,10 +263,7 @@ func (h *herd) get(j *bot.Job) (falls int, ok bool) {
 // hasLost it: another one goes first for some time, and after some vain hunts it is not worth another one.
 func (h *herd) hasLost(animal *bot.Entity) {
 	known := dangersOf(h.bot).of(animal)
-	if known.inVainUntil <= h.bot.Ticks {
-		known.inVain = 0
-	}
-	known.inVain++
+	known.inVain = h.vainHunts(animal) + 1
 	known.inVainAt, known.inVainUntil = h.bot.Ticks, h.bot.Ticks+unreachableTicks
 }
 
@@ -279,18 +290,38 @@ func (h *herd) isPenned(j *bot.Job, animal *bot.Entity, kind *mobKind, mayBeFree
 			return false
 		}
 		if start, ok := h.cellOf(view, animal, kind); ok {
-			return routine.Compute(j.Routine, func(ctx context.Context) bool {
-				reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal,
-					Forbids: because(noAnimalOpens), For: "whether an animal can get away"})
-				if reach.Len() >= penCells {
-					return false
-				}
-				return !mayBeFree || !slices.ContainsFunc(reach.Cells(), func(c geom.Cell) bool { return path.LeadsToUnseen(view, c, -1, 1) })
-			}).Result()
+			return isShutIn(j, view, start, mayBeFree)
 		}
 		j.Tick()
 	}
 	return true
+}
+
+// isShutIn is whether nobody gets far from there who opens no door.
+func isShutIn(j *bot.Job, view *grid.View, start geom.Cell, mayBeFree bool) bool {
+	return routine.Compute(j.Routine, func(ctx context.Context) bool {
+		reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal,
+			Forbids: because(noAnimalOpens), For: "whether an animal can get away"})
+		if reach.Len() >= penCells {
+			return false
+		}
+		return !mayBeFree || !slices.ContainsFunc(reach.Cells(), func(c geom.Cell) bool { return path.LeadsToUnseen(view, c, -1, 1) })
+	}).Result()
+}
+
+// closedDoor is the index of the first one on the way, or -1.
+func (h *herd) closedDoor(way []geom.Cell) int {
+	return slices.IndexFunc(way, func(c geom.Cell) bool { return h.bot.Grid.At(c).IsClosedDoor })
+}
+
+// uptoDoor is the way as far as the first closed door. Not ok when that keeps the animal in and not the bot: behind an
+// open one it would look free.
+func (h *herd) uptoDoor(j *bot.Job, way []geom.Cell, animal *bot.Entity, kind *mobKind) ([]geom.Cell, bool) {
+	door := h.closedDoor(way)
+	if door < 0 {
+		return way, true
+	}
+	return way[:door+1], isShutIn(j, h.bot.Grid.Freeze(), way[0], false) || !h.isPenned(j, animal, kind, false)
 }
 
 // isUnseen is whether the bot has not seen the ground there.
@@ -313,7 +344,7 @@ func (h *herd) hunt(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 		if isInSight && (b.Entities.Get(animal.ID) != animal || isDying(animal)) {
 			return true
 		}
-		if b.Ticks > ends || !h.mayHunt(animal) {
+		if b.Ticks > ends || !h.mayHunt(animal) || h.hasBetter(animal) {
 			return false
 		}
 		if isInSight && !isFree && h.distanceTo(animal) < closeToIt {
@@ -331,8 +362,9 @@ func (h *herd) hunt(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 	}
 }
 
-// goNearer goes half of the way, because the animal does not stay there. False when there is no way, or when the bot is
-// where the animal was and does not see it. Not down to where there is no way back from.
+// goNearer goes half of the way, because the animal does not stay there. False when there is no way, or only through the
+// door that keeps the animal in, or when the bot is where it was and does not see it. Not down to where there is no way
+// back from.
 // When it does not see a way, it goes to where it sees more.
 func (h *herd) goNearer(j *bot.Job, trip *Trip, animal *bot.Entity, kind *mobKind) bool {
 	b := h.bot
@@ -372,10 +404,17 @@ func (h *herd) goNearer(j *bot.Job, trip *Trip, animal *bot.Entity, kind *mobKin
 		huntingLog.Msg("I do not see a way to the %s, I look from %v", animal.Name, way[len(way)-1])
 		defer b.LookAround(j)
 	}
+	if way, ok = h.uptoDoor(j, way, animal, kind); !ok {
+		return false
+	}
+	door := h.closedDoor(way)
 	_, isHurt := animal.Data["health"].(float64) // then it runs
 	runAlong(j, way, isHurt, func() bool {
+		if now := h.closedDoor(way); now >= 0 && now != door { // it did not know of that one, and has to decide
+			return true
+		}
 		if h.isOutOfSight(animal) {
-			return false
+			return h.hasBetter(animal)
 		}
 		return !wasInSight || b.Entities.Get(animal.ID) != animal || isInReach(b, animal, kind)
 	})

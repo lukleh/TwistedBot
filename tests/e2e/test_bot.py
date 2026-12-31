@@ -2118,6 +2118,28 @@ def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     assert mobs_of(arena) == 4
 
 
+@pytest.mark.alone
+def test_opens_no_barn_to_hunt(arena, commander):
+    """It sees the cow through a window and not all of the barn, and on the way round to the door it does not see it."""
+    y = FLOOR
+    arena(f"fill ~10 {y} -4 ~18 {y + 3} 4 stone", f"fill ~11 {y} -3 ~17 {y + 2} 3 air",
+          f"fill ~11 {y} 0 ~13 {y + 2} 0 stone",
+          f"setblock ~10 {y + 1} -2 glass", f"fill ~13 {y} 4 ~15 {y + 1} 4 glass",
+          f"setblock ~14 {y} 4 oak_door[facing=south,half=lower]",
+          f"setblock ~14 {y + 1} 4 oak_door[facing=south,half=upper]")
+    animal(arena, "cow", 12.5, -1.8, ",NoAI:1b")
+    bot = join(arena, x=-7)  # now: it would remember an open field there
+    try:
+        before = commander.say("debug get 1 beef")
+        answer(commander, before, "I have 0 and ", 60)
+        assert healths(arena) == ["10.0"]
+        door = arena.rcon(f"execute if block {MIDDLE + 14} {y} 4 oak_door[open=false]")
+        assert "passed" in door, f"it has opened the barn: {door}"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 def healths(arena):
     """Of the living. Who was killed stays there for a second."""
     found = re.findall(r"([\d.]+)f", arena("execute as @e[tag=mob] run data get entity @s Health"))
