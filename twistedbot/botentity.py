@@ -38,6 +38,7 @@ class BotEntity:
         self.dangers = Dangers()
         self.hazards = Hazards()
         self.bad_beds = {}  # and until which tick the bot does not try them again
+        self.no_way_from = None  # the cell from which a search has found nearly no other
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block
         self.acknowledged = 0  # of the last one that the server has done
