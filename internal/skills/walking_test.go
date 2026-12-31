@@ -171,7 +171,7 @@ func TestWayIsClosedMeanwhile(t *testing.T) {
 	player.Name, player.Username = "player", "Boss"
 	g.Jobs.Give(Follow(g.Bot))
 	for range 30 {
-		g.Tick()
+		g.tick()
 	}
 	testworld.Fill(world, from.Offset(-1, 0, 10), from.Offset(6, 2, 10), "stone")
 	for range 400 {
@@ -254,7 +254,7 @@ func TestLooksAgainForTheNextGoal(t *testing.T) {
 	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 4, 3), "stone")
 	testworld.Fill(world, from.Offset(6, 0, 3), from.Offset(6, 1, 3), "air")
 	g := joins(t, world, from)
-	used := &Trip{Goals: []geom.Cell{from.Offset(0, 0, 9)}, looked: make([]geom.Cell, mostLooks)}
+	used := &Trip{Goals: []geom.Cell{from.Offset(0, 0, 9)}, looked: make([]geom.Cell, mostLookouts)}
 	order := bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { used.Go(j) }}
 	if outcome := g.ends(order, 3000); outcome.Reason != "" {
 		t.Error(outcome)

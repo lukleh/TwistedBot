@@ -28,7 +28,7 @@ const (
 	mostPush         = 3 // blocks in what is one tick for the job
 	eyeLevel         = 1.62
 
-	mostLooks       = 40 // on one way
+	mostLookouts    = 40 // on one way
 	cellsToLookFrom = 20000
 	mostDetour      = 40 // blocks, and this many times the distance to the goal
 	farthestDetour  = 3
@@ -42,8 +42,9 @@ type Trip struct {
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
-	avoid  []path.Step
-	looked []geom.Cell // where it went to see more
+	avoid   []path.Step
+	looked  []geom.Cell // where it went to see more
+	reached int         // cells, by the last search
 }
 
 // Go returns when the bot is there.
@@ -51,11 +52,15 @@ func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	t.looked = nil
-	for {
+	for hasGotOut := false; ; {
 		interruptions, start := j.Interruptions, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
 		if failed == nil {
 			return
+		}
+		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
+			hasGotOut = true
+			continue
 		}
 		if j.Interruptions == interruptions || t.StopsAtDanger ||
 			failed.Reason == routine.NoPath && start == standsOn(j.Bot) { // another search would find the same
@@ -92,6 +97,7 @@ func (t *Trip) once(j *bot.Job) {
 		routine.Fail(routine.Moved, "in the air")
 	}
 	result := Search(j, path.Query{Start: start.cell, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
+	t.reached = result.Reached.Len()
 	if result.Outcome != path.Found {
 		if way := t.wayToLook(j, start.cell); way != nil {
 			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])
@@ -120,7 +126,7 @@ func (t *Trip) once(j *bot.Job) {
 // door and looks behind it. Nil when there is nothing like that, then there is no way for certain.
 func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 	isLoaded := func(c geom.Cell) bool { return j.Bot.Grid.IsLoaded(c.X, c.Z) }
-	if len(t.looked) >= mostLooks || !slices.ContainsFunc(t.Goals, isLoaded) { // farther away it takes waypoints
+	if len(t.looked) >= mostLookouts || !slices.ContainsFunc(t.Goals, isLoaded) { // farther away it takes waypoints
 		return nil
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()

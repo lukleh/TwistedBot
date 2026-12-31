@@ -1,0 +1,80 @@
+package skills
+
+import (
+	"math"
+	"slices"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/routine"
+)
+
+const (
+	mostPickUpTicks = 60  // things cannot be picked up at once
+	mostSilence     = 25  // ticks in which the server says where something that falls is, at the latest
+	mostChaseTicks  = 600 // for something that does not stop moving, such as in a stream
+	movedAway       = 0.2 // blocks; what lies in water moves a little all the time
+)
+
+// pickUp goes near enough, and again when it turns out that the thing is elsewhere. Done when it is not there any more,
+// whoever has it. Choose can leave out some of the cells to go to, or is nil.
+//
+// The server says only about once a second where something flies, so the last known place can be far from it.
+func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) {
+	b := j.Bot
+	stack, _ := drop.Item()
+	defer j.Doing("pick up %v", stack)()
+	ends, place, waited := b.Ticks+mostChaseTicks, drop.Position(), 0
+	var cells, goals []geom.Cell
+	isChosen, hasPath, isThere := false, true, false
+	for b.Entities.Get(drop.ID) == drop {
+		if drop.Position().Distance(place) > movedAway {
+			place, waited = drop.Position(), 0
+		}
+		if now := cellsToPickUpFrom(&b.Grid.View, drop.Position()); !isChosen || !slices.Equal(now, cells) {
+			isChosen, cells, goals, hasPath, isThere = true, now, now, true, false
+			if choose != nil {
+				goals = choose(now)
+			}
+		}
+		here, canWait := standsOn(b), len(goals) > 0 && hasPath
+		switch {
+		case b.Ticks > ends:
+			routine.Fail(routine.Refused, "%v does not stop moving", stack)
+		case canWait && !(isThere && here.found && slices.Contains(goals, here.cell)):
+			isThere = true // in the middle of the cell, beside it can be too far
+			failed := routine.Try(func() { (&Trip{Goals: goals, Return: path.ByAnyWay}).Go(j) })
+			if failed != nil && failed.Reason != routine.NoPath {
+				panic(failed)
+			}
+			hasPath = failed == nil
+		case !canWait && waited >= mostSilence:
+			routine.Fail(routine.NoPath, "cannot get to %v", stack)
+		case waited >= mostPickUpTicks:
+			routine.Fail(routine.Refused, "cannot pick up %v", stack)
+		default:
+			j.Tick()
+			waited++
+		}
+	}
+}
+
+// cellsToPickUpFrom: a player gets what is one block from its sides, half a block under the feet or above the head.
+func cellsToPickUpFrom(view *grid.View, position geom.Vec) (cells []geom.Cell) {
+	space, cell := path.NewSpace(view), position.Cell()
+	for x := -1; x <= 1; x++ {
+		for y := -2; y <= 1; y++ {
+			for z := -1; z <= 1; z++ {
+				place := space.At(cell.Offset(x, y, z))
+				at := place.Middle()
+				side, height := max(math.Abs(at.X-position.X), math.Abs(at.Z-position.Z)), position.Y-place.FloorY
+				if place.CanStand && side < 1.2 && height > -0.4 && height < 2.2 {
+					cells = append(cells, place.Cell)
+				}
+			}
+		}
+	}
+	return cells
+}
