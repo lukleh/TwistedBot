@@ -383,7 +383,7 @@ func (c *connection) control(name string, r *reader) func() error {
 		host, port := r.String(), r.VarInt()
 		list(all(text, text))(r) // for the other server
 		return func() error {
-			return Ending{fmt.Sprintf("the server sends the bot to %s:%d, which it does not support", host, port), true}
+			return Ending{fmt.Sprintf("the server sends the bot to another server, %s:%d, which it does not support", host, port), true}
 		}
 	case "disconnect":
 		reason := r.NBT()
