@@ -351,11 +351,76 @@ func TestKeepsWhatItNeeds(t *testing.T) {
 	y.wants("worth the way", surplus(y.Bot)["cobblestone"], 64*6+1)
 }
 
+// How much room the way makes decides, and not that there is something that the bot does not need. It once went home for two
+// cobblestone and two dirt.
+func TestGoesHomeOnlyToMakeRoom(t *testing.T) {
+	for _, test := range []struct {
+		free   int // slots
+		items  map[string]int
+		isGood bool
+	}{
+		{5, map[string]int{"cobblestone": 66, "wheat_seeds": 2}, false}, {8, map[string]int{"andesite": 5 * 64}, false},
+		{20, map[string]int{"andesite": 6 * 64}, true}, {5, map[string]int{"andesite": 5 * 64}, true},
+		{2, map[string]int{"cobblestone": 66, "wheat_seeds": 2}, true}, {0, map[string]int{"wheat_seeds": 2}, true},
+		{0, map[string]int{"cobblestone": 64}, false}, {1, map[string]int{"dirt": 34}, false}, // that frees nothing
+	} {
+		y := onLot(t, testworld.Flat(), origin, test.items)
+		for slot := bot.MainSlot; slot < bot.OffhandSlot-test.free; slot++ { // food, which the bot keeps
+			if y.Inventory.Slots[slot].IsEmpty() {
+				y.Inventory.Slots[slot] = protocol.Stack{Item: protocol.ItemNamed("beef"), Count: 64}
+			}
+		}
+		free := 0
+		for _, item := range y.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
+			if item.IsEmpty() {
+				free++
+			}
+		}
+		if got := len(surplus(y.Bot)) > 0; free != test.free || got != test.isGood {
+			t.Error(test, free, got)
+		}
+	}
+}
+
 // At least what it builds from, or it would put away and take out the same for ever.
 func TestKeepsEnoughToBuild(t *testing.T) {
 	for _, group := range kept {
 		if slices.Contains(group.names, "dirt") && group.most < blocksForRoom || slices.Contains(group.names, "oak_planks") && group.most < blocksForHome {
 			t.Error(group.names[0], group.most)
+		}
+	}
+}
+
+// inNewHome is a bot that has just built its home, on deep ground.
+func inNewHome(t *testing.T, items map[string]int) (*lot, home) {
+	world := testworld.New(3, "stone")
+	testworld.Fill(world, geom.Cell{X: -48, Y: -14, Z: -48}, geom.Cell{X: 47, Z: 47}, "stone")
+	y := onLot(t, world, origin, forHome)
+	y.setTime(1000)
+	y.wantsEnd(BuildHome(), "", "")
+	for name, count := range items {
+		for range count {
+			y.gets(name)
+		}
+	}
+	mine, ok := homeOf(y.Bot)
+	if !ok {
+		t.Fatal("no home")
+	}
+	return y, mine
+}
+
+// It once dug a staircase just there, and after that it went home again and again with stone that it could not throw away.
+func TestThrowsAwayBesideAHole(t *testing.T) {
+	for _, long := range []int{0, 1, 3} {
+		y, mine := inNewHome(t, map[string]int{"cobblestone": 256})
+		for far := range long {
+			testworld.Fill(y.Grid, mine.at(0, -outside-far).Offset(0, -3, 0), mine.at(0, -outside-far).Offset(0, -1, 0), "air")
+		}
+		thrown := map[string]int{}
+		y.wantsEnd(bot.Order{Skill: "throw", Title: "throw", Run: func(j *bot.Job) { thrown = throwAway(j) }}, "", "")
+		if thrown["cobblestone"] != 192 {
+			t.Error(long, thrown, y.Body.Position)
 		}
 	}
 }

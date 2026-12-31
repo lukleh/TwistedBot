@@ -88,11 +88,15 @@ type soil struct {
 	traits  []traits // by the number of the block
 	hanging map[geom.Cell]bool
 	lowest  int // the lowest floor for the bot
+	home    *home
 }
 
 func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 	s := &soil{View: view, traits: make([]traits, len(gamedata.Blocks)), hanging: hungOn(b.Entities),
 		lowest: b.Dimension.MinY + aboveTheBottom}
+	if mine := placesOf(b).home; mine != nil && mine.Dimension == b.Dimension.Name {
+		s.home = mine
+	}
 	replaceable, flowers := numbersIn(b.Tags["block"]["replaceable"]), numbersIn(b.Tags["block"]["flowers"])
 	ground := map[string]bool{}
 	for _, m := range minedItems {
@@ -230,7 +234,7 @@ func (s *soil) isAlone(cell geom.Cell) bool {
 			return false
 		}
 	}
-	return !s.hanging[cell] && s.isSafe(cell)
+	return !s.hanging[cell] && !(s.home != nil && s.home.standsOn(cell)) && s.isSafe(cell)
 }
 
 // mayMine a block that the bot looks for.
