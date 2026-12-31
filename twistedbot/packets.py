@@ -138,7 +138,7 @@ def game_profile(r):
 
 def player_info_update(r):
     actions = r.u8()
-    names = {}
+    names, game_modes = {}, {}
     for _ in range(r.varint()):
         uuid = r.uuid()
         if actions & 0x01:
@@ -146,7 +146,7 @@ def player_info_update(r):
         if actions & 0x02:
             r.optional(lambda: (r.uuid(), r.i64(), r.bytes(r.varint()), r.bytes(r.varint())))
         if actions & 0x04:
-            r.varint()  # game mode
+            game_modes[uuid] = r.varint()
         if actions & 0x08:
             r.bool()  # listed
         if actions & 0x10:
@@ -157,7 +157,7 @@ def player_info_update(r):
             r.varint()  # order
         if actions & 0x80:
             r.bool()  # hat
-    return {"names": names}
+    return {"names": names, "game_modes": game_modes}
 
 
 def player_info_remove(r):

@@ -135,12 +135,14 @@ class Updates:
 
     # ---- players and chat
 
-    def on_player_info_update(self, names):
+    def on_player_info_update(self, names, game_modes):
         self.world.players.update(names)
+        self.world.game_modes.update(game_modes)
 
     def on_player_info_remove(self, uuids):
         for uuid in uuids:
             self.world.players.pop(uuid, None)
+            self.world.game_modes.pop(uuid, None)
 
     def on_player_chat(self, sender, message, chat_type, signed):
         types = self.world.protocol.registries["minecraft:chat_type"]

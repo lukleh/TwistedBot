@@ -31,7 +31,7 @@ DROPS_NEAR = 4  # blocks
 WAIT_FOR_DROPS = 15  # ticks
 MAX_WAIT_TICKS = 100  # until the server has said what became of a click
 FAR = 8  # blocks; a hut that the bot is not in any more, for example after it has died, stays there
-BEFORE_ORDERS = -1  # but after every danger
+BEFORE_ORDERS = -2  # but after every danger, also for the commander
 
 
 class Hut:

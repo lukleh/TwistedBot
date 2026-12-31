@@ -707,6 +707,23 @@ def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("name,count", [("zombie", 3), ("skeleton", 2)])
+def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night, name, count):
+    """They come for the commander, who does nothing. It draws them away with a blow for each."""
+    arena(f"clear {BOT}", f"give {BOT} stone_sword", f"tp {COMMANDER} ~3.5 {FLOOR} 0.5",
+          f"gamemode survival {COMMANDER}", f"effect give {COMMANDER} instant_health")
+    time.sleep(1)
+    before = arena.health(COMMANDER)
+    try:
+        for i in range(count):
+            summon(arena, name, 9.5, 2 * i - 2.5)
+        wait_until(lambda: mobs_of(arena) == 0, 40, "they are dead")
+        assert arena.health(COMMANDER) == before and arena.health() >= 8
+    finally:
+        arena(f"gamemode creative {COMMANDER}")
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["zombie", "creeper"])
 def test_gets_away_without_a_weapon(bot, arena, commander, night, name):
     """The mob follows it for all that time."""
