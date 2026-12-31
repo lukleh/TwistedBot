@@ -54,6 +54,11 @@ type thing struct {
 
 const bossID = 5
 
+// givesWay is the tag "replaceable" of the official server.
+var givesWay = strings.Fields(`air water lava short_grass fern dead_bush bush red_shrub short_dry_grass tall_dry_grass seagrass
+	tall_seagrass fire soul_fire snow vine glow_lichen resin_clump light tall_grass large_fern structure_void void_air cave_air
+	bubble_column warped_roots nether_sprouts crimson_roots leaf_litter hanging_roots`)
+
 var itemType, itemField = func() (int, int) {
 	kind := slices.Index(gamedata.Entities, "item")
 	return kind, slices.Index(gamedata.EntityFields[kind], "item")
@@ -74,7 +79,13 @@ func newYard(t *testing.T, world *grid.Grid, feet, boss geom.Vec) *yard {
 	for i := range gamedata.Blocks {
 		blockNames = append(blockNames, gamedata.Blocks[i].Name)
 	}
-	y.Tags = protocol.Tags{"block": {"logs": logs(blockNames), "mineable/axe": logs(blockNames)}, "item": {"logs": logs(gamedata.Items)}}
+	var gives []int
+	for number, name := range blockNames {
+		if slices.Contains(givesWay, name) {
+			gives = append(gives, number)
+		}
+	}
+	y.Tags = protocol.Tags{"block": {"logs": logs(blockNames), "mineable/axe": logs(blockNames), "replaceable": gives}, "item": {"logs": logs(gamedata.Items)}}
 	slices.Sort(y.Tags["item"]["logs"])
 	y.Game = protocol.NewGame(y.hear, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
 	y.Grid = world

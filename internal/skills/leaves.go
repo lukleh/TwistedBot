@@ -20,26 +20,61 @@ import (
 // Getting out of where no way leads out: the leaves of a tree, the rest of its trunk, a pit, a closed cave. The search for
 // a way does that, with what the bot may dig (see path.Hands). Here is only the rule for that, and the call.
 //
-// It cuts through leaves, but not through those that a player has placed, or that hold something, and through the logs
-// of trees that it knows. When it lives alone it also digs through earth and stone as they are in nature. And then it
-// jumps down from where it gets hurt, when that is better than all other ways.
+// It cuts through leaves, but not through those that a player has placed, or that hold something, through the logs of
+// trees that it knows, and through what gives way to any other block, such as grass, vines and a layer of snow. When it
+// lives alone it also digs through earth and stone, and goes a long way around those beside which somebody has built. And
+// then it jumps down from where it gets hurt, when that is better than all other ways.
 //
 // A trip does this by itself when it has found no way.
 
 var leavesLog = logbook.Log("LEAVES")
 
 const (
-	mostPocket      = 300 // cells; who can get to more is not caught
-	mostWaysOut     = 5   // when something is in the way that it did not know
-	ticksAround     = 8   // to turn to a block, to wait for the answer of the server and for the next one
+	mostPocket  = 300 // cells; who can get to more is not caught
+	mostWaysOut = 5   // when something is in the way that it did not know
+	ticksAround = 8   // to turn to a block, to wait for the answer of the server and for the next one
+	// Rather so much longer, for each block, than to dig where somebody has built. Not never: else it would stay for ever
+	// in a place where they have built on all sides.
+	ticksAroundBuilt = 600
+
 	caughtAnewTicks = 200 // until it tries again to get out from the same cell
 )
 
 var fallingEnds = []string{"sand", "gravel", "_powder", "anvil"}
 
-// isEarth is whether the block is as it is in nature, and nothing comes in or falls down when it is gone.
-func isEarth(view *grid.View, cell geom.Cell) bool {
-	if !isEarthOrStone(view.At(cell).Name) || endsWithAny(view.At(cell.Offset(0, 1, 0)).Name, fallingEnds) {
+// digger knows through what the bot may get out, as values for other threads.
+type digger struct {
+	logs    grid.Places[int] // of trees
+	hanging []hanging
+	soil    *soil // what is there by nature, and where its home is
+	gives   replaceable
+	isAlone bool
+	hurts   int // points of health that a fall may cost
+}
+
+func newDigger(b *bot.Bot) digger {
+	d := digger{logs: knownLogs(b), hanging: hangingAround(b), gives: replaceableBlocks(b), soil: soilOf(b, nil, ""), isAlone: isAlone(b)}
+	if d.isAlone {
+		d.hurts = int(healthOf(b) / 2)
+	}
+	return d
+}
+
+func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
+	if isHeldBy(view, d.hanging, cell) {
+		return false
+	}
+	state := view.At(cell)
+	log, isLog := d.logs[cell]
+	return isGrownLeaf(state) || isLog && log == state.ID ||
+		d.gives[state.BlockID] && !isNothing(state) && !state.IsHarmful && state.FluidAmount == 0 || d.isAlone && d.isEarth(view, cell)
+}
+
+// isEarth is whether the block is as it is in nature, or the bot has not seen it. Nothing comes in or falls down when it
+// is gone, and it is not under the home of the bot.
+func (d digger) isEarth(view *grid.View, cell geom.Cell) bool {
+	if state := view.At(cell); state != blocks.Unseen && !isEarthOrStone(state.Name) ||
+		endsWithAny(view.At(cell.Offset(0, 1, 0)).Name, fallingEnds) || d.soil.home != nil && d.soil.home.isPartOf(cell) {
 		return false
 	}
 	return !slices.ContainsFunc(normals[:], func(side geom.Cell) bool {
@@ -48,27 +83,19 @@ func isEarth(view *grid.View, cell geom.Cell) bool {
 	})
 }
 
-// digger knows through what the bot may get out, as values for other threads.
-type digger struct {
-	logs    grid.Places[int] // of trees
-	hanging []hanging
-	isAlone bool
-	hurts   int // points of health that a fall may cost
-}
-
-func newDigger(b *bot.Bot) digger {
-	d := digger{logs: knownLogs(b), hanging: hangingAround(b), isAlone: isAlone(b)}
-	if d.isAlone {
-		d.hurts = int(healthOf(b) / 2)
+// isBuiltOn is whether something is right beside the block, also at a corner, that is not there by nature. From below, the
+// floor of a house is only earth with planks on it, and the ground before its door is only earth.
+func (d digger) isBuiltOn(view *grid.View, cell geom.Cell) bool {
+	for x := cell.X - 1; x <= cell.X+1; x++ {
+		for z := cell.Z - 1; z <= cell.Z+1; z++ {
+			for y := cell.Y - 1; y <= cell.Y+1; y++ {
+				if state := view.State(x, y, z); !state.IsAir && !d.soil.isByNature(state) && !isEarthOrStone(state.Name) {
+					return true
+				}
+			}
+		}
 	}
-	return d
-}
-
-func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
-	state := view.At(cell)
-	log, isLog := d.logs[cell]
-	return (isGrownLeaf(state) || isLog && log == state.ID || d.isAlone && (isEarth(view, cell) || state == blocks.Unseen)) &&
-		!isHeldBy(view, d.hanging, cell)
+	return false
 }
 
 // hands for a search, with the ticks for each kind of block.
@@ -78,14 +105,18 @@ func (d digger) hands(ticks map[int]float64) *path.Hands {
 		if !d.canCut(view, cell) {
 			return math.Inf(1)
 		}
-		state := view.At(cell)
-		if state == blocks.Unseen { // most of what is hidden is stone
-			return rock
+		state, price := view.At(cell), rock // most of what is hidden is stone
+		if state != blocks.Unseen {
+			known, ok := ticks[state.BlockID]
+			if !ok {
+				return math.Inf(1)
+			}
+			price = known
 		}
-		if price, ok := ticks[state.BlockID]; ok {
-			return price
+		if (state == blocks.Unseen || isEarthOrStone(state.Name)) && d.isBuiltOn(view, cell) {
+			price += ticksAroundBuilt
 		}
-		return math.Inf(1)
+		return price
 	}}
 }
 
@@ -94,7 +125,8 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 	out := map[int]float64{}
 	for number := range gamedata.Blocks {
 		kind := &gamedata.Blocks[number]
-		if strings.HasSuffix(kind.Name, "_leaves") || isEarthOrStone(kind.Name) || b.IsInTag("block", "logs", number) {
+		if strings.HasSuffix(kind.Name, "_leaves") || isEarthOrStone(kind.Name) || b.IsInTag("block", "logs", number) ||
+			b.IsInTag("block", "replaceable", number) {
 			out[number] = ticksOnGround(b, blocks.Of(kind.FirstState)) + ticksAround
 		}
 	}
@@ -107,6 +139,7 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 type caughtAt struct {
 	cell  geom.Cell
 	until int
+	avoid []path.Step // that it could not take, as long as it is caught; else each call would try the same ones again
 }
 
 // getOut when the bot is caught in a small place. It returns whether it is somewhere else now.
@@ -120,7 +153,8 @@ func getOutOf(j *bot.Job, size int) bool {
 		return false
 	}
 	defer j.Doing("get out of %v", start.cell)()
-	t, ticks := &Trip{}, ticksToCut(b)
+	t, ticks := &Trip{avoid: last.avoid}, ticksToCut(b)
+	last.avoid = nil // when they leave no way, the next call tries them again: the world can have changed
 	for range mostWaysOut {
 		here := standsOn(b)
 		if !here.found {
@@ -145,13 +179,15 @@ func getOutOf(j *bot.Job, size int) bool {
 			t.walkAndWork(j, func() *path.Hands { return newDigger(b).hands(ticks) }, found.Way, found.Work)
 		})
 		if failed == nil {
+			last.avoid = nil
 			break
 		}
 		leavesLog.Msg("%s", failed.Detail)
+		last.avoid = t.avoid
 		j.Tick() // whatever is wrong, the world can be another one then
 	}
 	if standsOn(b) == start {
-		*last = caughtAt{start.cell, b.Ticks + caughtAnewTicks}
+		last.cell, last.until = start.cell, b.Ticks+caughtAnewTicks
 		return false
 	}
 	return true

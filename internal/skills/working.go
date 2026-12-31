@@ -34,8 +34,11 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		t.walk(j, way[at:w.At]) // to the middle of the cell before it
 		at = w.At
 		from, to := way[at-1], way[at]
-		standStill(j)
+		getDown(j)
 		if here := standsOn(b); !here.found || here.cell != from {
+			if at > 1 { // it does not stay there
+				t.avoid = append(t.avoid, path.Step{From: way[at-2], To: from})
+			}
 			routine.Fail(routine.Moved, "I am not at %v any more", from)
 		}
 		check(at)
@@ -65,6 +68,16 @@ func land(j *bot.Job) {
 	j.Until(func() bool { return standsOn(j.Bot).found }, mostFallTicks, routine.Moved, "in the air")
 }
 
+// getDown to the floor of the cell and stand still, to dig from there. On a ladder or a vine the bot holds on when it does
+// nothing, also right above the floor.
+func getDown(j *bot.Job) {
+	for i := 0; i < mostLandingTicks && !j.Bot.Body.OnGround; i++ {
+		j.Bot.Press(physics.Keys{})
+		j.Tick()
+	}
+	standStill(j)
+}
+
 // jumpDown to a cell beside or below that is farther down than the steps of a way.
 func jumpDown(j *bot.Job, cell geom.Cell) {
 	b := j.Bot
@@ -79,17 +92,23 @@ func jumpDown(j *bot.Job, cell geom.Cell) {
 	}
 }
 
-// digAway the block, with what is before it. It is all right when it has gone already.
+// digAway the block, with what is before it. It is all right when it has gone already, or when it does not stop anybody
+// and the bot must not touch it.
 func digAway(j *bot.Job, hands func() *path.Hands, cell geom.Cell) {
 	b := j.Bot
 	view := &b.Grid.View
 	mayDig := func(cell geom.Cell) bool { return !math.IsInf(hands().Dig(view, cell), 1) }
 	for range mostCuts {
-		standStill(j)
-		if state := view.At(cell); len(state.Passage) == 0 && !state.IsHarmful {
+		getDown(j)
+		state := view.At(cell)
+		stops := len(state.Passage) > 0 || state.IsHarmful
+		if !stops && isNothing(state) {
 			return
 		}
 		if !mayDig(cell) {
+			if !stops {
+				return
+			}
 			routine.Fail(routine.Blocked, "I must not dig at %v", cell)
 		}
 		hit, point, ok := aimAt(view, b.Body.Eyes(), cell, func(block grid.Block) bool { return mayDig(block.Cell) })

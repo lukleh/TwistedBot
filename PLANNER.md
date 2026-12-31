@@ -142,11 +142,25 @@ How a search digs (`internal/path/change.go`):
   whether the bot can go there, and back when it has to come back. What the way has dug before counts too.
 - The world after a way is another one for each way. The search keeps the best way to each cell, with what that one has dug. So each
   way that it returns is right, but it can miss one, and "nothing found" is never "there is no way".
+- How much room a step needs follows from the height of the floor on both sides, so mud and slabs are no cases of their own.
+- The hand hits the outline of a block, also of what stops nobody, such as grass or a vine. The search looks from the eyes as the
+  walker does (`grid.View.Aim`), and what is before a block goes first and has its price.
+- Where a block with water in it or beside it goes, there is water then. The bot does not dig where water lifts it.
 - What the bot has not seen counts as stone. It lets itself fall only onto ground that it has seen.
 - The goal `Out` is any place from which it can walk far. To look in the right direction it guesses what the way through the rock
-  costs to the nearest such place that it knows.
+  costs to the nearest such place that it knows. When it knows none around, it looks above, up to the top of the world.
+- To dig where somebody has built right beside costs a lot, so the bot goes around a house. Its own home it never digs under.
 - The result says which blocks go before which step. The walker (`Trip.walkAndWork`) goes over the whole rest of the way with
   `path.Check` before it breaks anything and after each block, and searches again when the world is not as it was thought.
+
+Known limits of this part:
+
+- It does not get out of a place where water lifts it or where it is stuck in a cobweb, and not from inside of a scaffolding.
+- Sand, gravel, cobblestone and ore stay closed, until the rule for what may be dug has effects and not names.
+- A house of nothing but natural blocks is not recognised as one.
+- Under a wide lake or a layer that it cannot dig, and that it has not seen, it goes on digging for a long time.
+- When it knows no land around and none above, it stays.
+- It does not foresee that water flows on through what it has opened.
 
 - [x] first part: digging, and out of a tree, a pit and a cave
 - [ ] second: the rule for what may be dug in one place, `skills/changing.go`, with the walls of a room for the night. A block

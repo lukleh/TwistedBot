@@ -182,3 +182,139 @@ func TestTicksToCut(t *testing.T) {
 		}
 	}
 }
+
+// out lets the bot get out as often as it wants to, until it is.
+func (y *yard) out(isOut func() bool, ticks int) {
+	y.t.Helper()
+	y.Status.IsKnown, y.Status.Health = true, 20
+	y.has(bot.FirstRowSlot, "iron_pickaxe", 1)
+	y.tick()
+	y.alone(func(j *bot.Job) {
+		for {
+			getOut(j)
+			j.Tick()
+		}
+	})
+	y.until(isOut, ticks)
+}
+
+// The search knows what the hand hits before the wall, whichever wall is bare, or none.
+func TestGetsOutOfACaveWithPlantsOnTheWalls(t *testing.T) {
+	sides := []string{"west", "east", "north", "south", "none"}
+	for _, plant := range []string{"glow_lichen", "vine"} {
+		for _, bare := range sides {
+			world := testworld.Flat()
+			box(world, -9, 1, -9, 9, 6, 9, "stone")
+			box(world, 0, 1, 0, 0, 3, 0, "air")
+			wall := map[string]geom.Cell{"west": {X: -1}, "east": {X: 1}, "north": {Z: -1}, "south": {Z: 1}}
+			for _, side := range sides[:4] {
+				c := wall[side]
+				if side != bare {
+					box(world, c.X, 1, c.Z, c.X, 3, c.Z, plant+"["+side+"=true]")
+				} else {
+					box(world, c.X, 1, c.Z, c.X, 3, c.Z, "air")
+				}
+			}
+			y := newYard(t, world, home0, at(25.5, 1, 0.5))
+			y.out(func() bool {
+				return y.Body.OnGround && max(math.Abs(y.Body.Position.X), math.Abs(y.Body.Position.Z)) > 9.6
+			}, 4000)
+		}
+	}
+}
+
+// On a pillar the grass or the snow is before the edge that it wants to cut.
+func TestGetsDownFromAPillarWithPlantsOnIt(t *testing.T) {
+	for _, plant := range []string{"short_grass", "snow[layers=1]", "snow[layers=3]"} {
+		world := testworld.Flat()
+		box(world, -1, 1, -1, 1, 6, 1, "dirt")
+		box(world, -1, 7, -1, 1, 7, 1, plant)
+		y := newYard(t, world, at(0.5, 7.5, 0.5), at(25.5, 1, 0.5))
+		y.out(func() bool { return y.Body.Position.Y == 1 && y.Status.Health == 20 }, 1000)
+	}
+}
+
+// Feet in the cell of the ground, or in something to hold on to with a floor below.
+func TestGetsOutOfPitsWithAnyFloor(t *testing.T) {
+	for floor, height := range map[string]float64{"mud": 1.875, "ladder[facing=north]": 1, "vine[north=true]": 1, "soul_sand": 1.875,
+		"stone_slab[type=bottom]": 1.5, "snow[layers=3]": 1.25} {
+		world := testworld.Flat()
+		box(world, -9, 1, -9, 9, 5, 9, map[bool]string{true: "mud", false: "dirt"}[floor == "mud"])
+		box(world, 0, 1, 0, 0, 5, 0, "air")
+		box(world, 0, 1, 0, 0, 1, 0, floor)
+		y := newYard(t, world, at(0.5, height, 0.5), at(25.5, 1, 0.5))
+		y.out(func() bool { return y.Body.Position.Y > 5.8 && y.Body.OnGround }, 3000)
+	}
+}
+
+// The next call does not try again what was not possible in the last one, as long as the bot is caught.
+func TestRemembersWhatItCouldNotTake(t *testing.T) {
+	world := aTunnel()
+	y := newYard(t, world, home0, at(20.5, 1, 0.5))
+	y.forbids = true // the server lets nobody dig here, and the bot cannot know it
+	calls, tried := 0, map[string]bool{}
+	y.alone(func(j *bot.Job) {
+		for {
+			getOut(j)
+			calls++
+			for _, step := range bot.State[caughtAt](j.Bot).avoid {
+				tried[step.From.String()+step.To.String()] = true
+			}
+			j.Wait(caughtAnewTicks + 1)
+		}
+	})
+	y.until(func() bool { return calls == 1 }, 6000)
+	if len(tried) == 0 {
+		t.Fatal("it does not remember anything")
+	}
+	y.forbids = false // and it does not take it for certain for ever
+	y.until(func() bool { return y.Body.Position.X > 7 }, 6000)
+	if last := bot.State[caughtAt](y.Bot); len(last.avoid) > 0 {
+		t.Error("it is out and still avoids", last.avoid)
+	}
+}
+
+// A house stands on the rock, and its floor is only stone with planks on it. The bot comes up beside it, although the way
+// under it is shorter, and never under its own home. When somebody has built on all sides, it does get out.
+func TestGoesAroundWhatSomebodyHasBuilt(t *testing.T) {
+	stand := func(under func(x, z int) bool, builds func(world *grid.Grid), mine *home) (dug int) {
+		world := testworld.Flat()
+		box(world, -31, 1, -31, 30, 6, 30, "stone")
+		box(world, 0, 1, 0, 1, 2, 1, "air")
+		builds(world)
+		y := newYard(t, world, home0, at(25.5, 7, 0.5))
+		placesOf(y.Bot).home = mine
+		planks := count(world, "oak_planks")
+		y.out(func() bool { return y.Body.Position.Y >= 7 && y.Body.OnGround }, 20000)
+		if left := count(world, "oak_planks"); left != planks {
+			t.Errorf("%d of %d planks are left", left, planks)
+		}
+		for x := -31; x <= 30; x++ {
+			for z := -31; z <= 30; z++ {
+				if under(x, z) && world.At(geom.Cell{X: x, Y: 6, Z: z}).IsAir {
+					dug++
+				}
+			}
+		}
+		return dug
+	}
+	isHouse := func(x, z int) bool { return max(x, -x, z, -z) <= 5 }
+	if dug := stand(isHouse, func(world *grid.Grid) {
+		box(world, -5, 7, -5, 5, 9, 5, "oak_planks")
+		box(world, -4, 7, -4, 4, 8, 4, "white_carpet") // the floor is of stone
+		box(world, -4, 8, -4, 4, 8, 4, "air")
+		box(world, 5, 7, 0, 5, 8, 0, "air")
+	}, nil); dug > 0 {
+		t.Errorf("%d blocks under the house are gone", dug)
+	}
+	mine := &home{Dimension: "overworld", Entrance: geom.Cell{Y: 7}, Inwards: geom.Cell{Z: 1}}
+	isMine := func(x, z int) bool { return mine.isPartOf(geom.Cell{X: x, Y: 6, Z: z}) }
+	if dug := stand(isMine, func(*grid.Grid) {}, mine); dug > 0 {
+		t.Errorf("%d blocks under its home are gone", dug)
+	}
+	stand(isHouse, func(world *grid.Grid) { // whatever it digs in this layer touches them
+		for z := -31; z <= 30; z += 2 {
+			box(world, -31, 4, z, 30, 4, z, "oak_planks")
+		}
+	}, nil)
+}
