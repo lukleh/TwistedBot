@@ -16,6 +16,7 @@ log = logbot.getlogger("MOVING")
 
 RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
+MAX_WALKED = 20000  # cells, the bot can follow somebody for days
 MAX_DEPTH = 64  # of the ground under those who fly
 MAX_PLACES = 3  # to which there is a way, but none back
 MAX_WAY_BACK = 3000  # cells of the search for it
@@ -75,13 +76,13 @@ def cell_at_sign(grid, sign):
     return sign.coords
 
 
-async def travel(job, coords, near=None, avoid=None, area=None, comes_back=True):
+async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False, goes_on=True):
     """Goes to the cell, or to the easiest one of more cells.
 
     Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
     is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
-    area gets the cells that the bot can get to. Without comes_back it fails when a danger has driven the bot off the
-    way.
+    area gets the cells that the bot can get to. Both_ways is for what the bot does on its own: it does not go where it
+    could not get back from. Without goes_on it fails when a danger has driven the bot off the way.
     """
     await job.look_after_itself()
     avoid = set() if avoid is None else avoid
@@ -89,14 +90,14 @@ async def travel(job, coords, near=None, avoid=None, area=None, comes_back=True)
     while True:
         interruptions, start = job.interruptions, grid.standing_on(job.body.aabb)
         try:
-            return await travel_once(job, coords, near, avoid, area)
+            return await travel_once(job, coords, near, avoid, area, both_ways)
         except Failed as e:
             if e.reason is Reason.NO_PATH and not has_got_out and job.bot.no_way_from == start:
                 has_got_out = True
                 await job.look_after_itself()  # there may be leaves around the bot
                 if start != grid.standing_on(job.body.aabb):
                     continue
-            if job.interruptions == interruptions or not comes_back:
+            if job.interruptions == interruptions or not goes_on:
                 raise
             if e.reason is Reason.NO_PATH and start == grid.standing_on(job.body.aabb):
                 raise  # the danger has not moved the bot, and another search would find the same
@@ -105,14 +106,14 @@ async def travel(job, coords, near=None, avoid=None, area=None, comes_back=True)
             await job.tick()
 
 
-async def travel_once(job, coords, near, avoid, area):
+async def travel_once(job, coords, near, avoid, area, both_ways):
     grid = job.world.grid
     await get_free(job)
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
     area = Area() if area is None else area
-    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area)
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area, both_ways)
     if path is None:
         avoid.clear()
         if area.is_whole and len(area.cells) < MAX_POCKET:
@@ -169,13 +170,21 @@ def comes_to(grid, body, cell):
     return False
 
 
-async def find_path(job, start, goals, avoid, area=None):
-    astar = AStar(job.world.grid, start, goals, avoid)
-    for _ in astar:
-        await job.pause()
+async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None):
+    """Both_ways: only over steps that the bot can also go back."""
+    grid = job.world.grid
+    astar = await search(job, AStar(grid, start, goals, avoid, both_ways, among))
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
+
+
+async def search(job, astar, max_cells=math.inf):
+    for _ in astar:
+        if len(astar.closed) >= max_cells:
+            break
+        await job.pause()
+    return astar
 
 
 async def path_there_and_back(job, goals, avoid=()):
@@ -199,12 +208,7 @@ async def can_come_back(job, path):
     states = [space.get_state_coords(coords) for coords in reversed(path)]
     if all(space.can_go(state, following) for state, following in itertools.pairwise(states)):
         return True
-    way = AStar(grid, path[-1], [path[0]])
-    for _ in way:
-        if len(way.closed) >= MAX_WAY_BACK:
-            break
-        await job.pause()
-    return way.path is not None
+    return (await search(job, AStar(grid, path[-1], [path[0]]), MAX_WAY_BACK)).path is not None
 
 
 def shorten(path, near):
@@ -215,11 +219,31 @@ def shorten(path, near):
     return path
 
 
+async def go_back_along(job, place):
+    """Over the cells where the bot has walked in this order, to the one that is the nearest to the place. For when the
+    search finds no way, because it was cut off. Returns whether the bot has moved."""
+    start = job.world.grid.standing_on(job.body.aabb)
+    walked = job.order.walked
+    if start is None or not walked:
+        return False
+    nearest = min(walked, key=lambda cell: (cell - place).size)
+    path = await find_path(job, start, [nearest], among=walked) if nearest != start else None
+    if path is None:
+        return False
+    await walk(job, path, set())
+    return True
+
+
 async def walk(job, path, avoid):
+    walked = job.order.walked
+    if len(walked) > MAX_WALKED:
+        walked.clear()
+    walked.update(path[:1])
     # The first step only gets the bot to the middle of the block it stands on.
     for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
         try:
             await walk_step(job, Step(job.world, start, target, following))
+            walked.add(target)
         except Failed as e:
             if e.reason is Reason.STUCK:
                 avoid.add((start, target))
