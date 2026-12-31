@@ -55,18 +55,14 @@ func explore(j *bot.Job) {
 	b, dimension := j.Bot, j.Bot.Dimension.Name
 	j.LookAfterItself()
 	known, hasGotOut := exploredBy(b), false
-	lands := func() (here spot) {
-		j.Until(func() bool { here = standsOn(b); return here.found }, fallTicks, routine.Moved, "in the air")
-		return here
-	}
 	for range mostLegs {
-		lands()
+		lands(j)
 		getFree(j)
-		start := lands()
-		q := newLeg(b, start.cell, known.places[dimension], known.seen[dimension])
+		start := lands(j)
+		q := newLeg(b, start, known.places[dimension], known.seen[dimension])
 		q.mayGetOut = isAlone(b) && !hasGotOut
 		found := routine.Compute(j.Routine, func(ctx context.Context) leg { return q.find(ctx) }).Result()
-		if standsOn(b) != start {
+		if standsOn(b) != (spot{start, true}) {
 			exploringLog.Msg("moved during the search")
 			continue
 		}
@@ -84,7 +80,7 @@ func explore(j *bot.Job) {
 			routine.Fail(routine.NoPath, "there is nowhere to go from here")
 		}
 		goal, interruptions := found.way[len(found.way)-1], j.Interruptions
-		exploringLog.Msg("explore from %v to %v", start.cell, goal)
+		exploringLog.Msg("explore from %v to %v", start, goal)
 		failed := func() *routine.Failed {
 			defer func() { // also when it did not get there, so that it goes to another side the next time
 				for i := 0; i < len(found.way); i += exploreEach {
