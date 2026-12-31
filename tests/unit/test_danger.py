@@ -575,3 +575,29 @@ def test_looks_for_another_way_when_a_mob_comes_in_front_of_it(field):
         run(field, 1)
         nearest = min(nearest, body.position.distance(other.position))
     assert nearest > 2.5
+
+
+@pytest.mark.parametrize("name,data,is_danger", [
+    ("polar_bear", {"health": 30.0}, True), ("wolf", {"health": 8.0}, True), ("polar_bear", {"health": 0.0}, False),
+    ("polar_bear", {}, True),  # the server does not send what is usual, and that is a health of 1
+    ("player", {"health": 20.0}, False), ("tnt", {}, False)])
+def test_whoever_hits_the_bot_is_a_danger(field, name, data, is_danger):
+    entity = mob(field, name, 2)
+    entity.data.update(data)
+    assert names(field) == []
+    field.bot.dangers.on_hit(entity, field.game_ticks)
+    assert names(field) == [name] * is_danger
+
+
+def test_runs_from_who_shoots_from_afar(field):
+    blaze = mob(field, "blaze", 19.5)
+    field.bot.dangers.on_hit(blaze, field.game_ticks)
+    run(field, 60)
+    assert field.bot.bot_object.position.distance(blaze.position) > 22
+
+
+def test_runs_from_a_bear_also_when_it_was_not_hit_for_long(field):
+    bear = mob(field, "polar_bear", 2)
+    bear.data["health"] = 30.0
+    field.bot.dangers.on_hit(bear, field.game_ticks)
+    assert follow(field, bear, 400) > 21

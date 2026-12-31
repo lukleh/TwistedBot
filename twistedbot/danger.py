@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 from weakref import WeakKeyDictionary
 
-from . import config, logbot, packets
+from . import config, gamedata, logbot, packets
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, alarm, skill
@@ -72,6 +72,8 @@ MOBS = {
     "wither_skeleton": Mob(8, height=2.4, notice=10, safe=16, can_fight=False),
     "enderman": Mob(7, health=40, height=2.9, is_neutral=True, can_fight=False),
 }
+# such as a polar bear, or a blaze that shoots
+STRANGER = Mob(7, health=30, height=1.4, width=1.4, notice=22, safe=22, is_neutral=True, can_fight=False)
 
 
 class Dangers:
@@ -103,10 +105,12 @@ def threats(world, extra=0, followers=()):
     runs away already and that it cannot fight: they come after it also when it does not see them."""
     body, now, found = world.bot.bot_object, world.game_ticks, []
     for entity in world.entities.entities.values():
+        has_hit = world.bot.dangers.has_hit(entity, now)
         mob = MOBS.get(entity.name)
+        if mob is None and (has_hit or entity in followers) and entity.name != "player" and is_living(entity):
+            mob = STRANGER
         if mob is None or entity.data.get("health", 1) <= 0:
             continue
-        has_hit = world.bot.dangers.has_hit(entity, now)
         distance = entity.position.distance(body.position)
         if entity in followers and distance <= mob.safe:
             found.append((distance, entity, mob))
@@ -118,6 +122,10 @@ def threats(world, extra=0, followers=()):
         if has_hit or sees(world.grid, body.position_eyelevel, entity, mob):
             found.append((distance, entity, mob))
     return [(entity, mob) for _, entity, mob in sorted(found, key=lambda threat: threat[0])]
+
+
+def is_living(entity):
+    return "health" in gamedata.ENTITY_FIELDS[entity.etype]
 
 
 def sees(grid, eyes, entity, mob):
