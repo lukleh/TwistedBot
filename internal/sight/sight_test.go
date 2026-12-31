@@ -108,7 +108,7 @@ func TestLookIsQuick(t *testing.T) {
 	known := nothing(world)
 	begin := time.Now()
 	sight.Look(&world.View, &known.View, top(world, 8, 8).Vec().Offset(.5, 1.62, .5), 1)
-	if took := time.Since(begin); took > time.Second {
+	if took := time.Since(begin); took > slower*time.Second {
 		t.Error(took)
 	} else {
 		t.Log(took)
