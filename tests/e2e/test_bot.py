@@ -1628,6 +1628,31 @@ def test_lives_alone(bot, arena, commander, morning):
     assert is_closed_in(arena)
 
 
+def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
+    options = "--idle", "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        commander.say("remember camp")
+        bot.wait_for("camp is at", 10)
+        arena(f"tp {COMMANDER} ~14 {FLOOR} 0")
+        commander.say("follow")
+        wait_until(lambda: arena.position()[0] > 10, 20, "it comes")
+    finally:
+        bot.stop()
+    assert "Traceback" not in bot.log
+    bot = Bot(options=options)
+    try:
+        bot.wait_for("I remember 1 places", 10)
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        wait_until(lambda: arena.position()[0] > 10, 10, "where it was")
+        commander.say("go camp")
+        wait_until(lambda: math.dist(arena.position()[::2], (0, 0)) < 3, 20, "it goes back")
+        assert "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 @pytest.mark.alone
 def test_builds_a_home_and_stays_there(arena, commander, morning):
     """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""

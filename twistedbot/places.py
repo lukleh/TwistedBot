@@ -41,6 +41,23 @@ class Trails:
         self.here = None
         self.last = None  # where the bot was when it looked
 
+    @classmethod
+    def of(cls, points, links):
+        """From what was written down."""
+        trails = cls()
+        for point in points:
+            trails.add(point)
+        for a, b in links:
+            trails.link(a, b)
+        return trails
+
+    def add(self, point):
+        self.links[point] = {}
+        self.squares.setdefault(square(point), []).append(point)
+
+    def link(self, a, b):
+        self.links[a][b] = self.links[b][a] = a.distance(b)
+
     def leave(self):
         """What comes next is not reached from here on foot."""
         self.here = self.last = None
@@ -55,11 +72,9 @@ class Trails:
         point = self.nearest(cell, SAME)
         if point is None:
             point = cell
-            self.links[point] = {}
-            self.squares.setdefault(square(point), []).append(point)
+            self.add(point)
         if self.here is not None and self.here != point:
-            length = point.distance(self.here)
-            self.links[point][self.here] = self.links[self.here][point] = length
+            self.link(point, self.here)
         self.here = point
 
     def near(self, cell, most):

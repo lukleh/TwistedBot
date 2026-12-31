@@ -7,6 +7,7 @@ COMMANDER = "lukleh"
 USERNAME = "twistedbot"
 
 ATTEMPTS = "~/.local/state/twistedbot/attempts.jsonl"  # what the bot has tried and how it ended
+MEMORY = "~/.local/state/twistedbot/memory"  # a folder, for what it remembers when it is started again
 
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 25565
