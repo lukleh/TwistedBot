@@ -1,10 +1,11 @@
 """Getting out of a tree. While the bot cuts one it climbs on the leaves and into them, and then there may be no way for
-it any more. It cuts one through the leaves, but not through those that a player has placed."""
+it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something."""
 
 import heapq
 import itertools
 
 from . import logbot, utils
+from .attached import holds_something
 from .digging import aim_at, dig, stand_still
 from .gridspace import MAX_FALL, GridSpace
 from .jobs import Failed, Reason, need
@@ -72,7 +73,7 @@ async def way_out(job, start, pocket):
             if len(cells) >= MAX_POCKET:
                 return steps_to(came_from, current)
             small |= cells
-        for cell, leaves in steps_from(job.world.grid, current):
+        for cell, leaves in steps_from(job.world, current):
             total = cost + 1 + COST_OF_CUTTING * len(leaves)
             if total < costs.get(cell, total + 1):
                 costs[cell], came_from[cell] = total, (current, leaves)
@@ -90,30 +91,34 @@ def steps_to(came_from, cell):
     return steps[::-1]
 
 
-def steps_from(grid, cell):
+def steps_from(world, cell):
     """To the four sides, also up a block, and down through the leaf under the bot."""
+    grid = world.grid
     for dx, dz in utils.cross:
         for dy in 1, 0:
             beside = cell.offset(dx, dy, dz)
             way = [beside.offset(dy=1), beside]
             if dy:
                 way.append(cell.offset(dy=2))  # to jump
-            if all(can_pass(grid, coords) for coords in way):
+            if all(can_pass(world, coords) for coords in way):
                 leaves = [coords for coords in way if is_leaf(grid, coords)]
-                yield from fall(grid, beside, leaves, 0 if dy else MAX_FALL)
+                yield from fall(world, beside, leaves, 0 if dy else MAX_FALL)
     below = cell.offset(dy=-1)
-    if is_leaf(grid, below):
-        yield from fall(grid, below, [below], MAX_FALL - 1)
+    if is_leaf(grid, below) and can_pass(world, below):
+        yield from fall(world, below, [below], MAX_FALL - 1)
 
 
-def fall(grid, cell, leaves, most):
-    """Where the bot lands when it comes to the cell and has cut the leaves. Other leaves hold it."""
+def fall(world, cell, leaves, most):
+    """Where the bot lands when it comes to the cell and has cut the leaves. Other leaves hold it. A fence is too high
+    to jump on it."""
     for depth in range(most + 1):
         landing = cell.offset(dy=-depth)
-        if not can_pass(grid, landing):
+        if not can_pass(world, landing):
             return
-        if grid.get_state(*landing.offset(dy=-1).tuple).collision:
-            yield landing, leaves
+        floor = world.grid.get_state(*landing.offset(dy=-1).tuple)
+        if floor.collision:
+            if not floor.is_harmful and max(box[4] for box in floor.collision) <= 1:
+                yield landing, leaves
             return
 
 
@@ -121,16 +126,20 @@ def is_leaf(grid, coords):
     return is_grown_leaf(grid.get_state(*coords.tuple))
 
 
-def can_pass(grid, coords):
-    state = grid.get_state(*coords.tuple)
-    return is_grown_leaf(state) or not (state.collision or state.is_harmful or state.fluid_amount)
+def can_pass(world, coords):
+    state = world.grid.get_state(*coords.tuple)
+    if is_grown_leaf(state):
+        return not holds_something(world, coords)
+    return not (state.collision or state.is_harmful or state.fluid_amount)
 
 
 async def cut(job, coords):
     """With what is before it."""
+    def may_cut(block):
+        return is_grown_leaf(block.state) and not holds_something(job.world, block.coords)
     for _ in range(MAX_CUTS):
         await stand_still(job)
-        aim = aim_at(job.world.grid, job.body.position_eyelevel, coords, lambda block: is_grown_leaf(block.state))
+        aim = aim_at(job.world.grid, job.body.position_eyelevel, coords, may_cut)
         if aim is None:
             raise Failed(Reason.BLOCKED, f"I cannot cut the leaves at {coords}")
         hit, point = aim

@@ -131,7 +131,7 @@ def test_climbs_up_through_the_leaves(world, server):  # noqa: F811
     walls(world, height=1)
     fill(world.grid, (-1, 2, -1), (1, 3, 1), "oak_leaves", **GROWN)
     fill(world.grid, (0, 2, 0), (0, 2, 0), "air")
-    steps = dict(leaves.steps_from(world.grid, Vector(0, 1, 0)))
+    steps = dict(leaves.steps_from(world, Vector(0, 1, 0)))
     assert Vector(0, 3, 0) in steps[Vector(1, 2, 0)]  # otherwise it could not jump
     assert walk(world, server, (7, 1, 0)) is None
 
@@ -142,3 +142,32 @@ def test_goes_on_from_one_hollow_to_the_next(world, server):  # noqa: F811
     for x in (1, 4):
         fill(world.grid, (x, 1, 0), (x, 2, 0), "oak_leaves", **GROWN)
     assert walk(world, server, (7, 1, 0)) is None and count(world) == 0
+
+
+def test_a_fence_is_no_way_out(world, server):  # noqa: F811
+    """It is too high to jump on it."""
+    walls(world, height=5)
+    fill(world.grid, (-4, 1, 0), (4, 2, 0), "air")
+    fill(world.grid, (-3, 1, 0), (-3, 1, 0), "oak_fence", east="true", west="true")
+    fill(world.grid, (-4, 3, 0), (-1, 3, 0), "air")
+    fill(world.grid, (2, 1, 0), (2, 2, 0), "oak_leaves", **GROWN)
+    assert walk(world, server, (7, 1, 0)) is None and count(world) == 0
+
+
+def test_does_not_fall_on_magma(world, server):  # noqa: F811
+    walls(world)
+    fill(world.grid, (0, 0, 0), (0, 0, 0), "magma_block")
+    fill(world.grid, (1, 1, 0), (4, 2, 0), "air")
+    fill(world.grid, (0, 3, 0), (0, 3, 0), "oak_leaves", **GROWN)
+    fill(world.grid, (0, 5, 0), (0, 8, 0), "air")
+    put(world, 0, 4, 0)
+    assert walk(world, server, (7, 1, 0)) is Reason.NO_PATH and place(world) == (0, 4, 0)
+
+
+@pytest.mark.parametrize("block,properties", [("lava", {}), ("wall_torch", {"facing": "south"})])
+def test_does_not_cut_what_holds_something(world, server, block, properties):  # noqa: F811
+    walls(world)
+    fill(world.grid, (1, 1, 0), (1, 2, 0), "oak_leaves", **GROWN)
+    fill(world.grid, (2, 1, 0), (4, 2, 0), "air")
+    fill(world.grid, (1, 2, 1), (1, 2, 1), block, **properties)
+    assert walk(world, server, (7, 1, 0)) is Reason.NO_PATH and count(world) == 2
