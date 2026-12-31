@@ -23,8 +23,8 @@ LOG = """\
 00:00:40.000000 [UPDATES] hit by zombie at <1.0 2.0 3.0>, I am at <1.0 2.0 3.0>, my health was 3.0
 00:00:41.000000 [BOT_ENTITY] I am dead
 00:00:42.000000 [MAIN] Exception in callback
-	Traceback (most recent call last):
-	  File "living.py", line 125, in at_table
+\tTraceback (most recent call last):
+\t  File "living.py", line 125, in at_table
 00:00:50.000000 [SLEEPING] sleep in the bed at <1 2 3>
 00:00:55.000000 [STANDING] goes on after 300 s
 00:01:00.000000 [LIVING] next: craft at my table stone_axe 1, the first of 1 steps
