@@ -63,6 +63,7 @@ type facts struct {
 	underWay  []arriving
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
+	repair    plan.Way // of the home that it has had, empty for none
 }
 
 // arriving is something under way as the planner sees it.
@@ -199,6 +200,9 @@ func addGoals(p *plan.Planner[facts]) {
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
 		if f.hasHome || !f.canBuild {
 			return isReached
+		}
+		if len(f.repair) > 0 && !f.refused["repair my home"] {
+			return []plan.Way{f.repair}
 		}
 		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doorStuff.items, Count: 1},
 			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1}, plan.Tool(beds...),
@@ -486,6 +490,8 @@ func factsOf(b *bot.Bot) facts {
 		if _, ok := chestAtHome(b); ok {
 			f.hasChest, f.chest, f.isTooFull = true, maps.Clone(placesOf(b).chest), len(surplus(b)) > 0
 		}
+	} else {
+		f.repair = toRepair(b)
 	}
 	f.underWay = arrivals(b)
 	return f

@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"context"
 	"maps"
 	"math/rand"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -708,6 +710,60 @@ func TestBuildsAHome(t *testing.T) {
 	y.wantsEnd(BuildHome(), "", "")
 	if again, ok := homeOf(y.Bot); !ok || again != mine || len(y.clicked)-clicks > 4 {
 		t.Error("not the same home:", again, mine, len(y.clicked)-clicks)
+	}
+}
+
+// A creeper has broken its home, and the bot plans from where it has run to. Only what is missing is needed.
+func TestRepairsItsHomeFromAfar(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		change func(y *lot, mine home)
+		steps  string
+		failed routine.Reason
+	}{
+		{"some parts are missing", func(y *lot, mine home) {
+			testworld.Put(y.Grid, mine.table(), "air")
+			testworld.Put(y.Grid, mine.Entrance.Sub(mine.Inwards), "air")
+			testworld.Put(y.Grid, mine.Entrance.Sub(mine.Inwards).Offset(0, 1, 0), "air")
+		}, "repair my home", ""},
+		{"most of it is gone", func(y *lot, mine home) {
+			testworld.Fill(y.Grid, mine.Entrance.Offset(-6, 0, -6), mine.Entrance.Offset(6, 4, 6), "air")
+		}, "build my home", ""},
+		{"there is no way", func(y *lot, mine home) {
+			testworld.Put(y.Grid, mine.table(), "air")
+			for far := -10; far <= 10; far++ {
+				for _, side := range []geom.Cell{{X: far, Z: -10}, {X: far, Z: 10}, {X: -10, Z: far}, {X: 10, Z: far}} {
+					testworld.Fill(y.Grid, mine.Entrance.Add(side), mine.Entrance.Add(side).Offset(0, 5, 0), "bedrock")
+				}
+			}
+		}, "repair my home", routine.NoPath},
+	} {
+		y := onLot(t, testworld.New(5, "stone"), origin, forHome)
+		y.setTime(1000)
+		y.wantsEnd(BuildHome(), "", "")
+		mine, _ := homeOf(y.Bot)
+		y.wantsEnd(trip(mine.at(0, -40)), "", "")
+		c.change(y, mine)
+		for name, count := range forHome {
+			for range count {
+				y.gets(name)
+			}
+		}
+		made := newPlanner().Make(context.Background(), factsOf(y.Bot), plan.Question{Has: y.Inventory.Counts(), Goals: []string{"home"}})
+		if got := textsOf(made); !slices.Equal(got, []string{c.steps}) {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		if c.steps == "build my home" {
+			continue
+		}
+		made = newPlanner().Make(context.Background(), factsOf(y.Bot), plan.Question{Has: itemCounts{"oak_planks": 9}, Goals: []string{"home"}})
+		if got := textsOf(made); !slices.Contains(got, "craft crafting_table 1") || strings.Contains(strings.Join(got, ","), "bed") {
+			t.Errorf("%s, with some planks: %q", c.what, got)
+		}
+		y.wantsEnd(bot.Order{Skill: "repair my home", Title: "repair my home", Run: repairHome}, c.failed, "")
+		if now, ok := homeOf(y.Bot); now != mine || ok != (c.failed == "") {
+			t.Error(c.what, now, mine, ok)
+		}
 	}
 }
 

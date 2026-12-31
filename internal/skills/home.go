@@ -5,6 +5,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -16,9 +17,11 @@ var homeLog = logbook.Log("HOME")
 const (
 	blocksForHome   = 41 // 26 in the walls, 12 in the roof and some that hold the roof or are a part of the ground
 	torchesInHome   = 3
+	ticksForPart    = 20
 	homeAttempts    = 4    // when a danger comes
 	ticksPerBlock   = 7    // on the way, which is not straight
 	mostTicksHome   = 3000 // farther away it lives as if it had none
+	mostWayToRepair = 2400 // on the way to its old home, before it builds a new one
 	mostWayToOld    = 48   // blocks, to go on with the one that it has begun
 	lateForBuilding = 9500 // of the day; it takes about a minute and a half
 	seesHome        = 32   // blocks, near enough for one search
@@ -100,6 +103,49 @@ func buildHome(j *bot.Job) {
 		routine.Fail(routine.NotFound, "there is no level ground for my home")
 	}
 	endHome(j, reason)
+}
+
+// repairHome goes back to the home that it has had and puts in what is missing. When that does not work, the planner
+// builds a new one.
+func repairHome(j *bot.Job) {
+	b, h, old := j.Bot, housingOf(j.Bot), placesOf(j.Bot).home
+	if old == nil {
+		routine.Fail(routine.NotFound, "I have no home to repair")
+	}
+	if ticksTo(b, *old) > seesHome*ticksPerBlock {
+		goFar(j, old.Entrance)
+	}
+	if h.unfinished != nil {
+		h.forgetUnfinished()
+	}
+	h.unfinished = newBuilding(b, homePlan(*old))
+	endHome(j, tryHome(j, rulesFor(b).forRepair()))
+}
+
+// toRepair is all that is missing in the home that it has had, when that is not too far and at least half of it stands.
+func toRepair(b *bot.Bot) (missing plan.Way) {
+	old := placesOf(b).home
+	if old == nil || old.Dimension != b.Dimension.Name || ticksTo(b, *old) > mostWayToRepair {
+		return nil
+	}
+	parts, count := homePlan(*old).parts, 0
+	for _, of := range []*stuff{homeStuff, doorStuff, tableStuff, furnaceStuff, bedStuff} {
+		gone := 0
+		for _, part := range parts {
+			if part.of == of && b.Grid.At(part.cell).IsKnown() && !part.isThere(&b.Grid.View) {
+				gone++
+			}
+		}
+		if gone > 0 {
+			missing = append(missing, plan.Have{Items: of.items, Count: gone})
+		}
+		count += gone
+	}
+	if count > len(parts)/2 {
+		return nil
+	}
+	ticks := int(ticksTo(b, *old)) + (count+1)*ticksForPart
+	return append(missing, simpleStep("repair my home", ticks, repairHome))
 }
 
 // tryHome at the site that is chosen. When it cannot stand there, nothing is left of it. When only something is missing

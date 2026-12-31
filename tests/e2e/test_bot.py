@@ -1810,6 +1810,28 @@ def test_makes_room_in_its_bag_without_a_home(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_goes_back_and_repairs_its_home(arena, commander, morning):
+    """It is some way off when parts of its home are gone. It builds no second one there."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace 2", "crafting_table 2", "oak_door 2",
+            "iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
+        x, y, z = map(int, re.search(home, bot.log).groups())
+        arena(f"tp {BOT} ~{x - MIDDLE + 40} {y} {z}")
+        for block in ("crafting_table", "furnace", "oak_door"):
+            arena(f"fill ~{x - MIDDLE - 5} {y} {z - 5} ~{x - MIDDLE + 5} {y + 3} {z + 5} air replace {block}")
+        wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
+        assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_room_in_a_full_chest(arena, commander, morning):
     """The chest is full of stone. What is worth more goes in, and the stone that is too much ends outside."""
     bot = join(arena, options=())
