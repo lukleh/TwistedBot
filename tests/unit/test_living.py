@@ -1,5 +1,7 @@
 """The routine for living alone: what it does next. The skills that it uses have their own tests."""
 
+import dataclasses
+
 import pytest
 from builder import fill
 from fakes import stack
@@ -7,7 +9,7 @@ from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 from test_hunting import animal
 
-from twistedbot import jobs, living
+from twistedbot import jobs, living, planning
 from twistedbot.jobs import Failed, Reason, skill
 from twistedbot.utils import Vector
 
@@ -32,13 +34,18 @@ def alone(field, monkeypatch):  # noqa: F811
         return reach
     missing = {}
     for name, function in (
-            ("get_wood", give("wood", (10, stack("oak_log", 6)))),
-            ("make_tools", give("tools", (11, stack("wooden_sword")), (12, stack("wooden_axe")))),
             ("get_food", give("food", (13, stack("beef", 8)))), ("get_bed", give("bed", (14, stack("red_bed"))))):
         goal = next(goal for goal in living.GOALS if goal.reach.__name__ == name)
         monkeypatch.setitem(living.__dict__, "GOALS", [
-            living.Goal(g.name, g.is_met, function) if g is goal else g for g in living.GOALS])
+            dataclasses.replace(g, reach=function) if g is goal else g for g in living.GOALS])
         monkeypatch.setattr(living, name, function)
+    for name, items in (
+            (living.GET_MORE, [(10, stack("oak_planks", 21))]),  # as if it had made them of the logs
+            (planning.CRAFT, [(15, stack("stick", 4)), (16, stack("crafting_table"))]),
+            (planning.CRAFT_AT_TABLE, [(11, stack("wooden_sword")), (12, stack("wooden_axe"))])):
+        run = give({living.GET_MORE: "logs", planning.CRAFT: "craft"}.get(name, "tools"), *items)
+        monkeypatch.setitem(jobs.SKILLS, name, dataclasses.replace(
+            jobs.SKILLS[name], run=lambda job, *args, run=run: run(job)))
     monkeypatch.setattr(living, "explore", give("explore"))
     monkeypatch.setattr(living, "spend_night", give("night"))
     return field, done, missing
@@ -53,7 +60,7 @@ def live(world, ticks=300):
 def test_one_after_another(alone):
     world, done, _ = alone
     live(world)
-    assert done == ["wood", "tools", "food", "bed"] and world.bot.jobs.command is not None
+    assert done == ["logs", "craft", "tools", "food", "bed"] and world.bot.jobs.command is not None
 
 
 def test_begins_again_when_it_has_lost_something(alone):
@@ -69,7 +76,39 @@ def test_looks_elsewhere(alone):
     world, done, missing = alone
     missing["food"] = 2
     live(world)
-    assert done == ["wood", "tools", "food", "explore", "food", "explore", "food", "bed"]
+    assert done == ["logs", "craft", "tools", "food", "explore", "food", "explore", "food", "bed"]
+
+
+def test_plans_again_when_it_got_a_part(alone, monkeypatch):
+    """Two of the six logs, then no tree is left here. It does not go anywhere with them before it has tried again."""
+    world, done, _ = alone
+    wanted = []
+
+    async def get(job, what, more):
+        wanted.append((what, more))
+        done.append("logs")
+        world.inventory.set_slot(0, 20 + len(wanted), stack("oak_log", min(2, more)))
+        raise Failed(Reason.NOT_FOUND, "no trees")
+    monkeypatch.setitem(jobs.SKILLS, living.GET_MORE, dataclasses.replace(jobs.SKILLS[living.GET_MORE], run=get))
+    live(world)
+    assert wanted[:2] == [("logs", 6), ("logs", 4)] and "explore" not in done
+
+
+@pytest.mark.parametrize("eats", [False, True])
+def test_step_that_never_works(alone, monkeypatch, eats):
+    """It does the rest meanwhile. That it has eaten something does not mean that the step was of use."""
+    world, done, _ = alone
+    world.inventory.set_slot(0, 30, stack("beef", 60))
+    tries = []
+
+    async def craft(job, item_name, count):
+        tries.append(job.world.game_ticks)
+        if eats:
+            world.inventory.set_slot(0, 30, stack("beef", 60 - len(tries)))
+        raise Failed(Reason.REFUSED, "the server does not let me")
+    monkeypatch.setitem(jobs.SKILLS, planning.CRAFT, dataclasses.replace(jobs.SKILLS[planning.CRAFT], run=craft))
+    live(world, living.LATER * 2)
+    assert "bed" in done and 1 <= len(tries) <= 6
 
 
 def test_does_the_rest_when_something_is_nowhere(alone):
@@ -95,13 +134,6 @@ def test_other_orders_do_not_end_at_night(alone):
     world.bot.jobs.order("nothing")
     play(world, DiggingServer(world), 50)
     assert "night" not in done
-
-
-@pytest.mark.parametrize("items,planks", [
-    ({}, 0), ({"oak_log": 2}, 8), ({"oak_log": 1, "birch_planks": 3}, 7), ({"warped_stem": 1, "warped_planks": 1}, 5),
-    ({"stick": 9}, 0)])
-def test_wood_that_it_has(items, planks):
-    assert living.planks_of(living.Counter(items)) == planks
 
 
 def sheep(world, colours):
