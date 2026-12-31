@@ -1,5 +1,6 @@
 """Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
 
+import itertools
 import random
 import time
 from functools import partial
@@ -118,6 +119,29 @@ def test_searches_again_when_a_danger_has_moved_it():
     job = interrupted(walker, lambda job: next(moves, False) and walker.body.set_xyz(12.5, 1, 0.5))
     walker.run(travel(job, utils.Vector(14, 1, 0)))
     assert grid.standing_on(walker.body.aabb).tuple == (14, 1, 0)
+
+
+@pytest.mark.parametrize("goes_on", [True, False])
+def test_danger_drives_it_off_its_way(goes_on):
+    """It searches again from there, but not when it is to build its hut where it is."""
+    walker, job = Walker(make_grid(radius=2), (0, 1, 0)), None
+    ticks = itertools.count()
+
+    async def tick():
+        if next(ticks) == 20:
+            walker.body.set_xyz(12.5, 1, 9.5)
+            job.interruptions += 1
+        await next_tick()
+    job = walker.job
+    job.tick = tick
+    way = travel(job, utils.Vector(14, 1, 0), goes_on=goes_on)
+    if goes_on:
+        walker.run(way)
+        assert walker.world.grid.standing_on(walker.body.aabb).tuple == (14, 1, 0)
+    else:
+        with pytest.raises(Failed):
+            walker.run(way)
+        assert walker.body.z > 8
 
 
 def shaft(kind, height, above):

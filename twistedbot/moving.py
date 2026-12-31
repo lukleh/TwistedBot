@@ -76,13 +76,13 @@ def cell_at_sign(grid, sign):
     return sign.coords
 
 
-async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False):
+async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False, goes_on=True):
     """Goes to the cell, or to the easiest one of more cells.
 
     Near is the position of someone the bot goes to: it stops up to two steps before the end, but close to them. Avoid
     is a set of pairs of cells between which the bot could not get, kept for the next attempt. When there is no path,
     area gets the cells that the bot can get to. Both_ways is for what the bot does on its own: it does not go where it
-    could not get back from.
+    could not get back from. Without goes_on it fails when a danger has driven the bot off the way.
     """
     await job.look_after_itself()
     avoid = set() if avoid is None else avoid
@@ -97,7 +97,7 @@ async def travel(job, coords, near=None, avoid=None, area=None, both_ways=False)
                 await job.look_after_itself()  # there may be leaves around the bot
                 if start != grid.standing_on(job.body.aabb):
                     continue
-            if job.interruptions == interruptions:
+            if job.interruptions == interruptions or not goes_on:
                 raise
             if e.reason is Reason.NO_PATH and start == grid.standing_on(job.body.aabb):
                 raise  # the danger has not moved the bot, and another search would find the same

@@ -154,9 +154,14 @@ async def places_for_hut(job):
 
 @skill("take shelter", title=lambda world: "take shelter")
 async def take_shelter(job):
-    """Closed in when it is done."""
-    reason = None
-    for cell in (await places_for_hut(job))[:MAX_ATTEMPTS]:
+    """Closed in when it is done. When a danger has come meanwhile, it looks for a place again where it is then."""
+    reason, tried = None, set()
+    while len(tried) < MAX_ATTEMPTS:
+        await job.look_after_itself()
+        interruptions = job.interruptions
+        cell = next((cell for cell in await places_for_hut(job) if cell not in tried), None)
+        if cell is None:
+            break
         try:
             return await build(job, cell)
         except Failed as e:
@@ -165,6 +170,9 @@ async def take_shelter(job):
             await open_hut(job)
             if e.reason is Reason.MISSING:
                 break
+            if job.interruptions == interruptions:
+                tried.add(cell)
+            await job.tick()
     raise reason or Failed(Reason.NOT_FOUND, "there is no place for my hut")
 
 
@@ -200,7 +208,7 @@ async def build(job, cell):
 async def stand_in(job, cell):
     """With the whole body: after a way it slides on for a while, and the server places nothing into the bot."""
     for _ in range(MAX_ATTEMPTS):
-        await travel(job, cell)
+        await travel(job, cell, goes_on=False)
         await stand_still(job)
         if GridSpace(job.world.grid).get_state_coords(cell).base_in(job.body.aabb):
             return
