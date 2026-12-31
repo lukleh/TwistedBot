@@ -12,6 +12,7 @@ from .digging import MAX_IN_THE_WAY, aim_at, cells_to_dig_from, dig, distance_to
 from .gridspace import GridSpace
 from .inventory import MAIN_SLOT, OFFHAND_SLOT
 from .jobs import Failed, Reason, skill
+from .leaves import is_grown_leaf
 from .moving import Area, cell_below, place_of, travel
 from .skills import PAUSE, commander_entity
 from .utils import Vector, vector_to_yaw_pitch
@@ -173,10 +174,6 @@ async def find_trees(job, wanted):
 def kind_of(item):
     """What goes to one stack: the name, and with it what makes the item special, such as a name given by a player."""
     return f"{item.name} {item.changes}" if item.changes else item.name
-
-
-def is_grown_leaf(state):
-    return state.name.endswith("_leaves") and state.properties["persistent"] == "false"
 
 
 def leaves_of(log_name, count):

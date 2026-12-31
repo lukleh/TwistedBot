@@ -374,6 +374,23 @@ def test_follow(bot, arena, commander):
     assert arena.position() == stopped
 
 
+@pytest.mark.parametrize("persistent", ["false", "true"])
+def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
+    """As after cutting the trunk in the middle of a tree. It does not cut what somebody has placed."""
+    y, leaves = FLOOR, f"oak_leaves[persistent={persistent},distance=1]"
+    arena(f"fill ~-2 {y + 1} -2 ~2 {y + 2} 2 {leaves}", f"fill ~-1 {y + 3} -1 ~1 {y + 3} 1 {leaves}",
+          f"setblock ~0 {y} 0 oak_log", f"fill ~0 {y + 1} 0 ~0 {y + 2} 0 air")
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.5 {y + 1} 0.5", f"tp {COMMANDER} ~8.5 {y} 0.5")
+    commander.say("follow")
+    if persistent == "false":
+        wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
+    else:
+        time.sleep(8)
+        assert arena.distance(0.5, 0.5) < 1
+
+
 def test_follows_commander_in_a_minecart(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-12 {y} -8 ~12 {y} -8 rail[shape=east_west]",
