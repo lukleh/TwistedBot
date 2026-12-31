@@ -1435,8 +1435,11 @@ def hill(bot, arena):
     arena(f"fill ~-9 {y} -9 ~9 {y + 9} 9 stone", f"fill ~-9 {y + 10} -9 ~9 {y + 11} 9 dirt",
           f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block", f"tp {BOT} ~0.5 {y + 13} 0.5",
           f"give {BOT} wooden_pickaxe", f"effect give {BOT} instant_health 1 9")
-    bot.teleports += 1
     time.sleep(0.5)
+    # For a moment it is within the stone, and sometimes the server moves it once more for that. It cannot go up before
+    # the hill is there: it would see air below, and nothing would tell it of the stone.
+    assert bot.count("received location") - bot.teleports in (1, 2)
+    bot.teleports = bot.count("received location")
     assert arena.health() == 20
     return y + 13
 
@@ -2408,7 +2411,8 @@ def test_goes_for_logs_only_where_it_can_get_back(bot, arena, commander, depth, 
         answer(commander, before, "bring 2 oak log finished", 60)
         wait_until(lambda: logs_of(arena, COMMANDER) == 2, 10)
     else:
-        answer(commander, before, "I have 0 and cannot get to the other acacia_log that I see, or not back", 60)
+        # It goes around the hole first, to see whether a way leads down somewhere.
+        answer(commander, before, "I have 0 and cannot get to the other acacia_log that I see, or not back", 120)
         assert arena.position(BOT)[1] == y
         arena(f"tp {COMMANDER} ~9 {y - depth} 4")
         commander.say("follow")

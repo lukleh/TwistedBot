@@ -100,7 +100,7 @@ The tests in tests/e2e run the bot and the proxy against a real server. They nee
 TWISTEDBOT_TEST_PORT, TWISTEDBOT_TEST_RCON_PORT and TWISTEDBOT_TEST_RCON_PASSWORD change where they connect.
 
 #### The bot in Go
-The bot moves to Go, see [GO.md](GO.md). It is not finished: it walks, follows, digs, places blocks and uses chests and furnaces, but does not live on its own yet. Until it can do what the Python one does, use the Python one.
+The bot moves to Go, see [GO.md](GO.md). The one in Go does what the Python one does, needs a fraction of its time, and knows only what a player would have seen. It uses the same memory file, and writes what it has seen beside it. The proxy is still in Python. Needed is Go 1.27 or newer, and nothing else.
 
     go run ./cmd/twistedbot --commandername <your name>
     go vet ./... && go test -race ./...

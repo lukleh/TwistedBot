@@ -2,6 +2,8 @@
 
 The goal is a bot that lives in the world on its own and helps the player, not one that waits for orders. A planner is its core: the bot has goals, knows actions, and works out which action comes next. This describes where the code is going. The last part says what is there already.
 
+This holds for the bot in Go too. Its packages and rules are in GO.md.
+
 ## Layers
 
 Each layer uses only those below it.
