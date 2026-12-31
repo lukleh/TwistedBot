@@ -25,6 +25,7 @@ const (
 	harmlessTicks    = 100 // so long a mob is left out that has no way to the bot
 	comingCheckTicks = 20  // between two looks whether it has one
 	afraidTicks      = 100 // of who has hit the bot
+	remembersTicks   = 60  // so long the bot knows that a danger is still there, when something hides it
 	angryTicks       = 200 // so long a mob goes for the bot that has hit it
 	hitFrom          = 16  // blocks: who has hit the bot is a danger at least from there
 	shotFrom         = 24  // the same for who shoots
@@ -132,6 +133,7 @@ type acquaintance struct {
 	staysWithCommander bool // a creeper, whatever the bot does
 	drawsSince         int  // tick; the bow
 	stillSince         int  // tick
+	seenUntil          int  // as a danger, and a little longer
 	swelling           int  // ticks that a creeper has swollen, as far as the bot has seen it
 }
 
@@ -202,6 +204,7 @@ type foe struct {
 	*bot.Entity
 	kind     *mobKind
 	distance float64
+	isSeen   bool // only when that was needed to know whether it is a danger
 }
 
 func distanceBetween(eyes geom.Vec, e *bot.Entity, kind *mobKind) float64 {
@@ -233,8 +236,12 @@ func isMortal(b *bot.Bot) bool {
 // followers are those from which the bot runs away already: they come after it further than it notices them, the worst
 // ones also when it does not see them.
 func threats(b *bot.Bot, extra float64, followers map[int]bool) (found []foe) {
+	d := dangersOf(b)
 	for _, e := range b.Entities.All() {
 		if f, isDanger, _ := judge(b, e, extra, followers); isDanger {
+			if f.isSeen {
+				d.of(e).seenUntil = b.Ticks + remembersTicks
+			}
 			found = append(found, f)
 		}
 	}
@@ -242,7 +249,8 @@ func threats(b *bot.Bot, extra float64, followers map[int]bool) (found []foe) {
 	return found
 }
 
-// judge whether somebody is one of the threats, and why. The reason is empty for those who are never a danger.
+// judge whether somebody is one of the threats, and why. The reason is empty for those who are never a danger. It changes
+// nothing, so that the debug log can ask it too.
 func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f foe, isDanger bool, why string) {
 	d, eyes := dangersOf(b), b.Body.Eyes()
 	kind := mobKinds[e.Type]
@@ -260,13 +268,16 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 	}
 	at := e.Position()
 	distance := at.Distance(b.Body.Position)
-	f = foe{e, kind, distance}
+	f = foe{Entity: e, kind: kind, distance: distance}
 	if isDying(e) {
 		return f, false, "it dies"
 	}
 	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
-	if followers[e.ID] && distance <= kind.safe &&
-		(!kind.canFight || !isHarmless && sees(&b.Grid.View, eyes, at, kind)) {
+	isThere := func() bool { // or was right now, and has only gone behind something
+		f.isSeen = sees(&b.Grid.View, eyes, at, kind)
+		return f.isSeen || known.seenUntil > b.Ticks
+	}
+	if followers[e.ID] && distance <= kind.safe && (!kind.canFight || !isHarmless && isThere()) {
 		return f, true, "the bot runs from it and is not far enough yet"
 	}
 	notice := kind.notice
@@ -287,8 +298,11 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, false, "the bot has run from it often enough and goes on under its arrows"
 	case hasHit && !kind.shoots:
 		return f, true, "it has hit the bot"
-	case sees(&b.Grid.View, eyes, at, kind):
+	case !isThere():
+	case f.isSeen:
 		return f, true, "it is near and sees the bot"
+	default:
+		return f, true, "it is near and was in sight a moment ago"
 	}
 	return f, false, "something stands between it and the bot"
 }

@@ -55,7 +55,7 @@ func judgeForCommander(b *bot.Bot, commander, e *bot.Entity) (f foe, isDanger bo
 		return f, false, ""
 	}
 	at := e.Position()
-	f = foe{e, kind, at.Distance(b.Body.Position)}
+	f = foe{Entity: e, kind: kind, distance: at.Distance(b.Body.Position)}
 	switch {
 	case !isNearCommander(b, e):
 		return f, false, "not near the commander"

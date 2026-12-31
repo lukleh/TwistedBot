@@ -9,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -19,7 +20,10 @@ var storingLog = logbook.Log("STORING")
 
 const (
 	fewFree    = 8 // slots; with fewer it puts things away
-	manyStacks = 6 // that it does not need, which are worth the way
+	manyStacks = 6 // that the way would free, which are always worth it
+
+	enoughRubble = 256 // of one kind in the chest: more than the bot ever takes for its stock
+	outside      = 3   // blocks before the entrance, where it throws the rest away
 )
 
 // kept are so many of all of these together that the bot carries. At least as many as its goals want, or it would put
@@ -85,20 +89,31 @@ func notNeeded(b *bot.Bot) map[string]int {
 	return more
 }
 
-// surplus is what is worth carrying to the chest now: how many of each item. Empty when it is not worth the way.
+// surplus is what is worth carrying to the chest now: how many of each item. Empty when it is not worth the way. With
+// little room it is worth it when that at least doubles the room, so the bot does not go home for each stack that it
+// finds.
 func surplus(b *bot.Bot) map[string]int {
-	more, stacks, free := notNeeded(b), 0, 0
+	more, free := notNeeded(b), 0
+	var stacks []protocol.Stack
 	for _, item := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if item.IsEmpty() {
 			free++
 		} else if more[item.Name()] > 0 {
-			stacks++
+			stacks = append(stacks, item)
 		}
 	}
-	if stacks < manyStacks && free >= fewFree {
-		return nil
+	slices.SortStableFunc(stacks, func(a, b protocol.Stack) int { return a.Count - b.Count })
+	freed, left := 0, maps.Clone(more)
+	for _, item := range stacks { // the small ones first, that makes the most room
+		if left[item.Name()] >= item.Count {
+			left[item.Name()] -= item.Count
+			freed++
+		}
 	}
-	return more
+	if freed >= manyStacks || free < fewFree && freed >= max(1, free) {
+		return more
+	}
+	return nil
 }
 
 func goToChest(j *bot.Job) geom.Cell {
@@ -140,23 +155,114 @@ func lookInto(w *window) {
 	placesOf(w.j.Bot).chest = found
 }
 
-// putAway the surplus.
+// putAway the surplus. In a full chest the rubble makes room for it: what is too much of that ends outside.
 func putAway(j *bot.Job) {
-	cell := goToChest(j)
-	var moved []string
+	cell, moved := goToChest(j), map[string]int{}
 	withWindow(j, cell, func(w *window) {
-		more := notNeeded(j.Bot)
-		for _, name := range slices.Sorted(maps.Keys(more)) {
-			if count := w.move(name, more[name], w.shared(), w.own()); count > 0 {
-				moved = append(moved, fmt.Sprintf("%s: %d", name, count))
+		put := func() {
+			more := notNeeded(j.Bot)
+			for _, name := range rubbleLast(more) {
+				count := more[name]
+				if isRubble(name) {
+					count = min(count, enoughRubble-placesOf(j.Bot).chest[name])
+				}
+				if count > 0 {
+					moved[name] += w.move(name, count, w.shared(), w.own())
+				}
+			}
+			lookInto(w)
+		}
+		lookInto(w)
+		put()
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(notNeeded(j.Bot))), isNoRubble) {
+			return
+		}
+		there := placesOf(j.Bot).chest
+		for _, name := range slices.Sorted(maps.Keys(there)) {
+			if tooMuch := there[name] - enoughRubble; isRubble(name) && tooMuch > 0 {
+				w.move(name, tooMuch, w.own(), w.shared())
 			}
 		}
 		lookInto(w)
+		put()
 	})
-	if moved == nil {
+	maps.DeleteFunc(moved, func(_ string, count int) bool { return count == 0 })
+	if len(moved) > 0 {
+		storingLog.Msg("put away {%s} in the chest at %v", listOf(moved), cell)
+	}
+	thrown := throwAway(j)
+	if len(moved) == 0 && len(thrown) == 0 {
 		routine.Fail(routine.Refused, "my chest is full")
 	}
-	storingLog.Msg("put away {%s} in the chest at %v", strings.Join(moved, ", "), cell)
+}
+
+func listOf(items map[string]int) string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(items)) {
+		out = append(out, fmt.Sprintf("%s: %d", name, items[name]))
+	}
+	return strings.Join(out, ", ")
+}
+
+// isRubble is whether it is earth or stone, which the bot gets with every hole that it digs.
+func isRubble(name string) bool {
+	return isEarthOrStone(name) || name == "cobblestone" || name == "cobbled_deepslate"
+}
+
+func isNoRubble(name string) bool { return !isRubble(name) }
+
+func rubbleLast(items map[string]int) []string {
+	names := slices.Sorted(maps.Keys(items))
+	slices.SortStableFunc(names, func(a, b string) int {
+		switch {
+		case isRubble(a) == isRubble(b):
+			return 0
+		case isRubble(b):
+			return -1
+		}
+		return 1
+	})
+	return names
+}
+
+// throwAway whole stacks of the rubble that the bot does not need and that the chest did not take, before the house and
+// to the side, where the bot does not walk over it at once.
+func throwAway(j *bot.Job) map[string]int {
+	b, thrown := j.Bot, map[string]int{}
+	stacks := func() (slots []int) {
+		more := notNeeded(b)
+		for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
+			stack := b.Inventory.Slots[slot]
+			if !stack.IsEmpty() && isRubble(stack.Name()) && more[stack.Name()] >= stack.Count {
+				more[stack.Name()] -= stack.Count
+				slots = append(slots, slot)
+			}
+		}
+		return slots
+	}
+	mine, ok := homeOf(b)
+	if !ok || len(stacks()) == 0 {
+		return thrown
+	}
+	standIn(j, mine.at(0, -outside))
+	eyes, farthest, side := b.Body.Eyes(), 0.0, mine.Entrance
+	for _, right := range []int{-1, 1} {
+		at := mine.at(right, 0).Sub(mine.Entrance)
+		speed, rise := thrownAt(0)
+		lands := landing(&b.Grid.View, handOf(eyes), geom.Vec{X: float64(at.X) * speed, Y: rise, Z: float64(at.Z) * speed})
+		if way := lands.Distance(b.Body.Position); way > farthest {
+			farthest, side = way, at
+		}
+	}
+	b.LookAt(eyes.Offset(float64(side.X), 0, float64(side.Z)))
+	j.Tick() // the server has to know where the bot looks
+	for _, slot := range stacks() {
+		thrown[b.Inventory.Slots[slot].Name()] += b.Inventory.Slots[slot].Count
+		b.Inventory.Drop(slot)
+		j.Tick()
+	}
+	storingLog.Msg("thrown away {%s}", listOf(thrown))
+	return thrown
 }
 
 // takeOut of the chest at home.

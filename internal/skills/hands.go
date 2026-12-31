@@ -23,6 +23,7 @@ const (
 	mostAttempts     = 5
 	mostAnswerTicks  = 100
 	mostLandingTicks = 20
+	mostAims         = 3
 	pauseTicks       = 5 // between two clicks, or after one that has not worked
 	still            = 0.003
 )
@@ -177,21 +178,34 @@ func click(j *bot.Job, find finder, sneaks bool) { clickThen(j, find, sneaks, fu
 // before the answer.
 func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	b := j.Bot
-	chosen, ok := find(&b.Grid.View, b.Body.Eyes())
+	chosen, ok := touch{}, false
+	if sneaks { // from as low as its eyes will be when it clicks
+		chosen, ok = whenSneaking(find)(&b.Grid.View, b.Body.Eyes())
+	}
+	if !ok {
+		chosen, ok = find(&b.Grid.View, b.Body.Eyes())
+	}
 	if !ok {
 		routine.Fail(routine.Moved, "it cannot be reached from here any more")
 	}
-	b.LookAt(chosen.point)
 	hold := func() {
 		keys := b.Body.Hold(&b.Grid.View)
 		keys.Sneak = keys.Sneak || sneaks
 		b.Press(keys)
 	}
-	hold()
-	j.Tick() // the server has to know where the bot looks
-	now, ok := find(&b.Grid.View, b.Body.Eyes())
-	if !ok || now.cell != chosen.cell || now.face != chosen.face {
-		routine.Fail(routine.Moved, "something has changed before the click")
+	var now touch
+	for look := 1; ; look++ {
+		b.LookAt(chosen.point)
+		hold()
+		j.Tick() // the server has to know where the bot looks
+		now, ok = find(&b.Grid.View, b.Body.Eyes())
+		if ok && now.cell == chosen.cell && now.face == chosen.face {
+			break
+		}
+		if !ok || look == mostAims {
+			routine.Fail(routine.Moved, "something has changed before the click")
+		}
+		chosen = now // from where the eyes are now, another side is the one to click on
 	}
 	hold()
 	number := b.NextSequence()
@@ -203,6 +217,13 @@ func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	if logbook.IsDebugging() {
 		logbook.Debug("click").Cell("cell", now.cell).Text("was", was.String()).Text("now", b.Grid.At(now.cell).String()).
 			Text("with", b.Inventory.Held().String()).Bool("sneaks", sneaks).End()
+	}
+}
+
+// whenSneaking is what it finds with its eyes as low as they are then, asked before it sneaks.
+func whenSneaking(find finder) finder {
+	return func(view *grid.View, eyes geom.Vec) (touch, bool) {
+		return find(view, eyes.Offset(0, crouchingEyes-eyeLevel, 0))
 	}
 }
 

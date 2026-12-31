@@ -45,6 +45,7 @@ type Trip struct {
 
 	avoid   []path.Step
 	looked  []geom.Cell // where it went to see more
+	detour  float64     // blocks that it may still walk for that
 	reached int         // cells, by the last search
 }
 
@@ -131,9 +132,12 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		return nil
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()
+	if len(t.looked) == 0 { // for all of them together: else each step away from the goal would allow the next one
+		t.detour = mostExtra + extraPerBlock*distanceToNearest(from, t.Goals)
+	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price = priceOfDangers(j.Bot, view)
-	goals := t.Goals
+	goals, detour := t.Goals, t.detour
 	query.For = "to look for a way to " + oneOf(goals)
 	way := routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
 		var l lookedFor
@@ -146,7 +150,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		}
 		reach := path.Flood(ctx, view, query)
 		best, least := []geom.Cell(nil), math.Inf(1)
-		l.reached, l.most = reach.Len(), mostExtra+extraPerBlock*distanceToNearest(from, goals)
+		l.reached, l.most = reach.Len(), detour
 		defer func() { l.best = least }()
 		for place, cost := range reach.All() {
 			total := cost + distanceToNearest(place.Cell, goals)
@@ -157,13 +161,14 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 			best, least = reach.WayTo(place.Cell), total
 			l.places++
 		}
-		if least > l.most {
+		if least > detour {
 			return nil
 		}
 		return best
 	}).Result()
 	if way != nil {
 		t.looked = append(t.looked, way[len(way)-1])
+		t.detour -= float64(len(way))
 	}
 	return way
 }
@@ -430,7 +435,7 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 			}
 			keys.Sneak = true
 		}
-	case body.OnGround && geom.Gt(rise, 0) && !canStepUp(view, body, to, rise) && (isUnder(from) || isUnder(to)):
+	case body.OnGround && geom.Gt(rise, 0) && !canStepUp(view, body, to, rise) && (isUnder(from) || isUnder(to) || body.HitsWall):
 		keys.Jump = true
 	}
 	keys.Direction = s.direction(space, view, body, from, to, stops)

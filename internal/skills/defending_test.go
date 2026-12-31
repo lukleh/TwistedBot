@@ -12,6 +12,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 	"github.com/lukleh/TwistedBot/internal/wire"
 )
@@ -141,6 +142,68 @@ func TestWallHidesAMobAndPlantsDoNot(t *testing.T) {
 		if f.isDangerous("zombie") != isSeen {
 			t.Error(block, !isSeen)
 		}
+	}
+}
+
+// Something hides it for a moment, such as a trunk between them. The bot knows that it is still there. It had ended its
+// defence every few ticks and begun it anew, neither got away nor hit back, and was shot.
+func TestRemembersWhoHasGoneBehindSomething(t *testing.T) {
+	f := newField(t)
+	f.mob(20, "skeleton", 9.5, 0.5)
+	if !f.isDangerous("skeleton") {
+		t.Fatal("it does not see it")
+	}
+	testworld.Fill(f.Grid, geom.Cell{X: 2, Y: 1, Z: -3}, geom.Cell{X: 2, Y: 4, Z: 3}, "stone")
+	if f.Ticks += remembersTicks - 1; !f.isDangerous("skeleton") {
+		t.Error("it has forgotten it at once")
+	}
+	if f.Ticks++; f.isDangerous("skeleton") {
+		t.Error("it is afraid for ever")
+	}
+}
+
+// Too weak to fight, among trunks, with a skeleton that comes after it. One flight is one defence, and not a new one each
+// time that a trunk is between them.
+func TestRunsAwayInOneGoAmongTrunks(t *testing.T) {
+	random, begins, worlds, shots := rand.New(rand.NewPCG(3, 3)), 0, 8, 0
+	for range worlds {
+		f := newField(t)
+		for range 90 {
+			at := geom.Cell{X: random.IntN(40) - 20, Y: 1, Z: random.IntN(40) - 20}
+			if at.Distance(geom.Cell{Y: 1}) > 1.5 && at.Distance(geom.Cell{X: 9, Y: 1}) > 1.5 {
+				testworld.Fill(f.Grid, at, at.Offset(0, 4, 0), "stone")
+			}
+		}
+		f.Status.Health = 7
+		e := f.mob(20, "skeleton", 9.5, 0.5)
+		f.Jobs.Give(bot.Order{Skill: "walk", Title: "walk", Run: func(j *bot.Job) { // past it, there and back
+			for x := 19; ; x = -x {
+				routine.Try(func() { (&Trip{Goals: []geom.Cell{{X: x, Y: 1, Z: 21}, {X: x, Y: 1, Z: -21}}}).Go(j) })
+				j.Tick()
+			}
+		}})
+		for tick := range 600 {
+			f.run(1)
+			way := f.Body.Position.Sub(e.Position())
+			if way.Size() > 9 {
+				next := e.Position().Add(way.Normalized().Mul(0.12))
+				if f.Grid.IsFree(geom.BodyBox(next, 1.99, 0.3)) {
+					f.put(e, next)
+				}
+			}
+			if tick%30 == 0 && sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type]) && way.Size() < 15 {
+				shots++
+			}
+		}
+		for _, outcome := range f.Jobs.History() {
+			if outcome.Order.Skill == "defend" {
+				begins++
+			}
+		}
+	}
+	t.Log(begins, "defences and", shots, "shots in", worlds, "worlds")
+	if begins > 5*worlds { // it was 351 with 8 of them
+		t.Error("it began its defence", begins, "times in", worlds, "worlds")
 	}
 }
 

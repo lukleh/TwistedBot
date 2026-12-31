@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -244,6 +245,68 @@ func TestGivesUpWhereThereIsNoWay(t *testing.T) {
 	g := joins(t, world, from)
 	if outcome := g.ends(trip(to), 6000); outcome.Reason != "no path" {
 		t.Error(outcome)
+	}
+}
+
+// In a mine it had dug the next step, saw no way to it, and climbed 60 blocks up its stairs to look for one: with each
+// step away from the goal it was allowed to go still further.
+func TestDoesNotLookForAWayFartherAndFarther(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 5).Offset(0, 2, 0)
+	testworld.Fill(world, from.Offset(-6, -2, -6), from.Offset(6, 61, 6), "stone")
+	step := from
+	for i := range 60 { // round and round, as it digs them
+		testworld.Fill(world, step, step.Offset(0, 2, 0), "air")
+		way := [...]geom.Cell{{X: 1}, {Z: -1}, {X: -1}, {Z: 1}}[i%4]
+		step = step.Add(way).Offset(0, 1, 0)
+	}
+	to := from.Offset(0, -1, 3) // behind rock
+	testworld.Fill(world, to, to.Offset(0, 1, 0), "air")
+	g := joins(t, world, from)
+	used, isOver, highest := &Trip{Goals: []geom.Cell{to}}, false, from.Y
+	g.Jobs.Give(bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { defer func() { isOver = true }(); used.Go(j) }})
+	for !isOver && highest <= from.Y+mostExtra/2 {
+		g.tick()
+		highest = max(highest, g.Body.Position.Cell().Y)
+	}
+	if !isOver {
+		t.Error("it is still looking, and has gone up by", highest-from.Y)
+	}
+}
+
+// It has dug a step and sees that there is no floor below it, or lava. Nothing that it could see from somewhere else
+// changes that, although there is much around that it has not seen.
+func TestDoesNotLookForAWayToWhereNobodyCanStand(t *testing.T) {
+	for below, looks := range map[string]bool{"air": false, "lava": false, "": true} {
+		world := testworld.Flat()
+		from := ground(world, 5, 5).Offset(0, 6, 0)
+		testworld.Fill(world, from.Offset(-6, -6, -6), from.Offset(6, 8, 6), "stone")
+		testworld.Fill(world, from, from.Offset(4, 2, 0), "air")
+		to := from.Offset(-1, -1, 0)
+		testworld.Fill(world, to, to.Offset(0, 2, 0), "air")
+		if below != "" {
+			testworld.Fill(world, to.Offset(0, -3, 0), to.Offset(0, -1, 0), below)
+		}
+		for x := -5; x <= 3; x++ {
+			for z := -5; z <= 5; z++ {
+				for y := -5; y <= 7; y++ {
+					if c := from.Offset(x, y, z); world.At(c).Name == "stone" && (c != from.Offset(0, -1, 0)) {
+						world.Change(c, blocks.UnseenID)
+					}
+				}
+			}
+		}
+		g := joins(t, world, from)
+		used, isOver := &Trip{Goals: []geom.Cell{to}}, false
+		g.Jobs.Give(bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { defer func() { isOver = true }(); used.Go(j) }})
+		for range 2000 {
+			if g.tick(); isOver {
+				break
+			}
+		}
+		if !isOver || len(used.looked) > 0 != looks {
+			t.Errorf("%q: it is over: %v, it looked from %v", below, isOver, used.looked)
+		}
 	}
 }
 

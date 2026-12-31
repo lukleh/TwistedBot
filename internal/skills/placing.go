@@ -160,7 +160,7 @@ func placeWith(j *bot.Job, item string, cell geom.Cell, find finder, replaces re
 		if _, ok := b.Inventory.Find(item); !ok {
 			routine.Fail(routine.Missing, "don't have %s in my inventory", item)
 		}
-		reach(j, cell, find, cell)
+		reach(j, cell, whenSneaking(find), cell)
 		hold(j, item)
 		click(j, find, true)
 		if !isFromItem(b.Grid.At(cell), item, replaces) {
