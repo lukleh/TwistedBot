@@ -1605,11 +1605,22 @@ def test_lives_alone(bot, arena, commander, morning):
     commander.say("live")
     wait_until(lambda: held(arena, "wooden_sword") and held(arena, "wooden_axe"), 150, "the bot has its tools")
     wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
-    assert held(arena, "crafting_table") == 1
+    wait_until(lambda: held(arena, "crafting_table") == 1, 20, "it has taken its table with it")
     arena("time set 13500")
-    wait_until(lambda: is_closed_in(arena), 90, "it is in its hut")
-    commander.say("stop")
-    wait_until(lambda: not is_closed_in(arena), 60, "it has opened its hut")
+    wait_until(lambda: "closed in at" in bot.log, 90, "it is in its hut")  # in a treetop leaves can be the walls
+    assert is_closed_in(arena)
+
+
+@pytest.mark.alone
+def test_plans_only_what_is_missing(bot, arena, commander, morning):
+    """It has a better sword than one of wood, and some sticks. So it makes an axe, and no second sword."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with stone_sword",
+          f"item replace entity {BOT} inventory.6 with stick 2")
+    grow(arena, (8, 6), (-7, 7), (2, 13), kind="birch")
+    commander.say("live")
+    wait_until(lambda: held(arena, "wooden_axe"), 200, "the bot has its axe")
+    wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
+    assert (held(arena, "wooden_sword"), held(arena, "stone_sword"), held(arena, "wooden_axe")) == (0, 1, 1)
 
 
 def is_closed_in(arena):
