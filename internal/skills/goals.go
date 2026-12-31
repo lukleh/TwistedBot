@@ -450,7 +450,7 @@ func factsOf(b *bot.Bot) facts {
 		}
 	}
 	if cell, ok := placedBed(b); ok && isBed(b.Grid.At(cell).Name) {
-		f.bed, f.toBed = b.Grid.At(cell).Name, ticksTo(b, cell)
+		f.bed, f.toBed = b.Grid.At(cell).Name, ticksToWalk(b, cell)
 	}
 	if home, ok := homeOf(b); ok {
 		distance := home.Entrance.Vec().Distance(b.Body.Position)
@@ -464,6 +464,6 @@ func factsOf(b *bot.Bot) facts {
 	return f
 }
 
-func ticksTo(b *bot.Bot, cell geom.Cell) int {
+func ticksToWalk(b *bot.Bot, cell geom.Cell) int {
 	return int(cell.Vec().Distance(b.Body.Position) * ticksForBlock)
 }

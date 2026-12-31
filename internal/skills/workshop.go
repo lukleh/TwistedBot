@@ -13,9 +13,9 @@ import (
 // The crafting table and the furnace of the bot: at home, or placed for a while where it is.
 
 const (
-	dropTicks    = 15 // until what falls from a block can be picked up
-	dropsNear    = 5  // blocks
-	workshopSize = 3  // cells around the bot where it places something
+	tableFallTicks = 15 // until what falls from a block can be picked up
+	tableFallsNear = 5  // blocks
+	workshopSize   = 3  // cells around the bot where it places something
 )
 
 // isNamed is for functions that ask whether a block or an item is the one.
@@ -23,8 +23,8 @@ func isNamed(wanted string) func(string) bool {
 	return func(name string) bool { return name == wanted }
 }
 
-// comesHome is whether the bot is at home, or has gone there because it is near.
-func comesHome(j *bot.Job) (home, bool) {
+// bringsHome is whether the bot is at home, or has gone there because it is near.
+func bringsHome(j *bot.Job) (home, bool) {
 	mine, ok := homeOf(j.Bot)
 	if !ok || mine.Entrance.Vec().Distance(j.Bot.Body.Position) > nearHome {
 		return mine, false
@@ -40,7 +40,7 @@ func comesHome(j *bot.Job) (home, bool) {
 func craftAtTable(item string, count int) bot.Order {
 	title := fmt.Sprintf("craft %d %s at my table", count, item)
 	return bot.Order{Skill: "craft at my table", Title: title, Run: func(j *bot.Job) {
-		if mine, isHome := comesHome(j); isHome {
+		if mine, isHome := bringsHome(j); isHome {
 			table := mine.table()
 			craft(j, item, count, &table)
 			return
@@ -96,8 +96,8 @@ func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
 		return
 	}
 	breakBlock(j, cell)
-	j.Wait(dropTicks)
-	for _, entity := range j.Bot.Entities.Near(cell.Vec(), dropsNear) {
+	j.Wait(tableFallTicks)
+	for _, entity := range j.Bot.Entities.Near(cell.Vec(), tableFallsNear) {
 		if item, ok := entity.Item(); ok && is(item.Name()) {
 			pickUp(j, entity, nil)
 		}
@@ -116,7 +116,7 @@ func smeltAtFurnace(result string, count int) bot.Order {
 			routine.Fail(routine.Missing, "I have nothing to make %s of, or no fuel", result)
 		}
 		cell, isOwn := geom.Cell{}, false
-		if mine, isHome := comesHome(j); isHome && !isInUse(j.Bot, mine.furnace()) {
+		if mine, isHome := bringsHome(j); isHome && !isInUse(j.Bot, mine.furnace()) {
 			cell = mine.furnace()
 		} else {
 			cell, isOwn = placeOwn(j, "furnace"), true
@@ -184,7 +184,7 @@ func fetchSmelted(j *bot.Job, s *started, isOwn bool) {
 // comesHomeFor the furnace in the house: through the door, and it is closed behind the bot.
 func comesHomeFor(j *bot.Job, cell geom.Cell) {
 	if mine, ok := homeOf(j.Bot); ok && mine.furnace() == cell {
-		comesHome(j)
+		bringsHome(j)
 	}
 }
 

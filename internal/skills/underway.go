@@ -97,7 +97,7 @@ func arrivals(b *bot.Bot) (out []arriving) {
 		if s.dimension != b.Dimension.Name {
 			continue
 		}
-		way := ticksTo(b, s.cell)
+		way := ticksToWalk(b, s.cell)
 		out = append(out, arriving{key: "fetch " + s.String(), gives: slices.Clone(s.gives), way: way,
 			wait: max(0, s.ready-b.GameTime-way), fetch: func(int) bot.Order {
 				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: s.get}
