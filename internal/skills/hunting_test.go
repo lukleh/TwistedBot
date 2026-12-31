@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -152,6 +153,52 @@ func TestTakesNoSwordWhenSomebodyIsBeside(t *testing.T) {
 		f.hunts("beef", 30)
 		if held := f.Inventory.Held(); len(f.attacks) == 0 || held.IsEmpty() != (c.held == "") {
 			t.Error(c, f.attacks, held)
+		}
+	}
+}
+
+// The ground between them is out of view, as behind a hill. The bot goes there and sees the way, or a fence.
+func TestHuntsWhereItDoesNotSeeTheWay(t *testing.T) {
+	for _, isKept := range []bool{false, true} {
+		f := newField(t)
+		f.has(bot.FirstRowSlot, "iron_sword")
+		f.mob(20, "cow", 28.5, 0.5)
+		if isKept {
+			testworld.Fill(f.Grid, geom.Cell{X: 26, Y: 1, Z: -2}, geom.Cell{X: 31, Y: 1, Z: 3}, "oak_fence")
+			testworld.Fill(f.Grid, geom.Cell{X: 27, Y: 1, Z: -1}, geom.Cell{X: 30, Y: 1, Z: 2}, "air")
+		}
+		hidden := map[geom.Cell]int{}
+		for x := 14; x < 40; x++ {
+			for z := -40; z < 40; z++ {
+				for y := range 4 {
+					cell := geom.Cell{X: x, Y: y, Z: z}
+					hidden[cell] = f.Grid.At(cell).ID
+					f.Grid.Change(cell, blocks.UnseenID)
+				}
+			}
+		}
+		h, ok, isOver := f.herd("beef"), false, false
+		f.Jobs.Give(bot.Order{Skill: "hunt", Title: "hunt", Run: func(j *bot.Job) {
+			h.nearest(j, nil)
+			_, ok = h.get(j)
+			isOver = true
+		}})
+		for range 600 {
+			if f.Body.Position.X > 10 {
+				for cell, state := range hidden {
+					f.Grid.Change(cell, state)
+				}
+				clear(hidden)
+			}
+			if f.run(1); len(f.attacks) == 2 {
+				f.Apply(protocol.RemoveEntities{Entities: []int{20}})
+			}
+			if isOver {
+				break
+			}
+		}
+		if ok == isKept || len(f.attacks) > 0 == isKept || len(hidden) > 0 {
+			t.Error(isKept, ok, f.attacks, f.Body.Position)
 		}
 	}
 }

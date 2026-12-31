@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -26,12 +27,15 @@ const (
 	exploreEach = 8   // cells of the way, to remember where it has been
 	mostLegs    = 5   // when a danger moves the bot or the place is flooded
 	cellsCaught = 300 // who gets to more is not caught
+
+	chunksInView = 5 // to each side, a little more than how far away the bot notices an animal
+	partOfChunk  = 5 // of 16 places in it
 )
 
 // explored is where the bot has been and what it has seen, by the dimension.
 type explored struct {
 	places map[string][]geom.Cell
-	seen   map[string]map[grid.Column]bool // chunks that the server has shown it
+	seen   map[string]map[grid.Column]bool // chunks of which it has seen the ground, or the trees on it
 }
 
 func exploredBy(b *bot.Bot) *explored {
@@ -118,12 +122,8 @@ type leg struct {
 // newLeg is the question, with copies of all that another thread needs.
 func newLeg(b *bot.Bot, start geom.Cell, places []geom.Cell, seen map[grid.Column]bool) *legSearch {
 	q := &legSearch{view: b.Grid.Freeze(), start: start, places: slices.Clone(places), seen: maps.Clone(seen)}
-	q.loaded = q.view.Columns()
 	if q.seen == nil {
 		q.seen = map[grid.Column]bool{}
-	}
-	for _, column := range q.loaded {
-		q.seen[column] = true
 	}
 	return q
 }
@@ -131,8 +131,8 @@ func newLeg(b *bot.Bot, start geom.Cell, places []geom.Cell, seen map[grid.Colum
 type legSearch struct {
 	view      *grid.View
 	start     geom.Cell
-	places    []geom.Cell // where it has been
-	loaded    []grid.Column
+	places    []geom.Cell   // where it has been
+	around    []grid.Column // what it would see from where it starts, if nothing was in the way
 	seen      map[grid.Column]bool
 	mayGetOut bool
 
@@ -141,6 +141,19 @@ type legSearch struct {
 }
 
 func (q *legSearch) find(ctx context.Context) leg {
+	here, loaded := grid.ColumnOf(q.start.X, q.start.Z), q.view.Columns()
+	for _, c := range loaded {
+		if math.Hypot(float64(c.X-here.X), float64(c.Z-here.Z)) <= chunksInView {
+			q.around = append(q.around, c)
+		}
+	}
+	look := func() {
+		for _, c := range loaded {
+			q.seen[c] = q.seen[c] || hasSeen(q.view, c)
+		}
+		maps.DeleteFunc(q.seen, func(_ grid.Column, is bool) bool { return !is })
+	}
+	look()
 	flood := func(how path.Return) *path.Reach {
 		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth, MaxCells: cellsOfLeg})
 	}
@@ -151,9 +164,7 @@ func (q *legSearch) find(ctx context.Context) leg {
 		if isAgain {
 			q.places, out.isAgain, q.news = nil, true, nil
 			clear(q.seen)
-			for _, column := range q.loaded {
-				q.seen[column] = true
-			}
+			look()
 		}
 		if out.way = q.farthest(andBack, false); out.way != nil {
 			return out
@@ -173,6 +184,23 @@ func (q *legSearch) find(ctx context.Context) leg {
 		}
 	}
 	return out
+}
+
+// hasSeen is whether the bot has seen a good part of the surface of the chunk: animals are where there is ground.
+func hasSeen(view *grid.View, column grid.Column) bool {
+	chunk, count := view.Chunk(column), 0
+	top := chunk.MinY + 16*len(chunk.Sections)
+	for x := 2; x < 16; x += 4 {
+		for z := 2; z < 16; z += 4 {
+			for y := top - 1; y >= chunk.MinY; y-- {
+				if state := view.State(16*column.X+x, y, 16*column.Z+z); state != blocks.Unseen && !state.IsAir {
+					count++
+					break
+				}
+			}
+		}
+	}
+	return count >= partOfChunk
 }
 
 func (q *legSearch) isDeep(p *path.Place) bool {
@@ -226,7 +254,7 @@ func (q *legSearch) farthest(reach *path.Reach, swims bool) []geom.Cell {
 }
 
 // newFrom is how many chunks the bot would see there for the first time, and how near it comes to others. It looks for
-// trees and animals in all that the server shows it, which is a lot more than one leg. So places where it has not been
+// trees and animals in all that it sees from there, which is more than one leg. So places where it has not been
 // can still be old to it: in a desert it had walked for four minutes in a circle. Between two places that are a chunk
 // apart it takes a part of both, so a step over the border of a chunk is not worth more than others.
 func (q *legSearch) newFrom(cell geom.Cell) (new, nearness float64) {
@@ -251,7 +279,7 @@ func (q *legSearch) newAfter(way grid.Column) [2]float64 {
 		q.news, q.edge = map[grid.Column][2]float64{}, edgeOf(q.seen)
 	}
 	new := 0
-	for _, c := range q.loaded {
+	for _, c := range q.around {
 		if !q.seen[grid.Column{X: c.X + way.X, Z: c.Z + way.Z}] {
 			new++
 		}

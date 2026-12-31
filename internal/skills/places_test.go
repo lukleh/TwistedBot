@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -377,5 +378,29 @@ func TestOneMemoryForEachServerAndBot(t *testing.T) {
 	}
 	if file := MemoryFile("/m", "127.0.0.1", 25565, "bot"); file != "/m/127.0.0.1_25565_bot.json" { // as in Python
 		t.Error(file)
+	}
+}
+
+// The server has sent the chunks on both sides, but the bot has seen only those on one.
+func TestExploresWhatItHasNotSeen(t *testing.T) {
+	for _, side := range []int{1, -1} {
+		world := testworld.New(5, "stone")
+		b := start(t, world, geom.Cell{Y: 1}).Bot
+		for _, column := range b.Grid.Columns() {
+			if column.X*side <= 1 {
+				continue
+			}
+			for x := range 16 {
+				for z := range 16 {
+					for y := range 3 {
+						b.Grid.Change(geom.Cell{X: 16*column.X + x, Y: y, Z: 16*column.Z + z}, blocks.UnseenID)
+					}
+				}
+			}
+		}
+		found := newLeg(b, geom.Cell{Y: 1}, nil, nil).find(t.Context())
+		if len(found.way) == 0 || found.way[len(found.way)-1].X*side < leastGain {
+			t.Error(side, found.way)
+		}
 	}
 }

@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -27,6 +29,7 @@ const (
 	huntCells        = 3000   // of a search for the way to one, enough for a detour of its own length
 	unreachableTicks = 2400   // until it tries again; the animal walks around
 	mostJumpTicks    = 100
+	closeToIt        = 8 // blocks; there the bot sees whether there is a fence around
 	sweepReach       = 4
 	// A blow with a sword also hits who is so near to the animal, to the sides and up, and to the bot. It is 1, 0.25 and
 	// 3 blocks, the rest is for those who walk before the server gets the blow. [Player.doSweepAttack]
@@ -192,7 +195,7 @@ func (h *herd) get(j *bot.Job) (falls int, ok bool) {
 	}
 	defer j.Doing("hunt the %s", animal.Name)()
 	kind := animalKinds[animal.Type]
-	if !h.isPenned(j, animal, kind) && h.hunt(j, animal, kind) {
+	if !h.isPenned(j, animal, kind, true) && h.hunt(j, animal, kind) {
 		return 0, true
 	}
 	if !h.mayHunt(animal) || h.bot.Entities.Get(animal.ID) != animal { // it is not the fault of the way
@@ -204,22 +207,37 @@ func (h *herd) get(j *bot.Job) (falls int, ok bool) {
 	return 0, false
 }
 
-func (h *herd) isPenned(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
+// isPenned is whether the animal cannot get far. From a distance the bot does not see all the ground around it, and then
+// it may be free. Close to it only what the bot sees counts.
+func (h *herd) isPenned(j *bot.Job, animal *bot.Entity, kind *mobKind, mayBeFree bool) bool {
 	for range mostJumpTicks { // it can jump
-		if start, ok := cellOfMob(&h.bot.Grid.View, animal, kind); ok {
-			view := h.bot.Grid.Freeze()
+		view := h.bot.Grid.Freeze()
+		if start, ok := cellOfMob(view, animal, kind); ok {
 			return routine.Compute(j.Routine, func(ctx context.Context) bool {
-				return path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal}).Len() < penCells
+				reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal})
+				if reach.Len() >= penCells {
+					return false
+				}
+				return !mayBeFree || !slices.ContainsFunc(reach.Cells(), func(c geom.Cell) bool { return path.LeadsToUnseen(view, c, -1, 1) })
 			}).Result()
+		}
+		if mayBeFree && isOnUnseen(view, animal) {
+			return false
 		}
 		j.Tick()
 	}
 	return true
 }
 
+func isOnUnseen(view *grid.View, e *bot.Entity) bool {
+	at := e.Position().Cell()
+	return view.At(at) == blocks.Unseen || view.At(at.Offset(0, -1, 0)) == blocks.Unseen
+}
+
 // hunt returns whether it is dead, or gone in another way.
 func (h *herd) hunt(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 	b, ends := h.bot, h.bot.Ticks+mostHuntTicks
+	trip, isFree := &Trip{Return: path.ByAnyWay}, false
 	mayHold := func(item protocol.Stack) bool {
 		return item.IsEmpty() || !strings.HasSuffix(item.Name(), "_sword") || !isAnybodyBeside(b, animal, kind)
 	}
@@ -228,8 +246,15 @@ func (h *herd) hunt(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 		if b.Ticks > ends || !h.mayHunt(animal) {
 			return false
 		}
+		if !isFree && b.Body.Position.Distance(animal.Position()) < closeToIt {
+			if h.isPenned(j, animal, kind, false) {
+				return false
+			}
+			isFree = true
+			continue
+		}
 		if !sees(&b.Grid.View, b.Body.Eyes(), animal.Position(), kind) || !strike(j, animal, kind, mayHold, mayHit) {
-			if !h.goNearer(j, animal, kind) {
+			if !h.goNearer(j, trip, animal, kind) {
 				return false
 			}
 		}
@@ -238,10 +263,14 @@ func (h *herd) hunt(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 }
 
 // goNearer goes half of the way, because the animal does not stay there. Not down to where there is no way back from.
-func (h *herd) goNearer(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
+// When it does not see a way, it goes to where it sees more.
+func (h *herd) goNearer(j *bot.Job, trip *Trip, animal *bot.Entity, kind *mobKind) bool {
 	b := h.bot
 	here := standsOn(b)
 	goal, ok := cellOfMob(&b.Grid.View, animal, kind)
+	if !ok && isOnUnseen(&b.Grid.View, animal) {
+		goal, ok = animal.Position().Cell(), true
+	}
 	if !here.found || !ok || here.cell == goal {
 		if here.found && ok { // right at it, but something is between them
 			b.GoTowards(animal.Position().X, animal.Position().Z, false)
@@ -263,7 +292,12 @@ func (h *herd) goNearer(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 		return way
 	}).Result()
 	if way == nil {
-		return false
+		trip.Goals = []geom.Cell{goal}
+		if way = trip.wayToLook(j, here.cell); way == nil {
+			return false
+		}
+		huntingLog.Msg("I do not see a way to the %s, I look from %v", animal.Name, way[len(way)-1])
+		defer b.LookAround(j)
 	}
 	_, isHurt := animal.Data["health"].(float64) // then it runs
 	runAlong(j, way, isHurt, func() bool { return b.Entities.Get(animal.ID) != animal || isInReach(b, animal, kind) })
