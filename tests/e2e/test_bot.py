@@ -1869,6 +1869,21 @@ def test_gets_food_and_a_bed_of_one_colour(bot, arena, commander, morning):
     assert held(arena, "oak_planks") == 10 and held(arena, "mutton") >= 3
 
 
+@pytest.mark.alone
+def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
+    """Something has hurt it. It closes itself in, heals as the server does it, and opens the hut again."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}")
+    commander.say("live")
+    bot.wait_for("start: live on my own")
+    arena(f"damage {BOT} 14 minecraft:generic")
+    wait_until(lambda: "I hide until I am well" in bot.log, 20, "it hides")
+    wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
+    assert arena.health() < 12
+    bot.wait_for("I go on, health", 90)
+    assert arena.health() >= 15
+    wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
+
+
 def is_closed_in(arena):
     """On all sides and above."""
     x, y, z = arena.cell()

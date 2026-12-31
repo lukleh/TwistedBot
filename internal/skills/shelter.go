@@ -35,6 +35,8 @@ type housing struct {
 	badBeds   map[geom.Cell]int // until which tick
 	light     lightWatch
 	shutIn    shutInWatch
+
+	healRetryAt int
 }
 
 type placedThing struct {
@@ -186,7 +188,7 @@ func openHut(j *bot.Job) {
 
 // passTime closed in, for so many ticks or until it is over.
 func passTime(j *bot.Job, ticks int, isOver func() bool) {
-	defer j.Doing("wait for the morning")()
+	defer j.Doing("wait closed in")()
 	b, h := j.Bot, housingOf(j.Bot)
 	for end := b.Ticks + ticks; b.Ticks < end && !isOver(); {
 		j.LookAfterItself()
