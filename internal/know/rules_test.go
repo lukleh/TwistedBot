@@ -101,6 +101,8 @@ func TestTheRest(t *testing.T) {
 		{"item:suspicious_stew{night_vision}", "craft", []string{"item:bowl", "item:brown_mushroom", "item:poppy"}, 1},
 		{"effect:night_vision", "eat", []string{"item:suspicious_stew{night_vision}"}, 1},
 		{"block:infested_stone", "wait", []string{"mob:silverfish", "block:stone"}, 1},
+		{"place:buried_treasure", "find", []string{"item:buried_treasure_map", "place:overworld"}, 1},
+		{"place:mansion", "find", []string{"item:woodland_mansion_map"}, 1},
 	})
 	for name, layers := range map[string]float64{"effect:speed": 9, "effect:resistance": 34, "effect:strength": 83, "effect:regeneration": 164} {
 		if w := waysBy(t, name, "use on block"); len(w) != 1 || needs(w[0], "block:iron_block").Count != layers {

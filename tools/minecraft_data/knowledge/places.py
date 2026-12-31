@@ -6,7 +6,7 @@ import math
 
 from . import costs
 from .book import there, used
-from .game import END, NETHER, OUTER_END, OVERWORLD, strip
+from .game import END, NETHER, OUTER_END, OVERWORLD, many, strip
 
 # The biomes of the End are not in the reports. The island with the dragon is one of them; the others lie outside.
 END_SHARES = {"the_end": 1, "end_highlands": 0.3, "end_midlands": 0.3, "small_end_islands": 0.1, "end_barrens": 0.3}
@@ -64,6 +64,31 @@ class Places:
         return min(ticks, costs.FAR) * costs.HIDDEN.get(structure, 1)
 
 
+def maps(game):
+    """A map with a place on it -> the structures of which it shows the nearest."""
+    out = {}
+
+    def look(entry, name):
+        for m in many(entry):
+            if strip(m["type"]) == "exploration_map":
+                out[name] = game.any_of(m["destination"], "worldgen/structure")
+
+    def inside(table):
+        if isinstance(table, list):
+            for t in table:
+                inside(t)
+        elif isinstance(table, dict):
+            if "name" in table and "modifier" in table:
+                look(table["modifier"], strip(table["name"]))
+            inside(list(table.values()))
+
+    for table in game.loot.values():
+        inside(table)
+    for _, trade in game.files("villager_trade"):
+        look(trade.get("given_item_modifier", []), strip(trade["gives"]["id"]))
+    return out
+
+
 def shares(game, report):
     """biome -> its share of the land, from the climate that it wants."""
     parameters = json.loads((game.reports / f"biome_parameters/minecraft/{report}.json").read_text())["biomes"]
@@ -99,6 +124,12 @@ def add(book, places):
                  source=f"worldgen/biome/{biome}")
     for biome in places.never:
         book.none[f"place:{biome}"] = "no dimension has this biome"
+    for name, found in maps(places.game).items():
+        for structure in found:
+            where = next(iter(places.share(structure)), None)
+            if where:
+                book.way("find", {f"place:{structure}": 1 / len(found)}, there(f"item:{name}"), there(f"place:{where}"),
+                         ticks=costs.WALK * costs.ON_THE_MAP, source=f"exploration_map, {name}")
     for name in places.structures:
         shared = places.share(name)
         source = f"worldgen/structure_set/{places.sets[name]}"

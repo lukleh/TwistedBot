@@ -241,6 +241,20 @@ def in_features(book, places, features):
 
 # ---- mobs that come by themselves
 
+OF_KINDS = ("chicken", "frog")  # each kind lays or leaves something else
+
+
+def kinds_of(game, mob, biomes):
+    """biome -> the kind of the mob there: the one that has the highest priority of those that fit."""
+    rows = []
+    for name, content in game.files(f"{mob}_variant"):
+        for c in content["spawn_conditions"]:
+            wants = c.get("condition", {}).get("biomes")
+            rows.append((c["priority"], name, biomes if wants is None else game.any_of(wants, "worldgen/biome")))
+    rows.sort(reverse=True)
+    return {b: next(name for _, name, fits in rows if b in fits) for b in biomes}
+
+
 def living(book, game, places):
     shares = collections.defaultdict(dict)  # mob -> biome -> its share of those of its kind
     dark = set()
@@ -255,12 +269,16 @@ def living(book, game, places):
                 shares[mob][biome] = shares[mob].get(biome, 0) + e["weight"] / total
                 if category == "monster":
                     dark.add(mob)
+    for mob in OF_KINDS:
+        kinds = kinds_of(game, mob, list(shares[mob]))
+        for biome, share in shares[mob].items():
+            shares[f"{mob}{{variant={kinds[biome]}}}"][biome] = share
     for mob, found in sorted(shares.items()):
         for where in sorted({places.biomes[b][0] for b in found}):
             here = {b: n for b, n in found.items() if places.biomes[b][0] == where}
             biomes, once, _ = best_biomes(places, here)
             share = max(here[b] for b in biomes)
-            on_land = game.spawn_place.get(mob) != "in_water"
+            on_land = game.spawn_place.get(mob.partition("{")[0]) != "in_water"
             need = [DARK] if mob in dark and where == OVERWORLD and on_land else []
             book.way("find", f"mob:{mob}", there(f"place:{where}"), *need, once=once,
                      ticks=min(costs.FAR, costs.NEXT_MOB / share ** 0.5), when=in_biomes(places, biomes, where),

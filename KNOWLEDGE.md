@@ -33,6 +33,12 @@ This is the game, and not what the bot can do. `go run ./cmd/know plan cake` pri
 - only in creative mode: `block:barrier`, `block:chain_command_block`, `block:command_block`, `block:jigsaw`, `block:light`, `block:repeating_command_block`, `block:structure_block`, `block:structure_void`, `block:test_block`, `block:test_instance_block`, `item:allay_spawn_egg`, `item:armadillo_spawn_egg`, `item:axolotl_spawn_egg`, `item:barrier`, `item:bat_spawn_egg`, `item:bee_spawn_egg`, `item:blaze_spawn_egg`, `item:bogged_spawn_egg`, `item:breeze_spawn_egg`, `item:camel_husk_spawn_egg`, `item:camel_spawn_egg`, `item:cat_spawn_egg`, `item:cave_spider_spawn_egg`, `item:chain_command_block`, `item:chicken_spawn_egg`, `item:cod_spawn_egg`, `item:command_block`, `item:command_block_minecart`, `item:copper_golem_spawn_egg`, `item:cow_spawn_egg`, `item:creaking_spawn_egg`, `item:creeper_spawn_egg`, `item:debug_stick`, `item:dolphin_spawn_egg`, `item:donkey_spawn_egg`, `item:drowned_spawn_egg`, `item:elder_guardian_spawn_egg`, `item:ender_dragon_spawn_egg`, `item:enderman_spawn_egg`, `item:endermite_spawn_egg`, `item:evoker_spawn_egg`, `item:fox_spawn_egg`, `item:frog_spawn_egg`, `item:frostbite_spawn_egg`, `item:ghast_spawn_egg`, `item:glow_squid_spawn_egg`, `item:goat_spawn_egg`, `item:guardian_spawn_egg`, `item:happy_ghast_spawn_egg`, `item:hoglin_spawn_egg`, `item:horse_spawn_egg`, `item:husk_spawn_egg`, `item:iron_golem_spawn_egg`, `item:jigsaw`, `item:knowledge_book`, `item:light`, `item:llama_spawn_egg`, `item:magma_cube_spawn_egg`, `item:mooshroom_spawn_egg`, `item:mule_spawn_egg`, `item:nautilus_spawn_egg`, `item:ocelot_spawn_egg`, `item:panda_spawn_egg`, `item:parched_spawn_egg`, `item:parrot_spawn_egg`, `item:phantom_spawn_egg`, `item:pig_spawn_egg`, `item:piglin_brute_spawn_egg`, `item:piglin_spawn_egg`, `item:pillager_spawn_egg`, `item:polar_bear_spawn_egg`, `item:pufferfish_spawn_egg`, `item:rabbit_spawn_egg`, `item:ravager_spawn_egg`, `item:repeating_command_block`, `item:salmon_spawn_egg`, `item:sheep_spawn_egg`, `item:shulker_spawn_egg`, `item:silverfish_spawn_egg`, `item:skeleton_horse_spawn_egg`, `item:skeleton_spawn_egg`, `item:slime_spawn_egg`, `item:sniffer_spawn_egg`, `item:snow_golem_spawn_egg`, `item:spider_spawn_egg`, `item:squid_spawn_egg`, `item:stray_spawn_egg`, `item:strider_spawn_egg`, `item:structure_block`, `item:structure_void`, `item:sulfur_cube_spawn_egg`, `item:tadpole_spawn_egg`, `item:test_block`, `item:test_instance_block`, `item:trader_llama_spawn_egg`, `item:tropical_fish_spawn_egg`, `item:turtle_spawn_egg`, `item:vex_spawn_egg`, `item:villager_spawn_egg`, `item:vindicator_spawn_egg`, `item:wandering_trader_spawn_egg`, `item:warden_spawn_egg`, `item:witch_spawn_egg`, `item:wither_skeleton_spawn_egg`, `item:wither_spawn_egg`, `item:wolf_spawn_egg`, `item:zoglin_spawn_egg`, `item:zombie_horse_spawn_egg`, `item:zombie_nautilus_spawn_egg`, `item:zombie_spawn_egg`, `item:zombie_villager_spawn_egg`, `item:zombified_piglin_spawn_egg`
 - that is nothing: `block:air`, `block:cave_air`, `block:void_air`, `item:air`
 
+## Left out
+
+These are no things of their own, only looks or content, so the table above does not count them: patterns of banners,
+trims of armour, what is on a map that somebody draws, which sound a goat horn has, stars and flight of fireworks,
+pictures of paintings, colours of leather, and the kinds of cats, cows, pigs, wolves and villagers that give nothing else.
+
 ## Plans
 
 Ticks are guesses: twenty are a second. Looking for something is the most of it.
@@ -521,12 +527,47 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 45. find 1 place:end_city with place:outer_end; 5533 ticks
 46. open 1 item:elytra with place:end_city; 60 ticks
 
-### trident: 811660 ticks
+### trident: 165202 ticks
 
-1. is 1 place:overworld
-2. find 17 place:trial_chambers with place:overworld; 806820 ticks
-3. find 49 loot:chests/trial_chambers/reward with 17 place:trial_chambers; 1960 ticks
-4. open 1 item:trident from 48.01 loot:chests/trial_chambers/reward; 2880 ticks
+1. is 1 other:hand
+2. is 1 place:overworld
+3. find 11 block:stone with place:overworld; 55 ticks
+4. find 1 block:deepslate_redstone_ore with place:overworld; 105 ticks
+5. find 3 block:sugar_cane with place:overworld; 461 ticks
+6. dig 3 item:sugar_cane from 3 block:sugar_cane, with other:hand; 24 ticks
+7. find 7 block:iron_ore with place:overworld; 350 ticks
+8. find 9 block:oak_log with place:overworld; 1370 ticks
+9. find 5 mob:dolphin with place:overworld; 13046 ticks
+10. dig 9 item:oak_log from 9 block:oak_log, with other:hand; 612 ticks
+11. smelt 1500 other:heat from 5 item:oak_log
+12. craft 16 item:oak_planks from 4 item:oak_log; 80 ticks
+13. craft 8 item:stick from 4 item:oak_planks; 40 ticks
+14. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+15. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+16. craft 3 item:paper from 3 item:sugar_cane, with block:crafting_table; 60 ticks
+17. craft 1 item:cartography_table from 2 item:paper, 4 item:oak_planks, with block:crafting_table; 60 ticks
+18. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
+19. dig 11 item:cobblestone from 11 block:stone, with item:wooden_pickaxe; 341 ticks
+20. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
+21. place 1 block:furnace from 1 item:furnace; 10 ticks
+22. craft 1 item:stone_pickaxe from 3 item:cobblestone, 2 item:stick, with block:crafting_table; 60 ticks
+23. dig 7 item:raw_iron from 7 block:iron_ore, with item:stone_pickaxe; 217 ticks
+24. place 1 block:cartography_table from 1 item:cartography_table; 10 ticks
+25. smelt 7 item:iron_ingot from 7 item:raw_iron, 1400 other:heat, with block:furnace; 14 ticks; wait 1400
+26. craft 1 item:iron_pickaxe from 3 item:iron_ingot, 2 item:stick, with block:crafting_table; 60 ticks
+27. dig 4.5 item:redstone from 1 block:deepslate_redstone_ore, with item:iron_pickaxe; 31 ticks
+28. craft 1 item:compass from 4 item:iron_ingot, 1 item:redstone, with block:crafting_table; 60 ticks
+29. kill 2 item:cod from 4 mob:dolphin, with other:hand; 320 ticks
+30. use on mob 2 place:shipwreck from 2 item:cod, with mob:dolphin; 2400 ticks
+31. find 4 loot:chests/shipwreck_treasure with 2 place:shipwreck; 160 ticks
+32. open 14.4 item:emerald from 4 loot:chests/shipwreck_treasure; 240 ticks
+33. find 1 place:villages with place:overworld; 41950 ticks
+34. find 1 mob:villager with place:villages; 200 ticks
+35. wait 1 mob:villager{cartographer} from 1 mob:villager, with block:cartography_table; 10 ticks; wait 600
+36. trade 1 item:buried_trial_chambers_map from 12 item:emerald, 1 item:compass, with mob:villager{cartographer}; 12240 ticks; wait 500
+37. find 17 place:trial_chambers with item:buried_trial_chambers_map, with place:overworld; 85000 ticks
+38. find 49 loot:chests/trial_chambers/reward with 17 place:trial_chambers; 1960 ticks
+39. open 1 item:trident from 48.01 loot:chests/trial_chambers/reward; 2880 ticks
 
 ### totem_of_undying: 66722 ticks
 
@@ -586,23 +627,29 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 42. kill 1 item:nether_star from 1 mob:wither, with item:diamond_sword; 592 ticks
 43. craft 1 item:beacon from 5 item:glass, 1 item:nether_star, 3 item:obsidian, with block:crafting_table; 60 ticks
 
-### conduit: 4154076 ticks
+### conduit: 75630 ticks
 
 1. is 1 other:hand
 2. is 1 place:overworld
-3. find 3 block:oak_log with place:overworld; 1109 ticks
-4. dig 3 item:oak_log from 3 block:oak_log, with other:hand; 204 ticks
-5. craft 12 item:oak_planks from 3 item:oak_log; 60 ticks
-6. craft 4 item:stick from 2 item:oak_planks; 20 ticks
-7. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
-8. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
-9. craft 3 item:wooden_sword from 6 item:oak_planks, 3 item:stick, with block:crafting_table; 180 ticks
-10. find 160 mob:nautilus with place:overworld; 43513 ticks
-11. kill 8 item:nautilus_shell from 160 mob:nautilus, with 3 item:wooden_sword; 12800 ticks
-12. find 1 place:buried_treasure with place:overworld; 4096000 ticks
-13. find 1 loot:chests/buried_treasure with place:buried_treasure; 40 ticks
-14. open 1 item:heart_of_the_sea from 1 loot:chests/buried_treasure; 60 ticks
-15. craft 1 item:conduit from 8 item:nautilus_shell, 1 item:heart_of_the_sea, with block:crafting_table; 60 ticks
+3. find 4 block:stone with place:overworld; 20 ticks
+4. find 3 block:oak_log with place:overworld; 1109 ticks
+5. dig 3 item:oak_log from 3 block:oak_log, with other:hand; 204 ticks
+6. craft 12 item:oak_planks from 3 item:oak_log; 60 ticks
+7. craft 4 item:stick from 2 item:oak_planks; 20 ticks
+8. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+9. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+10. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
+11. dig 4 item:cobblestone from 4 block:stone, with item:wooden_pickaxe; 124 ticks
+12. craft 2 item:stone_sword from 4 item:cobblestone, 2 item:stick, with block:crafting_table; 120 ticks
+13. find 1 place:shipwrecks with place:overworld; 14310 ticks
+14. find 1 loot:chests/shipwreck_map with place:shipwrecks; 40 ticks
+15. open 1 item:buried_treasure_map from 1 loot:chests/shipwreck_map; 60 ticks
+16. find 1 place:buried_treasure with item:buried_treasure_map, with place:overworld; 5000 ticks
+17. find 1 loot:chests/buried_treasure with place:buried_treasure; 40 ticks
+18. open 1 item:heart_of_the_sea from 1 loot:chests/buried_treasure; 60 ticks
+19. find 160 mob:nautilus with place:overworld; 43513 ticks
+20. kill 8 item:nautilus_shell from 160 mob:nautilus, with 2 item:stone_sword; 10800 ticks
+21. craft 1 item:conduit from 8 item:nautilus_shell, 1 item:heart_of_the_sea, with block:crafting_table; 60 ticks
 
 ### golden_apple: 21213 ticks
 
@@ -766,12 +813,43 @@ Ticks are guesses: twenty are a second. Looking for something is the most of it.
 26. wait 1 block:bee_nest{honey_level=5} from 1 block:bee_nest, with mob:bee, with block:poppy; wait 6000
 27. use on block 1 item:honey_bottle from 1 block:bee_nest{honey_level=5}, 1 item:glass_bottle, with block:campfire; 10 ticks
 
-### cake: 47560 ticks
+### cake: 26536 ticks
 
-1. is 1 place:overworld
-2. find 1 place:trial_chambers with place:overworld; 47460 ticks
-3. find 1 loot:chests/trial_chambers/intersection with place:trial_chambers; 40 ticks
-4. open 1.16 item:cake from 1 loot:chests/trial_chambers/intersection; 60 ticks
+1. is 1 other:hand
+2. is 1 place:overworld
+3. find 3 block:dirt with place:overworld; 15 ticks
+4. find 11 block:stone with place:overworld; 55 ticks
+5. find 9 block:iron_ore with place:overworld; 450 ticks
+6. find 24 block:short_grass with place:overworld; 365 ticks
+7. dig 3 item:wheat_seeds from 24 block:short_grass, with other:hand; 192 ticks
+8. find 2 block:sugar_cane with place:overworld; 397 ticks
+9. dig 2 item:sugar_cane from 2 block:sugar_cane, with other:hand; 16 ticks
+10. craft 2 item:sugar from 2 item:sugar_cane; 40 ticks
+11. find 10 block:oak_log with place:overworld; 1414 ticks
+12. dig 10 item:oak_log from 10 block:oak_log, with other:hand; 680 ticks
+13. smelt 1800 other:heat from 6 item:oak_log
+14. craft 16 item:oak_planks from 4 item:oak_log; 80 ticks
+15. craft 8 item:stick from 4 item:oak_planks; 40 ticks
+16. craft 1 item:crafting_table from 4 item:oak_planks; 20 ticks
+17. place 1 block:crafting_table from 1 item:crafting_table; 10 ticks
+18. find 1 mob:cow with place:overworld; 3487 ticks
+19. craft 1 item:wooden_hoe from 2 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
+20. use on block 3 block:farmland from 3 block:dirt, with item:wooden_hoe; 30 ticks
+21. craft 1 item:wooden_pickaxe from 3 item:oak_planks, 2 item:stick, with block:crafting_table; 60 ticks
+22. dig 11 item:cobblestone from 11 block:stone, with item:wooden_pickaxe; 341 ticks
+23. plant 3 block:wheat from 3 item:wheat_seeds, 3 block:farmland; 30 ticks
+24. craft 1 item:furnace from 8 item:cobblestone, with block:crafting_table; 60 ticks
+25. place 1 block:furnace from 1 item:furnace; 10 ticks
+26. craft 1 item:stone_pickaxe from 3 item:cobblestone, 2 item:stick, with block:crafting_table; 60 ticks
+27. dig 9 item:raw_iron from 9 block:iron_ore, with item:stone_pickaxe; 279 ticks
+28. wait 3 block:wheat{age=7} from 3 block:wheat; wait 28700
+29. dig 3 item:wheat from 3 block:wheat{age=7}, with other:hand; 24 ticks
+30. find 1 mob:chicken{variant=temperate} with place:overworld; 8158 ticks
+31. wait 1 item:egg with mob:chicken{variant=temperate}; wait 9000
+32. smelt 9 item:iron_ingot from 9 item:raw_iron, 1800 other:heat, with block:furnace; 18 ticks; wait 1800
+33. craft 3 item:bucket from 9 item:iron_ingot, with block:crafting_table; 180 ticks
+34. use on mob 3 item:milk_bucket from 3 item:bucket, with mob:cow; 30 ticks
+35. craft 1 item:cake from 3 item:milk_bucket, 2 item:sugar, 1 item:egg, 3 item:wheat, with block:crafting_table; 60 ticks
 
 ### white_concrete: 3090 ticks
 

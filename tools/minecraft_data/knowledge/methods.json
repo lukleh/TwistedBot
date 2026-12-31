@@ -68,7 +68,6 @@
   "CaveVinesPlantBlock.useWithoutItem": "35927f87cded",
   "ChangeOverTimeBlock.changeOverTime": "d24a769b15e8",
   "ChangeOverTimeBlock.getNextState": "c70c406b1096",
-  "Chicken.finalizeSpawn": "1639d7711f9e",
   "ChorusFlowerBlock.randomTick": "8288cbec47a0",
   "CocoaBlock.performBonemeal": "18ad0b045c19",
   "CocoaBlock.randomTick": "bdf2ecb0a14d",

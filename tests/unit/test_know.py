@@ -43,3 +43,7 @@ def test_rule_that_nobody_read():
     rule = {"class": "SomeBlock.tick"}
     assert guard.check(METHODS, everything() | {"SomeBlock.tick": "1"}, [*RULES, rule]) == [
         "SomeBlock.tick is in a rule, and nobody has said that it was read"]
+
+
+def test_all_methods_were_read():
+    assert METHODS["not read yet"] == []

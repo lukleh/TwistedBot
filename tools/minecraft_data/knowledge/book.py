@@ -62,6 +62,7 @@ class Book:
         self.ways = []
         self.facts = collections.defaultdict(dict)
         self.none = {}  # thing -> why it cannot be had in survival
+        self.known = ()  # all names, also of what nobody can have
 
     def way(self, action, gives, *needs, source, once=0, ticks=0, wait=0, grows=0, danger=0, itself=0, when=()):
         """`gives` is a name, or name -> how many are expected, or name -> (how many, the chance of any)."""
@@ -100,7 +101,7 @@ class Book:
                          short(w["once"]), short(w["ticks"]), short(w["wait"]), short(w["grows"]), short(w["danger"]),
                          short(w["itself"]),
                          [list(c) for c in w["when"]], sources.of(w["source"])])
-        for name in [*self.facts, *self.none]:
+        for name in [*self.facts, *self.none, *sorted(self.known)]:
             names.of(name)
         return {"version": self.version, "things": names, "actions": actions, "sources": sources, "sets": sets,
                 "ways": ways, "facts": self.facts, "none": self.none}

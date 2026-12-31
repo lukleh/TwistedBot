@@ -29,6 +29,14 @@ This is the game, and not what the bot can do. ` + "`go run ./cmd/know plan cake
 |---|---:|---:|---:|
 `
 
+const leftOut = `
+## Left out
+
+These are no things of their own, only looks or content, so the table above does not count them: patterns of banners,
+trims of armour, what is on a map that somebody draws, which sound a goat horn has, stars and flight of fireworks,
+pictures of paintings, colours of leather, and the kinds of cats, cows, pigs, wolves and villagers that give nothing else.
+`
+
 type count struct{ can, none, missing int }
 
 // table is the text of KNOWLEDGE.md.
@@ -70,6 +78,7 @@ func table() string {
 			fmt.Fprintf(&out, "- %s: %s\n", reason, strings.Join(none[reason], ", "))
 		}
 	}
+	out.WriteString(leftOut)
 	out.WriteString("\n## Plans\n\nTicks are guesses: twenty are a second. Looking for something is the most of it.\n")
 	for _, name := range goals {
 		t, _ := know.Named("item:" + name)

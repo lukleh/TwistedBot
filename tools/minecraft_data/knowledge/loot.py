@@ -67,7 +67,7 @@ def add(book, game):
                              source=source)
         elif folder == "gameplay":
             gameplay(book, source, found, rest)
-        elif folder not in ("harvest", "till", "carve", "brush", "equipment"):  # those are in rules.json
+        elif folder not in ("harvest", "till", "carve", "brush", "equipment"):  # rules.json says what is done for them
             raise SystemExit(f"{source}: nobody knows what this table is for")
 
 
@@ -110,7 +110,7 @@ def extra(needs):
 
 def digging(book, game, hands, source, found, blocks, age=""):
     for needs, gives in by_needs(found):
-        if any(name.startswith("item:dynamic") for name in gives):  # the sherds of a pot, in rules.json
+        if any(name.startswith("item:dynamic") for name in gives):  # the sherds of a pot, which ground.py knows
             continue
         kinds = dict(needs)
         if (state := kinds.pop("state", None)) is not None:

@@ -45,6 +45,7 @@ PATCH = 500  # a biome is about so many blocks wide
 CAVE_BIOMES = 0.15  # those under the ground count so much less
 FAR = 400000  # nobody goes on looking longer than this
 HIDDEN = {"buried_treasure": 20}  # these are not seen by who walks over them
+ON_THE_MAP = 1000  # blocks to a place that a map shows
 LOOK_AROUND = 200  # in a structure that is found
 EYES_THROWN = 2  # of those that break on the way to the stronghold
 IN_STRUCTURE = 40  # to a block of it
