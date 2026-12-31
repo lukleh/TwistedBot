@@ -127,10 +127,14 @@ func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
 	var waiting []*Place
 	known := map[int32]bool{}
 	for _, goal := range goals {
+		p := space.reachable(goal)
+		if p == nil && isSeen(view, goal) { // nobody can be there, wherever they come from
+			continue
+		}
 		if isBesideUnseen(view, goal) {
 			return true
 		}
-		if p := space.reachable(goal); p != nil && !known[p.id] {
+		if p != nil && !known[p.id] {
 			known[p.id] = true
 			waiting = append(waiting, p)
 		}
@@ -153,6 +157,16 @@ func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
 		}
 	}
 	return false
+}
+
+// isSeen is whether the bot has seen all that decides whether it can be there: the floor, and what its body touches.
+func isSeen(view *grid.View, c geom.Cell) bool {
+	for up := -1; up <= 2; up++ {
+		if !view.At(c.Offset(0, up, 0)).IsKnown() {
+			return false
+		}
+	}
+	return true
 }
 
 // isBesideUnseen is whether somebody could come there from a place that the bot has not seen.
