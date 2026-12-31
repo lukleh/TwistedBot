@@ -105,16 +105,25 @@
   "left_out": "only an operator or creative mode"
  },
  "use block: bed": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeps_at_night_until_an_order_comes"
+  ]
  },
  "use block: chest": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_to_a_chest_and_takes"
+  ]
  },
  "use block: command": {
   "left_out": "only an operator or creative mode"
  },
  "use block: crafting table": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_at_a_table"
+  ]
  },
  "use block: door": {
   "first": true,
@@ -123,7 +132,11 @@
   ]
  },
  "use block: furnace": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts",
+   "test_smelts_without_enough_fuel"
+  ]
  },
  "use block: jigsaw": {
   "left_out": "only an operator or creative mode"
@@ -165,7 +178,10 @@
   "first": true
  },
  "item with: cooking_fuel": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts"
+  ]
  },
  "item with: cushion/color": {
   "left_out": "only how it looks"
@@ -217,25 +233,48 @@
   "first": true
  },
  "window: crafting": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_at_a_table"
+  ]
  },
  "window: furnace": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts"
+  ]
  },
  "window: generic_9x3": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_to_a_chest_and_takes",
+   "test_chest_that_does_not_open_or_is_full"
+  ]
  },
  "window: generic_9x6": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_large_chest"
+  ]
  },
  "recipe: crafting_shaped": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table",
+   "test_crafts_at_a_table"
+  ]
  },
  "recipe: crafting_shapeless": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table"
+  ]
  },
  "recipe: smelting": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_smelts"
+  ]
  },
  "touch: end portal": {
   "tests": [
@@ -357,7 +396,10 @@
   ]
  },
  "send: container_close": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_puts_to_a_chest_and_takes"
+  ]
  },
  "send: debug_subscription_request": {
   "left_out": "only an operator or creative mode"
@@ -382,7 +424,10 @@
   ]
  },
  "send: player_command": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeps_at_night_until_an_order_comes"
+  ]
  },
  "send: player_input": {
   "first": true
@@ -438,7 +483,10 @@
   "first": true
  },
  "body: own window: craft in its 2x2 grid": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_crafts_without_a_table"
+  ]
  },
  "body: own window: put on armour and take it off": {},
  "body: own window: the slot of the off hand": {},
@@ -481,7 +529,10 @@
  "body: freezing in powder snow, leather armour protects": {},
  "body: experience: collect it, levels pay for enchanting and the anvil": {},
  "body: sleeping: in the dark, not with monsters near, skips the night": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_sleeping_skips_the_night"
+  ]
  },
  "body: sleeping in a straw bed: it is gone afterwards and does not set the respawn point": {},
  "body: respawn point: set by a bed or a respawn anchor, lost with it": {},

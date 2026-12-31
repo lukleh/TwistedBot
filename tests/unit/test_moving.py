@@ -10,6 +10,7 @@ from builder import fill, make_grid
 
 from twistedbot import jobs, utils
 from twistedbot.botentity import BotEntity
+from twistedbot.dayclock import DayClock
 from twistedbot.jobs import Failed, Job, Reason, next_tick
 from twistedbot.moving import cell_under, find_path, shorten, travel, walk
 from twistedbot.pathfinding import AStar
@@ -24,6 +25,7 @@ class FakeWorld:
         self.grid = grid
         self.game_ticks = 0
         self.bot = BotEntity(self, "bot")
+        self.dimension, self.day_clock = SimpleNamespace(name="overworld"), DayClock()
 
 
 class Walker:
@@ -37,7 +39,8 @@ class Walker:
     @property
     def job(self):
         job = SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick,
-                              pause_at=time.perf_counter() + jobs.SEARCH_TIME, interruptions=0)
+                              pause_at=time.perf_counter() + jobs.SEARCH_TIME, interruptions=0,
+                              is_busy_with_itself=False)
         job.pause = partial(Job.pause, job)
         job.look_after_itself = partial(Job.look_after_itself, job)
         return job
@@ -73,6 +76,42 @@ class Walker:
         self.run(walk(self.job, path, avoid))
         self.idle(60)
         assert self.world.grid.standing_on(self.body.aabb).tuple == goal
+
+
+def interrupted(walker, move):
+    """A job that a danger interrupts in each pause of a search."""
+    job = walker.job
+    old = job.pause
+
+    async def pause():
+        job.interruptions += 1
+        assert job.interruptions < 200, "it searches again and again"
+        move(job)
+        await old()
+    job.pause = pause
+    return job
+
+
+def test_does_not_search_again_when_a_danger_has_not_moved_it():
+    """A zombie behind a fence interrupts, but it cannot come to the bot."""
+    grid = make_grid(radius=1)
+    fill(grid, (5, 1, 5), (7, 4, 7), "stone")
+    walker = Walker(grid, (0, 1, 0))
+    with pytest.raises(Failed) as failed:
+        walker.run(travel(interrupted(walker, lambda job: None), utils.Vector(6, 1, 6)))
+    assert failed.value.reason is Reason.NO_PATH
+
+
+def test_searches_again_when_a_danger_has_moved_it():
+    """It was closed in, and the flight has brought it out."""
+    grid = make_grid(radius=2)
+    fill(grid, (-9, 1, -9), (9, 3, 9), "stone")
+    fill(grid, (-8, 1, -8), (8, 3, 8), "air")
+    walker = Walker(grid, (0, 1, 0))
+    moves = iter([True])
+    job = interrupted(walker, lambda job: next(moves, False) and walker.body.set_xyz(12.5, 1, 0.5))
+    walker.run(travel(job, utils.Vector(14, 1, 0)))
+    assert grid.standing_on(walker.body.aabb).tuple == (14, 1, 0)
 
 
 def shaft(kind, height, above):

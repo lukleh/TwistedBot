@@ -546,6 +546,78 @@ def food_of(arena):
     return int(arena(f"data get entity {BOT} foodLevel").rsplit(" ", 1)[1])
 
 
+# ---- sleep
+
+def is_asleep(arena):
+    return "Found no elements" not in arena(f"data get entity {BOT} sleeping_pos")
+
+
+def wait_for_sleep(bot, arena, timeout=20):
+    """When a step is still on its way as the bot lies down, the server says once more where the bed is. That is no
+    disagreement about the physics, and it is allowed only here and for the same place."""
+    wait_until(lambda: is_asleep(arena), timeout, "the bot sleeps")
+    time.sleep(0.5)
+    *_, before, last = re.findall(r"received location (<.*?>)", bot.log)
+    bot.teleports += before == last
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("is_own", [False, True])
+def test_sleeps_at_night_until_an_order_comes(bot, arena, commander, is_own):
+    """The commander is awake, so the night goes on."""
+    y = FLOOR
+    bot.teleports += 2  # to bed and out of it
+    arena(f"clear {BOT}")
+    if is_own:
+        arena(f"give {BOT} red_bed")
+    else:
+        arena(f"setblock ~-6 {y} 6 blue_bed[facing=east,part=foot]",
+              f"setblock ~-5 {y} 6 blue_bed[facing=east,part=head]")
+    arena.sign(0, y, 9, "waypoint", BASE)
+    time.sleep(2)
+    assert not is_asleep(arena)
+    arena("time set midnight")
+    try:
+        wait_for_sleep(bot, arena)
+        time.sleep(3)
+        assert is_asleep(arena)
+        go(arena, commander, 0, y, 9)
+        arena("time set noon")  # otherwise it goes to bed again
+        assert not is_asleep(arena)
+        assert "pos: [I;" in arena(f"data get entity {BOT} respawn")
+    finally:
+        arena("time set noon")
+
+
+@pytest.mark.alone
+def test_sleeping_skips_the_night(bot, arena, commander):
+    bot.teleports += 2
+    arena(f"clear {BOT}", f"give {BOT} red_bed", "gamerule players_sleeping_percentage 50",
+          "gamerule advance_time true", "time set midnight")
+    try:
+        wait_for_sleep(bot, arena)
+        wait_until(lambda: not is_asleep(arena), 10, "the bot has got up")
+        assert int(re.search(r"at (\d+) tick", arena("time query day"))[1]) % 24000 < 1000
+    finally:
+        arena("gamerule advance_time false", "gamerule players_sleeping_percentage 100", "time set noon")
+
+
+@pytest.mark.alone
+def test_own_bed_when_another_one_is_walled_in(bot, arena, commander):
+    """The program ends while the bot sleeps, without an error."""
+    y = FLOOR
+    bot.teleports += 1
+    arena(f"clear {BOT}", f"give {BOT} red_bed", f"fill ~-7 {y} 5 ~-4 {y + 2} 7 stone",
+          f"setblock ~-6 {y} 6 blue_bed[facing=east,part=foot]", f"setblock ~-5 {y} 6 blue_bed[facing=east,part=head]")
+    time.sleep(1)
+    arena("time set midnight")
+    try:
+        wait_for_sleep(bot, arena, 40)
+        bot.stop()
+    finally:
+        arena("time set noon")
+
+
 # ---- danger
 
 @pytest.fixture
@@ -779,7 +851,7 @@ def ask(commander, command, end="finished", timeout=40):
     time.sleep(0.3)  # until the bot gets the blocks; a message in the chat can come sooner
     before = len(commander.chat)
     commander.say(command)
-    ends = [end, "cannot", "did not", "does not", "there is no", "don't have", "error"]
+    ends = [end, "do not have", "cannot", "did not", "does not", "there is no", "don't have", "error"]
     wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), timeout)
     said = [m for name, m in commander.chat[before:] if name == BOT]
     assert any(end in m for m in said), said
@@ -815,6 +887,155 @@ def test_places_beside_a_chest_without_opening_it(bot, arena, commander):
     arena(f"setblock ~5 {y} 5 chest", f"give {BOT} cobblestone")
     ask(commander, f"debug place cobblestone {MIDDLE + 5} {y + 1} 5")
     assert "Test passed" in arena(f"execute if block ~5 {y + 1} 5 cobblestone")
+
+
+def content(server, x, y, z):
+    """Of a block: the number of the slot, the item and how many."""
+    answer = server.rcon(f"data get block {MIDDLE + x} {y} {z} Items")
+    found = {}
+    for part in re.findall(r"\{[^{}]*\}", answer):
+        slot, name, count = (re.search(p, part) for p in (r"Slot: (\d+)b", r'id: "minecraft:(\w+)"', r"count: (\d+)"))
+        found[int(slot[1])] = name[1], int(count[1]) if count else 1
+    return found
+
+
+def held(server, name):
+    found = re.search(r"Found (\d+)", server(f"clear {BOT} {name} 0"))
+    return int(found[1]) if found else 0
+
+
+def test_puts_to_a_chest_and_takes(bot, arena, commander):
+    """The exact number, from more stacks, and what is there already stays."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"item replace block ~5 {y} 5 container.3 with cobblestone 60",
+          f"item replace block ~5 {y} 5 container.0 with stick 5", f"give {BOT} cobblestone 100", f"give {BOT} stick 3")
+    place = f"{MIDDLE + 5} {y} 5"
+    ask(commander, f"debug put 77 cobblestone {place}")
+    assert held(arena, "cobblestone") == 23 and held(arena, "stick") == 3
+    inside = content(arena, 5, y, 5)
+    assert sum(n for name, n in inside.values() if name == "cobblestone") == 137 and inside[0] == ("stick", 5)
+    ask(commander, f"debug take 70 cobblestone {place}")
+    assert held(arena, "cobblestone") == 93
+    ask(commander, f"debug take 6 stick {place}", "I got only 5 stick")
+    ask(commander, f"debug put 200 cobblestone {place}", "I have only 93 cobblestone")
+    assert held(arena, "stick") == 8 and held(arena, "cobblestone") == 93
+
+
+def test_chest_with_a_full_inventory(bot, arena, commander):
+    """It has no free hand, and no room for what it holds."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"give {BOT} cobblestone {36 * 64}")
+    ask(commander, f"debug put 70 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 36 * 64 - 70
+
+
+def test_copper_chest_with_a_full_inventory(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 exposed_copper_chest", f"give {BOT} cobblestone {36 * 64}")
+    ask(commander, f"debug put 70 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 36 * 64 - 70
+
+
+def test_puts_what_it_has_picked_up(bot, arena, commander):
+    y = FLOOR
+    x, _, z = arena.cell()
+    arena(f"setblock ~5 {y} 5 chest", f"summon item ~{x} {y} {z} {{Item:{{id:cobblestone,count:5}},PickupDelay:0}}")
+    wait_until(lambda: held(arena, "cobblestone") == 5)
+    ask(commander, f"debug put 5 cobblestone {MIDDLE + 5} {y} 5")
+    assert held(arena, "cobblestone") == 0
+
+
+def on_the_ground(arena):
+    return "Test passed" in arena("execute if entity @e[type=item,distance=..32]")
+
+
+@pytest.mark.parametrize(("free", "got"), [(4, 4), (None, 9)])
+def test_takes_a_result_with_little_room(bot, arena, commander, free, got):
+    """The server does not take it back. What has no room stays in the furnace."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"item replace block ~5 {y} 5 container.2 with iron_ingot 9")
+    if free:
+        arena(f"give {BOT} dirt {35 * 64}", f"give {BOT} iron_ingot {64 - free}")
+    ask(commander, f"debug take 9 iron ingot {MIDDLE + 5} {y} 5", end=f"I got only {got}" if free else "finished")
+    time.sleep(0.5)
+    assert held(arena, "iron_ingot") == got + (64 - free if free else 0) and not on_the_ground(arena)
+    assert content(arena, 5, y, 5) == ({2: ("iron_ingot", 9 - got)} if free else {})
+
+
+def test_puts_what_also_is_a_result(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"item replace block ~5 {y} 5 container.2 with iron_ingot 3",
+          f"give {BOT} iron_ingot 20")
+    ask(commander, f"debug put 5 iron ingot {MIDDLE + 5} {y} 5")
+    assert content(arena, 5, y, 5) == {0: ("iron_ingot", 5), 2: ("iron_ingot", 3)} and held(arena, "iron_ingot") == 15
+
+
+def test_smelts_with_lava(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 blast_furnace", f"give {BOT} raw_iron 2", f"give {BOT} lava_bucket")
+    ask(commander, f"debug smelt 2 raw iron with lava bucket {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "iron_ingot"), held(arena, "bucket")) == (2, 1) and content(arena, 5, y, 5) == {}
+
+
+def test_does_not_touch_the_fuel_of_somebody_else(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"item replace block ~5 {y} 5 container.1 with coal 10",
+          f"give {BOT} dirt 2", f"give {BOT} stick 2")
+    ask(commander, f"debug smelt 2 dirt with stick {MIDDLE + 5} {y} 5", "is not empty")
+    assert content(arena, 5, y, 5) == {1: ("coal", 10)} and held(arena, "coal") == 0
+
+
+def test_large_chest(bot, arena, commander):
+    """The first half is full, so everything goes to the other one."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest[facing=north,type=left]", f"setblock ~6 {y} 5 chest[facing=north,type=right]",
+          *(f"item replace block ~6 {y} 5 container.{i} with dirt 64" for i in range(27)), f"give {BOT} cobblestone 70")
+    ask(commander, f"debug put 66 cobblestone {MIDDLE + 5} {y} 5")
+    assert sum(n for _, n in content(arena, 5, y, 5).values()) == 66 and held(arena, "cobblestone") == 4
+    ask(commander, f"debug take 65 cobblestone {MIDDLE + 6} {y} 5")
+    assert held(arena, "cobblestone") == 69
+
+
+def test_chest_that_does_not_open_or_is_full(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 chest", f"setblock ~5 {y + 1} 5 stone", f"give {BOT} cobblestone 10")
+    place = f"{MIDDLE + 5} {y} 5"
+    ask(commander, f"debug put 1 cobblestone {place}", "does not open")
+    arena(f"setblock ~5 {y + 1} 5 air", *(f"item replace block ~5 {y} 5 container.{i} with dirt 64" for i in range(26)),
+          f"item replace block ~5 {y} 5 container.26 with cobblestone 60")
+    ask(commander, f"debug put 9 cobblestone {place}", "only 4 cobblestone could get")
+    assert held(arena, "cobblestone") == 6
+
+
+def test_chest_that_is_broken_meanwhile(bot, arena, commander):
+    """Nothing is lost, and the bot goes on."""
+    y = FLOOR
+    arena(f"setblock ~3 {y} 3 chest",
+          *(f"item replace entity {BOT} inventory.{i} with cobblestone 64" for i in range(9)))
+    time.sleep(0.3)  # until the bot gets the chest
+    before = commander.say(f"debug put 500 cobblestone {MIDDLE + 3} {y} 3")
+    wait_until(lambda: content(arena, 3, y, 3), 20)
+    arena(f"setblock ~3 {y} 3 air")
+    ends = "finished", "closed", "there is no"
+    wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), 30)
+    ask(commander, f"debug break {MIDDLE + 3} {y - 1} 3")
+
+
+def test_smelts(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 furnace", f"give {BOT} raw_iron 9", f"give {BOT} coal 3")
+    place = f"{MIDDLE + 5} {y} 5"
+    ask(commander, f"debug smelt 9 raw iron with coal {place}", timeout=120)
+    assert (held(arena, "iron_ingot"), held(arena, "raw_iron"), held(arena, "coal")) == (9, 0, 1)
+    ask(commander, f"debug smelt 1 coal with coal {place}", "nothing comes", timeout=60)
+
+
+def test_smelts_without_enough_fuel(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 5", f"give {BOT} stick 3")
+    ask(commander, f"debug smelt 5 beef with stick {MIDDLE + 5} {y} 5", "I have no stick to burn", timeout=60)
+    assert held(arena, "beef") + held(arena, "cooked_beef") == 5 and held(arena, "cooked_beef") >= 1
+    assert content(arena, 5, y, 5) == {}
 
 
 def test_places_where_it_stands(bot, arena, commander):
@@ -1443,6 +1664,51 @@ def test_says_where_a_log_lies_that_the_commander_did_not_get(bot, arena, comman
         assert f"2 logs did not get to you, they lie at <{x} {y} {z}>" in text
         assert logs_of(arena, COMMANDER) == 3 and logs_on_the_ground(arena) == 2 + others
     assert logs_of(arena, BOT) == 4
+
+
+def test_crafts_without_a_table(bot, arena, commander):
+    """From logs to a crafting table. The places for crafting are empty at the end."""
+    arena(f"give {BOT} oak_log 2", f"give {BOT} birch_log 1")
+    ask(commander, "debug craft 9 oak planks", end="do not have")  # not from birch
+    assert (held(arena, "oak_planks"), held(arena, "oak_log"), held(arena, "birch_log")) == (8, 0, 1)
+    ask(commander, "debug craft 1 birch planks")
+    ask(commander, "debug craft 1 crafting table")
+    ask(commander, "debug craft 5 stick")
+    planks = held(arena, "oak_planks") + held(arena, "birch_planks")
+    assert (planks, held(arena, "crafting_table"), held(arena, "stick")) == (4, 1, 8)
+    ask(commander, "debug craft 1 furnace", end="I need a crafting table")
+
+
+def test_crafts_at_a_table(bot, arena, commander):
+    """More than a stack at once, from two kinds of stone, and what is left of the milk."""
+    y = FLOOR
+    arena(f"setblock ~3 {y} 3 crafting_table", f"give {BOT} cobblestone 13", f"give {BOT} blackstone 6",
+          f"give {BOT} stick 40", f"give {BOT} coal 30", *[f"give {BOT} milk_bucket"] * 3, f"give {BOT} sugar 2",
+          f"give {BOT} wheat 3", f"give {BOT} egg")
+    at = f"at {MIDDLE + 3} {y} 3"
+    ask(commander, f"debug craft 1 stone pickaxe {at}")
+    ask(commander, f"debug craft 2 furnace {at}")
+    ask(commander, f"debug craft 70 torch {at}")
+    ask(commander, f"debug craft 1 cake {at}")
+    assert held(arena, "cobblestone") + held(arena, "blackstone") == 0
+    assert [held(arena, name) for name in ("stone_pickaxe", "furnace", "torch", "coal", "stick", "cake", "bucket")] == [
+        1, 2, 72, 12, 20, 1, 3]
+    ask(commander, f"debug craft 1 furnace {at}", end="do not have")
+
+
+def test_crafts_nothing_that_would_fall_to_the_ground(bot, arena, commander):
+    arena(*(f"item replace entity {BOT} inventory.{i} with dirt 64" for i in range(27)),
+          *(f"item replace entity {BOT} hotbar.{i} with dirt 64" for i in range(8)),
+          f"item replace entity {BOT} hotbar.8 with oak_log 2")
+    time.sleep(0.5)
+    ask(commander, "debug craft 4 oak planks", end="no room")
+    time.sleep(0.5)
+    assert (held(arena, "oak_log"), held(arena, "oak_planks")) == (2, 0)
+    arena(f"item replace entity {BOT} hotbar.8 with honey_bottle 4")  # the empty bottles come back
+    ask(commander, "debug craft 1 honey block", end="no room")
+    time.sleep(0.5)
+    assert (held(arena, "honey_bottle"), held(arena, "honey_block")) == (4, 0)
+    assert "Test failed" in arena.rcon(f"execute positioned {MIDDLE} {FLOOR} 0 if entity @e[type=item,distance=..9]")
 
 
 @pytest.mark.alone

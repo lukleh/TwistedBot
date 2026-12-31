@@ -189,6 +189,9 @@ def player_chat(r):
     return {"sender": sender, "message": message, "signed": signature is not None, "chat_type": chat_type}
 
 
+STOP_SLEEPING = 0
+
+
 def system_chat(r):
     return {"message": r.text(), "overlay": r.bool()}
 
@@ -490,6 +493,10 @@ def use_item_on(coords, face, point, sequence):
 def use_item(sequence, yaw, pitch):
     """With the main hand, for example to eat."""
     return wire.varint(0) + wire.varint(sequence) + struct.pack(">ff", yaw, pitch)
+
+
+def player_command(eid, action):
+    return wire.varint(eid) + wire.varint(action) + wire.varint(0)
 
 
 def attack(eid):

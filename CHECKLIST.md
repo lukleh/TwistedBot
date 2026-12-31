@@ -8,7 +8,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 | | done | to do | left out |
 |---|---:|---:|---:|
-| Own body and inventory | 6 | 13 | 0 |
+| Own body and inventory | 8 | 11 | 0 |
 | Moving | 5 | 20 | 0 |
 | Fighting | 2 | 28 | 0 |
 | What happens by itself | 1 | 32 | 0 |
@@ -17,27 +17,27 @@ Done means that a test on the official server shows it. Things that work alike s
 | Other dimensions | 0 | 5 | 0 |
 | Breaking blocks, by the tool | 6 | 6 | 1 |
 | Placing blocks, by how they turn and join | 9 | 87 | 9 |
-| Using a block | 3 | 42 | 7 |
+| Using a block | 7 | 38 | 7 |
 | Using an item on a block | 0 | 44 | 2 |
 | Using an item | 0 | 25 | 2 |
-| What else items do, by their data | 1 | 48 | 7 |
+| What else items do, by their data | 2 | 47 | 7 |
 | Using an entity | 0 | 51 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
-| Windows | 0 | 26 | 0 |
-| Recipes, by type | 0 | 22 | 0 |
+| Windows | 4 | 22 | 0 |
+| Recipes, by type | 3 | 19 | 0 |
 | Blocks that act on who touches them | 2 | 34 | 0 |
 | Blocks that react to a hit or a projectile | 0 | 14 | 0 |
 | Blocks that give a redstone signal | 0 | 17 | 0 |
 | Effects | 0 | 39 | 2 |
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 11 | 39 | 19 |
-| **All** | **50** | **717** | **53** |
+| What a client can tell the server | 13 | 37 | 19 |
+| **All** | **66** | **701** | **53** |
 
 ## Own body and inventory
 
 - [ ] own window: move, split and join stacks *first*
-- [ ] own window: craft in its 2x2 grid *first*
+- [x] own window: craft in its 2x2 grid *first*
 - [ ] own window: put on armour and take it off
 - [ ] own window: the slot of the off hand
 - [x] picking up items from the ground
@@ -50,7 +50,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [x] burning: get out of the fire, water puts it out *first*
 - [ ] freezing in powder snow, leather armour protects
 - [ ] experience: collect it, levels pay for enchanting and the anvil
-- [ ] sleeping: in the dark, not with monsters near, skips the night *first*
+- [x] sleeping: in the dark, not with monsters near, skips the night *first*
 - [ ] sleeping in a straw bed: it is gone afterwards and does not set the respawn point
 - [ ] respawn point: set by a bed or a respawn anchor, lost with it
 - [x] going on after a death
@@ -325,7 +325,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] anvil: anvil, chipped_anvil, damaged_anvil
 - [ ] barrel
 - [ ] beacon
-- [ ] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
+- [x] bed: black_bed, blue_bed, brown_bed, cyan_bed and 13 more *first*
 - [ ] bell
 - [ ] brewing stand
 - [ ] button: acacia_button, bamboo_button, birch_button, cherry_button and 11 more
@@ -334,13 +334,13 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] cartography table
 - [ ] cave vines
 - [ ] cave vines plant
-- [ ] chest: chest, copper_chest, exposed_copper_chest, oxidized_copper_chest and 6 more *first*
+- [x] chest: chest, copper_chest, exposed_copper_chest, oxidized_copper_chest and 6 more *first*
 - [ ] chiseled book shelf: chiseled_bookshelf
 - [ ] command: chain_command_block, command_block, repeating_command_block (left out: only an operator or creative mode)
 - [ ] comparator
 - [ ] composter
 - [ ] crafter
-- [ ] crafting table *first*
+- [x] crafting table *first*
 - [ ] daylight detector
 - [ ] decorated pot
 - [ ] dispenser: dispenser, dropper
@@ -351,7 +351,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] fence: acacia_fence, bamboo_fence, birch_fence, cherry_fence and 10 more
 - [x] fence gate: acacia_fence_gate, bamboo_fence_gate, birch_fence_gate, cherry_fence_gate and 9 more
 - [ ] flower pot: flower_pot, potted_acacia_sapling, potted_allium, potted_azalea_bush and 36 more
-- [ ] furnace: blast_furnace, furnace, smoker *first*
+- [x] furnace: blast_furnace, furnace, smoker *first*
 - [ ] grindstone
 - [ ] hopper
 - [ ] jigsaw (left out: only an operator or creative mode)
@@ -470,7 +470,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] compostable: acacia_leaves, acacia_sapling, allium, apple and 118 more
 - [ ] consumable: apple, baked_potato, beef, beetroot and 39 more *first*
 - [ ] container: acacia_shelf, bamboo_shelf, barrel, birch_shelf and 41 more
-- [ ] cooking fuel: acacia_boat, acacia_button, acacia_chest_boat, acacia_door and 343 more *first*
+- [x] cooking fuel: acacia_boat, acacia_button, acacia_chest_boat, acacia_door and 343 more *first*
 - [ ] cushion/color: black_cushion, blue_cushion, brown_cushion, cyan_cushion and 12 more (left out: only how it looks)
 - [ ] damage: bow, brush, carrot_on_a_stick, chainmail_boots and 80 more *first*
 - [ ] damage resistant: ancient_debris, nether_star, netherite_axe, netherite_block and 13 more
@@ -588,16 +588,16 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] brewing stand
 - [ ] cartography table
 - [ ] crafter 3x3
-- [ ] crafting *first*
+- [x] crafting *first*
 - [ ] enchantment
-- [ ] furnace *first*
+- [x] furnace *first*
 - [ ] generic 3x3
 - [ ] generic 9x1
 - [ ] generic 9x2
-- [ ] generic 9x3 *first*
+- [x] generic 9x3 *first*
 - [ ] generic 9x4
 - [ ] generic 9x5
-- [ ] generic 9x6 *first*
+- [x] generic 9x6 *first*
 - [ ] grindstone
 - [ ] hopper
 - [ ] jukebox
@@ -617,8 +617,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] crafting decorated pot: decorated_pot
 - [ ] crafting dye: leather_boots_dyed, leather_chestplate_dyed, leather_helmet_dyed, leather_horse_armor_dyed and 2 more
 - [ ] crafting imbue: tipped_arrow
-- [ ] crafting shaped: acacia_boat, acacia_door, acacia_fence, acacia_fence_gate and 844 more *first*
-- [ ] crafting shapeless: acacia_button, acacia_chest_boat, acacia_planks, andesite and 371 more *first*
+- [x] crafting shaped: acacia_boat, acacia_door, acacia_fence, acacia_fence_gate and 844 more *first*
+- [x] crafting shapeless: acacia_button, acacia_chest_boat, acacia_planks, andesite and 371 more *first*
 - [ ] crafting special bannerduplicate: black_banner_duplicate, blue_banner_duplicate, brown_banner_duplicate, cyan_banner_duplicate and 12 more
 - [ ] crafting special bookcloning: book_cloning
 - [ ] crafting special firework rocket: firework_rocket
@@ -628,7 +628,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] crafting special repairitem: repair_item
 - [ ] crafting special shielddecoration: shield_decoration
 - [ ] crafting transmute: black_bundle, black_shulker_box, blue_bundle, blue_shulker_box and 29 more
-- [ ] smelting: baked_potato, black_glazed_terracotta, blue_glazed_terracotta, brick and 69 more *first*
+- [x] smelting: baked_potato, black_glazed_terracotta, blue_glazed_terracotta, brick and 69 more *first*
 - [ ] smithing transform: netherite_axe_smithing, netherite_boots_smithing, netherite_chestplate_smithing, netherite_helmet_smithing and 8 more
 - [ ] smithing trim: bolt_armor_trim_smithing_template_smithing_trim, coast_armor_trim_smithing_template_smithing_trim, dune_armor_trim_smithing_template_smithing_trim, eye_armor_trim_smithing_template_smithing_trim and 14 more
 - [ ] smoking: baked_potato_from_smoking, cooked_beef_from_smoking, cooked_chicken_from_smoking, cooked_cod_from_smoking and 5 more
@@ -875,7 +875,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] configuration acknowledged
 - [ ] container button click
 - [x] container click
-- [ ] container close *first*
+- [x] container close *first*
 - [ ] container slot state changed
 - [ ] cookie response
 - [ ] custom click action
@@ -899,7 +899,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] place recipe
 - [ ] player abilities
 - [x] player action
-- [ ] player command *first*
+- [x] player command *first*
 - [ ] player input *first*
 - [ ] player loaded
 - [ ] pong
