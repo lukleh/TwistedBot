@@ -133,8 +133,8 @@ def is_deep(space, state):
 
 
 async def way_to_farthest(job, start, places, view, comes_back=True, swims=False):
-    """The path to the cell on land, or None. When it swims, the cell can also be on the water. To come back it has only steps that the bot can take back, so it does not
-    get into a pit."""
+    """The path to the cell on land, or None. When it swims, the cell can also be on the water. To come back it has
+    only steps that the bot can take back, so it does not get into a pit."""
     space, order = GridSpace(job.world.grid, start), itertools.count()
     costs, came_from, heap, closed = {start: 0}, {start: None}, [(0, next(order), start)], set()
     best, most, known = None, (False, 0, -math.inf, 0), [start, *places]
