@@ -7,7 +7,7 @@ life comes first: what comes near the bot itself is for danger.py, and it goes f
 from weakref import WeakKeyDictionary
 
 from . import logbot
-from .danger import GUARDED, MOBS, can_win, fight, first_to_hit, sees
+from .danger import GUARDED, MOBS, can_fight, can_win, fight, first_to_hit, sees
 from .jobs import alarm, skill
 from .sleeping import get_up, is_dark
 
@@ -31,7 +31,8 @@ def monsters(world):
     eyes, now, found = (commander.position_eyelevel, world.bot.bot_object.position_eyelevel), world.game_ticks, []
     for entity in world.entities.entities.values():
         mob = MOBS.get(entity.name)
-        if mob is None or not mob.can_fight or entity.data.get("health", 1) <= 0 or unreachable.get(entity, 0) > now:
+        if (mob is None or not can_fight(world, entity, mob) or entity.data.get("health", 1) <= 0
+                or unreachable.get(entity, 0) > now):
             continue
         if mob.is_neutral and not is_dark(world.day_clock):  # a spider in the light
             continue

@@ -707,7 +707,7 @@ def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
 
 
 @pytest.mark.alone
-@pytest.mark.parametrize("name,count", [("zombie", 3), ("skeleton", 2)])
+@pytest.mark.parametrize("name,count", [("zombie", 3), ("skeleton", 2), ("creeper", 1), ("creeper", 2)])
 def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night, name, count):
     """They come for the commander, who does nothing. It draws them away with a blow for each."""
     arena(f"clear {BOT}", f"give {BOT} stone_sword", f"tp {COMMANDER} ~3.5 {FLOOR} 0.5",
