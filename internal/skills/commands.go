@@ -143,7 +143,7 @@ func describeStatus(b *bot.Bot) (parts []string) {
 	if !status.IsKnown {
 		return append(parts, "I do not know yet")
 	}
-	parts = append(parts, fmt.Sprintf("%v, health %g, food %d, air %d, level %d", status.GameMode, status.Health, status.Food,
+	parts = append(parts, fmt.Sprintf("%v, health %.6g, food %d, air %d, level %d", status.GameMode, status.Health, status.Food,
 		status.Air(), status.Level))
 	for _, name := range slices.Sorted(maps.Keys(status.Effects)) {
 		parts = append(parts, fmt.Sprintf("%s %d", name, status.Effects[name]+1))
@@ -179,7 +179,7 @@ func describe(e *bot.Entity) string {
 		text += " " + stack.String()
 	}
 	if health, ok := e.Data["health"]; ok {
-		text += fmt.Sprintf(" health %g", health)
+		text += fmt.Sprintf(" health %.6g", health)
 	}
 	if e.Data["baby"] == true {
 		text += " baby"
