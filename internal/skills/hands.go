@@ -28,10 +28,6 @@ const (
 	still            = 0.003
 )
 
-// Points of a block to aim at: the middle, and near the middle of each side.
-var aims = [...]geom.Vec{{X: 0.5, Y: 0.5, Z: 0.5}, {X: 0.5, Y: 0.05, Z: 0.5}, {X: 0.5, Y: 0.95, Z: 0.5},
-	{X: 0.5, Y: 0.5, Z: 0.05}, {X: 0.5, Y: 0.5, Z: 0.95}, {X: 0.05, Y: 0.5, Z: 0.5}, {X: 0.95, Y: 0.5, Z: 0.5}}
-
 // touch is a place on a block to click on.
 type touch struct {
 	cell  geom.Cell
@@ -51,34 +47,12 @@ func onBlock(cell geom.Cell) finder {
 	}
 }
 
-// aimAt is where to look to hit the block, or what the bot may break before it: the block that is hit and the point.
-// False when it is too far, or something else is in the way.
+// aimAt is where to look to hit the block, or what the bot may break before it. See grid.View.Aim.
 func aimAt(view *grid.View, eyes geom.Vec, cell geom.Cell, mayBreak func(grid.Block) bool) (hit grid.Block, point geom.Vec, ok bool) {
-	if distanceToBlock(eyes, cell) > reachDistance {
-		return hit, point, false
-	}
-	for _, aim := range aims {
-		at := cell.Vec().Add(aim)
-		way := at.Sub(eyes)
-		block, isHit := view.Ray(eyes, way, min(1, reachDistance/way.Size()), false)
-		if !isHit {
-			continue
-		}
-		if block.Cell == cell {
-			return block, at, true
-		}
-		if !ok && mayBreak != nil && mayBreak(block) {
-			hit, point, ok = block, at, true
-		}
-	}
-	return hit, point, ok
+	return view.Aim(eyes, cell, reachDistance, mayBreak)
 }
 
-func distanceToBlock(point geom.Vec, cell geom.Cell) float64 {
-	low := cell.Vec()
-	outside := func(p, low float64) float64 { return max(low-p, 0, p-low-1) }
-	return geom.Vec{X: outside(point.X, low.X), Y: outside(point.Y, low.Y), Z: outside(point.Z, low.Z)}.Size()
-}
+func distanceToBlock(point geom.Vec, cell geom.Cell) float64 { return grid.Distance(point, cell) }
 
 // faceOf the block that the bot sees the most of.
 func faceOf(eyes geom.Vec, cell geom.Cell) protocol.Face {

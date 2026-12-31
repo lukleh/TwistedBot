@@ -17,7 +17,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
-// digRule is that of the tests: earth, stone and leaves, when nothing falls down or flows in.
+// digRule is that of the tests: earth, stone, leaves and small plants, when nothing falls down or flows in.
 func digRule(view *grid.View, c geom.Cell) float64 {
 	for _, side := range []geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}} {
 		if beside := view.At(c.Add(side)); beside == blocks.Unknown || beside.FluidAmount > 0 {
@@ -28,8 +28,10 @@ func digRule(view *grid.View, c geom.Cell) float64 {
 		return math.Inf(1)
 	}
 	switch state := view.At(c); {
-	case state == blocks.Unseen || state.Name == "stone" || state.Name == "dirt":
+	case state == blocks.Unseen || state.Name == "stone" || state.Name == "dirt" || state.Name == "mud":
 		return 20
+	case state.Name == "glow_lichen" || state.Name == "short_grass" || state.Name == "snow":
+		return 10
 	case strings.HasSuffix(state.Name, "_leaves"):
 		return 14
 	}
@@ -103,13 +105,14 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 		if len(work) > 0 && work[0].At == i {
 			w, work = work[0], work[1:]
 		}
-		if !slices.IsSortedFunc(w.Dig, func(a, b geom.Cell) int { return b.Y - a.Y }) {
-			return 0, fmt.Sprint("it does not begin at the top: ", w.Dig)
-		}
 		for _, c := range w.Dig {
 			ticks := digRule(&world.View, c)
-			if len(world.At(c).Collision) == 0 || math.IsInf(ticks, 1) {
+			if len(world.At(c).Outline) == 0 || math.IsInf(ticks, 1) {
 				return 0, fmt.Sprintf("it digs %s at %v", world.At(c).Name, c)
+			}
+			eyes := path.NewSpaceFrom(&world.View, a).At(a).Middle().Offset(0, 1.62, 0)
+			if _, _, ok := world.Aim(eyes, c, 4.5, nil); !ok {
+				return 0, fmt.Sprintf("from %v it does not see %s at %v", a, world.At(c).Name, c)
 			}
 			cost += ticks / path.TicksPerBlock
 			testworld.Put(world, c, "air")
@@ -154,7 +157,8 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 
 func TestEachWayIsPossibleBlockByBlock(t *testing.T) {
 	others := []string{"stone", "stone", "oak_leaves[persistent=false]", "oak_slab[type=bottom]", "ladder[facing=west]", "water",
-		"oak_fence", "honey_block", "soul_sand", "snow[layers=3]", "cobweb"}
+		"oak_fence", "honey_block", "soul_sand", "snow[layers=3]", "cobweb", "mud", "mud", "short_grass", "glow_lichen[west=true]",
+		"glow_lichen[down=true,north=true]"}
 	found, dug, hurts := 0, 0, 0
 	for seed := range uint64(12000) {
 		r := rand.New(rand.NewPCG(seed, 2))
@@ -531,6 +535,106 @@ func TestDigsDownOnlyOntoWhatItHasSeen(t *testing.T) {
 	}
 }
 
+// What is on the wall stops nobody who walks, but the hand. It goes away first, and a bare wall is better.
+func TestDigsWhatIsBeforeTheWall(t *testing.T) {
+	for block, ticks := range map[string]float64{ // more than for the two blocks of earth
+		"air": 0, "vine[east=true]": math.Inf(1),
+		"short_grass":            10, // the eyes are in it
+		"glow_lichen[east=true]": 10, // when the upper block has gone, the hand gets to the lower one from above
+	} {
+		g := tube(fill(1, 1, 0, 1, 2, 0, "dirt"), fill(0, 1, 0, 0, 2, 0, block))
+		q := path.Query{Start: here, Goals: []geom.Cell{cell(2, 1, 0)}, Hands: hands(0)}
+		view := g.Freeze()
+		result := path.Find(context.Background(), view, q)
+		if math.IsInf(ticks, 1) {
+			wants(t, result, path.GaveUp)
+			continue
+		}
+		if wants(t, result, path.Found); math.Abs(result.Cost-2-(40+ticks)/path.TicksPerBlock) > 1e-6 {
+			t.Error(block, result.Cost, result.Work)
+		}
+		if k := path.Check(view, q.Hands, result.Way, result.Work, 1, path.Anyhow); k != len(result.Way) {
+			t.Error(block, "the check says no to step", k)
+		}
+		if cost, wrong := walks(g, q, result); wrong != "" || math.Abs(cost-result.Cost) > 1e-6 {
+			t.Error(block, wrong, cost, result.Cost)
+		}
+	}
+}
+
+// In ground that is lower than a block the feet are in its cell, and the head one cell higher than on stone.
+func TestGetsOutOfAShaftInLowGround(t *testing.T) {
+	for _, name := range []string{"mud", "dirt"} {
+		for room := range 3 {
+			g := ground(3, fill(-40, 0, -40, 40, 4, 40, name), fill(-room, 1, -room, room, 4, room, "air"))
+			start := here
+			if name == "mud" {
+				start.Y = 0
+			}
+			for _, how := range []path.Return{path.Anyhow, path.ByEachStep} {
+				q := path.Query{Start: start, Out: 1000, Return: how, Hands: hands(0)}
+				result := wants(t, path.Find(context.Background(), g.Freeze(), q), path.Found)
+				if end := result.Way[len(result.Way)-1]; end.Y != start.Y+4 {
+					t.Error(name, room, result.Way)
+				}
+			}
+		}
+	}
+}
+
+// Leaves with water in them, or beside it, leave water. The bot does not dig from there, and it is no ground.
+func TestWaterStaysWhereTheBlockWas(t *testing.T) {
+	wet := &path.Hands{Rock: 20, Dig: func(view *grid.View, c geom.Cell) float64 {
+		if strings.HasSuffix(view.At(c).Name, "_leaves") {
+			return 14
+		}
+		return math.Inf(1)
+	}}
+	const leaf = "oak_leaves[persistent=false]"
+	for name, c := range map[string]struct {
+		parts []part
+		water int // steps into it
+	}{
+		"dry":         {[]part{fill(1, 1, 0, 1, 2, 0, leaf)}, 0},
+		"in it":       {[]part{fill(1, 1, 0, 1, 2, 0, "oak_leaves[persistent=false,waterlogged=true]")}, 1},
+		"beside it":   {[]part{fill(1, 1, 0, 1, 2, 0, leaf), put(1, 1, 1, "water")}, 1},
+		"above it":    {[]part{put(1, 1, 0, "air"), put(1, 2, 0, leaf), put(1, 3, 0, "water")}, 0},
+		"on the side": {[]part{put(1, 2, 0, "air"), put(1, 1, 0, leaf), put(1, 1, -1, "water")}, 1},
+	} {
+		result := wants(t, path.Find(context.Background(), tube(c.parts...).Freeze(),
+			path.Query{Start: here, Goals: []geom.Cell{cell(2, 1, 0)}, Hands: wet}), path.Found)
+		dug := 0
+		for _, w := range result.Work {
+			dug += len(w.Dig)
+		}
+		if want := 2 + float64(dug)*14/path.TicksPerBlock + 4*float64(c.water); math.Abs(result.Cost-want) > 1e-6 {
+			t.Errorf("%s: %v and not %v: %v", name, result.Cost, want, result.Work)
+		}
+	}
+}
+
+// The land is above everything else that it knows, too far away to be around it.
+func TestGetsOutFromDeepDown(t *testing.T) {
+	for _, deep := range []int{30, 31, 32, 40, 58} {
+		g := ground(5, fill(-80, -16, -80, 79, 44, 79, "stone"))
+		start := cell(0, 45-deep, 0)
+		testworld.Fill(g, start, start.Offset(3, 1, 3), "air")
+		result := wants(t, path.Find(context.Background(), g.Freeze(), path.Query{Start: start, Out: 300, Hands: hands(0)}), path.Found)
+		if end := result.Way[len(result.Way)-1]; end.Y != 45 || result.Reached.Len() > 500 {
+			t.Error(deep, end, result.Reached.Len())
+		}
+		t.Logf("%d deep: %d cells", deep, result.Reached.Len())
+	}
+}
+
+// The floor is mud, in the cell where the feet come down. What is under that does not matter.
+func TestDigsDownOntoLowGround(t *testing.T) {
+	g := tube(fill(1, 1, 0, 6, 2, 0, "obsidian"), put(0, 0, 0, "dirt"), put(0, -1, 0, "air"), put(0, -2, 0, "mud"))
+	g.Change(cell(0, -3, 0), blocks.UnseenID)
+	q := path.Query{Start: here, Goals: []geom.Cell{cell(0, -2, 0)}, Hands: hands(0)}
+	wants(t, path.Find(context.Background(), g.Freeze(), q), path.Found)
+}
+
 // With hands that may not do anything it is a search like the others.
 func TestHandsThatMayDoNothing(t *testing.T) {
 	bound := &path.Hands{Dig: mayNotDig, Rock: 20}
@@ -602,6 +706,20 @@ func TestCheckKeepsTheWayBack(t *testing.T) {
 		if k := path.Check(&g.View, hands(0), way, work, 1, how); k != want {
 			t.Errorf("return %d: step %d and not %d", how, k, want)
 		}
+	}
+}
+
+// Water in the cell of the head lifts the bot off the ground, so it does not dig there.
+func TestDoesNotDigWhereWaterLiftsIt(t *testing.T) {
+	for name, want := range map[string]path.Outcome{"air": path.Found, "water": path.GaveUp} {
+		g := tube(put(0, 2, 0, name), put(1, 1, 0, "dirt"), put(1, 2, 0, "dirt"))
+		wants(t, path.Find(context.Background(), g.Freeze(), path.Query{Start: here, Goals: []geom.Cell{cell(2, 1, 0)},
+			Hands: &path.Hands{Rock: 20, Dig: func(view *grid.View, c geom.Cell) float64 {
+				if view.At(c).Name == "dirt" { // with water beside it or not
+					return 20
+				}
+				return math.Inf(1)
+			}}}), want)
 	}
 }
 
