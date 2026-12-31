@@ -9,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 	"github.com/lukleh/TwistedBot/internal/wire"
@@ -19,7 +20,6 @@ type field struct {
 	*game
 	attacks []int // who was hit
 	digs    int
-	quits   []string
 }
 
 func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone"), geom.Cell{Y: 1}) }
@@ -34,6 +34,11 @@ func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 			f.attacks = append(f.attacks, wire.NewReader(body).VarInt())
 		case "player_action":
 			f.digs++
+		case "use_item_on":
+			r := wire.NewReader(body)
+			r.VarInt()
+			f.click(r.Position())
+			f.Acknowledged++
 		}
 	}, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
 	return f
@@ -668,5 +673,71 @@ func TestHitsACreeperThatSwellsAtTheCommander(t *testing.T) {
 	f.run(12)
 	if away := f.Body.Position.Distance(creeper.Position()); away < explosionEnds {
 		t.Error("it is still at", away)
+	}
+}
+
+// To the right is a mob right beside the way, and a lot of room behind it. To the left the corridor ends.
+func TestFlightDoesNotLeadPastAMob(t *testing.T) {
+	f := newField(t)
+	for _, z := range []int{-1, 1} {
+		testworld.Fill(f.Grid, geom.Cell{X: -6, Y: 1, Z: z}, geom.Cell{X: 12, Y: 3, Z: z}, "stone")
+	}
+	testworld.Fill(f.Grid, geom.Cell{X: -6, Y: 1}, geom.Cell{X: -6, Y: 3}, "stone")
+	f.mob(20, "creeper", 4.5, 0.5)
+	way := refuge(t.Context(), f.Grid.Freeze(), geom.Cell{Y: 1}, nil, lurkersOf(threats(f.Bot, 0, nil)))
+	if end := way[len(way)-1]; end != (geom.Cell{X: -5, Y: 1}) {
+		t.Error("it leads to", end)
+	}
+}
+
+// A creeper that has swollen for 20 ticks explodes in 10 more.
+func TestForeseesTheExplosion(t *testing.T) {
+	f := newField(t)
+	kind := mobKinds[gamedata.EntityIDs["creeper"]]
+	for swelling, isBad := range map[int]bool{20: true, 0: false} {
+		o := outlook{view: &f.Grid.View, food: 20, target: -1,
+			foes: []ghost{{kind: kind, at: geom.Vec{X: 2.5, Y: 1, Z: 0.5}, isSwell: true, swelling: swelling}}}
+		harm, _ := o.cost(f.Body, func(*physics.Body) physics.Keys { return physics.Keys{} })
+		if harm > 20 != isBad {
+			t.Error(swelling, harm)
+		}
+	}
+}
+
+// archery is a skeleton that stands there and shoots as the official one does: it draws the bow for 20 ticks and then
+// waits for 40, and aims at where the bot is then.
+func (f *field) archery(ticks int) (hits int) {
+	e, shots := f.mob(20, "skeleton", 14.5, 0.5), []arrow{}
+	for tick := range ticks {
+		e.Data["living_entity_flags"] = 0
+		if tick%60 < drawTicks {
+			e.Data["living_entity_flags"] = usesItem
+		}
+		if f.run(1); tick%60 == drawTicks-1 {
+			at := e.Position().Offset(0, 1.64, 0)
+			way := f.Body.Position.Offset(0, 0.6, 0).Sub(at)
+			shot := arrow{at: at, velocity: way.Offset(0, math.Hypot(way.X, way.Z)*0.2, 0).Normalized().Mul(arrowSpeed)}
+			shots = append(shots, shot)
+			f.Apply(protocol.AddEntity{Entity: 100 + tick, Type: gamedata.EntityIDs["arrow"], Position: shot.at, Velocity: shot.velocity})
+		}
+		shots = slices.DeleteFunc(shots, func(a arrow) bool {
+			isHit := a.hitsNow(f.Body.Box())
+			if isHit {
+				hits++
+			}
+			return isHit || a.age > mostFlight
+		})
+		for i := range shots {
+			shots[i] = shots[i].next()
+		}
+	}
+	return hits
+}
+
+func TestStepsAsideWhenAnArcherShoots(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	if hits := f.archery(55); hits > 0 || len(f.attacks) == 0 {
+		t.Error(hits, "hits", f.attacks, f.Body.Position)
 	}
 }

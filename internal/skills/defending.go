@@ -113,7 +113,7 @@ func (c *combat) whoCanCome(foes []foe) []foe {
 		}
 		// So few cells do not need another thread.
 		way := path.Find(context.Background(), &b.Grid.View,
-			path.Query{Start: start, Goals: []geom.Cell{here.cell}, MaxCells: comingCells})
+			path.Query{Start: start, Goals: []geom.Cell{here.cell}, MaxCells: comingCells, Price: asAnAnimal})
 		if way.Outcome == path.Found {
 			return foes
 		}
@@ -151,15 +151,9 @@ func (c *combat) isAngry(f foe) bool { return c.d.about(f.Entity).isAngryUntil >
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
 	for _, f := range foes {
-		if !f.kind.explodes || !isSwelling(f.Entity) {
-			continue
-		}
-		if isNearCommander(b, f.Entity) && !c.isAngry(f) && c.d.of(f.Entity).swelling < lastFuseTicks {
+		if f.kind.explodes && isSwelling(f.Entity) && isNearCommander(b, f.Entity) && !c.isAngry(f) &&
+			c.d.of(f.Entity).swelling < lastFuseTicks {
 			target = f // it swells at the commander. A blow makes it go for the bot, which is away in time
-		} else if f.distance < swellEnds+0.5 { // first away from there
-			c.dropWay()
-			c.tick(c.footwork(foes, -1, 0, true))
-			return true
 		}
 	}
 	mayGo := target.kind.shoots || isNearCommander(b, target.Entity) && !c.isAngry(target)
@@ -365,10 +359,13 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 			known.swelling = max(0, known.swelling-1)
 		}
 		g.swelling = known.swelling
+		g.shootsIn = -1
 		if f.kind.shoots {
-			eyes := g.at.Offset(0, f.kind.height*0.85, 0)
-			_, isHidden := o.view.Ray(eyes, b.Body.Position.Offset(0, 0.6, 0).Sub(eyes), 1, true)
-			g.sees = !isHidden
+			if flags, _ := f.Data["living_entity_flags"].(int); flags&usesItem == 0 {
+				known.drawsSince = b.Ticks
+			} else {
+				g.shootsIn = max(0, known.drawsSince+drawTicks-b.Ticks)
+			}
 			sprints = sprints || f.distance > beginsToStep
 		}
 		o.foes = append(o.foes, g)

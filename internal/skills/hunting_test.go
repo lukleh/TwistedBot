@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -118,13 +119,23 @@ func TestHunts(t *testing.T) {
 	}
 }
 
+// Somebody keeps the animals there. The bot could open the door, a cow cannot.
 func TestLeavesAPen(t *testing.T) {
-	f := newField(t)
-	testworld.Fill(f.Grid, geom.Cell{X: 4, Y: 1, Z: -3}, geom.Cell{X: 10, Y: 1, Z: 3}, "oak_fence")
-	testworld.Fill(f.Grid, geom.Cell{X: 5, Y: 1, Z: -2}, geom.Cell{X: 9, Y: 1, Z: 2}, "air")
-	f.mob(20, "cow", 5.5, 0.5)
-	if ok, isOver := f.hunts("beef", 200); ok || !isOver || len(f.attacks) > 0 {
-		t.Error(ok, isOver, f.attacks)
+	for _, isClosed := range []bool{true, false} {
+		f := newField(t)
+		testworld.Fill(f.Grid, geom.Cell{X: -3, Y: 1, Z: 3}, geom.Cell{X: 3, Y: 3, Z: 9}, "stone")
+		testworld.Fill(f.Grid, geom.Cell{X: -2, Y: 1, Z: 4}, geom.Cell{X: 2, Y: 2, Z: 8}, "air")
+		doorway := geom.Cell{Y: 1, Z: 3}
+		testworld.Put(f.Grid, doorway, door)
+		testworld.Put(f.Grid, doorway.Offset(0, 1, 0), strings.Replace(door, "lower", "upper", 1))
+		if !isClosed {
+			f.click(doorway)
+		}
+		f.mob(20, "cow", 0.5, 7.5)
+		f.hunts("beef", 200)
+		if hits := len(f.attacks); hits > 0 == isClosed {
+			t.Error(isClosed, hits, f.Body.Position)
+		}
 	}
 }
 

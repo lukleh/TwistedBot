@@ -118,6 +118,14 @@ func leadsPast(l *lurker, from, to geom.Vec) bool {
 	return nearest < min(tooNearMob, straightAt*toMob.Size())
 }
 
+// asAnAnimal is the price of a way for animals and monsters: they open no doors.
+func asAnAnimal(_, to *path.Place) float64 {
+	if to.Block.IsClosedDoor {
+		return math.Inf(1)
+	}
+	return 0
+}
+
 // ---- all other ways
 
 const (

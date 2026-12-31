@@ -28,9 +28,9 @@ const (
 	swellEnds      = 7   // and ends there
 	creeperKeepOff = 3.2 // it can be hit from there, and does not swell yet
 	explosionEnds  = 6
-	arrowSpeed     = 1.6 // blocks in a tick
-	arrowMisses    = 0.8 // blocks beside where it was aimed at
-	arrowRange     = 15
+	arrowSpeed     = 1.6  // blocks in a tick
+	arrowMisses    = 0.8  // blocks beside where it was aimed at
+	drawTicks      = 20   // to draw the bow
 	arrowWidth     = 0.3  // it also hits who is so near to it [ProjectileUtil.getEntityHitResult]
 	knockedBack    = 1.5  // blocks, by a blow of the bot [LivingEntity.knockback]
 	aStep          = 0.01 // better none than one that is not worth it
@@ -52,9 +52,10 @@ type ghost struct {
 	pace     float64
 	swelling int
 	isSwell  bool
-	sees     bool
 	hits     bool // it has got to the bot already
-	isAimed  bool
+	shootsIn int  // ticks, -1 for not soon
+	aim      geom.Vec
+	arrives  int
 	isStruck bool // the bot has hit it
 }
 
@@ -86,7 +87,7 @@ func (o *outlook) step(body *physics.Body, keys physics.Keys) {
 func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 	var enough [mostFoes]ghost
 	foes := append(enough[:0], o.foes...)
-	start, fallen := body.Position, 0.0
+	fallen := 0.0
 	fly := slices.Clone(o.arrows)
 	tick := func(keys physics.Keys) {
 		before := body.FallDistance
@@ -112,7 +113,7 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 			fly[i] = fly[i].next()
 		}
 		for i := range foes {
-			h, u := o.meet(&foes[i], &body, start, t, i == o.target)
+			h, u := o.meet(&foes[i], &body, t, i == o.target)
 			harm, unease = harm+h, unease+u
 		}
 		if o.commander != nil {
@@ -144,7 +145,7 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 }
 
 // meet is one tick with a mob, which goes for the bot.
-func (o *outlook) meet(f *ghost, body *physics.Body, start geom.Vec, t int, isTarget bool) (harm, unease float64) {
+func (o *outlook) meet(f *ghost, body *physics.Body, t int, isTarget bool) (harm, unease float64) {
 	way := body.Position.Sub(f.at)
 	distance, across := way.Size(), math.Hypot(way.X, way.Z)
 	if apart := across - f.kind.width/2 - geom.PlayerRadius; !f.isSwell && apart > 0 {
@@ -169,12 +170,14 @@ func (o *outlook) meet(f *ghost, body *physics.Body, start geom.Vec, t int, isTa
 			harm += f.kind.damage * max(0, 1-distance/explosionEnds)
 		}
 	case f.kind.shoots:
-		// One that it shoots now, at where the bot is now. It takes no account of where the bot goes.
-		if flight := int(f.at.Distance(start) / arrowSpeed); f.sees && !f.isAimed && t >= flight && distance < arrowRange+1 {
-			f.isAimed = true
-			aim := geom.Vec2{X: start.X - f.at.X, Z: start.Z - f.at.Z}.Normalized()
-			beside := math.Abs((body.Position.X-start.X)*aim.Z - (body.Position.Z-start.Z)*aim.X)
-			harm += 0.4 * f.kind.damage * max(0, 1-beside/arrowMisses)
+		// It aims at where the bot is when it shoots, and takes no account of where the bot goes.
+		if t == f.shootsIn {
+			f.aim, f.arrives = body.Position, t+int(distance/arrowSpeed)
+		}
+		if t == f.arrives && t > 0 {
+			line := geom.Vec2{X: f.aim.X - f.at.X, Z: f.aim.Z - f.at.Z}.Normalized()
+			beside := math.Abs((body.Position.X-f.aim.X)*line.Z - (body.Position.Z-f.aim.Z)*line.X)
+			harm += f.kind.damage * max(0, 1-beside/arrowMisses)
 		}
 	case gap < clawReach && isLevel:
 		if !f.hits { // the first one comes at once

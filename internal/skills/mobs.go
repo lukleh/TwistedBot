@@ -20,6 +20,8 @@ import (
 var dangerLog = logbook.Log("DANGER")
 
 const (
+	usesItem = 1 // bit of the flags: it draws a bow
+
 	harmlessTicks    = 100 // so long a mob is left out that has no way to the bot
 	comingCheckTicks = 20  // between two looks whether it has one
 	afraidTicks      = 100 // of who has hit the bot
@@ -127,6 +129,7 @@ type acquaintance struct {
 	flights         int // of the bot from it
 	flightsUntil    int
 	at              geom.Vec
+	drawsSince      int // tick; the bow
 	stillSince      int // tick
 	swelling        int // ticks that a creeper has swollen, as far as the bot has seen it
 }

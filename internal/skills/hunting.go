@@ -209,7 +209,7 @@ func (h *herd) isPenned(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 		if start, ok := cellOfMob(&h.bot.Grid.View, animal, kind); ok {
 			view := h.bot.Grid.Freeze()
 			return routine.Compute(j.Routine, func(ctx context.Context) bool {
-				return path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells}).Len() < penCells
+				return path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal}).Len() < penCells
 			}).Result()
 		}
 		j.Tick()
