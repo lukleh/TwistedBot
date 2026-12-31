@@ -30,8 +30,8 @@ class WindowServer(UsingServer):
         self.latency, self.random = latency, random.Random(seed)
         self.now, self.queue = 0, []
         self.opens = True
-        self.lit = self.cooked = 0
-        self.burns = {"coal": 1600, "stick": 100, "lava_bucket": 20000}
+        self.lit = self.cooked = self.cooled = 0
+        self.burns = {"coal": 1600, "stick": 100, "bamboo": 25, "lava_bucket": 20000}
         self.smelts = {"raw_iron": "iron_ingot"}
         self.at = {}  # tick after the opening: what happens then
         self.opened_at = None
@@ -121,7 +121,7 @@ class WindowServer(UsingServer):
         self.send_content()
 
     def smelt(self):
-        before = list(self.own), self.lit
+        before = list(self.own), self.lit, self.cooked
         self.lit = max(0, self.lit - 1)
         raw, fuel, result = self.own
         if raw is not None and raw.name in self.smelts:
@@ -135,12 +135,18 @@ class WindowServer(UsingServer):
                     self.cooked = 0
                     self.own[0] = stack(raw.name, raw.count - 1) if raw.count > 1 else None
                     self.own[2] = stack(self.smelts[raw.name], 1 + (result.count if result else 0))
+            else:  # it cools down, and what was cooked is lost
+                self.cooled += min(2, self.cooked)
+                self.cooked = max(0, self.cooked - 2)
         if self.is_open:
             for slot, item in enumerate(self.own):
                 if item is not before[0][slot]:
                     self.send("container_set_slot", window_id=self.number, state_id=1, slot=slot, itemstack=item)
             if self.lit != before[1]:
                 self.send("container_set_data", window_id=self.number, index=0, value=self.lit)
+            if self.cooked != before[2]:
+                self.send("container_set_data", window_id=self.number, index=2, value=self.cooked)
+                self.send("container_set_data", window_id=self.number, index=3, value=200)
 
     def count(self, name, where=None):
         return sum(item.count for item in (self.shared if where is None else where) if item and item.name == name)
@@ -250,6 +256,123 @@ def test_smelts(world, server, fuel, given, left, latency):  # noqa: F811
     assert result(world).reason is None, result(world)
     assert (server.count("iron_ingot"), server.count("raw_iron"), server.count(fuel)) == (9, 2, left)
     assert server.own == [None] * 3
+
+
+@pytest.mark.parametrize("latency", [0, 4, 7, 10, 13])
+@pytest.mark.parametrize("fuel,needed", [("stick", 18), ("bamboo", 72)])
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(world, server, fuel, needed, latency):  # noqa: F811
+    """It went out until the bot saw it, and the furnace cooled down: 18 sticks were too few for 9. The bamboo burns as
+    in a smoker."""
+    give(world, (20, stack("raw_iron", 9)), (21, stack(fuel, needed - 8)), (22, stack(fuel, 8)))
+    server = WindowServer(world, "furnace", size=3, latency=latency)
+    do(world, server, "smelt", ticks=4000, item_name="raw_iron", count=9, fuel=fuel, coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert (server.count("iron_ingot"), server.count(fuel)) == (9, 0) and server.own == [None] * 3
+
+
+@pytest.mark.parametrize("lit", [195, 198, 200, 202, 203, 204, 205, 206, 207, 208, 209, 210, 215, 230, 299, 301])
+def test_uses_the_fire_that_burns_already(world, server, lit):  # noqa: F811
+    """Whatever is left of it, the furnace does not cool down, and no stick is lost."""
+    give(world, (20, stack("raw_iron")), (21, stack("stick", 30)))
+    server = WindowServer(world, "furnace", size=3)
+    server.lit = lit
+    do(world, server, "smelt", ticks=1000, item_name="raw_iron", count=1, fuel="stick", coords=PLACE)
+    assert result(world).reason is None and server.count("iron_ingot") == 1 and server.own == [None] * 3
+    assert server.cooled == 0 and server.count("stick") >= 29
+
+
+def test_smelts_with_what_it_burns(world, server):  # noqa: F811
+    """The reserve in the furnace is not from what is still to be smelted."""
+    give(world, (20, stack("coal", 64)), (21, stack("coal", 26)))
+    server = WindowServer(world, "furnace", size=3)
+    server.smelts = {"coal": "diamond"}
+    do(world, server, "smelt", ticks=20000, item_name="coal", count=80, fuel="coal", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert server.count("diamond") == 80 and server.own == [None] * 3
+
+
+def test_burns_what_was_picked_up(world, server):  # noqa: F811
+    give(world, (20, stack("raw_iron")), (21, stack("coal", 2)))
+    world.inventory.picked_up["coal"] = 2
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=1000, item_name="raw_iron", count=1, fuel="coal", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert (server.count("iron_ingot"), server.count("coal")) == (1, 1) and server.own == [None] * 3
+
+
+def test_does_not_burn_what_is_still_to_be_smelted(world, server):  # noqa: F811
+    """What is in the other hand cannot replace it."""
+    give(world, (20, stack("coal", 64)), (21, stack("coal", 6)), (45, stack("coal", 20)))
+    server = WindowServer(world, "furnace", size=3)
+    server.smelts = {"coal": "diamond"}
+    do(world, server, "smelt", ticks=20000, item_name="coal", count=70, fuel="coal", coords=PLACE)
+    assert result(world).reason is Reason.MISSING and "I have no coal to burn" in result(world).detail
+    assert server.count("coal") == 70 and server.own == [None] * 3
+
+
+FULL = [(slot, stack("dirt", 64)) for slot in range(9, 43)]
+
+
+@pytest.mark.parametrize("latency", [0, 4])
+@pytest.mark.parametrize("fuel,given,lit,left,back", [
+    ("coal", 3, 0, "coal", 2), ("coal", 3, 300, "coal", 3), ("coal", 12, 0, "coal", 11),
+    ("lava_bucket", 1, 0, "bucket", 1), ("lava_bucket", 1, 195, "bucket", 1),
+    ("lava_bucket", 1, 300, "lava_bucket", 1)])
+def test_fuel_comes_back_before_the_result(world, server, fuel, given, lit, left, back, latency):  # noqa: F811
+    """The place of the fuel is free while it is in the furnace, but not for the result. The rest of the fire is so
+    long that the bucket is there only when the result is."""
+    give(world, *FULL, (43, stack("raw_iron", 2)), (44, stack(fuel, given)))
+    server = WindowServer(world, "furnace", size=3, latency=latency)
+    server.lit = lit
+    do(world, server, "smelt", ticks=1000, item_name="raw_iron", count=1, fuel=fuel, coords=PLACE)
+    assert result(world).reason is Reason.REFUSED and "no room for iron_ingot" in result(world).detail
+    assert (server.count(left), server.count("raw_iron")) == (back, 1) and not server.on_ground
+    assert server.own[:2] == [None] * 2 and server.count("iron_ingot", server.own) == 1
+
+
+@pytest.mark.parametrize("count,given", [(2, 3), (70, 12)])
+def test_smelts_all_with_a_full_inventory(world, server, count, given):  # noqa: F811
+    """The result gets the place of what was smelted, and the fuel its own."""
+    iron = [(43, stack("raw_iron", min(count, 64))), (42, stack("raw_iron", 6) if count > 64 else stack("dirt", 64))]
+    give(world, *FULL[:-1], *iron, (44, stack("coal", given)))
+    server = WindowServer(world, "furnace", size=3)
+    do(world, server, "smelt", ticks=20000, item_name="raw_iron", count=count, fuel="coal", coords=PLACE)
+    assert result(world).reason is None, result(world)
+    assert (server.count("iron_ingot"), server.count("coal")) == (count, given - (count + 7) // 8)
+    assert server.own == [None] * 3
+
+
+@pytest.mark.parametrize("fuel,given,left", [("coal", 3, "coal"), ("lava_bucket", 1, "bucket")])
+def test_says_when_the_fuel_cannot_come_back(world, server, fuel, given, left):  # noqa: F811
+    """The bot has picked up something else meanwhile."""
+    give(world, *FULL, (43, stack("raw_iron", 2)), (44, stack(fuel, given)))
+    server = WindowServer(world, "furnace", size=3)
+
+    def pick_up():
+        i = server.shared.index(None)
+        server.shared[i] = stack("cobblestone")
+        server.send("container_set_slot", window_id=server.number, state_id=1, slot=3 + i, itemstack=server.shared[i])
+
+    def step():
+        if server.own[1] is not None and None in server.shared and server.cursor is None:
+            pick_up()
+    do(world, server, "smelt", ticks=1000, during=step, item_name="raw_iron", count=1, fuel=fuel, coords=PLACE)
+    assert result(world).reason is Reason.REFUSED and f"no room for {left}" in result(world).detail
+    assert server.count(left, server.own) == given - (fuel == "coal") and server.count("iron_ingot", server.own) == 1
+
+
+def test_fuel_comes_back_first_after_a_failure(world, server):  # noqa: F811
+    """Somebody has changed what is to be smelted, after the first ingot."""
+    give(world, *FULL, (43, stack("raw_iron", 3)), (44, stack("coal", 3)))
+    server = WindowServer(world, "furnace", size=3)
+
+    def change():
+        server.own[0] = stack("gravel")
+        server.send("container_set_slot", window_id=server.number, state_id=1, slot=0, itemstack=server.own[0])
+    server.at[300] = change
+    do(world, server, "smelt", ticks=2000, item_name="raw_iron", count=2, fuel="coal", coords=PLACE)
+    assert "nothing comes from raw_iron" in result(world).detail
+    assert server.count("coal") == 2 and server.own[1] is None
 
 
 def test_smelts_more_than_a_stack(world, server):  # noqa: F811
