@@ -10,6 +10,7 @@ from builder import fill, make_grid
 
 from twistedbot import jobs, utils
 from twistedbot.botentity import BotEntity
+from twistedbot.dayclock import DayClock
 from twistedbot.jobs import Failed, Job, Reason, next_tick
 from twistedbot.moving import cell_under, find_path, shorten, travel, walk
 from twistedbot.pathfinding import AStar
@@ -24,6 +25,7 @@ class FakeWorld:
         self.grid = grid
         self.game_ticks = 0
         self.bot = BotEntity(self, "bot")
+        self.dimension, self.day_clock = SimpleNamespace(name="overworld"), DayClock()
 
 
 class Walker:
@@ -37,7 +39,8 @@ class Walker:
     @property
     def job(self):
         job = SimpleNamespace(world=self.world, bot=self.bot, body=self.body, tick=next_tick,
-                              pause_at=time.perf_counter() + jobs.SEARCH_TIME, interruptions=0)
+                              pause_at=time.perf_counter() + jobs.SEARCH_TIME, interruptions=0,
+                              is_busy_with_itself=False)
         job.pause = partial(Job.pause, job)
         job.look_after_itself = partial(Job.look_after_itself, job)
         return job
