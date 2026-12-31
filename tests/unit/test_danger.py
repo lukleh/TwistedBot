@@ -643,9 +643,17 @@ def test_runs_far_from_zombies_that_it_cannot_beat(field):
     """A zombie follows from 35 blocks. The bot stopped 8 blocks away, and they came again before it could do anything
     else, the whole night."""
     zombies = [mob(field, "zombie", 5.5, z, eid=20 + z) for z in (-2, 0, 2)]
-    run(field, 200)
+    run(field, 400)
     here = field.bot.bot_object.position
-    assert field.bot.jobs.urgent is None and min(zombie.position.distance(here) for zombie in zombies) > 18
+    assert field.bot.jobs.urgent is None and min(zombie.position.distance(here) for zombie in zombies) > 35
+
+
+@pytest.mark.parametrize("name", ["cave_spider", "silverfish"])
+def test_does_not_run_far_from_the_others(field, name):
+    field.bot.status.health = 7
+    other = mob(field, name, 5.5, 0.5)
+    run(field, 200)
+    assert field.bot.jobs.urgent is None and 6 < other.position.distance(field.bot.bot_object.position) < 10
 
 
 def test_does_not_run_far_from_zombies_that_it_does_not_see(field):

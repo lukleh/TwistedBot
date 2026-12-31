@@ -208,7 +208,7 @@ async def build(job, cell):
 async def stand_in(job, cell):
     """With the whole body: after a way it slides on for a while, and the server places nothing into the bot."""
     for _ in range(MAX_ATTEMPTS):
-        await travel(job, cell, comes_back=False)
+        await travel(job, cell, goes_on=False)
         await stand_still(job)
         if GridSpace(job.world.grid).get_state_coords(cell).base_in(job.body.aabb):
             return

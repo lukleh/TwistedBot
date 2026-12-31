@@ -242,6 +242,7 @@ def test_does_not_spoil_a_field(bot, arena, commander):
     arena(f"fill ~-8 {y} -3 ~8 {y + 1} 2 stone",
           f"fill ~-8 {y - 1} 3 ~7 {y - 1} 9 farmland[moisture=7]", f"fill ~8 {y - 1} 3 ~8 {y - 1} 9 stone",
           f"fill ~-9 {y} -3 ~-9 {y + 4} 10 stone", f"fill ~9 {y} -3 ~9 {y + 4} 10 stone")
+    time.sleep(0.5)  # until the bot has the blocks that it is to stand on
     arena(f"tp {BOT} ~0.5 {y + 2} 0.5")
     arena.sign(0, y, 10, "waypoint", BASE)
     go(arena, commander, 0, y, 10)
@@ -729,6 +730,20 @@ def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
         assert arena.health() == 20 and arena.position()[1] >= FLOOR
         time.sleep(0.2)
     assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
+
+
+@pytest.mark.alone
+def test_gets_far_from_zombies(bot, arena, commander, night):
+    """They follow from 35 blocks. It stopped 8 blocks away, and each time they were there again soon."""
+    arena(f"clear {BOT}")
+    for z in (-2.5, 0.5, 3.5):
+        summon(arena, "zombie", 7.5, z)
+    end = time.monotonic() + 45
+    while time.monotonic() < end:
+        assert arena.health() == 20
+        time.sleep(0.5)
+    assert mobs_of(arena) == 3
+    assert 1 <= bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
 
 
 @pytest.mark.alone
@@ -1573,6 +1588,37 @@ def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
     wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
 
 
+# ---- alone
+
+@pytest.fixture
+def morning(arena):
+    arena("time set 0")
+    yield
+    arena("time set noon")
+
+
+@pytest.mark.alone
+def test_lives_alone(bot, arena, commander, morning):
+    """It has nothing, and nobody tells it what to do next. At night it is in its hut or its bed."""
+    arena(f"clear {BOT}")
+    grow(arena, (8, 6), (-7, 7), (2, 13), kind="birch")
+    commander.say("live")
+    wait_until(lambda: held(arena, "wooden_sword") and held(arena, "wooden_axe"), 150, "the bot has its tools")
+    wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
+    assert held(arena, "crafting_table") == 1
+    arena("time set 13500")
+    wait_until(lambda: is_closed_in(arena), 90, "it is in its hut")
+    commander.say("stop")
+    wait_until(lambda: not is_closed_in(arena), 60, "it has opened its hut")
+
+
+def is_closed_in(arena):
+    """On all sides and above."""
+    x, y, z = arena.cell()
+    return not any("Test passed" in arena(f"execute if block ~{x + dx} {y + dy} {z + dz} air")
+                   for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
+
+
 # ---- animals
 
 def animal(arena, name, x, z, data=""):
@@ -1912,6 +1958,23 @@ def grow(server, *places, kind="oak"):
     time.sleep(0.3)  # until the players get it; a message in the chat can come sooner
 
 
+@pytest.mark.alone
+def test_gets_down_from_the_trunk_that_it_has_cut(bot, arena, commander):
+    """The leaves go away meanwhile, and it stands on the rest of the trunk."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} iron_axe")
+    grow(arena, (8, 6), kind="birch")
+    ask(commander, "debug get 1 birch_log", timeout=60)
+    arena(f"fill ~4 {y} 2 ~12 {y + 10} 10 air replace #leaves")
+    top = next(top for top in range(y + 9, y, -1) if "Test passed" in arena(f"execute if block ~8 {top} 6 birch_log"))
+    assert top >= y + 4
+    bot.teleports += 1
+    arena(f"tp {BOT} ~8.5 {top + 1} 6.5", f"tp {COMMANDER} ~0.5 {y} 0.5")
+    commander.say("follow")
+    wait_until(lambda: arena.distance(0.5, 0.5) < 3.5, 40, "the bot is there")
+    assert "cut a way through the tree" in bot.log and arena.health() == 20
+
+
 @pytest.mark.alone  # the bots of the others would take them
 def test_brings_logs(bot, arena, commander):
     """From trees that have grown, and not from the wall of a house."""
@@ -2004,6 +2067,45 @@ def test_picks_up_a_log_that_ends_just_out_of_reach(bot, arena, commander):
     time.sleep(0.5)
     arena(f"summon item ~1.68 {FLOOR} 0.5 {{Item:{{id:oak_log}},PickupDelay:10,Motion:[0.015d,0.18d,0d]}}")
     answer(commander, commander.say("bring 1 logs"), "bring 1 logs finished", 30)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
+
+
+@pytest.mark.parametrize("depth,stairs", [(1, False), (2, False), (2, True)])
+def test_goes_for_logs_only_where_it_can_get_back(bot, arena, commander, depth, stairs):
+    """The tree stands lower. A player jumps one block high, not two. The bot also sees the trees of the other tests."""
+    y, kind = FLOOR, "acacia" if depth == 2 and not stairs else "oak"
+    arena(f"clear {COMMANDER}", f"fill ~3 {y - depth} -20 ~20 {y - 1} 20 air", f"fill ~3 {y - depth - 1} -20 ~20 "
+          f"{y - depth - 1} 20 stone")
+    if stairs:
+        arena(f"setblock ~3 {y - 2} 6 stone")
+    grow_at = f"place feature minecraft:{kind} ~9 {y - depth} 0"
+    arena(f"setblock ~9 {y - depth - 1} 0 grass_block")
+    wait_until(lambda: "Placed" in arena(grow_at), 5, "a tree has grown")
+    time.sleep(0.3)
+    before = commander.say(f"bring 2 {kind}_log")
+    if depth == 1 or stairs:
+        answer(commander, before, "bring 2 oak log finished", 60)
+        wait_until(lambda: logs_of(arena, COMMANDER) == 2, 10)
+    else:
+        answer(commander, before, "I have 0 and cannot get to the other acacia_log that I see, or not back", 60)
+        assert arena.position(BOT)[1] == y
+        arena(f"tp {COMMANDER} ~9 {y - depth} 4")
+        commander.say("follow")
+        wait_until(lambda: arena.distance(9, 4) < 4, 30, "the bot follows down")
+
+
+def test_comes_down_from_a_ledge_for_a_log_on_the_ground(bot, arena, commander):
+    """It cannot get back up, but from the ground it can get to the log and to the commander."""
+    y = FLOOR
+    bot.teleports += 2
+    arena(f"clear {COMMANDER}", f"tp {BOT} ~0.5 {y} -5.5")  # so that nothing is built where it stands
+    time.sleep(0.5)
+    arena(f"fill ~-1 {y} -1 ~1 {y + 2} 1 stone")
+    time.sleep(0.5)  # until the bot has the blocks that it is to stand on
+    arena(f"tp {BOT} ~0.5 {y + 3} 0.5")
+    arena(f"summon item ~6.5 {y} 0.5 {{Item:{{id:oak_log}},PickupDelay:10}}")
+    time.sleep(0.5)
+    answer(commander, commander.say("bring 1 logs"), "bring 1 logs finished", 40)
     wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
 
 

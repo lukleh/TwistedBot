@@ -45,6 +45,7 @@ class BotEntity:
         self.dangers = Dangers()
         self.hazards = Hazards()
         self.hut = None  # that the bot has built around itself
+        self.tree_logs = {}  # of the trees that it has found: {name of the dimension: {coords: state}}
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.placed_bed = None  # where its own bed stands, until it takes it again

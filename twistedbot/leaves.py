@@ -1,6 +1,9 @@
 """Getting out of a tree. While the bot cuts one it climbs on the leaves and into them, and then there may be no way for
 it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something.
 
+The leaves go away when the trunk is cut. Then it can stand on the rest of the trunk, too high to jump down, and cuts
+that below itself.
+
 When it lives alone it also digs itself out of a pit, through earth and stone as they are in nature."""
 
 import heapq
@@ -19,6 +22,7 @@ MAX_CELLS = 600  # through which it looks for a way
 COST_OF_CUTTING = 3  # steps, for each block
 MAX_CUTS = 40
 MAX_FALL_TICKS = 40
+MAX_REMEMBERED = 20000  # logs, that is hundreds of trees
 EARTH = {"dirt", "grass_block", "coarse_dirt", "podzol", "rooted_dirt", "mud", "clay", "moss_block", "snow_block",
          "stone", "granite", "diorite", "andesite", "tuff", "calcite", "dripstone_block", "sandstone", "terracotta",
          "deepslate"}  # sand and gravel would fall on the bot
@@ -27,6 +31,37 @@ FALLS = "sand", "gravel", "_powder", "anvil"  # how the names end
 
 def is_grown_leaf(state):
     return state.name.endswith("_leaves") and state.properties["persistent"] == "false"
+
+
+def remember_tree(world, logs):
+    """Of {coords: state}. Later, without its leaves, nobody can see that the logs were a tree."""
+    known = world.bot.tree_logs.setdefault(world.dimension.name, {})
+    if len(known) > MAX_REMEMBERED:
+        known.clear()
+    known.update(logs)
+
+
+def is_tree_log(world, coords):
+    state = world.bot.tree_logs.get(world.dimension.name, {}).get(coords)
+    return state is not None and state is world.grid.get_state(*coords.tuple)
+
+
+def can_cut(world, coords):
+    if holds_something(world, coords):
+        return False
+    if is_leaf(world.grid, coords) or is_tree_log(world, coords):
+        return True
+    if world.grid.get_state(*coords.tuple).name not in EARTH or not is_alone(world):
+        return False
+    beside = [world.grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
+    above = world.grid.get_state(*coords.offset(dy=1).tuple)
+    return not above.name.endswith(FALLS) and all(s.block_id is not None and not s.fluid_amount for s in beside)
+
+
+def what_is(grid, coords):
+    if is_leaf(grid, coords):
+        return "leaves"
+    return "ground" if grid.get_state(*coords.tuple).name in EARTH else "tree"
 
 
 @need
@@ -45,7 +80,7 @@ async def cut_a_way_out(job):
     way = await way_out(job, start, pocket)
     if way is None:
         raise Failed(Reason.NO_PATH, "I cannot get out of here")
-    through = {"leaves" if is_leaf(grid, coords) else "ground" for _, blocks in way for coords in blocks}
+    through = {what_is(grid, coords) for _, blocks in way for coords in blocks}
     log.msg(f"cut a way through the {' and '.join(sorted(through))} from {start} to {way[-1][0]}")
     for cell, leaves in way:
         for coords in leaves:
@@ -99,7 +134,7 @@ def steps_to(came_from, cell):
 
 
 def steps_from(world, cell):
-    """To the four sides, also up a block, and down through the leaf under the bot."""
+    """To the four sides, also up a block, and down through the leaf or the log under the bot."""
     grid = world.grid
     for dx, dz in utils.cross:
         for dy in 1, 0:
@@ -111,7 +146,7 @@ def steps_from(world, cell):
                 leaves = [coords for coords in way if grid.get_state(*coords.tuple).collision]
                 yield from fall(world, beside, leaves, 0 if dy else MAX_FALL)
     below = cell.offset(dy=-1)
-    if is_leaf(grid, below) and can_pass(world, below):
+    if can_cut(world, below):
         yield from fall(world, below, [below], MAX_FALL - 1)
 
 
@@ -138,17 +173,6 @@ def can_pass(world, coords):
     if state.collision:
         return can_cut(world, coords)
     return not (state.is_harmful or state.fluid_amount)
-
-
-def can_cut(world, coords):
-    state = world.grid.get_state(*coords.tuple)
-    if is_grown_leaf(state):
-        return not holds_something(world, coords)
-    if state.name not in EARTH or not is_alone(world) or holds_something(world, coords):
-        return False
-    beside = [world.grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
-    above = world.grid.get_state(*coords.offset(dy=1).tuple)
-    return not above.name.endswith(FALLS) and all(s.block_id is not None and not s.fluid_amount for s in beside)
 
 
 async def cut(job, coords):

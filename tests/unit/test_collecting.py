@@ -379,11 +379,12 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
 
     def count_search(self):
         yield from search(self)
-        searches.append(self.path is not None)
+        if self.both_ways:  # the others are for ways that go only there
+            searches.append(self.path is not None)
     monkeypatch.setattr(AStar, "__iter__", count_search)
     world.chat.process_command_line("bring 6 logs")
     play(world, server, 6000)
-    assert "I have 5 and cannot get to the other logs that I see" in said(world)
+    assert "I have 5 and cannot get to the other logs that I see, or not back" in said(world)
     assert searches.count(False) == 1
 
 
@@ -796,7 +797,8 @@ def test_says_that_it_cannot_get_to_the_trees(world, server, monkeypatch):
     monkeypatch.setattr(moving, "AStar", lambda *args: searches.append(AStar(*args)) or searches[-1])
     outcome = bring(world, server, 1)
     assert outcome.reason is Reason.NO_PATH and "cannot get to the other logs that I see" in outcome.detail
-    assert len(searches) == 1 and not searches[0].was_cut_off
+    assert [search.was_cut_off for search in searches
+            if search.path is None and search.both_ways] == [False]  # the others are for ways that go only there
 
 
 def test_restart_while_it_hands_over(world, server):
@@ -1235,6 +1237,125 @@ def test_tree_with_a_bent_trunk(world, server):
     fill(world.grid, (6, 5, 5), (6, 6, 5), "acacia_log", axis="y")
     fill(world.grid, (4, 7, 3), (8, 7, 7), "acacia_leaves", **LEAVES)
     assert finds(world) == [6]
+
+
+def step_down(world, x, depth):
+    """The ground is lower from the x on."""
+    fill(world.grid, (-32, 1, -32), (x - 1, depth, 31), "stone")
+
+
+@pytest.mark.parametrize("depth,stairs,is_possible", [(1, False, True), (2, False, False), (3, False, False),
+                                                      (2, True, True)])
+def test_goes_for_logs_only_where_it_can_get_back(world, server, depth, stairs, is_possible):
+    step_down(world, 4, depth)
+    if stairs:
+        fill(world.grid, (4, 1, 9), (4, 1, 9), "stone")
+    tree(world.grid, 10, 0)
+    world.bot.bot_object.set_xyz(0.5, 1 + depth, 0.5)
+    world.commander.entity.position = Vector(-3.5, 1 + depth, 0.5)
+    outcome = bring(world, server, 2)
+    if is_possible:
+        assert outcome.reason is None
+    else:
+        assert outcome.detail == "I have 0 and cannot get to the other logs that I see, or not back"
+        assert server.broken == [] and world.bot.bot_object.y == 1 + depth
+
+
+def test_comes_down_from_a_ledge_to_the_commander(world, server):
+    """There it can get back to them from the trees."""
+    fill(world.grid, (-1, 1, -1), (1, 3, 1), "stone")
+    tree(world.grid, 10, 0)
+    world.bot.bot_object.set_xyz(0.5, 4, 0.5)
+    assert bring(world, server, 2).reason is None
+
+
+def test_says_that_the_logs_have_fallen_where_it_does_not_go(world, server):
+    """The tree stands below an edge, and the bot cuts it from above."""
+    step_down(world, 6, 2)
+    tree(world.grid, 7, 0, height=7)
+    world.bot.bot_object.set_xyz(0.5, 3, 0.5)
+    world.commander.entity.position = Vector(-3.5, 3, 0.5)
+    outcome = bring(world, server, 3)
+    lying = sum(e.data["item"].count for e in world.entities.entities.values() if e.name == "item")
+    assert lying > 0 and f"{lying} logs lie where I cannot get to, or not back" in outcome.detail
+    assert world.bot.bot_object.position.y == 3
+
+
+def lying_logs(world):
+    return sum(e.data["item"].count for e in world.entities.entities.values() if e.name == "item" and "item" in e.data)
+
+
+def tall_trees_below_an_edge(world, commander, places=(0, 5)):
+    step_down(world, 6, 2)
+    for z in places:
+        tree(world.grid, 7, z, height=7)
+    world.bot.bot_object.set_xyz(0.5, 3, 0.5)
+    world.commander.entity.position = Vector(*commander)
+
+
+@pytest.mark.parametrize("commander", [-3.5, -12.5])
+def test_comes_down_from_a_ledge_for_logs_on_the_ground(world, server, commander):
+    """There are no trees. From the farther commander it does not see the log any more."""
+    fill(world.grid, (-1, 1, -1), (1, 3, 1), "stone")
+    server.drop("oak_log", Vector(6.5, 1, 0.5))
+    world.bot.bot_object.set_xyz(0.5, 4, 0.5)
+    world.commander.entity.position = Vector(commander, 1, 0.5)
+    assert bring(world, server, 1).reason is None
+
+
+def test_many_logs_that_have_fallen_where_it_does_not_go_are_not_gone(world, server):
+    tall_trees_below_an_edge(world, (-3.5, 3, 0.5))
+    outcome = bring(world, server, 3)
+    lying = lying_logs(world)
+    assert lying == len(logs_broken(server)) == collecting.MAX_MISSING + 1  # it does not cut more and more of them
+    assert f"{lying} logs lie where I cannot get to, or not back" in outcome.detail and "gone" not in outcome.detail
+    assert world.bot.bot_object.position.y == 3
+
+
+def test_says_how_many_are_gone_and_how_many_lie_there(world, server):
+    drop, number = server.drop, itertools.count()
+    server.drop = lambda *args: next(number) % 3 and drop(*args)
+    tall_trees_below_an_edge(world, (-3.5, 3, 0.5))
+    outcome = bring(world, server, 3)
+    assert lying_logs(world) == 6 and "of the 9 logs that I have cut 3 are gone" in outcome.detail
+    assert "6 logs lie where I cannot get to, or not back" in outcome.detail
+
+
+@pytest.mark.parametrize("commander,held", [(12.5, 0), (28.5, 0), (28.5, 1)])
+def test_comes_down_for_many_logs_that_it_has_cut_from_a_ledge(world, server, commander, held):
+    """With a stack to put them on it cuts many before it tries to pick them up. It goes back for all of them."""
+    if held:
+        world.inventory.set_slot(0, 20, stack("oak_log", held))
+    tall_trees_below_an_edge(world, (commander, 1, 0.5), (0, 17, 20))
+    assert bring(world, server, 21 + held, ticks=12000).reason is None
+
+
+def test_goes_a_long_way_back(world, server):
+    """Longer than what the search looks at. The bot has come so far from one tree to the next."""
+    for x, start, end in ((4, -32, 25), (10, -25, 31), (16, -32, 25)):
+        fill(world.grid, (x, 1, start), (x, 3, end), "stone")
+    for x in (7, 13, 20):
+        tree(world.grid, x, 0)
+    assert bring(world, server, 12, ticks=8000).reason is None
+
+
+def test_goes_back_the_way_it_came_when_the_search_is_cut_off(world, server, monkeypatch):
+    """The commander is behind a long wall with one gap at its end."""
+    fill(world.grid, (4, 1, -32), (4, 3, 18), "stone")
+    tree(world.grid, 12, 0)
+    monkeypatch.setattr(config, "PATHFIND_MAX_NODES", 5000)
+    searches = []
+
+    def cut_off_on_the_way_back(astar):
+        searches.append(astar.among)
+        if world.commander.entity.position.x < 4 < astar.start.x and astar.among is None and not astar.both_ways:
+            monkeypatch.setattr(config, "PATHFIND_MAX_NODES", 100)
+        yield from search(astar)
+        monkeypatch.setattr(config, "PATHFIND_MAX_NODES", 5000)
+    search = AStar.__iter__
+    monkeypatch.setattr(AStar, "__iter__", cut_off_on_the_way_back)
+    assert bring(world, server, 2).reason is None
+    assert any(searches)
 
 
 # ---- and what else can go wrong

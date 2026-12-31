@@ -29,9 +29,9 @@ async def explore(job):
     places = job.bot.explored.setdefault(job.world.dimension.name, [])
     has_got_out = False
     for _ in range(MAX_ATTEMPTS):
-        await job.until(lambda: grid.standing_on(job.body.aabb), MAX_LANDING_TICKS, Reason.MOVED, "in the air")
+        await lands(job)
         await get_free(job)
-        start = grid.standing_on(job.body.aabb)
+        start = await lands(job)
         path = await way_to_new_place(job, start, places)
         if start != grid.standing_on(job.body.aabb):
             log.msg("moved during the search")
@@ -62,6 +62,12 @@ async def explore(job):
 
 def is_land(state):
     return state.can_stand and not state.block.is_water
+
+
+async def lands(job):
+    """The cell where the bot stands then."""
+    return await job.until(lambda: job.world.grid.standing_on(job.body.aabb), MAX_LANDING_TICKS, Reason.MOVED,
+                           "in the air")
 
 
 async def way_to_new_place(job, start, places):
