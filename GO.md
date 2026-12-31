@@ -27,6 +27,10 @@ Kept is the behaviour that was proven: the recordings of the official server, it
 - A plugin is a function that gets the bot and registers commands, needs, alarms and handlers of events. There are no global tables, so each test has its own bot.
 - A bug in a skill, an alarm or a plugin is written to the log with its place, and the bot goes on.
 
+## What belongs to the move
+
+What the bot in Python does, and what it needs for seeing only what a player sees. Nothing else: new ideas go to `PLANNER.md` and wait. Cases from live runs too, unless the bot dies of them or is stuck for good.
+
 ## What the bot knows
 
 The bot knows what a player would know: what was in view from where it has been. The server sends more, such as ore inside the rock, closed caves and mobs behind a wall.
