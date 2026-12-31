@@ -2,11 +2,15 @@ package skills
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -16,6 +20,7 @@ const (
 	tableFallTicks = 15 // until what falls from a block can be picked up
 	tableFallsNear = 5  // blocks
 	workshopSize   = 3  // cells around the bot where it places something
+	yardOfHome     = 8  // blocks around the entrance where it digs no hole for that
 )
 
 // isNamed is for functions that ask whether a block or an item is the one.
@@ -58,9 +63,12 @@ func craftAtTable(item string, count int) bot.Order {
 	}}
 }
 
-// placeOwn on the ground near the bot. It returns where.
+// placeOwn on the ground near the bot, or in a hole that it digs for it. It returns where.
 func placeOwn(j *bot.Job, item string) geom.Cell {
 	cell, ok := roomForBlock(j.Bot)
+	if !ok {
+		cell, ok = digRoom(j)
+	}
 	if !ok {
 		routine.Fail(routine.NotFound, "there is no room for my %s", item)
 	}
@@ -88,6 +96,105 @@ func roomForBlock(b *bot.Bot) (best geom.Cell, ok bool) {
 		}
 	}
 	return best, ok
+}
+
+// digRoom in a wall beside the bot, such as on its stairs, where no cell is free. It takes the hole from the last time
+// when there is one.
+func digRoom(j *bot.Job) (cell geom.Cell, ok bool) {
+	b := j.Bot
+	again(j, func() {
+		standStill(j)
+		if cell, ok = holeBeside(b, standsOn(b)); !ok || isNothing(b.Grid.At(cell)) {
+			return
+		}
+		chosen, isSeen := onBlock(cell)(&b.Grid.View, b.Body.Eyes())
+		if !isSeen {
+			routine.Fail(routine.Moved, "it cannot be reached from here any more")
+		}
+		ground := soilOf(b, &b.Grid.View, "")
+		dig(j, cell, chosen.point, func() bool {
+			return isDroppedWith(b, b.Grid.At(cell)) && ground.whyDigNoHole(cell).isAllowed()
+		})
+	})
+	return cell, ok
+}
+
+// holeBeside the bot is the one that is dug the soonest with what it has, of those the nearest to its eyes. Only right
+// beside it, or it would not get back what it places there.
+func holeBeside(b *bot.Bot, here spot) (best geom.Cell, ok bool) {
+	if !here.found || housingOf(b).isClosedIn(b) {
+		return best, false
+	}
+	view, eyes := &b.Grid.View, b.Body.Eyes()
+	ground, space, notes, result := soilOf(b, view, ""), path.NewSpace(view), newDigNotes(), "none"
+	least, nearest := math.Inf(1), math.Inf(1)
+	for _, side := range sidesOfCell {
+		for y := -1; y <= 1; y++ {
+			cell, ticks := here.cell.Add(side).Offset(0, y, 0), 0.0
+			state, no := b.Grid.At(cell), noDig{}
+			switch _, isSeen := onBlock(cell)(view, eyes); {
+			case space.At(cell).CanStand: // also through grass
+				no = noDig{why: "somebody could go there", at: cell}
+			case isNothing(state):
+				no = ground.whyNoHole(cell)
+			case !isSeen:
+				no = noDig{why: "the bot does not see it from here", at: cell}
+			default:
+				no, ticks = ground.whyDigNoHole(cell), ticksWithBest(b, state)
+			}
+			if !no.isAllowed() {
+				notes.add(view, here.cell, cell, no)
+				continue
+			}
+			away := distanceToBlock(eyes, cell)
+			if ticks < least || ticks == least && away < nearest {
+				best, least, nearest, ok, result = cell, ticks, away, true, "found"
+			}
+		}
+	}
+	notes.write("a hole to place something in", here.cell, result, 3*len(sidesOfCell), nil)
+	return best, ok
+}
+
+// ticksWithBest is how long it takes to dig the block with the best tool that the bot has.
+func ticksWithBest(b *bot.Bot, state *blocks.State) float64 {
+	most := digProgress(b, state, protocol.Stack{})
+	for _, slot := range b.Inventory.Occupied() {
+		most = max(most, digProgress(b, state, b.Inventory.Slots[slot]))
+	}
+	return math.Ceil(1 / most)
+}
+
+// whyNoHole is why nothing can stand in the cell: it needs firm ground that the bot has seen, and nothing may flow or
+// fall into it.
+func (s *soil) whyNoHole(cell geom.Cell) noDig {
+	below := cell.Offset(0, -1, 0)
+	if floor := s.At(below); !floor.IsFull || floor.IsHarmful {
+		return noDig{why: "this is no firm ground", at: below}
+	}
+	for _, side := range touching {
+		if s.has(s.At(cell.Add(side)), isFalling) {
+			return noDig{why: "this can fall", at: cell.Add(side)}
+		}
+	}
+	return s.whyUnsafe(cell)
+}
+
+// whyDigNoHole is why the bot must not make a hole of the block.
+func (s *soil) whyDigNoHole(cell geom.Cell) noDig {
+	if s.home != nil && s.home.Entrance.Distance(cell) <= yardOfHome {
+		return noDig{why: "it is at the home of the bot", at: cell}
+	}
+	if no := s.whyNoHole(cell); !no.isAllowed() {
+		return no
+	}
+	if no := s.whyNotClear(cell); !no.isAllowed() {
+		return no
+	}
+	if closesAWay(s.View, []geom.Cell{cell}) {
+		return noDig{why: wouldClose, at: cell}
+	}
+	return noDig{}
 }
 
 // takeAway what the bot has placed itself, if it is still there, and picks it up.
