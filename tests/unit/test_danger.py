@@ -1,10 +1,13 @@
 """Mobs that attack the bot. The numbers and the order of the packets are those of the official server."""
 
+import math
+
 import pytest
 from builder import fill, make_grid
 from fakes import came, said, stack
+from test_moving import rough_terrain
 
-from twistedbot import danger, gamedata
+from twistedbot import danger, gamedata, packets
 from twistedbot.entities import Entity
 from twistedbot.utils import Vector
 
@@ -250,7 +253,7 @@ def test_runs_through_the_water_when_there_is_nothing_else(field):
 
 def test_does_not_wait_for_a_zombie_that_was_fenced_in_after_the_flight(field):
     mob(field, "zombie", 5.5)
-    run(field, 15)
+    run(field, 5)
     assert field.bot.jobs.urgent is not None
     fill(field.grid, (4, 1, -1), (6, 2, 1), "oak_fence")
     fill(field.grid, (5, 1, 0), (5, 2, 0), "air")
@@ -260,3 +263,366 @@ def test_does_not_wait_for_a_zombie_that_was_fenced_in_after_the_flight(field):
         run(field, 1)
         busy += field.bot.jobs.urgent is not None
     assert busy < 60
+
+
+def commands(world):
+    return [body[-2] for name, body in world.protocol.sent if name == "player_command"]
+
+
+@pytest.mark.parametrize("food,fastest,sent", [
+    (20, 0.28, [packets.START_SPRINTING, packets.STOP_SPRINTING]), (6, 0.215, [])])
+def test_sprints_away_unless_it_is_hungry(field, food, fastest, sent):
+    """[LocalPlayer.hasEnoughFoodToSprint] The speeds are those of the official code in a second: 5.6 and 4.3."""
+    field.bot.status.food = food
+    mob(field, "creeper", 5.5)
+    body, speeds = field.bot.bot_object, []
+    for _ in range(100):
+        before = body.position
+        run(field, 1)
+        speeds.append(body.position.distance(before))
+    assert max(speeds) == pytest.approx(fastest, abs=0.003)
+    assert field.bot.jobs.urgent is None and commands(field)[:1] + commands(field)[-1:] == sent
+
+
+def test_does_not_stop_on_its_way(field):
+    """It did, to look for the next part of the way, and who was right behind it had it then."""
+    creeper = mob(field, "creeper", 4)
+    body, slow = field.bot.bot_object, []
+    run(field, 15)
+    for tick in range(100):  # more than one part of the way
+        before = body.position
+        run(field, 1)
+        creeper.position = creeper.position.offset(-0.27, 0, 0)
+        if body.position.distance(before) < 0.2:
+            slow.append(tick)
+    assert slow == [] and body.position.distance(creeper.position) > 4
+
+
+def test_first_step_away_does_not_wait_for_the_plan(field, monkeypatch):
+    """On a busy computer the plan takes many ticks, and a mob that is near hits again meanwhile."""
+    async def slow_way_out(job, *args):
+        for _ in range(15):
+            await job.tick()
+        return await way_out(job, *args)
+    way_out = danger.way_out
+    monkeypatch.setattr(danger, "way_out", slow_way_out)
+    mob(field, "creeper", 2.5)
+    run(field, 8)
+    assert field.bot.bot_object.x < -0.5
+
+
+def test_first_step_away_does_not_lead_into_a_dead_end(field):
+    fill(field.grid, (-4, 1, -1), (0, 3, 1), "stone")
+    fill(field.grid, (-3, 1, 0), (0, 3, 0), "air")
+    enemies = [(mob(field, "creeper", 2.5), danger.MOBS["creeper"])]
+    assert danger.first_step(field.grid, Vector(0, 1, 0), enemies) is None
+    fill(field.grid, (-4, 1, -1), (0, 3, 1), "air")
+    assert danger.first_step(field.grid, Vector(0, 1, 0), enemies)[1].x == -1
+
+
+@pytest.fixture
+def west(monkeypatch):
+    """The first way it finds leads straight to the west. The function in the list is called before that."""
+    before, way_out, is_first = [], danger.way_out, [True]
+
+    async def way(job, start, enemies):
+        if is_first.pop() if is_first else False:
+            for action in before:
+                action()
+                await job.tick()
+            return [Vector(x, 1, 0) for x in range(0, -10, -1)]
+        return await way_out(job, start, enemies)
+    monkeypatch.setattr(danger, "way_out", way)
+    return before
+
+
+def test_first_step_away_does_not_lead_to_another_mob(field):
+    """The bot chose it, saw that it leads to the second one, and stood there for ever."""
+    mobs = [mob(field, "creeper", 2.5), mob(field, "creeper", -2.5, -0.5, eid=21)]
+    run(field, 40)
+    assert min(field.bot.bot_object.position.distance(entity.position) for entity in mobs) > 6
+
+
+@pytest.mark.parametrize("x,is_past", [(6.5, False), (3.5, True), (-0.5, False)])
+def test_way_may_lead_towards_a_mob_that_is_far(field, x, is_past):
+    enemies = [(mob(field, "creeper", x), danger.MOBS["creeper"])]
+    assert danger.leads_past(enemies, *[Vector(x, 1, 0) for x in range(3)]) == is_past
+
+
+@pytest.mark.parametrize("x", [0.02, 0.3, 0.45, 0.55, -0.2])
+def test_does_not_run_through_a_mob_in_its_own_cell(field, x):
+    """In a corridor. The middle of the cell and the next one were as far from the mob, but it was between them and the
+    bot."""
+    for z in (-1, 1):
+        fill(field.grid, (-20, 1, z), (10, 3, z), "stone")
+    body = field.bot.bot_object
+    body.set_xyz(3.72, 1, 0.5)
+    mob(field, "creeper", 6.5)
+    while body.x >= 1:
+        run(field, 1)
+    mob(field, "creeper", x, eid=21)
+    for _ in range(60):
+        run(field, 1)
+        assert body.x > 0.6  # it needs some way to stop
+
+
+@pytest.mark.parametrize("x,z,is_past", [(0.02, 0.5, True), (0.02, 0.75, True), (0.97, 1.0, False), (1.3, 0.5, False),
+                                         (-2.4, 0.5, True), (0.3, 1.4, False)])
+def test_first_part_of_the_way_begins_at_the_body(field, x, z, is_past):
+    """From the east side of the cell to the west."""
+    enemies = [(mob(field, "creeper", x, z), danger.MOBS["creeper"])]
+    assert danger.leads_past(enemies, Vector(0, 1, 0), Vector(-1, 1, 0), body=Vector(0.97, 1, 0.5)) == is_past
+
+
+def test_leaves_the_cell_of_a_mob_that_is_beside_it(field):
+    """At both sides of the bot, and in the way to neither side."""
+    mobs = [mob(field, "creeper", 0.9), mob(field, "creeper", 0.1, 0.45, eid=21)]
+    run(field, 40)
+    assert min(field.bot.bot_object.position.distance(entity.position) for entity in mobs) > 6
+
+
+def test_first_step_away_begins_at_the_body(field):
+    """The best cell for who stands in the middle is behind the mob for the bot, which stood there for ever."""
+    body = field.bot.bot_object
+    body.set_xyz(0.97, 1, 0.5)
+    creeper = mob(field, "creeper", 0.55)
+    run(field, 40)
+    assert body.x > 5 and body.position.distance(creeper.position) > 5
+
+
+def test_plan_and_run_agree_when_it_goes_to_the_middle_first(field):
+    """The bot has to go around the cactus, a little towards the mob."""
+    fill(field.grid, (-1, 1, 1), (-1, 1, 1), "cactus")
+    body = field.bot.bot_object
+    body.set_xyz(0.2, 1, 0.95)
+    creeper = mob(field, "creeper", 1.7, 0.6)
+    run(field, 40)
+    assert body.position.distance(creeper.position) > 6
+
+
+def test_plan_and_run_agree_beside_a_step(field):
+    """The way up to the west is longer, but the mob is in front of it. The bot is not in the middle of its cell."""
+    fill(field.grid, (-20, 1, -1), (4, 4, 1), "stone")
+    fill(field.grid, (0, 1, 0), (3, 4, 0), "air")
+    fill(field.grid, (-20, 2, 0), (-1, 4, 0), "air")
+    body = field.bot.bot_object
+    body.set_xyz(0.65, 1, 0.5)
+    mob(field, "creeper", 0.35, 0.75)
+    run(field, 40)
+    assert body.x > 3
+
+
+def test_leaves_a_block_on_the_side_away_from_the_mob(field):
+    """It stands on the edge there. The middle of the block is nearer to the mob."""
+    fill(field.grid, (2, 1, 0), (2, 1, 0), "stone")
+    body = field.bot.bot_object
+    body.set_xyz(1.82, 2, 0.5)
+    creeper = mob(field, "creeper", 3.31)
+    run(field, 40)
+    assert body.position.distance(creeper.position) > 6
+
+
+def test_plan_knows_that_the_bot_goes_to_the_middle_first(field):
+    """It does before a step up. The way there is longer, but the mob is between the bot and the middle."""
+    fill(field.grid, (-20, 1, -4), (1, 4, 1), "stone")
+    fill(field.grid, (0, 1, -3), (0, 4, 0), "air")
+    fill(field.grid, (-20, 2, 0), (-1, 4, 0), "air")
+    body = field.bot.bot_object
+    body.set_xyz(0.5, 1, 0.15)
+    mob(field, "creeper", 0.55, 0.35)
+    run(field, 40)
+    assert body.z < -2
+
+
+def test_does_not_run_through_a_mob_that_came_while_it_planned(field, west):
+    for z in (-1, 1):
+        fill(field.grid, (-20, 1, z), (10, 3, z), "stone")
+    body = field.bot.bot_object
+    body.set_xyz(0.97, 1, 0.5)
+    mob(field, "creeper", 5.2)
+    west.append(lambda: mob(field, "creeper", 0.55, eid=21))
+    for _ in range(40):
+        run(field, 1)
+        assert body.x > 0.6
+
+
+@pytest.mark.parametrize("y,is_past", [(1, True), (2.5, True), (-0.5, True), (-1, False), (4, False)])
+def test_mob_above_or_below_is_not_in_the_way(field, y, is_past):
+    enemies = [(mob(field, "creeper", 0.1, y=y), danger.MOBS["creeper"])]
+    assert danger.leads_past(enemies, Vector(0, 1, 0), Vector(-1, 1, 0), body=Vector(0.97, 1, 0.5)) == is_past
+
+
+@pytest.mark.parametrize("seed", [74, 217, 539])
+def test_does_not_touch_harm_when_it_runs_away(field, seed):
+    """The whole bot, which does not sprint in the air, on the terrain of the tests of walking."""
+    grid = field.dimension.grid = field.sign_waypoints.grid = rough_terrain(seed, "cactus")
+    fill(grid, (-5, 1, 1), (-1, 3, 1), "air")
+    body = field.bot.bot_object
+    body.set_xyz(0.5, 1, 1.5)
+    run(field, 5)
+    mob(field, "creeper", -4, 1.5)
+    for _ in range(150):
+        run(field, 1)
+        for block in grid.blocks_in_aabb(body.aabb.expand(-1e-5, -1e-5, -1e-5)):
+            assert not block.state.is_harmful, f"the bot at {body.position} touches {block}"
+    assert body.x > 10
+
+
+def test_does_not_sprint_in_a_jump(field):
+    """Also not on the way up. It pushes the bot on, and the plan does not know that."""
+    fill(field.grid, (-60, 0, -60), (60, 0, 60), "air")
+    fill(field.grid, (-6, 0, 0), (3, 0, 0), "stone")
+    fill(field.grid, (4, 1, 0), (4, 1, 5), "stone")
+    body, highest = field.bot.bot_object, 0
+    mob(field, "creeper", -3)
+    for _ in range(40):
+        run(field, 1)
+        if body.y > 1 and not body.on_ground:
+            highest = max(highest, body.y)
+            assert not field.bot.was_sprinting
+    assert highest > 2
+
+
+def test_plans_again_after_a_blow_on_the_way(field, west):
+    """It went back to the way from which the blow had thrown it."""
+    mob(field, "creeper", 5)
+    run(field, 12)
+    body = field.bot.bot_object
+    body.set_xyz(body.x, body.y, body.z + 2)
+    field.bot.dangers.on_hit(None, field.game_ticks)
+    run(field, 10)
+    assert body.z > 2.4
+
+
+def test_plans_again_after_a_blow_while_it_plans(field, west):
+    mob(field, "creeper", 5)
+    body = field.bot.bot_object
+    west.append(lambda: body.set_xyz(0.5, 1, 2.5))
+    run(field, 12)
+    assert body.x < 0 and body.z > 2.4
+
+
+def test_does_not_stop_between_two_ways(field, west):
+    creeper = mob(field, "creeper", 5)
+    run(field, 12)
+    creeper.position = field.bot.bot_object.position.offset(3, 0, 0)
+    field.bot.dangers.on_hit(None, field.game_ticks)
+    before = field.bot.bot_object.position
+    run(field, 1)
+    assert field.bot.bot_object.position.distance(before) > 0.2
+
+
+def test_does_not_go_to_a_mob_beside_the_next_cell(field, west):
+    mob(field, "creeper", 5)
+    body = field.bot.bot_object
+    while body.x > -0.5:
+        run(field, 1)
+    other = mob(field, "creeper", -1.35, 1.5, eid=21)
+    before = nearest = body.position.distance(other.position)
+    for _ in range(12):
+        run(field, 1)
+        nearest = min(nearest, body.position.distance(other.position))
+    assert nearest > before - 0.15  # what it needs to stop
+
+
+def test_does_not_stop_for_a_mob_right_behind_it(field, west):
+    """In a corridor, where it cannot go on before it has a plan."""
+    for z in (-1, 1):
+        fill(field.grid, (-20, 1, z), (5, 3, z), "stone")
+    west.append(lambda: None)
+    body = field.bot.bot_object
+    creeper, slow = mob(field, "creeper", 5), []
+    run(field, 8)
+    for tick in range(20):
+        before = body.position
+        creeper.position = Vector(body.x + 1.3, 1, body.z)
+        run(field, 1)
+        if body.position.distance(before) < 0.2:
+            slow.append(tick)
+    assert slow == []
+
+
+def test_does_not_go_to_the_middle_first_on_open_ground(field, west):
+    """That was a step towards the mob."""
+    mob(field, "creeper", 5)
+    body, most = field.bot.bot_object, 0.05
+    body.set_xyz(most, 1, 0.5)
+    for _ in range(8):
+        run(field, 1)
+        most = max(most, body.x)
+    assert body.x < -0.5 and most <= 0.05
+
+
+def test_goes_to_the_middle_first_where_something_is_in_the_way(field, west):
+    fill(field.grid, (-1, 1, 1), (-1, 1, 1), "cactus")
+    mob(field, "creeper", 5)
+    body = field.bot.bot_object
+    body.set_xyz(0.5, 1, 0.95)
+    for _ in range(15):
+        run(field, 1)
+        assert body.aabb.min_x > 0 or body.aabb.max_z < 1
+    assert body.x < -1
+
+
+def test_looks_for_another_way_when_a_mob_comes_in_front_of_it(field):
+    mob(field, "creeper", 4)
+    body = field.bot.bot_object
+    run(field, 15)
+    way = body.velocities
+    other = mob(field, "creeper", body.x + 5 * math.copysign(1, way.x), body.z, eid=21)
+    nearest = 9
+    for _ in range(60):
+        run(field, 1)
+        nearest = min(nearest, body.position.distance(other.position))
+    assert nearest > 2.5
+
+
+@pytest.mark.parametrize("name,data,is_danger", [
+    ("polar_bear", {"health": 30.0}, True), ("wolf", {"health": 8.0}, True), ("polar_bear", {"health": 0.0}, False),
+    ("polar_bear", {}, True),  # the server does not send what is usual, and that is a health of 1
+    ("player", {"health": 20.0}, False), ("tnt", {}, False)])
+def test_whoever_hits_the_bot_is_a_danger(field, name, data, is_danger):
+    entity = mob(field, name, 2)
+    entity.data.update(data)
+    assert names(field) == []
+    field.bot.dangers.on_hit(entity, field.game_ticks)
+    assert names(field) == [name] * is_danger
+
+
+@pytest.mark.parametrize("bear_at,cub_at,is_danger", [
+    (10, 14, True), (10, 18, True), (10, 20, False), (13, 14, False), (10, None, False)])
+def test_grown_bear_is_a_danger_near_its_cub(field, bear_at, cub_at, is_danger):
+    mob(field, "polar_bear", bear_at)
+    if cub_at is not None:
+        mob(field, "polar_bear", cub_at, eid=21).data["baby"] = True
+    assert names(field) == ["polar_bear"] * is_danger
+
+
+def test_two_cubs_are_no_danger(field):
+    for eid, x in (20, 3), (21, 5):
+        mob(field, "polar_bear", x, eid=eid).data["baby"] = True
+    assert names(field) == []
+
+
+def test_runs_from_a_bear_with_a_cub_before_it_comes(field):
+    bear = mob(field, "polar_bear", 10)
+    mob(field, "polar_bear", 12, eid=21).data["baby"] = True
+    nearest = 10
+    for _ in range(200):
+        follow(field, bear, 1, speed=0.21)
+        nearest = min(nearest, field.bot.bot_object.position.distance(bear.position))
+    assert nearest > 4
+
+
+def test_runs_from_who_shoots_from_afar(field):
+    blaze = mob(field, "blaze", 19.5)
+    field.bot.dangers.on_hit(blaze, field.game_ticks)
+    run(field, 60)
+    assert field.bot.bot_object.position.distance(blaze.position) > 22
+
+
+def test_runs_from_a_bear_also_when_it_was_not_hit_for_long(field):
+    bear = mob(field, "polar_bear", 2)
+    bear.data["health"] = 30.0
+    field.bot.dangers.on_hit(bear, field.game_ticks)
+    assert follow(field, bear, 400) > 21

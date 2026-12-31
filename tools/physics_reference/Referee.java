@@ -27,8 +27,8 @@ import net.minecraft.world.level.block.Block;
  * Run through run.py, never by hand.
  *
  * Input, one command in a line: "A seed" a new empty arena, "B x y z state" a block, "P name value" an attribute,
- * "S x y z" the player starts here, "V x y z" its velocity changes, as after a hit, "K x z jump sneak" one tick with
- * these keys. The direction is the one in the world, because the player looks to the south.
+ * "S x y z" the player starts here, "V x y z" its velocity changes, as after a hit, "K x z jump sneak sprint" one
+ * tick with these keys. The direction is the one in the world, because the player looks to the south.
  * Output: "A", and for each tick "T x y z vx vy vz onGround", "W x y z state" for each block that changed after it.
  */
 public class Referee {
@@ -179,6 +179,7 @@ public class Referee {
         double factor = sneaks ? player.getAttributeValue(Attributes.SNEAKING_SPEED) : 1;
         player.setShiftKeyDown(sneaks);
         player.setJumping(f[3].equals("1"));
+        player.setSprinting(f[5].equals("1"));
         player.xxa = (float) (Double.parseDouble(f[1]) * factor);
         player.zza = (float) (Double.parseDouble(f[2]) * factor);
         player.setOldPosAndRot();
