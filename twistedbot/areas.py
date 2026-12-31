@@ -19,6 +19,7 @@ from .utils import Vector
 SIZE = 16
 CELLS_PER_ITERATION = 8  # how much is done before others get a chance to run
 SIDEWAYS, UP_OR_DOWN = 1, 5  # so far from a block are the steps that it can change
+A_FEW = 5000  # cells to divide before a search from cell to cell goes on
 MAX_NEW = 20000  # cells in the sections that one search divides, about two seconds; the next one goes on from there
 WET = 0.5  # share of the cells in water, from which it counts as water
 
@@ -150,8 +151,9 @@ class Route:
     areas on the way, or None. When it `is_done`, there is no way where something is loaded; `closed` are the areas that
     the bot can get to."""
 
-    def __init__(self, areas, start, goals, both_ways=False):
+    def __init__(self, areas, start, goals, both_ways=False, max_new=None):
         self.areas, self.start, self.goals, self.both_ways = areas, start, goals, both_ways
+        self.max_new = MAX_NEW if max_new is None else max_new  # cells
         self.cells, self.closed, self.is_done = None, set(), False
 
     def size(self):
@@ -188,7 +190,7 @@ class Route:
                     continue
                 key = section_of(cell)
                 is_new = key not in self.areas.sections
-                if is_new and new > MAX_NEW:
+                if is_new and new >= self.max_new:
                     return
                 divided = yield from self.areas.divide(key)
                 new += divided.size * is_new

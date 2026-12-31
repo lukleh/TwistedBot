@@ -17,6 +17,7 @@ is loaded, and takes the best way there. The table says for each kind:
     right     how many of the answers are right: a way where there is one, and none where there is none
     longer    how much longer than the best way those are that it has found, on average, in percent
     median    seconds of computing for a way; 95% and most are for the slow ones
+    again     the slowest one when it searches the same way once more
     stands    how long the bot would stand for the slowest one, as it computes only in a part of each tick
 
 With --source it measures another checkout, for example the one before a change, by the same rules.
@@ -49,7 +50,7 @@ TICK = 0.05
 USUAL = "false", "y", "north", "lower", "bottom"  # what the properties of a block are when it is not saved
 FAR = 200  # as long as the way there may be, with what water costs
 REACH = 4  # blocks from the feet to an ore
-SCORES = ["right", "longer", "median", "95%", "most", "stands"]
+SCORES = ["right", "longer", "median", "95%", "most", "again", "stands"]
 
 
 # ---- the ground
@@ -247,9 +248,12 @@ def measure(world, name, source):
         begin = time.process_time()
         path = asyncio.run(moving.find_path(job, start, goals, area=area))
         seconds = time.process_time() - begin
+        begin = time.process_time()
+        asyncio.run(moving.find_path(job, start, goals, area=area and moving.Area()))
+        again = time.process_time() - begin
         results.append({"place": name, "kind": kind, "start": start.tuple, "goal": goals[0].tuple, "goals": len(goals),
                         "seconds": round(seconds, 4), "best": best, "cost": path and truth.cost_of(path),
-                        "stands": round(seconds / jobs.SEARCH_TIME * TICK, 2)})
+                        "again": round(again, 4), "stands": round(seconds / jobs.SEARCH_TIME * TICK, 2)})
     return results, len(truth.steps)
 
 
@@ -261,7 +265,9 @@ def scores_of(results):
     right = sum((result["cost"] is None) == (result["best"] is None) for result in results)
     return {"right": f"{right}/{len(results)}", "longer": f"{100 * statistics.mean(longer):.1f}%" if longer else "-",
             "median": f"{statistics.median(seconds):.3f}", "95%": f"{seconds[int(0.95 * len(seconds))]:.2f}",
-            "most": f"{seconds[-1]:.2f}", "stands": f"{max(result['stands'] for result in results):.1f}"}
+            "most": f"{seconds[-1]:.2f}",
+            "again": f"{max(result.get('again', 0) for result in results):.2f}",
+            "stands": f"{max(result['stands'] for result in results):.1f}"}
 
 
 def table(results, before):

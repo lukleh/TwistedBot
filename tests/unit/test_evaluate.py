@@ -14,7 +14,7 @@ import search  # noqa: E402
 
 
 def result(best, cost, seconds=0.1, kind="near"):
-    return {"kind": kind, "best": best, "cost": cost, "seconds": seconds, "stands": seconds}
+    return {"kind": kind, "best": best, "cost": cost, "seconds": seconds, "stands": seconds, "again": seconds}
 
 
 def test_counts_what_is_right():
