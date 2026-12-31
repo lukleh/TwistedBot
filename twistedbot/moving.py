@@ -1,5 +1,6 @@
 """Walking: finding a path and going along it."""
 
+import copy
 import math
 from dataclasses import dataclass, field
 
@@ -8,6 +9,7 @@ from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import Failed, Reason
 from .pathfinding import AStar
+from .physics import Physics
 
 log = logbot.getlogger("MOVING")
 
@@ -116,13 +118,14 @@ async def get_free(job):
     start = grid.standing_on(body.aabb)
     if start is None or GridSpace(grid, start).get_state_coords(start).is_reachable:
         return
-    cells = [cell for cell in cells_beside(grid, start) if is_way_free(grid, body, cell)]
-    if not cells:
+    cells = sorted(cells_beside(grid, start),
+                   key=lambda cell: math.hypot(cell.center_x - body.x, cell.center_z - body.z))
+    cell = next((cell for cell in cells if comes_to(grid, body, cell)), None)
+    if cell is None:
         return
-    cell = min(cells, key=lambda cell: math.hypot(cell.center_x - body.x, cell.center_z - body.z))
     log.msg(f"get out of the cell {start} to {cell}")
     for _ in range(MAX_SQUEEZE_TICKS):
-        if cell.base_in(body.aabb) and grid.standing_on(body.aabb):
+        if is_in(grid, body, cell):
             return
         job.bot.is_holding_position = False
         body.direction = job.bot.physics.keys_to_stop_at(body, cell.center_x, cell.center_z)
@@ -135,11 +138,21 @@ def cells_beside(grid, coords):
     return [state for state in states if state.is_reachable]
 
 
-def is_way_free(grid, body, cell):
-    """At the height of the bot, and nothing there harms it."""
-    dx, dz = cell.center_x - body.x, cell.center_z - body.z
-    way = body.aabb.extend_to(dx, 0, dz)
-    return grid.is_free(way) and not any(block.state.is_harmful for block in grid.blocks_in_aabb(way))
+def is_in(grid, body, cell):
+    return cell.base_in(body.aabb) and grid.standing_on(body.aabb) is not None
+
+
+def comes_to(grid, body, cell):
+    """Whether the bot gets to the cell in a straight line, and touches nothing on the way that harms it."""
+    physics, body = Physics(grid), copy.deepcopy(body)
+    for _ in range(MAX_SQUEEZE_TICKS):
+        if is_in(grid, body, cell):
+            return True
+        body.direction = physics.keys_to_stop_at(body, cell.center_x, cell.center_z)
+        physics.tick(body)
+        if any(block.state.is_harmful for block in grid.blocks_in_aabb(body.aabb)):
+            return False
+    return False
 
 
 async def find_path(job, start, goals, avoid, area=None):

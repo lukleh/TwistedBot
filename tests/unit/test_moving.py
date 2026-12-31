@@ -434,3 +434,27 @@ def test_does_not_get_out_through_something(block):
     with pytest.raises(Failed) as failed:
         walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
     assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(0.2625)
+
+
+@pytest.mark.parametrize("harm", ["fire", "lava"])
+def test_does_not_fall_into_something_while_it_gets_out(harm):
+    """It sinks on the way, and a part of it is still over its old cell. So it goes to another one first."""
+    walker = cocoa_over_a_vine()
+    grid = walker.world.grid
+    fill(grid, (-1, -1, -1), (0, -1, 1), "stone")
+    fill(grid, (-1, 0, -1), (-1, 0, 1), "air")
+    fill(grid, (0, 0, 0), (0, 0, 0), harm)
+    walker.body.on_ground = False
+    walker.run(travel(walker.job, utils.Vector(-1, 0, 0)))  # the walker looks at what it touches
+    assert grid.standing_on(walker.body.aabb).tuple == (-1, 0, 0)
+
+
+def test_gets_out_past_a_corner():
+    """The bot goes along the cocoa. A box around the whole way would touch it."""
+    walker = cocoa_over_a_vine()
+    grid = walker.world.grid
+    fill(grid, (-1, -2, -1), (-1, 0, 1), "air")
+    fill(grid, (0, 1, 1), (0, 1, 1), "air")
+    walker.body.set_xyz(0.1, 1, 0.95)
+    walker.run(travel(walker.job, utils.Vector(0, 1, 1)))
+    assert grid.standing_on(walker.body.aabb).tuple == (0, 1, 1)
