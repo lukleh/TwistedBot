@@ -1,0 +1,503 @@
+package skills
+
+import (
+	"context"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/physics"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
+)
+
+// Fighting and running away. It goes before every order: the job that runs waits until the danger is over.
+//
+// The bot decides again in every tick whether it can win. The way to a mob or away from all of them comes from a search
+// on another thread, and each step from footwork, which can leave the way when something is in it.
+
+// Urgency of the alarms. What the player has to fear goes before every order, only the life of the bot is more.
+const (
+	urgencyOfCommander = -1
+	urgencyOfMobs      = 0
+	urgencyOfHazards   = 9
+)
+
+const (
+	mostDefendTicks = 600
+	lookAgainTicks  = 15  // after which the bot looks for a better way
+	pathsAhead      = 2   // cells: from there on the next way begins, the bot runs on meanwhile
+	comingCells     = 400 // in which a mob has to find its way to the bot
+	beginsToStep    = 5   // blocks to the target, from which the bot looks for the right distance
+	lastFuseTicks   = 18  // of a creeper that swells: until then the bot can hit it and still get away
+	waitsTicks      = 10  // without a step, then the bot does not think that the mob comes
+	worthLeaving    = 1   // health, that another step has to spare the bot to leave the way
+)
+
+func defendMyself(b *bot.Bot) *bot.Order {
+	if !isMortal(b) || len(threats(b, 0, nil)) == 0 {
+		return nil
+	}
+	return &bot.Order{Skill: "defend", Title: "defend myself", Run: defend}
+}
+
+func defend(j *bot.Job) {
+	getUp(j.Bot)
+	c, followers := newCombat(j), map[int]bool{}
+	for range mostDefendTicks {
+		foes := c.whoCanCome(threats(j.Bot, 2, followers))
+		if len(foes) == 0 {
+			break
+		}
+		if canWin(j.Bot, foes) {
+			if target := c.firstToHit(foes); c.fight(target, foes) {
+				continue
+			} else if !target.kind.shoots { // it waits until the others come
+				c.tick(c.footwork(foes, -1, 0, false))
+				continue
+			}
+		}
+		for _, f := range foes {
+			if !f.kind.canFight || f.kind.followsFar || f.kind.shoots {
+				followers[f.ID] = true
+			}
+		}
+		c.flee(foes)
+	}
+	d := dangersOf(j.Bot)
+	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer for ever
+		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && kind.shoots {
+			known := d.of(e)
+			if known.flightsUntil <= j.Bot.Ticks {
+				known.flights = 0
+			}
+			known.flights, known.flightsUntil = known.flights+1, j.Bot.Ticks+boldTicks
+		}
+	}
+}
+
+// combat is one fight or one flight, until the danger is over.
+type combat struct {
+	j *bot.Job
+	d *dangers
+
+	run       *runner // nil when there is no way
+	isFlight  bool    // whether that leads away
+	goal      int     // the mob to which it leads
+	search    *routine.Computation[[]geom.Cell]
+	from      int // index in the way where the search begins, -1 when it is where the bot was
+	place     geom.Cell
+	lookAgain int // tick
+	hits      int
+}
+
+func newCombat(j *bot.Job) *combat {
+	d := dangersOf(j.Bot)
+	return &combat{j: j, d: d, hits: d.hits}
+}
+
+// whoCanCome leaves out who is behind a fence or has a long way. It looks at one of them in a tick. A spider climbs
+// over everything.
+func (c *combat) whoCanCome(foes []foe) []foe {
+	b := c.j.Bot
+	for i, f := range foes {
+		known := c.d.of(f.Entity)
+		if f.distance <= f.kind.fromAfar || climbsWalls(f.Entity) || known.checkedUntil > b.Ticks || known.hasHitUntil > b.Ticks {
+			continue
+		}
+		known.checkedUntil = b.Ticks + comingCheckTicks
+		start, ok := cellOfMob(&b.Grid.View, f.Entity, f.kind)
+		here := standsOn(b)
+		if !ok || !here.found {
+			return foes
+		}
+		// So few cells do not need another thread.
+		way := path.Find(context.Background(), &b.Grid.View,
+			path.Query{Start: start, Goals: []geom.Cell{here.cell}, MaxCells: comingCells, Price: asAnAnimal})
+		if way.Outcome == path.Found {
+			return foes
+		}
+		known.harmlessUntil = b.Ticks + harmlessTicks
+		dangerLog.Msg("%s at %v cannot come to me", f.Name, start)
+		return append(append([]foe{}, foes[:i]...), foes[i+1:]...)
+	}
+	return foes
+}
+
+// firstToHit: a mob goes for who has hit it. So each one that is near the commander gets a blow first, and after that
+// the bot kills them one after another. [HurtByTargetGoal]
+func (c *combat) firstToHit(foes []foe) foe {
+	b, first, found := c.j.Bot, foes[0], false
+	for _, f := range foes {
+		if !isNearCommander(b, f.Entity) || c.isAngry(f) {
+			continue
+		}
+		if distanceBetween(b.Body.Eyes(), f.Entity, f.kind) <= swordReach {
+			return f
+		}
+		if !found {
+			first, found = f, true
+		}
+	}
+	return first
+}
+
+func (c *combat) isAngry(f foe) bool { return c.d.about(f.Entity).isAngryUntil > c.j.Bot.Ticks }
+
+// ---- fight
+
+// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, and to those near the commander,
+// because they may go there. The others come. False when it should go nearer and there is no way; nothing is done then.
+func (c *combat) fight(target foe, foes []foe) bool {
+	b := c.j.Bot
+	for _, f := range foes {
+		if f.kind.explodes && isSwelling(f.Entity) && isNearCommander(b, f.Entity) && !c.isAngry(f) &&
+			c.d.of(f.Entity).swelling < lastFuseTicks {
+			target = f // it swells at the commander. A blow makes it go for the bot, which is away in time
+		}
+	}
+	mayGo := target.kind.shoots || isNearCommander(b, target.Entity) && !c.isAngry(target)
+	arm := takeWeapon(c.j, nil)
+	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
+	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
+	if mayGo && !target.kind.shoots { // a weak blow makes it go for the bot too
+		readyIn = 0
+	}
+	if distance <= swordReach && readyIn == 0 && sees(&b.Grid.View, b.Body.Eyes(), target.Position(), target.kind) {
+		c.dropWay()
+		b.LookAt(chestOf(b, target.Entity, target.kind))
+		c.tick(c.footwork(foes, target.ID, 0, false))
+		blow(b, target.Entity, target.kind)
+		return true
+	}
+	if mayGo && distance > swordReach && !c.goTo(target) {
+		return false
+	}
+	aim := -1
+	if mayGo || distance < beginsToStep {
+		aim = target.ID
+	}
+	keys := c.footwork(foes, aim, readyIn, false)
+	b.LookTowards(chestOf(b, target.Entity, target.kind))
+	c.tick(keys)
+	return true
+}
+
+func (c *combat) dropWay() {
+	c.run = nil
+	if c.search != nil {
+		c.search.Cancel()
+		c.search = nil
+	}
+}
+
+// goTo keeps up the way to the mob. False when there is none.
+func (c *combat) goTo(target foe) bool {
+	b := c.j.Bot
+	if c.isFlight || c.goal != target.ID {
+		c.dropWay()
+		c.isFlight, c.goal, c.lookAgain = false, target.ID, 0
+	}
+	if c.search != nil {
+		if !c.search.Ready() {
+			return true
+		}
+		way := c.search.Result()
+		c.search = nil
+		if len(way) == 0 {
+			c.run = nil
+			return false
+		}
+		if here := standsOn(b); here.found && here.cell == c.place {
+			c.run = newRunner(&b.Grid.View, &b.Body, way, true)
+		} else {
+			c.lookAgain = 0
+		}
+	}
+	if c.run != nil && c.lookAgain > b.Ticks {
+		return true
+	}
+	here := standsOn(b)
+	goal, ok := cellOfMob(&b.Grid.View, target.Entity, target.kind)
+	if !here.found || !ok { // one of them is in the air, for example after a blow
+		return true
+	}
+	c.place, c.lookAgain = here.cell, b.Ticks+lookAgainTicks
+	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: []geom.Cell{goal}}
+	c.search = routine.Compute(c.j.Routine, func(ctx context.Context) []geom.Cell { return path.Find(ctx, view, query).Way })
+	return true
+}
+
+// ---- flight
+
+// flee is one tick of it. The bot does not stop to look for the way: who is right behind it would have it then.
+func (c *combat) flee(foes []foe) {
+	b := c.j.Bot
+	if !c.isFlight || c.hits != c.d.hits { // a blow has thrown it off the way
+		c.dropWay()
+		c.isFlight, c.hits, c.lookAgain = true, c.d.hits, 0
+	}
+	c.planFlight(foes)
+	if c.run != nil {
+		c.openDoor()
+	}
+	keys := c.footwork(foes, -1, 0, true)
+	if nearest := foes[0]; c.run != nil && c.run.isAtEnd() &&
+		distanceBetween(b.Body.Eyes(), nearest.Entity, nearest.kind) <= swordReach { // nowhere to go
+		strike(c.j, nearest.Entity, nearest.kind, nil, nil)
+		return
+	}
+	if c.run != nil && !c.run.isAtEnd() {
+		lookAhead(b, ahead(c.run.way, c.run.next))
+	}
+	c.tick(keys)
+}
+
+// planFlight looks for the best place again and again, because the mobs move. The next way begins some cells further on
+// the way that the bot runs already.
+func (c *combat) planFlight(foes []foe) {
+	b := c.j.Bot
+	here := standsOn(b)
+	if c.search != nil {
+		if !c.search.Ready() {
+			return
+		}
+		way := c.search.Result()
+		c.search = nil
+		switch {
+		case len(way) == 0:
+		case c.from < 0:
+			if here.found && here.cell == c.place {
+				c.run = newRunner(&b.Grid.View, &b.Body, way, true)
+			} else if i := indexOf(way, here); i >= 0 {
+				c.run = &runner{way: way, next: i, sprints: true}
+			} else {
+				c.lookAgain = 0
+			}
+		case c.run != nil && c.run.next <= c.from:
+			c.run.way = append(append([]geom.Cell{}, c.run.way[:c.from]...), way...)
+		}
+	}
+	if c.lookAgain > b.Ticks {
+		return
+	}
+	var body *geom.Vec
+	if c.run != nil && !c.run.isAtEnd() {
+		c.from = min(c.run.next+pathsAhead, len(c.run.way)-1)
+		c.place = c.run.way[c.from]
+	} else if here.found {
+		at := b.Body.Position
+		c.from, c.place, body = -1, here.cell, &at
+	} else {
+		return
+	}
+	c.lookAgain = b.Ticks + lookAgainTicks
+	view, start, lurkers := b.Grid.Freeze(), c.place, lurkersOf(foes)
+	c.search = routine.Compute(c.j.Routine,
+		func(ctx context.Context) []geom.Cell { return refuge(ctx, view, start, body, lurkers) })
+}
+
+func indexOf(way []geom.Cell, here spot) int {
+	for i, cell := range way {
+		if here.found && cell == here.cell {
+			return i
+		}
+	}
+	return -1
+}
+
+// openDoor before the bot, and close it behind it: a zombie opens none.
+func (c *combat) openDoor() {
+	b, r := c.j.Bot, c.run
+	try := func(cell geom.Cell, opens bool) {
+		if failed := routine.Try(func() { setOpen(c.j, cell, opens) }); failed != nil {
+			dangerLog.Msg("%s", failed.Detail)
+			c.dropWay()
+		}
+	}
+	if !r.isAtEnd() && b.Grid.At(r.way[r.next]).IsClosedDoor {
+		try(r.way[r.next], true)
+		return
+	}
+	if r.next < 2 {
+		return
+	}
+	behind := r.way[r.next-2]
+	if state := b.Grid.At(behind); state.Property("open") == "true" && state.Property("hinge") != "" &&
+		!b.Body.Box().Collides(geom.CellBox(behind)) {
+		try(behind, false)
+	}
+}
+
+// ---- both
+
+// footwork chooses the keys for this tick: those of the way, if there is one, or a step that spares the bot something.
+func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.Keys {
+	b := c.j.Bot
+	o := outlook{view: &b.Grid.View, food: b.Status.Food, isHot: isHot(b), arrows: c.d.arrows, target: -1, readyIn: readyIn,
+		flees: flees}
+	if commander := b.Commander.Entity(); commander != nil && !flees {
+		at := commander.Position()
+		o.commander = &at
+	}
+	sprints := flees
+	for _, f := range foes[:min(len(foes), mostFoes)] {
+		if f.ID == target {
+			o.target = len(o.foes)
+		}
+		known := c.d.of(f.Entity)
+		g := ghost{kind: f.kind, at: f.Position(), pace: f.kind.pace(f.Entity), isSwell: f.kind.explodes && isSwelling(f.Entity)}
+		if g.at != known.at {
+			known.at, known.stillSince = g.at, b.Ticks
+		} else if b.Ticks-known.stillSince > waitsTicks { // not every one comes
+			g.pace = 0
+		}
+		if g.isSwell {
+			known.swelling = min(known.swelling+1, fuseTicks-1)
+			sprints = true
+		} else {
+			known.swelling = max(0, known.swelling-1)
+		}
+		g.swelling = known.swelling
+		g.shootsIn = -1
+		if f.kind.shoots {
+			if flags, _ := f.Data["living_entity_flags"].(int); flags&usesItem == 0 {
+				known.drawsSince = b.Ticks
+			} else {
+				g.shootsIn = max(0, known.drawsSince+drawTicks-b.Ticks)
+			}
+			sprints = sprints || f.distance > beginsToStep
+		}
+		o.foes = append(o.foes, g)
+	}
+	free, harm, unease := o.bestStep(b.Body, sprints)
+	if c.run == nil {
+		return free(&b.Body)
+	}
+	copied, isOpen := *c.run, true
+	wayHarm, wayUnease := o.cost(b.Body, func(body *physics.Body) physics.Keys {
+		keys, ok := copied.keys(o.view, body)
+		isOpen = isOpen && ok
+		return keys
+	})
+	if !isOpen {
+		c.dropWay()
+		c.lookAgain = 0
+		return free(&b.Body)
+	}
+	if wayHarm > harm+worthLeaving || c.run.isAtEnd() && wayHarm+wayUnease > harm+unease {
+		return free(&b.Body)
+	}
+	keys, _ := c.run.keys(o.view, &b.Body)
+	return keys
+}
+
+func (c *combat) tick(keys physics.Keys) {
+	c.j.Bot.Press(keys)
+	c.j.Tick()
+}
+
+// ---- blows
+
+func chestOf(b *bot.Bot, e *bot.Entity, kind *mobKind) geom.Vec {
+	at := e.Position()
+	return at.Offset(0, max(0.1, min(kind.height*0.7, b.Body.Eyes().Y-at.Y)), 0)
+}
+
+// takeWeapon into the hand, the best one of those that the bot may use, or nothing. MayHold is nil for any.
+func takeWeapon(j *bot.Job, mayHold func(protocol.Stack) bool) weapon {
+	b, d := j.Bot, dangersOf(j.Bot)
+	items := itemsCarried(b)
+	if mayHold != nil {
+		allowed := items[:0]
+		for _, item := range items {
+			if mayHold(item) {
+				allowed = append(allowed, item)
+			}
+		}
+		items = allowed
+	}
+	arm := bestWeapon(items)
+	held := b.Inventory.Held()
+	switch {
+	case arm.name != "" && (held.IsEmpty() || held.Name() != arm.name):
+		hold(j, arm.name)
+		d.lastBlow = b.Ticks // the strength begins from nothing again [ServerPlayer.detectEquipmentUpdates]
+	case arm.name == "" && mayHold != nil && !mayHold(held):
+		freeHand(j, mayHold)
+		d.lastBlow = b.Ticks
+	}
+	return arm
+}
+
+// blow at who is near enough. The bot has to look there since the last tick.
+func blow(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
+	if b.Entities.Get(e.ID) != e || distanceBetween(b.Body.Eyes(), e, kind) > swordReach {
+		return false
+	}
+	b.Game.Attack(e.ID)
+	b.Game.Punch() // after it: a blow starts from nothing again
+	d := dangersOf(b)
+	d.lastBlow = b.Ticks
+	d.of(e).isAngryUntil = b.Ticks + angryTicks
+	return true
+}
+
+// strike with the best weapon as soon as the blow has its full strength. It returns whether the animal or mob is near
+// enough; a tick has passed then. MayHold leaves out some of the weapons, and mayHit is asked right before the blow. Both
+// can be nil.
+func strike(j *bot.Job, e *bot.Entity, kind *mobKind, mayHold func(protocol.Stack) bool, mayHit func() bool) bool {
+	b := j.Bot
+	arm := takeWeapon(j, mayHold)
+	b.LookAt(chestOf(b, e, kind))
+	if distanceBetween(b.Body.Eyes(), e, kind) > swordReach {
+		return false
+	}
+	isReady := b.Ticks-dangersOf(b).lastBlow >= max(arm.ticks, mobCooldown)
+	j.Tick() // the server has to know where the bot looks
+	if isReady && (mayHit == nil || mayHit()) {
+		blow(b, e, kind)
+	}
+	return true
+}
+
+// runAlong a way until the function says that it is enough, which it is asked in every tick, or to the end. False when
+// that is not possible any more.
+func runAlong(j *bot.Job, way []geom.Cell, sprints bool, isEnough func() bool) bool {
+	b := j.Bot
+	r := newRunner(&b.Grid.View, &b.Body, way, sprints)
+	for !isEnough() {
+		keys, ok := r.keys(&b.Grid.View, &b.Body)
+		if !ok {
+			return false
+		}
+		if r.isAtEnd() {
+			break
+		}
+		if cell := r.way[r.next]; b.Grid.At(cell).IsClosedDoor {
+			setOpen(j, cell, true)
+			continue
+		}
+		b.Press(keys)
+		lookAhead(b, ahead(r.way, r.next))
+		j.Tick()
+	}
+	return true
+}
+
+func isInReach(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
+	return distanceBetween(b.Body.Eyes(), e, kind) < swordReach-0.2 &&
+		sees(&b.Grid.View, b.Body.Eyes(), e.Position(), kind)
+}
+
+func isHot(b *bot.Bot) bool {
+	_, resists := b.Status.Effects["fire_resistance"]
+	return !resists
+}
+
+// getUp from the bed, when the bot is in one.
+func getUp(b *bot.Bot) {
+	if _, sleeps := b.Status.Data["sleeping_pos"].(geom.Cell); sleeps {
+		b.Game.LeaveBed(b.ID)
+	}
+}

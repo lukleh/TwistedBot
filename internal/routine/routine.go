@@ -224,6 +224,9 @@ func Compute[T any](r *Routine, do func(context.Context) T) *Computation[T] {
 
 // Ready says whether there is a result, so that Result does not have to wait.
 func (c *Computation[T]) Ready() bool {
+	if ResultsAtOnce {
+		<-c.done
+	}
 	select {
 	case <-c.done:
 		return true
@@ -238,9 +241,6 @@ var ResultsAtOnce bool
 
 // Result waits for it, a tick at a time.
 func (c *Computation[T]) Result() T {
-	if ResultsAtOnce {
-		<-c.done
-	}
 	for !c.Ready() {
 		c.routine.Tick()
 	}
