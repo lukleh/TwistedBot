@@ -62,7 +62,7 @@ def read(path):
     run, begin, before = Run(path.name), None, 0
     is_night, doing, stands_for, step, in_row = False, None, 0, None, (None, 0)
     for line in path.read_text(errors="replace").splitlines():
-        if line.startswith("Traceback"):
+        if line.lstrip().startswith(("Traceback", "goroutine ")):  # of Python and of Go, in the log they are indented
             run.counts["errors"] += 1
         if (found := LINE.match(line)) is None:
             continue
