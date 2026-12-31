@@ -116,6 +116,13 @@ Packet numbers, blocks, items and other registries are in twistedbot/data/minecr
 
 The layout of packets, components of items and the physics are written by hand in packets.py, control.py, components.py, entity_data.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks, components, particles and values of entities that are missing or have another name, and components with a new layout when some item has them from the start.
 
+#### Scenarios
+The tests ask whether one action works. The scenarios ask how the bot copes when things come together: several minutes in a forest with a ravine and the house of a player, in a village, a swamp, on a snowy slope, at dusk, or beside a player whom zombies attack. The scores are what the server has counted: deaths, damage, when it had its tools, food and a bed, how long it was stuck, and what it has broken that somebody had built.
+
+	uv run tools/scenarios/run.py --eula --java /path/to/java --server /path/to/server.jar --world ~/scenarios-world --repeat 3 --save before.json
+
+Run it again after a change with `--compare before.json`. All runs start from a copy of the same saved world. With `--edit` you can walk into that world yourself and build in it. A single run says little, because the mobs are never the same.
+
 ARCHITECTURE.md says how the bot decides what to do, and where new code belongs. CHECKLIST.md lists what a player can do or meet in the game, and what of it the bot can do. Most lines come from the official server. Written by hand in tools/minecraft_data/checklist.json are the lines that the server has no list of, what is done, with the live test that shows it, and what is left out on purpose.
 
 	uv run tools/minecraft_data/checklist.py
