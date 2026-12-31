@@ -391,6 +391,40 @@ func TestKeepsEnoughToBuild(t *testing.T) {
 	}
 }
 
+// inNewHome is a bot that has just built its home, on deep ground.
+func inNewHome(t *testing.T, items map[string]int) (*lot, home) {
+	world := testworld.New(3, "stone")
+	testworld.Fill(world, geom.Cell{X: -48, Y: -14, Z: -48}, geom.Cell{X: 47, Z: 47}, "stone")
+	y := onLot(t, world, origin, forHome)
+	y.setTime(1000)
+	y.wantsEnd(BuildHome(), "", "")
+	for name, count := range items {
+		for range count {
+			y.gets(name)
+		}
+	}
+	mine, ok := homeOf(y.Bot)
+	if !ok {
+		t.Fatal("no home")
+	}
+	return y, mine
+}
+
+// It once dug a staircase just there, and after that it went home again and again with stone that it could not throw away.
+func TestThrowsAwayBesideAHole(t *testing.T) {
+	for _, long := range []int{0, 1, 3} {
+		y, mine := inNewHome(t, map[string]int{"cobblestone": 256})
+		for far := range long {
+			testworld.Fill(y.Grid, mine.at(0, -outside-far).Offset(0, -3, 0), mine.at(0, -outside-far).Offset(0, -1, 0), "air")
+		}
+		thrown := map[string]int{}
+		y.wantsEnd(bot.Order{Skill: "throw", Title: "throw", Run: func(j *bot.Job) { thrown = throwAway(j) }}, "", "")
+		if thrown["cobblestone"] != 192 {
+			t.Error(long, thrown, y.Body.Position)
+		}
+	}
+}
+
 // ---- when the home counts
 
 func TestEveningAtHome(t *testing.T) {
