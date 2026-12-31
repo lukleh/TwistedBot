@@ -351,7 +351,8 @@ func (l Light) SkyAt(cell geom.Cell, minY int) int {
 	return 15
 }
 
-// LightChanged is for the sections that are in it.
+// LightChanged is for the sections that are in it. The server sends it only for the chunks at the edge of what it sends;
+// for the others the official client computes the light itself.
 type LightChanged struct {
 	Column grid.Column
 	Light  Light
@@ -458,7 +459,7 @@ type Border struct {
 	From, To        float64 // the length of a side changes from one to the other
 	Ticks           int     // how long that takes
 	WarningDistance int     // blocks from which the screen turns red
-	WarningTime     int     // seconds before it gets here
+	WarningTime     int     // ticks before it gets here
 }
 
 // BorderResized starts a new change. For one at once From is To.
@@ -471,7 +472,7 @@ type BorderMoved struct{ X, Z float64 }
 
 type BorderWarningDistance struct{ Blocks int }
 
-type BorderWarningTime struct{ Seconds int }
+type BorderWarningTime struct{ Ticks int }
 
 func readBorder(r *reader) Event {
 	out := Border{X: r.finite(r.F64()), Z: r.finite(r.F64())}

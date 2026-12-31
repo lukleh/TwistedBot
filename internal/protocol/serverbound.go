@@ -111,6 +111,7 @@ func (g *Game) AcceptTeleport(teleport int, position geom.Vec, yaw, pitch float6
 	g.send("accept_teleportation", place(wire.Write().VarInt(teleport), position, yaw, pitch))
 }
 
+// Move once in a tick at most, that is once before TickEnd: for a second one the server kicks the bot out.
 func (g *Game) Move(position geom.Vec, yaw, pitch float64, onGround, collided bool) {
 	g.send("move_player_pos_rot", place(wire.Write(), position, yaw, pitch).Bytes(bits(onGround, collided)))
 }

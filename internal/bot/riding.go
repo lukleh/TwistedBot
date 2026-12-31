@@ -11,8 +11,8 @@ import (
 
 var ridingLog = logbook.Log("RIDING")
 
-// passengersChanged when the bot gets into something or out of it. It may not have asked for that: a boat takes whoever
-// it touches.
+// passengersChanged when the bot gets into something or out of it. It may not have asked for that: a command can put
+// it there, and a click on a horse or a boat does more than a job may have meant.
 func (b *Bot) passengersChanged(e protocol.SetPassengers) {
 	if slices.Contains(e.Passengers, b.ID) {
 		if b.Vehicle != nil && b.Vehicle.ID == e.Vehicle {

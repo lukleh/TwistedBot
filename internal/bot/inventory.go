@@ -41,7 +41,7 @@ type Window struct {
 	Menu        string                   // see gamedata.Menus, empty for an animal
 	Slots       []protocol.Stack         // without the shared ones, nil until the server has sent them
 	Data        map[int]int              // numbers that it shows
-	Offers      *protocol.MerchantOffers // of a trader, nil until the server has sent them
+	Offers      *protocol.MerchantOffers // of a trader, nil until the server has sent them. Their uses are of when it did
 	firstShared int                      // -1 until the server has sent the slots
 	after       int
 }
@@ -115,7 +115,11 @@ func (v *Inventory) setAll(e protocol.ContainerSetContent) {
 		return
 	}
 	first := len(e.Slots) - w.after - sharedSlots
-	if first < 0 {
+	if first < 0 { // a lectern: the slot of the book and nothing of the player
+		if w == v.Window {
+			w.firstShared, w.Slots, v.Cursor = len(e.Slots), e.Slots, e.Carried
+			v.Unanswered = max(0, v.Unanswered-1)
+		}
 		return
 	}
 	w.firstShared = first

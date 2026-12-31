@@ -121,6 +121,22 @@ func TestOffersOfTheOpenWindow(t *testing.T) {
 	}
 }
 
+// The window of a lectern has one slot, for the book, and none of the player.
+func TestWindowWithoutTheSlotsOfThePlayer(t *testing.T) {
+	h := newHarness(t)
+	h.Inventory.Slots[FirstRowSlot] = stack("stick", 1)
+	h.apply(protocol.OpenScreen{Window: 4, Menu: "lectern"})
+	h.apply(protocol.ContainerSetContent{Window: 4, Slots: []protocol.Stack{stack("writable_book", 1)}})
+	if slots := h.Inventory.Window.Slots; len(slots) != 1 || slots[0].Name() != "writable_book" {
+		t.Error(slots)
+	}
+	h.apply(protocol.ContainerSetSlot{Window: 4, Slot: 0, Stack: stack("written_book", 1)})
+	h.apply(protocol.ContainerSetSlot{Window: 4, Slot: 60, Stack: stack("dirt", 1)})
+	if slots := h.Inventory.Window.Slots; slots[0].Name() != "written_book" || h.Inventory.Held().Name() != "stick" {
+		t.Error(slots, h.Inventory.Slots)
+	}
+}
+
 // The server sends the light, the biomes and the data of blocks also behind a wall. The bot may not know of them.
 func TestKnowsLightAndDataOnlyOfWhatItHasSeen(t *testing.T) {
 	y := height()
@@ -146,14 +162,22 @@ func TestKnowsLightAndDataOnlyOfWhatItHasSeen(t *testing.T) {
 	for _, cell := range []geom.Cell{seen, hidden} {
 		s.apply(protocol.BlockDataChanged{BlockData: protocol.BlockData{Cell: cell, Kind: "campfire"}})
 	}
-	if blocks, sky, ok := s.Light(seen); blocks != 7 || sky != 15 || !ok {
+	if blocks, sky, ok := s.SentLight(seen); blocks != 7 || sky != 15 || !ok {
 		t.Error(blocks, sky, ok)
 	}
 	if data, ok := s.BlockData(seen); data.Kind != "campfire" || !ok {
 		t.Error(data, ok)
 	}
-	if _, _, ok := s.Light(hidden); ok {
+	if _, _, ok := s.SentLight(hidden); ok {
 		t.Error("it knows the light behind the wall")
+	}
+	s.Registries = protocol.Registries{"worldgen/biome": {{Name: "desert"}}}
+	if s.Biome(seen) == "desert" {
+		t.Error("it is not a desert yet")
+	}
+	s.apply(protocol.BiomesChanged{Chunks: []protocol.ChunkBiomes{{Column: column, Biomes: make(protocol.Biomes, 24)}}})
+	if s.Biome(seen) != "desert" {
+		t.Error(s.Biome(seen))
 	}
 	if _, ok := s.BlockData(hidden); ok || s.Biome(hidden) != "" {
 		t.Error("it knows what is behind the wall")
@@ -163,7 +187,7 @@ func TestKnowsLightAndDataOnlyOfWhatItHasSeen(t *testing.T) {
 		t.Error("the campfire is gone", data)
 	}
 	s.apply(protocol.ForgetLevelChunk{Column: column})
-	if _, _, ok := s.Light(seen); ok {
+	if _, _, ok := s.SentLight(seen); ok || s.chunks[column] != nil {
 		t.Error("the chunk is gone")
 	}
 }
@@ -194,6 +218,9 @@ func TestGetsOffWhatItRides(t *testing.T) {
 	s.Tick()
 	if want := (geom.Vec{X: 4, Y: float64(y) - 0.41, Z: 4}); s.Body.Position != want {
 		t.Error("the body is not in the boat", s.Body.Position)
+	}
+	if !slices.ContainsFunc(s.sent, startsWith("move_player")) {
+		t.Error("the server does not hear where it looks", s.sent)
 	}
 	var keys []string
 	for _, packet := range s.sent {

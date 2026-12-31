@@ -92,8 +92,11 @@ func (b *Bot) isSeen(cell geom.Cell) bool {
 	return state.ID >= 0 && (b.Grid != b.known || state.ID == b.sent.At(cell).ID)
 }
 
-// Light at the place, from 0 to 15: of torches and the like, and of the sky at noon. Not ok where the bot has not seen.
-func (b *Bot) Light(cell geom.Cell) (blocks, sky int, ok bool) {
+// SentLight is the light at the place when the server sent the chunk, from 0 to 15: of torches and the like, and of the
+// sky at noon. Not ok where the bot has not seen. Later changes come only for the chunks at the edge of what the bot
+// gets: for the near ones a client has to compute them from the blocks, which nothing here does. So a torch that was put
+// near the bot is not in it. [ChunkHolder.broadcastChanges]
+func (b *Bot) SentLight(cell geom.Cell) (blocks, sky int, ok bool) {
 	facts := b.facts(cell)
 	if facts == nil || !b.isSeen(cell) {
 		return 0, 0, false
@@ -173,7 +176,7 @@ func (b *Bot) changeAround(event protocol.Event) {
 	case protocol.BorderWarningDistance:
 		b.Border.WarningDistance = e.Blocks
 	case protocol.BorderWarningTime:
-		b.Border.WarningTime = e.Seconds
+		b.Border.WarningTime = e.Ticks
 	case protocol.Cooldown:
 		b.Status.Cooldowns[e.Group] = b.Ticks + e.Ticks
 	case protocol.OpenSignEditor:

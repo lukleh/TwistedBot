@@ -120,7 +120,7 @@ func (g *Game) Rename(name string) error {
 func (g *Game) SelectTrade(index int) { g.send("select_trade", wire.Write().VarInt(index)) }
 
 // SetBeacon chooses the effects by name. The second one can be empty. The server disconnects who chooses what the beacon
-// does not offer.
+// does not offer, and who has not put the payment into its slot.
 func (g *Game) SetBeacon(first, second string) error {
 	w := wire.Write()
 	for _, name := range []string{first, second} {
