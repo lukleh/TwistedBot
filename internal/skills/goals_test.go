@@ -461,6 +461,19 @@ func TestIsNeverIdle(t *testing.T) {
 	l.wants(nextOf(l.nextGoals()), "explore")
 }
 
+// It has its first stock of all but the coal, and there is no coal. So it gets a second stock of the rest.
+func TestGetsMoreOfTheRest(t *testing.T) {
+	l := newLife(t, itemCounts{"oak_log": 32, "cobblestone": 64, "raw_iron": 16})
+	l.refused["get more coal"] = true
+	var got []string
+	for _, way := range moreStock(l.look()) {
+		got = append(got, way[len(way)-1].(plan.Step).Key)
+	}
+	if !slices.Contains(got, "get more logs") || slices.Contains(got, "get more coal") {
+		t.Error(got)
+	}
+}
+
 func mustNext(made *plan.Plan) plan.Step { step, _ := made.Next(); return step }
 
 // ---- at home
