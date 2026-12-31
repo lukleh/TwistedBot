@@ -12,7 +12,7 @@ from twistedbot import jobs, utils
 from twistedbot.botentity import BotEntity
 from twistedbot.dayclock import DayClock
 from twistedbot.jobs import Failed, Job, Reason, next_tick
-from twistedbot.moving import cell_under, find_path, shorten, travel, walk
+from twistedbot.moving import Step, cell_under, find_path, shorten, travel, walk, walk_step
 from twistedbot.pathfinding import AStar
 from twistedbot.physics import Physics
 
@@ -50,7 +50,7 @@ class Walker:
             self.bot.hold_position(self.body)
         Physics(self.world.grid).tick(self.body)
         self.body.direction = utils.Vector2D(0, 0)
-        self.body.is_jumping = self.body.is_sneaking = False
+        self.body.is_jumping = self.body.is_sneaking = self.body.is_sprinting = False
         self.bot.is_holding_position = True
         for block in self.world.grid.blocks_in_aabb(self.body.aabb.expand(-1e-5, -1e-5, -1e-5)):
             assert not block.state.is_harmful, f"the bot at {self.body.position} touches {block}"
@@ -68,12 +68,17 @@ class Walker:
                 return e.value
             self.tick()
 
-    def go(self, goal):
+    def sprint(self, path):
+        self.bot.status.food = 20
+        for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
+            self.run(walk_step(self.job, Step(self.world, start, target, following, sprints=True)))
+
+    def go(self, goal, sprints=False):
         """At the first attempt."""
         avoid = set()
         path = self.run(find_path(self.job, self.world.grid.standing_on(self.body.aabb), [utils.Vector(*goal)], avoid))
         assert path is not None, "no path"
-        self.run(walk(self.job, path, avoid))
+        self.run(walk(self.job, path, avoid)) if not sprints else self.sprint(path)
         self.idle(60)
         assert self.world.grid.standing_on(self.body.aabb).tuple == goal
 
@@ -428,12 +433,33 @@ def test_gets_out_of_a_cell_in_which_it_does_not_fit():
 @pytest.mark.parametrize("block", ["stone", "fire"])
 def test_does_not_get_out_through_something(block):
     walker = cocoa_over_a_vine()
+    fill(walker.world.grid, (0, 2, 0), (0, 2, 0), "cocoa", facing="east", age="0")
+    walker.body.x, walker.body.on_ground = 0.35, False  # it touches neither the cocoa nor the block
     fill(walker.world.grid, (-1, 1, -1), (-1, 2, 1), block)
     fill(walker.world.grid, (0, 1, -1), (0, 2, -1), "stone")
     fill(walker.world.grid, (0, 1, 1), (0, 2, 1), "stone")
+    job = walker.job
+    job.pause_at = 0  # the search takes more than one tick
     with pytest.raises(Failed) as failed:
+        walker.run(travel(job, utils.Vector(-5, 1, 4)))
+    assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(0.35)
+
+
+def test_does_not_fall_from_a_vine_beside_it():
+    """The only cell beside it is a vine high above the ground. On the official server this fall has cost health."""
+    grid = make_grid(radius=1)
+    fill(grid, (1, 7, 0), (1, 12, 0), "jungle_log")
+    fill(grid, (0, 7, 0), (0, 7, 0), "vine", east="true")
+    fill(grid, (0, 8, 0), (0, 8, 0), "cocoa", facing="east", age="1")
+    fill(grid, (-1, 7, -1), (-1, 7, -1), "stone")
+    fill(grid, (-1, 7, 0), (-1, 7, 0), "vine", north="true")
+    walker = Walker(grid, (-5, 1, 0))
+    walker.body.set_xyz(0.2625, 7.921, 0.5012)
+    try:
         walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
-    assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(0.2625)
+    except Failed:
+        pass
+    assert walker.body.y > 6
 
 
 @pytest.mark.parametrize("harm", ["fire", "lava"])
@@ -471,3 +497,15 @@ def test_does_not_step_on_magma_while_it_gets_out():
     with pytest.raises(Failed) as failed:
         walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
     assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(x)
+
+
+@pytest.mark.parametrize("seed", [66, 120, 149, 349, 391, 410])
+def test_does_not_touch_harm_after_a_step_when_it_runs(seed):
+    Walker(rough_terrain(seed, "cactus"), (0, 1, 1)).go((10, 1, 1), sprints=True)
+
+
+@pytest.mark.parametrize("drop", [1, 2, 3])
+def test_does_not_run_over_a_narrow_block_below(drop):
+    grid = make_grid([((-5, 3, 0), (0, 3, 0), "stone"), ((0, 0, 1), (0, 7, 1), "stone"),
+                      ((1, 3 - drop, 0), (1, 3 - drop, 5), "cobblestone_wall")], ground=None, radius=1)
+    Walker(grid, (-4, 4, 0)).go((1, 4 - drop, 5), sprints=True)

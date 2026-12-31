@@ -189,7 +189,7 @@ def player_chat(r):
     return {"sender": sender, "message": message, "signed": signature is not None, "chat_type": chat_type}
 
 
-STOP_SLEEPING = 0
+STOP_SLEEPING, START_SPRINTING, STOP_SPRINTING = 0, 1, 2
 
 
 def system_chat(r):
@@ -350,6 +350,11 @@ def set_passengers(r):
     return {"vehicle": r.varint(), "passengers": r.list(r.varint)}
 
 
+def set_entity_link(r):
+    """A lead. Who holds it is 0 when nobody does any more."""
+    return {"eid": r.i32(), "holder": r.i32()}
+
+
 def set_entity_motion(r):
     return {"eid": r.varint(), "velocity": low_precision_vec3(r)}
 
@@ -437,7 +442,8 @@ CLIENTBOUND = {f.__name__: f for f in (
     level_chunk_with_light, forget_level_chunk, block_update, section_blocks_update, block_entity_data,
     block_changed_ack,
     add_entity, remove_entities, move_entity_pos, move_entity_pos_rot, move_entity_rot, rotate_head,
-    entity_position_sync, teleport_entity, set_passengers, set_entity_motion, add_entity_motion, set_entity_data,
+    entity_position_sync, teleport_entity, set_passengers, set_entity_link, set_entity_motion, add_entity_motion,
+    set_entity_data,
     set_equipment, take_item_entity, damage_event,
     container_set_content, container_set_slot, set_player_inventory, set_cursor_item, set_held_slot,
     open_screen, mount_screen_open, container_close, container_set_data,
@@ -466,8 +472,8 @@ def move_player_pos_rot(position, yaw, pitch, on_ground, collided):
     return struct.pack(">dddffB", *position.tuple, yaw, pitch, on_ground | collided << 1)
 
 
-def player_input(jump, sneak):
-    return struct.pack(">B", jump << 4 | sneak << 5)
+def player_input(jump, sneak, sprint=False):
+    return struct.pack(">B", jump << 4 | sneak << 5 | sprint << 6)
 
 
 def chat(message, timestamp, seen):

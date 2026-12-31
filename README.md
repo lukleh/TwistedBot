@@ -22,13 +22,16 @@ In `server.properties` set `online-mode=false`. New servers also have `white-lis
 - Solid block awareness
 - Avoiding lava, fire, web, cactus and other harmful blocks
 - Reasonable handling of vines, ladders and water
-- Cuts trees and brings you the logs. No other active interaction with the world: no placing of blocks, opening of doors, etc.
+- Cuts trees and brings you the logs. It can also place blocks, open doors, and use chests and furnaces, so far only with the `debug` commands.
 - Use signs to set up points to rotate  -> details below
 - Configure using command line arguments or modifying twistedbot/config.py
 - In the idle state bot just stares at you, turning his head and body.
 - After a death or a lost connection the bot comes back and continues, with following as soon as it sees you again. It ends when connecting again would not help: after a ban or a kick without a reason, when it is not on the whitelist, or when the server has another version or is in online mode. After a kick with a reason it comes back, because that is also how servers announce a restart.
 - 'bring 10 logs' (or 'bring 5 birch logs') sends the bot to cut trees, pick up the logs and throw them to you. It uses the best tool it has. It takes only trees that have grown, not logs that are a part of a building. When it is not sure it leaves the tree alone: one that touches another tree or anything made of logs, one with long branches, fallen ones and those in water. It also leaves a log that holds a sign, a ladder, a torch, a painting or an item frame. A few logs of the same kind right at the trunk or among the leaves of a tree can still look like a part of it. Logs it already has count too. It counts what the server says that you have picked up; when some did not get to you, it says how many and where they lie, and does not throw others for them.
+- 'bring 5 beef' sends it to hunt: beef, porkchop, mutton, chicken, rabbit, or just 'meat', also leather, feathers and wool of one colour. It leaves animals that somebody keeps: those with a name, on a lead, in a boat or a minecart, and in a pen. It leaves the young ones too.
 - Eats when it is hungry, before it goes somewhere and while it has nothing to do. It takes what wastes the least. It does not eat what does harm, nor golden apples, and rotten flesh or raw chicken only when there is nothing else and it could not run any more.
+- 'debug shelter' builds a hut for the night: up to ten blocks of wood, earth or stone around the bot, so that nothing gets to it. It takes them away again in the morning, or before it does an order. After a lost connection it takes those that still are as it has left them; if another player has placed the same there in the meantime, it cannot know.
+- 'debug explore' sends it about 40 blocks away, to where it has not been. It goes where it could come back from, and jumps down only when there is nothing else.
 - Defends itself. It fights zombies and skeletons when its weapon and health are enough, and gets away from the others, such as creepers. That goes before every order, and the order goes on after it.
 - The result of every command is added to `~/.local/state/twistedbot/attempts.jsonl`, see `--attempts`. Later the bot is to learn from it.
 - Known limits: the bot does not run away from lava or fire that comes to it, does not count its breath in long flooded tunnels, does not climb scaffolding, and waits when the commander flies.

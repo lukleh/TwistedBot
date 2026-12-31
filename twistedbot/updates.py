@@ -12,6 +12,7 @@ from .status import Status
 log = logbot.getlogger("UPDATES")
 
 DAY_CLOCK = "minecraft:overworld"
+SPRINTING = "minecraft:sprinting"
 CHAT_TYPES = {"minecraft:chat", "minecraft:msg_command_incoming"}
 
 
@@ -129,6 +130,7 @@ class Updates:
         if eid == self.world.bot.eid:
             for attribute, base, modifiers in attributes:
                 name = gamedata.ATTRIBUTES[attribute].rpartition(".")[2]
+                modifiers = [modifier for modifier in modifiers if modifier[0] != SPRINTING]  # the physics adds it
                 self.world.bot.bot_object.set_attribute(name, attribute_value(name, base, modifiers))
 
     # ---- players and chat
@@ -219,6 +221,10 @@ class Updates:
     def on_set_passengers(self, vehicle, passengers):
         self.world.entities.set_passengers(vehicle, passengers)
 
+    def on_set_entity_link(self, eid, holder):
+        if (entity := self.world.entities.get_entity(eid)) is not None:
+            entity.is_on_lead = holder != 0
+
     def on_set_entity_motion(self, eid, velocity):
         if eid == self.world.bot.eid:
             self.world.bot.bot_object.velocities = velocity
@@ -266,6 +272,8 @@ class Updates:
 
     def on_block_changed_ack(self, sequence):
         self.world.bot.acknowledged = sequence
+        if self.world.bot.hut is not None:
+            self.world.bot.hut.on_answer(self.world, sequence)
 
     # ---- inventory
 

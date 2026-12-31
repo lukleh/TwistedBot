@@ -5,10 +5,10 @@ collisions and sends the bot back when they differ, so those have to be exact. T
 floats, and the same ones are rounded here, so the results are equal to the last digits. tools/physics_reference
 compares them with the official code, run it after every change here.
 
-Left out, because the bot avoids them or never does them: swimming and sprinting, gliding, potion effects, walking on
-powder snow, flying, going up and down in scaffolding, and being inside a block. The edges of powder snow and of
-bubble columns are not exact. The size of the player follows its attribute here, but the search for a path knows only
-the normal one.
+Left out, because the bot avoids them or never does them: swimming, sprinting in water and jumping from a sprint,
+gliding, potion effects, walking on powder snow, flying, going up and down in scaffolding, and being inside a block.
+The edges of powder snow and of bubble columns are not exact. The size of the player follows its attribute here, but
+the search for a path knows only the normal one.
 """
 
 import functools
@@ -64,6 +64,8 @@ DRAG_WATER = f32(0.8)
 DRAG_WATER_EFFICIENT = f32(0.54600006)
 DRAG_LAVA = 0.5
 ACCELERATION_AIR = f32(0.02)
+ACCELERATION_AIR_SPRINTING = f32(0.025999999)
+SPRINTING = 0.30000001192092896  # is added to the speed [LivingEntity.SPEED_MODIFIER_SPRINTING]
 ACCELERATION_LIQUID = f32(0.02)
 JUMP_IN_LIQUID = f32(0.04)
 JUMP_OUT_OF_LIQUID = f32(0.3)
@@ -115,6 +117,7 @@ class BotObject:
         self.direction = utils.Vector2D(0, 0)  # unit vector, or zero
         self.is_jumping = False
         self.is_sneaking = False
+        self.is_sprinting = False
         self.x = self.y = self.z = 0.0
         self.set_pose(config.PLAYER_HEIGHT)
 
@@ -224,8 +227,8 @@ class Physics:
     def acceleration_in_air(b, friction):
         """[LivingEntity.getFrictionInfluencedSpeed]"""
         if not b.on_ground:
-            return ACCELERATION_AIR
-        speed = f32(b.attributes["movement_speed"])
+            return ACCELERATION_AIR_SPRINTING if b.is_sprinting else ACCELERATION_AIR
+        speed = f32(b.attributes["movement_speed"] * (1 + SPRINTING * b.is_sprinting))
         return f32(speed * _grip(friction)) if f32(friction) > 0.6 else speed
 
     def acceleration(self, b):

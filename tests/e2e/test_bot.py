@@ -386,6 +386,21 @@ def test_gets_out_of_a_vine_with_cocoa_above(bot, arena, commander):
     wait_until(lambda: arena.distance(-8.5, 0.5) < 3.5, what="the bot is there")
 
 
+def test_does_not_fall_from_a_vine_with_cocoa_above(bot, arena, commander):
+    """Beside it is only another vine, six blocks above the ground."""
+    y = FLOOR + 6
+    arena(f"fill ~1 {y} 0 ~1 {y + 5} 0 jungle_log", f"setblock ~0 {y} 0 vine[east=true]",
+          f"setblock ~0 {y + 1} 0 cocoa[facing=east,age=1]", f"setblock ~-1 {y} -1 stone",
+          f"setblock ~-1 {y} 0 vine[north=true]", f"effect give {BOT} instant_health 1 5")
+    time.sleep(0.5)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~0.26249 {y + 0.921} 0.5012", f"tp {COMMANDER} ~-8.5 {FLOOR} 8.5")
+    time.sleep(0.5)  # until the bot hangs there
+    commander.say("follow")
+    time.sleep(6)
+    assert arena.position()[1] > y - 1 and arena.health() == 20
+
+
 @pytest.mark.parametrize("persistent", ["false", "true"])
 def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
     """As after cutting the trunk in the middle of a tree. It does not cut what somebody has placed."""
@@ -669,6 +684,7 @@ def night(arena):
     arena("difficulty normal", "time set midnight")
     yield
     arena("difficulty peaceful", "time set noon")
+    arena.rcon("kill @e[tag=mob]")  # those that are not hostile; there may be none
 
 
 def summon(arena, name, x, z):
@@ -713,6 +729,35 @@ def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
         assert arena.health() == 20 and arena.position()[1] >= FLOOR
         time.sleep(0.2)
     assert bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
+
+
+@pytest.mark.alone
+def test_sprints_away_from_a_creeper(bot, arena, commander, night):
+    """The server lets it, and does not send it back."""
+    arena(f"clear {BOT}")
+    arena(f"effect give {BOT} saturation 1 255")
+    summon(arena, "creeper", 5.5, 0.5)
+    fastest, corrections, end = 0, bot.count("received location"), time.monotonic() + 8
+    while time.monotonic() < end:
+        now, place = time.monotonic(), arena.position()
+        time.sleep(0.8)
+        fastest = max(fastest, math.dist(arena.position(), place) / (time.monotonic() - now))
+    assert fastest > 4.8 and arena.health() == 20
+    assert bot.count("received location") == corrections
+
+
+@pytest.mark.alone
+def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, night):
+    """The second one comes right in front of it. Both stand still and do not explode."""
+    arena(f"clear {BOT}", *[f"fill ~-16 {FLOOR} {z} ~9 {FLOOR + 2} {z} stone" for z in (-1, 1)])
+    still = "NoAI:1b,PersistenceRequired:1b"
+    arena(f"summon creeper ~5.5 {FLOOR} 0.5 {{{still},Tags:[mob]}}")
+    wait_until(lambda: arena.position()[0] < -0.5, 10, "the bot runs away")
+    arena(f"execute at {BOT} run summon creeper ~-1.6 ~ ~ {{{still},Tags:[mob,second]}}")
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        assert arena.position()[0] > arena.position("@e[tag=second,limit=1]")[0]
+        time.sleep(0.1)
 
 
 @pytest.mark.alone
@@ -1093,6 +1138,49 @@ def test_smelts_without_enough_fuel(bot, arena, commander):
     assert content(arena, 5, y, 5) == {}
 
 
+def test_fire_does_not_go_out_between_two_pieces_of_fuel(bot, arena, commander):
+    """A stick burns 50 ticks in a smoker, and a piece of beef needs 100."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} stick 8")
+    ask(commander, f"debug smelt 4 beef with stick {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "stick")) == (4, 0) and content(arena, 5, y, 5) == {}
+
+
+def test_fire_does_not_go_out_on_a_slow_connection(arena, commander):
+    """Bamboo burns 25 ticks in a smoker, and an answer needs 4."""
+    y, connection = FLOOR, SlowConnection(HOST, PORT, 0.1)
+    bot = join(arena, port=connection.port)
+    try:
+        time.sleep(1)
+        arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef 4", f"give {BOT} bamboo 16")
+        time.sleep(1)
+        ask(commander, f"debug smelt 4 beef with bamboo {MIDDLE + 5} {y} 5", timeout=60)
+        assert (held(arena, "cooked_beef"), held(arena, "bamboo")) == (4, 0) and content(arena, 5, y, 5) == {}
+    finally:
+        bot.stop()
+        connection.close()
+        wait_until(lambda: BOT not in arena.players())
+
+
+def test_burns_what_it_has_picked_up(bot, arena, commander):
+    y = FLOOR
+    x, _, z = arena.cell()
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} beef",
+          f"summon item ~{x} {y} {z} {{Item:{{id:coal,count:2}},PickupDelay:0}}")
+    wait_until(lambda: held(arena, "coal") == 2)
+    ask(commander, f"debug smelt 1 beef with coal {MIDDLE + 5} {y} 5", timeout=60)
+    assert (held(arena, "cooked_beef"), held(arena, "coal")) == (1, 1) and content(arena, 5, y, 5) == {}
+
+
+def test_fuel_comes_back_to_a_full_inventory(bot, arena, commander):
+    """Its place is free only while it is in the furnace. The result does not get it."""
+    y = FLOOR
+    arena(f"setblock ~5 {y} 5 smoker", f"give {BOT} dirt {34 * 64}", f"give {BOT} beef 2", f"give {BOT} coal 3")
+    ask(commander, f"debug smelt 1 beef with coal {MIDDLE + 5} {y} 5", "no room for cooked_beef", timeout=60)
+    assert (held(arena, "beef"), held(arena, "coal")) == (1, 2)
+    assert content(arena, 5, y, 5) == {2: ("cooked_beef", 1)}
+
+
 def test_places_where_it_stands(bot, arena, commander):
     """It has to go away first."""
     arena(f"give {BOT} cobblestone")
@@ -1184,6 +1272,50 @@ def is_burning(arena):
     return int(re.search(r"(-?\d+)s", arena.data(BOT, "Fire"))[1]) > 0
 
 
+@pytest.mark.alone
+def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
+    """It defends its cub and is too near. The bot has more health, so that a second hit does not decide."""
+    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} health_boost 60 4")
+    arena(f"effect give {BOT} instant_health 1 5")
+    wait_until(lambda: arena.health() == 40, 10, "it is healthy")
+    for z, extra in (0.5, ""), (2.5, "Age:-20000,"):
+        arena(f"summon polar_bear ~4.5 {FLOOR} {z} {{{extra}PersistenceRequired:1b,Tags:[mob]}}")
+    bot.wait_for("defend myself", 20)
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        assert arena.health() > 0
+        time.sleep(0.2)
+    assert not bot.count("I am dead")
+    arena(f"effect clear {BOT}")
+
+
+@pytest.mark.alone
+def test_keeps_away_from_a_bear_with_a_cub(bot, arena, commander, night):
+    """It would come for a player within 10 blocks. The bot goes before the first blow, but not from a lone bear."""
+    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} instant_health 1 5",
+          f"summon polar_bear ~5.5 {FLOOR} 0.5 {{NoAI:1b,PersistenceRequired:1b,Tags:[mob]}}")
+    time.sleep(3)
+    assert not bot.count("defend myself")
+    arena("kill @e[tag=mob]")
+    for x, extra in (11.5, ""), (13.5, "Age:-20000,"):
+        arena(f"summon polar_bear ~{x} {FLOOR} 0.5 {{{extra}PersistenceRequired:1b,Tags:[mob]}}")
+    bot.wait_for("defend myself", 20)
+    time.sleep(8)
+    assert arena.health() == 20
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["blaze", "polar_bear"])
+def test_runs_from_who_hits_it_from_afar(bot, arena, commander, night, name):
+    """Also when the server has not sent its health, because it is 1."""
+    arena(f"clear {BOT}", f"summon {name} ~19.5 {FLOOR} 0.5 {{NoAI:1b,Health:1f,Tags:[mob]}}")
+    time.sleep(1)
+    assert not bot.count("defend myself")
+    arena(f"damage {BOT} 1 mob_attack by @e[tag=mob,limit=1]")
+    bot.wait_for("defend myself", 5)
+    wait_until(lambda: arena.distance(19.5, 0.5) > 21, 10, "it is far from there")
+
+
 def test_steps_out_of_fire(healthy, arena):
     x, y, z = arena.cell()
     arena(f"setblock ~{x} {y - 1} {z} netherrack", f"setblock ~{x} {y} {z} fire")
@@ -1239,6 +1371,173 @@ def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     assert lowest_health(arena, 22) == 20
     air = int(re.search(r"(-?\d+)s", arena.data(BOT, "Air"))[1])
     assert air > 200 and arena.cell()[0] == x + 6
+
+
+# ---- a hut for the night
+
+@pytest.mark.alone
+@pytest.mark.parametrize("place", ["open", "tree"])
+def test_takes_shelter_for_the_night(bot, arena, commander, night, place):
+    """Without a weapon among monsters. In the morning it takes its blocks with it."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12")
+    if place == "tree":
+        arena(f"fill ~4 {y} 0 ~4 {y + 4} 0 oak_log")
+    ask(commander, "debug shelter", timeout=60)
+    assert held(arena, "oak_planks") == (2 if place == "open" else 5)
+    cell, health = arena.cell(), arena.health()
+    for name, x, z in (("zombie", 7.5, 0.5), ("skeleton", -6.5, 6.5), ("spider", 0.5, 7.5), ("creeper", 5.5, -6.5)):
+        arena(f"summon {name} ~{x} {y} {z} {{PersistenceRequired:1b,Tags:[mob]}}")
+    time.sleep(20)
+    assert arena.health() >= health and mobs_of(arena) == 4 and arena.cell() == cell
+    arena("kill @e[tag=mob]", "time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
+
+
+@pytest.mark.alone
+def test_leaves_its_hut_for_an_order(bot, arena, commander, night):
+    """The order does not need a step. What somebody else has placed there stays."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
+    ask(commander, "debug shelter", timeout=60)
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 1} {y} {z} air", f"setblock ~{x + 1} {y} {z} dirt")
+    ask(commander, "debug inventoryselect stick", timeout=60)
+    assert held(arena, "oak_planks") == 11
+    assert "Test passed" in arena(f"execute if block ~{x + 1} {y} {z} dirt")
+
+
+@pytest.mark.alone
+def test_comes_out_of_its_hut_after_a_new_connection(bot, arena, commander, night):
+    """It still knows which blocks are its own. Until the morning it stays in."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12")
+    ask(commander, "debug shelter", timeout=60)
+    cell = arena.cell()
+    arena(f"kick {BOT} restart")
+    wait_until(lambda: BOT not in arena.players())
+    wait_until(lambda: BOT in arena.players())
+    time.sleep(5)
+    bot.teleports = bot.count("received location")
+    assert arena.cell() == cell and held(arena, "oak_planks") == 2
+    arena("time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
+
+
+@pytest.mark.alone
+def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
+    """The order ends while the bot opens the hut for it."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
+    ask(commander, "debug shelter", timeout=60)
+    x, y, z = arena.cell()
+    commander.say("debug inventoryselect stick")
+    wait_until(lambda: "Test passed" in arena(f"execute if block ~{x} {y + 2} {z} air"), 60, "the roof is open")
+    commander.say("stop")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
+
+
+# ---- animals
+
+def animal(arena, name, x, z, data=""):
+    arena(f"summon {name} ~{x} {FLOOR} {z} {{Tags:[\"mob\"]{data}}}")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name,item,sword", [
+    ("cow", "beef", True), ("cow", "beef", False), ("pig", "porkchop", False), ("sheep", "mutton", True),
+    ("chicken", "chicken", False)])
+def test_hunts(bot, arena, commander, name, item, sword):
+    """They run away from it. It takes the food to the commander."""
+    if sword:
+        arena(f"give {BOT} stone_sword")
+    for x, z in ((6.5, 6.5), (-7.5, 7.5)):
+        animal(arena, name, x, z)
+    arena(f"clear {COMMANDER}")
+    before = commander.say(f"bring 2 {item}")
+    answer(commander, before, f"bring 2 {item} finished", 120)
+    count = int(re.search(r"Found (\d+)", arena(f"clear {COMMANDER} {item} 0"))[1])
+    assert count == 2
+
+
+@pytest.mark.alone
+def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
+    animal(arena, "cow", 6.5, 6.5)
+    animal(arena, "cow", -3.5, 7.5, ',CustomName:"Berta"')
+    animal(arena, "cow", 2.5, 8.5, ",Age:-20000")
+    animal(arena, "cow", -5.5, 5.5, f",leash:[I;{MIDDLE - 6},{y},6]")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "cannot get to the other beef", 60)
+    assert mobs_of(arena) == 4
+
+
+def healths(arena):
+    """Of the living. Who was killed stays there for a second."""
+    found = re.findall(r"([\d.]+)f", arena("execute as @e[tag=mob] run data get entity @s Health"))
+    return [health for health in found if float(health) > 0]
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("has_name", [True, False])
+def test_does_not_hit_who_stands_beside(bot, arena, commander, has_name):
+    """A blow with a sword would hit both, also over the fence of a pen. So it takes the hand."""
+    y = FLOOR
+    arena(f"give {BOT} diamond_sword")
+    if has_name:
+        animal(arena, "cow", 5.5, 6.5, ',NoAI:1b,CustomName:"Berta"')
+    else:
+        arena(f"fill ~2 {y} 6 ~9 {y} 9 oak_fence", f"fill ~3 {y} 7 ~8 {y} 8 air")
+        animal(arena, "cow", 5.5, 7.15, ",NoAI:1b")
+    animal(arena, "cow", 5.5, 5.5 if has_name else 5.85, ",NoAI:1b")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "get 1 beef finished", 60)
+    assert healths(arena) == ["10.0"]
+
+
+@pytest.mark.alone
+def test_leaves_animals_whose_meat_has_no_room(bot, arena, commander):
+    """There is room for beef, but not for porkchops."""
+    arena(f"give {BOT} beef", f"give {BOT} stone {35 * 64}")
+    for x in (4.5, 6.5, 8.5):
+        animal(arena, "pig", x, 5.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "no room for the other meat", 60)
+    assert healths(arena) == ["10.0"] * 3
+    animal(arena, "cow", -7.5, 7.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "get 2 meat finished", 60)
+    assert healths(arena) == ["10.0"] * 3
+
+
+# ---- where it has not been
+
+@pytest.mark.alone
+def test_explores(bot, arena, commander):
+    """Each time to another place. A pit two blocks deep, from which it could not come back, is on the way."""
+    y = FLOOR
+    arena(f"fill ~-9 {y - 2} 3 ~9 {y - 1} 6 air", f"fill ~-9 {y - 3} 3 ~9 {y - 3} 6 stone")
+    places = [arena.cell()]
+    for _ in range(3):
+        ask(commander, "debug explore", timeout=60)
+        here = arena.cell()
+        assert here[1] == y and min(math.dist(here, place) for place in places) > 20
+        places.append(here)
+        arena(f"tp {COMMANDER} {here[0] - MIDDLE} {y} {here[2]}")
+
+
+def test_explores_elsewhere_when_the_place_is_flooded(bot, arena, commander):
+    """In a corridor. The water comes to its longer end while the bot goes there."""
+    y = FLOOR
+    arena(f"fill ~-11 {y} -1 ~14 {y + 2} 1 glass", f"fill ~-10 {y} 0 ~13 {y + 1} 0 air")
+    time.sleep(0.3)
+    before = commander.say("debug explore")
+    wait_until(lambda: arena.position()[0] > 4)
+    arena(f"setblock ~13 {y} 0 water")
+    answer(commander, before, "explore finished", timeout=60)
+    assert arena.cell() == (-10, y, 0)
 
 
 # ---- life and death
@@ -1872,4 +2171,4 @@ def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, heigh
         last = json.loads(attempts.readlines()[-1])
     assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
     assert last["ticks"] > 100
-    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")
+    answer(commander, commander.say("bring 5 saddles"), "I can only bring logs so far")

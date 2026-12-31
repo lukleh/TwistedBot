@@ -1,6 +1,7 @@
 """Walking: finding a path and going along it."""
 
 import copy
+import itertools
 import math
 from dataclasses import dataclass, field
 
@@ -16,6 +17,8 @@ log = logbot.getlogger("MOVING")
 RIDEABLE_RADIUS = 0.7  # of a horse
 NEAR_DISTANCE = 3  # where the bot stops when it follows
 MAX_DEPTH = 64  # of the ground under those who fly
+MAX_PLACES = 3  # to which there is a way, but none back
+MAX_WAY_BACK = 3000  # cells of the search for it
 MAX_POCKET = 300  # cells; who can get to more is not caught
 MAX_STEP_TICKS = 100  # after that the bot is stuck
 MAX_SQUEEZE_TICKS = 40
@@ -148,7 +151,8 @@ def cells_beside(grid, coords):
 
 
 def is_in(grid, body, cell):
-    return cell.base_in(body.aabb) and grid.standing_on(body.aabb) is not None
+    """Not only above or below it: a fall from there could hurt."""
+    return cell.base_in(body.aabb) and grid.standing_on(body.aabb) == cell.coords
 
 
 def comes_to(grid, body, cell):
@@ -171,6 +175,35 @@ async def find_path(job, start, goals, avoid, area=None):
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
+
+
+async def path_there_and_back(job, goals, avoid=()):
+    """The path to one of the cells from which the bot can also come back to where it is, or None."""
+    start, goals = job.world.grid.standing_on(job.body.aabb), set(goals)
+    if start is None:
+        raise Failed(Reason.MOVED, "in the air")
+    for _ in range(MAX_PLACES):
+        path = await find_path(job, start, goals, avoid) if goals else None
+        if path is None or await can_come_back(job, path):
+            return path
+        goals.discard(path[-1])
+    return None
+
+
+async def can_come_back(job, path):
+    """Mostly the same way. It can fall three blocks but climb only about one, then there has to be another way. When
+    the search does not find it soon, there is none."""
+    grid = job.world.grid
+    space = GridSpace(grid, start=path[-1])
+    states = [space.get_state_coords(coords) for coords in reversed(path)]
+    if all(space.can_go(state, following) for state, following in itertools.pairwise(states)):
+        return True
+    way = AStar(grid, path[-1], [path[0]])
+    for _ in way:
+        if len(way.closed) >= MAX_WAY_BACK:
+            break
+        await job.pause()
+    return way.path is not None
 
 
 def shorten(path, near):
@@ -204,12 +237,13 @@ async def walk_step(job, step):
 class Step:
     """One step of a path, from the middle of a cell to a neighbouring one. Following is the cell after that."""
 
-    def __init__(self, world, start, target, following=None):
+    def __init__(self, world, start, target, following=None, sprints=False):
         self.world = world
         self.bot = world.bot
         self.start_coords = start
         self.target_coords = target
         self.following_coords = following
+        self.sprints = sprints
         self.was_at_target = False
 
     def is_done(self, b_obj):
@@ -324,3 +358,11 @@ class Step:
         elif self.is_on_ice:  # do not slide to the side
             direction = self.bot.physics.keys_to_stop_at(b_obj, x + self.step[0], z + self.step[1])
         b_obj.direction = direction
+        b_obj.is_sprinting = self.sprints and not self.has_to_brake and not self._goes_down()
+
+    def _goes_down(self):
+        """Here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it."""
+        states = [self.start_state, self.target_state]
+        if self.following_coords is not None:
+            states.append(GridSpace(self.world.grid, self.start_coords).get_state_coords(self.following_coords))
+        return any(after.platform_y < before.platform_y for before, after in itertools.pairwise(states))
