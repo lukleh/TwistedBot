@@ -24,8 +24,11 @@ MAX_CUTS = 40
 MAX_FALL_TICKS = 40
 MAX_REMEMBERED = 20000  # logs, that is hundreds of trees
 EARTH = {"dirt", "grass_block", "coarse_dirt", "podzol", "rooted_dirt", "mud", "clay", "moss_block", "snow_block",
-         "stone", "granite", "diorite", "andesite", "tuff", "calcite", "dripstone_block", "sandstone", "terracotta",
-         "deepslate"}  # sand and gravel would fall on the bot
+         "stone", "granite", "diorite", "andesite", "tuff", "calcite", "dripstone_block", "sandstone", "red_sandstone",
+         "deepslate", "mycelium", "packed_ice", "blue_ice", "smooth_basalt", "terracotta",
+         *(f"{colour}_terracotta" for colour in ("white", "orange", "yellow", "red", "brown", "light_gray")),
+         "netherrack", "basalt", "blackstone", "crimson_nylium", "warped_nylium", "soul_soil", "end_stone",
+         }  # sand and gravel would fall on the bot, and ice turns into water
 FALLS = "sand", "gravel", "_powder", "anvil"  # how the names end
 
 
