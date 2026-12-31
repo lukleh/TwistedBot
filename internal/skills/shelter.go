@@ -186,9 +186,10 @@ func openHut(j *bot.Job) {
 
 // ---- waiting inside
 
-// passTime closed in, for so many ticks or until it is over.
-func passTime(j *bot.Job, ticks int, isOver func() bool) {
+// passTime closed in, for so many ticks or until it is over. What for is only for the debug log.
+func passTime(j *bot.Job, ticks int, whatFor string, isOver func() bool) {
 	defer j.Doing("wait closed in")()
+	defer j.WaitingFor(ticks, "%s", whatFor)()
 	b, h := j.Bot, housingOf(j.Bot)
 	for end := b.Ticks + ticks; b.Ticks < end && !isOver(); {
 		j.LookAfterItself()
@@ -209,7 +210,7 @@ func stayInHut(j *bot.Job) {
 	isOver := func() bool { return !isDark(b) }
 	for !isOver() {
 		if h.isClosedIn(b) {
-			passTime(j, dayTicks, func() bool { return isOver() || !h.isClosedIn(b) })
+			passTime(j, dayTicks, "the morning, as long as the hut is closed", func() bool { return isOver() || !h.isClosedIn(b) })
 		} else {
 			takeShelter(j, hutDesign)
 		}

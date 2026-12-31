@@ -6,4 +6,5 @@ __pycache__/
 .ruff_cache/
 dist/
 *_log.*.txt
+*_debug.*.jsonl.gz
 .DS_Store

@@ -28,6 +28,7 @@ func (b *Bot) apply(event protocol.Event) {
 	defer func() {
 		if p := recover(); p != nil {
 			updatesLog.Msg("bug in %T: %v\n%s", event, p, debug.Stack())
+			b.Scene("bug", fmt.Sprintf("%T: %v", event, p))
 			b.Game.Fail(event, fmt.Errorf("%v", p))
 		}
 	}()
@@ -103,6 +104,7 @@ func (b *Bot) change(event protocol.Event) {
 		} else if !b.IsDead {
 			b.IsDead, b.respawnAt = true, b.Ticks+respawnTicks
 			logbook.Log("BOT_ENTITY").Msg("I am dead")
+			b.Scene("death", b.debugging.hurtBy)
 			b.fire(Died{})
 			b.Jobs.onDeath()
 		}
@@ -176,6 +178,7 @@ func (b *Bot) change(event protocol.Event) {
 			entity.Velocity = entity.Velocity.Add(e.Velocity)
 		}
 	case protocol.DamageEvent:
+		b.hurt(e)
 		if e.Entity == b.ID {
 			by, at := "nobody that I see", "?"
 			if entity := b.Entities.get(e.Attacker); entity != nil {

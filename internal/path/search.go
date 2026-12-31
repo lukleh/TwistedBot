@@ -5,9 +5,11 @@ import (
 	"iter"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 )
 
 // The costs are in blocks of level ground.
@@ -49,8 +51,10 @@ type Query struct {
 	// Price is what a step costs more than usual, for example near mobs, and math.Inf(1) when the bot must not take it.
 	// It cannot be less than 0. The search calls it from its own goroutine.
 	Price    func(from, to *Place) float64
-	MaxCells int  // to look at, 0 for the usual limit
-	NeedsAll bool // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
+	Forbids  func(from, to *Place) string // why the price is infinite, for the debug log; nil when it never is
+	MaxCells int                          // to look at, 0 for the usual limit
+	NeedsAll bool                         // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
+	For      string                       // what the way is for, for the debug log
 	// Hands let the bot dig on its way; nil when it only walks. Then ByAnyWay is as strict as ByEachStep, and there is
 	// never NoWay but GaveUp, because the search has not tried everything. See change.go.
 	Hands *Hands
@@ -129,6 +133,7 @@ func (r *Reach) WayTo(c geom.Cell) []geom.Cell {
 // bot, a cell for each cell. So it soon knows that there is no way out of a small place, and none into one, such as a
 // cave without an entrance.
 func Find(ctx context.Context, view *grid.View, q Query) Result {
+	asked, began := logbook.Tick(), time.Now()
 	s := newSearch(ctx, view, q)
 	outcome := s.run()
 	result := Result{Outcome: outcome, Reached: &Reach{s.isWhole, s}}
@@ -137,6 +142,9 @@ func Find(ctx context.Context, view *grid.View, q Query) Result {
 		if s.digging != nil {
 			result.Work = s.workOn(s.goal)
 		}
+	}
+	if logbook.IsDebugging() {
+		s.write(result, asked, began)
 	}
 	return result
 }
@@ -168,7 +176,7 @@ func wayBack(ctx context.Context, view *grid.View, way []geom.Cell, avoid []Step
 		isSame = space.CanGo(space.At(back[i-1]), space.At(back[i])) && !slices.Contains(avoid, Step{back[i-1], back[i]})
 	}
 	if !isSame {
-		return Find(ctx, view, Query{Start: start, Goals: []geom.Cell{goal}, Avoid: avoid, MaxCells: maxCells})
+		return Find(ctx, view, Query{Start: start, Goals: []geom.Cell{goal}, Avoid: avoid, MaxCells: maxCells, For: "the way back"})
 	}
 	return Result{Outcome: Found, Way: back}
 }
@@ -299,7 +307,7 @@ func (s *search) run() Outcome {
 	start := s.space.start
 	*s.at(start.id) = record{isKnown: true, isGoal: s.at(start.id).isGoal, leads: s.at(start.id).leads}
 	if s.query.Out > 0 {
-		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out})
+		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out, For: "whether the bot is caught"})
 		if pocket.Len() >= s.query.Out {
 			return s.arrive(start.id)
 		}

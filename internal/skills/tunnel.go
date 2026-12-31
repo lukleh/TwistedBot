@@ -65,29 +65,47 @@ func roomFor(space *path.Space, step digStep) (out []geom.Cell) {
 	return out
 }
 
-// toDig are the blocks to dig for the step, in order. Not ok when the bot must not do it: the floor has to be firm, all
-// that is in the way has to be the bot's to take, and there has to be a way there and back when that is gone.
-func (s *soil) toDig(step digStep) (dug []geom.Cell, ok bool) {
-	floor := s.At(step.to.Offset(0, -1, 0))
-	if floor != blocks.Unseen && (!floor.IsFull || s.has(floor, isFalling) || floor.IsHarmful) || step.to.Y-1 < s.lowest {
-		return nil, false
+// toDig are the blocks to dig for the step, in order, or why the bot must not do it: the floor has to be firm, all that
+// is in the way has to be the bot's to take, and there has to be a way there and back when that is gone.
+func (s *soil) toDig(step digStep) (dug []geom.Cell, no noDig) {
+	under := step.to.Offset(0, -1, 0)
+	switch floor := s.At(under); {
+	case floor == blocks.Unseen:
+	case !floor.IsFull:
+		return nil, noDig{why: "this is no whole block to stand on", at: under}
+	case s.has(floor, isFalling):
+		return nil, noDig{why: "the floor could fall", at: under}
+	case floor.IsHarmful:
+		return nil, noDig{why: "the floor hurts", at: under}
+	}
+	if under.Y < s.lowest {
+		return nil, noDig{why: "it is too near to the bottom of the world", at: under}
 	}
 	space := path.NewSpace(s.View)
 	for _, cell := range roomFor(space, step) {
 		state := s.At(cell)
-		if state.IsHarmful && state != blocks.Unseen || !s.isSafe(cell) {
-			return nil, false
+		if state.IsHarmful && state != blocks.Unseen {
+			return nil, noDig{why: "this hurts", at: cell}
+		}
+		if no = s.whyUnsafe(cell); !no.isAllowed() {
+			return nil, no
 		}
 		if !isNothing(state) {
-			if !s.mayClear(cell) {
-				return nil, false
+			if no = s.whyNotClear(cell); !no.isAllowed() {
+				return nil, no
 			}
 			dug = append(dug, cell)
 		}
 	}
 	after := path.NewSpace(s.after(step, dug))
 	here, there := after.At(step.from), after.At(step.to)
-	return dug, after.CanGo(here, there) && after.CanGo(there, here)
+	if why := after.WhyNot(here, there); why != path.Allowed {
+		return dug, noDig{"there would be no step there", step.to, why}
+	}
+	if why := after.WhyNot(there, here); why != path.Allowed {
+		return dug, noDig{"there would be no step back", step.from, why}
+	}
+	return dug, noDig{}
 }
 
 // after the step is dug. Its floor is stone when the bot does not see it yet.
@@ -111,6 +129,8 @@ type digSearch struct {
 	direction geom.Cell // to go on with
 	bad       map[digStep]bool
 	targets   map[geom.Cell]bool // blocks to get, one is enough; nil for stairs down
+
+	notes *digNotes // nil when there is no debug log
 }
 
 type dugCell struct {
@@ -126,7 +146,14 @@ type dugCell struct {
 // search for steps to a target, or down as far as it takes to know that the stairs do not end soon. When all of them do,
 // it returns those that get the deepest.
 func (q digSearch) search(ctx context.Context, s *soil) []digStep {
-	waiting, closed, looked := cheapest[*dugCell]{}, map[geom.Cell]bool{}, 0
+	q.notes = newDigNotes()
+	way, looked := q.find(ctx, s)
+	q.describe(s, way, looked)
+	return way
+}
+
+func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int) {
+	waiting, closed := cheapest[*dugCell]{}, map[geom.Cell]bool{}
 	for _, seed := range q.seeds {
 		at := &dugCell{step: digStep{seed.cell, seed.cell}, soil: s, cost: seed.cost}
 		waiting.push(seed.cost+q.estimate(at), at)
@@ -138,7 +165,7 @@ func (q digSearch) search(ctx context.Context, s *soil) []digStep {
 			break
 		}
 		if here.isGoal || q.targets == nil && here.depth >= enoughDeeper {
-			return here.way()
+			return here.way(), looked
 		}
 		if closed[here.step.to] {
 			continue
@@ -156,11 +183,19 @@ func (q digSearch) search(ctx context.Context, s *soil) []digStep {
 			direction = q.direction
 		}
 		for _, step := range stepsFrom(path.NewSpace(here.soil.View), here.step.to, direction) {
-			if closed[step.to] || q.bad[step] {
+			if closed[step.to] {
 				continue
 			}
-			dug, ok := here.soil.toDig(step)
-			if !ok || len(dug) > 0 && closesAWay(here.soil.View, dug) {
+			if q.bad[step] {
+				q.notes.add(here.soil.View, step.from, step.to, noDig{why: "it has not worked before", at: step.to})
+				continue
+			}
+			dug, no := here.soil.toDig(step)
+			if no.isAllowed() && len(dug) > 0 && closesAWay(here.soil.View, dug) {
+				no = noDig{why: wouldClose, at: dug[0]}
+			}
+			if !no.isAllowed() {
+				q.notes.add(here.soil.View, step.from, step.to, no)
 				continue
 			}
 			next := &dugCell{step: step, before: here, soil: here.soil, cost: here.cost + 1, steps: here.steps + 1,
@@ -187,9 +222,9 @@ func (q digSearch) search(ctx context.Context, s *soil) []digStep {
 		}
 	}
 	if q.targets == nil && deepest != nil {
-		return deepest.way()
+		return deepest.way(), looked
 	}
-	return nil
+	return nil, looked
 }
 
 // estimate is about what the rest costs through stone. It can be too much, then the search is quicker and the way not

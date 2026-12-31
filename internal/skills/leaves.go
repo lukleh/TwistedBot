@@ -50,6 +50,8 @@ type digger struct {
 	gives   replaceable
 	isAlone bool
 	hurts   int // points of health that a fall may cost
+
+	notes *digNotes // of one search, nil when there is no debug log
 }
 
 func newDigger(b *bot.Bot) digger {
@@ -61,26 +63,45 @@ func newDigger(b *bot.Bot) digger {
 }
 
 func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
+	return d.whyNotCut(view, cell).isAllowed()
+}
+
+func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
 	if isHeldBy(view, d.hanging, cell) {
-		return false
+		return noDig{why: "something hangs on it", at: cell}
 	}
 	state := view.At(cell)
 	log, isLog := d.logs[cell]
-	return isGrownLeaf(state) || isLog && log == state.ID ||
-		d.gives[state.BlockID] && !isNothing(state) && !state.IsHarmful && state.FluidAmount == 0 || d.isAlone && d.isEarth(view, cell)
+	if isGrownLeaf(state) || isLog && log == state.ID ||
+		d.gives[state.BlockID] && !isNothing(state) && !state.IsHarmful && state.FluidAmount == 0 {
+		return noDig{}
+	}
+	if !d.isAlone {
+		return noDig{why: "it cuts only plants, leaves and trees that it knows while it has an order", at: cell}
+	}
+	return d.whyNoEarth(view, cell)
 }
 
-// isEarth is whether the block is as it is in nature, or the bot has not seen it. Nothing comes in or falls down when it
-// is gone, and it is not under the home of the bot.
-func (d digger) isEarth(view *grid.View, cell geom.Cell) bool {
-	if state := view.At(cell); state != blocks.Unseen && !isEarthOrStone(state.Name) ||
-		endsWithAny(view.At(cell.Offset(0, 1, 0)).Name, fallingEnds) || d.soil.home != nil && d.soil.home.isPartOf(cell) {
-		return false
+// whyNoEarth is empty when the block is as it is in nature, or the bot has not seen it. Nothing comes in or falls down
+// when it is gone, and it is not under the home of the bot.
+func (d digger) whyNoEarth(view *grid.View, cell geom.Cell) noDig {
+	if state := view.At(cell); state != blocks.Unseen && !isEarthOrStone(state.Name) {
+		return noDig{why: "the bot does not dig through this", at: cell}
 	}
-	return !slices.ContainsFunc(normals[:], func(side geom.Cell) bool {
-		state := view.At(cell.Add(side))
-		return state == blocks.Unknown || state.FluidAmount > 0
-	})
+	if above := cell.Offset(0, 1, 0); endsWithAny(view.At(above).Name, fallingEnds) {
+		return noDig{why: "this would fall down", at: above}
+	}
+	if d.soil.home != nil && d.soil.home.isPartOf(cell) {
+		return noDig{why: "it is a part of the home of the bot, or right under it", at: cell}
+	}
+	for _, side := range normals {
+		if state := view.At(cell.Add(side)); state == blocks.Unknown {
+			return noDig{why: "what is beside it has not come from the server", at: cell.Add(side)}
+		} else if state.FluidAmount > 0 {
+			return noDig{why: "this would flow in", at: cell.Add(side)}
+		}
+	}
+	return noDig{}
 }
 
 // isBuiltOn is whether something is right beside the block, also at a corner, that is not there by nature. From below, the
@@ -100,9 +121,13 @@ func (d digger) isBuiltOn(view *grid.View, cell geom.Cell) bool {
 
 // hands for a search, with the ticks for each kind of block.
 func (d digger) hands(ticks map[int]float64) *path.Hands {
-	rock := ticks[stone.BlockID]
+	rock, noted := ticks[stone.BlockID], map[geom.Cell]bool{}
 	return &path.Hands{Rock: min(rock, mostDigTicks), Hurt: d.hurts, Dig: func(view *grid.View, cell geom.Cell) float64 {
-		if !d.canCut(view, cell) {
+		if no := d.whyNotCut(view, cell); !no.isAllowed() {
+			if d.notes != nil && !noted[cell] { // the search asks more than once
+				noted[cell] = true
+				d.notes.add(view, cell, cell, no)
+			}
 			return math.Inf(1)
 		}
 		state, price := view.At(cell), rock // most of what is hidden is stone
@@ -131,6 +156,22 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 		}
 	}
 	return out
+}
+
+// wayOut to where there are at least so many cells. The way has only the start when the bot is not caught.
+func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell, size int, avoid []path.Step, ticks map[int]float64) path.Result {
+	const what = "a way out of the pit or the tree"
+	d.notes = newDigNotes()
+	found := path.Find(ctx, view, path.Query{Start: start, Out: size, Avoid: avoid, Hands: d.hands(ticks), For: what})
+	if found.Outcome == path.Found && len(found.Way) == 1 {
+		return found
+	}
+	var steps []dugStep
+	for _, w := range found.Work {
+		steps = append(steps, dugStep{found.Way[w.At], w.Dig})
+	}
+	d.notes.writeWayOut(what, start, found.Reached.Len(), 0, steps) // the search says itself how large the place is
+	return found
 }
 
 // ---- doing it
@@ -162,8 +203,9 @@ func getOutOf(j *bot.Job, size int) bool {
 		}
 		d, view := newDigger(b), b.Grid.Freeze()
 		d.logs = maps.Clone(d.logs)
-		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: d.hands(ticks)}
-		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
+		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result {
+			return d.wayOut(ctx, view, here.cell, size, t.avoid, ticks)
+		}).Result()
 		if found.Outcome == path.Found && len(found.Way) == 1 { // it is not caught
 			return here != start
 		}

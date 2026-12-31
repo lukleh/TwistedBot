@@ -92,7 +92,7 @@ func sleepUntilMorning(j *bot.Job, foot geom.Cell) {
 	b := j.Bot
 	for isEvening(b) {
 		if !isDark(b) {
-			passTime(j, dayTicks, func() bool { return isDark(b) || !isEvening(b) })
+			passTime(j, dayTicks, "the dark, to sleep", func() bool { return isDark(b) || !isEvening(b) })
 			continue
 		}
 		if failed := routine.Try(func() { sleepIn(j, foot) }); failed != nil {
@@ -100,7 +100,7 @@ func sleepUntilMorning(j *bot.Job, foot geom.Cell) {
 			if !isBed(b.Grid.At(foot).Name) {
 				panic(failed)
 			}
-			passTime(j, afterRefusal, func() bool { return !isEvening(b) })
+			passTime(j, afterRefusal, "another try to sleep, or the morning", func() bool { return !isEvening(b) })
 		} else {
 			j.Wait(bedAnswerTicks)
 		}

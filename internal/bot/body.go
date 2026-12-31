@@ -2,8 +2,10 @@ package bot
 
 import (
 	"math"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 )
@@ -34,17 +36,30 @@ func (b *Bot) Tick() {
 	if !b.LoggedIn {
 		return
 	}
+	if logbook.IsDebugging() {
+		logbook.SetTick(b.Ticks)
+		began := time.Now()
+		b.debugging.begins(began)
+		defer func() {
+			b.Ticks-- // the state is that of the tick that ends
+			b.describe(time.Since(began))
+			b.Ticks++
+		}()
+	}
 	if b.CanMove() {
 		if !b.isLoaded { // the server ignores moves and keys before this
 			b.isLoaded = true
 			b.Game.Loaded()
 		}
 		b.lookAround()
+		b.debugging.ends("look around")
 		for _, look := range b.watchers {
 			look()
 		}
+		b.debugging.ends("watchers")
 		b.keys, b.moves = physics.Keys{}, false
 		b.Jobs.step()
+		b.debugging.ends("job")
 		if !b.moves {
 			b.keys = b.Body.Hold(b.world())
 		}
@@ -54,6 +69,7 @@ func (b *Bot) Tick() {
 		b.tellKeys()
 		b.Body.Tick(b.world(), b.keys)
 		b.Game.Move(b.Body.Position, b.Body.Yaw, b.Body.Pitch, b.Body.OnGround, b.Body.HitsWall)
+		b.debugging.ends("body")
 	} else if b.IsDead && b.respawnAt == b.Ticks {
 		b.Game.Respawn()
 	}

@@ -44,7 +44,7 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		check(at)
 		for _, cell := range w.Dig {
 			if failed := routine.Try(func() { digAway(j, hands, cell) }); failed != nil {
-				t.stuck(from, to, "%s", failed.Detail)
+				t.stuck(j, from, to, "%s", failed.Detail)
 			}
 		}
 		isDown := from.X == to.X && from.Z == to.Z && to.Y < from.Y // it falls as soon as the block has gone
@@ -58,7 +58,7 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		}
 		land(j)
 		if here := standsOn(b); here.cell != to {
-			t.stuck(from, to, "I have come to %v and not to %v", here.cell, to)
+			t.stuck(j, from, to, "I have come to %v and not to %v", here.cell, to)
 		}
 	}
 	t.walk(j, way[at:])
