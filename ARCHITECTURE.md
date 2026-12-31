@@ -80,6 +80,12 @@ Each layer is tested without those above it.
 | Goals, reflexes | without a server: what interrupts what, and what goes first |
 | All of it | days alone in new worlds on the official server |
 
+## Why did it do that
+
+The bot decides, and beside it writes down why, into the debug log (`logbook.Debug`, one record per line, see cmd/debuglog). The reason has to come from the rule that decides, not from a second one beside it: `path.Space.WhyNot` is what the search asks, and `judge` is what makes a mob a danger. A new rule gets a reason of its own there. When something ends badly, `Bot.Scene` keeps the blocks around, and that becomes the unit test.
+
+Without the debug log a record is nil and costs nothing. What takes longer than a few microseconds is made in `logbook.DebugLater`, which does not run in the tick and so must not read the world.
+
 ## What is there, and what comes next
 
 There are the world, the body, the reflexes (`@alarm` in jobs.py, and `@need`, which acts only between two parts of an action), and most actions for wood, stone, meat, crafting, smelting, sleeping and a hut (`@skill`). Orders run directly as skills, and some skills are still a whole plan in code, such as `bring`.
