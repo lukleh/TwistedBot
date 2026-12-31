@@ -134,10 +134,8 @@ func (g *groundSource) refused() map[geom.Cell]bool {
 	return out
 }
 
-func (g *groundSource) moved() {
-	g.next, g.begun = nil, nil
-	maps.DeleteFunc(refusalsOf(g.bot), func(_ geom.Cell, r refusal) bool { return r.isNoWay })
-}
+// moved keeps what was refused: whether there can be a way now depends on how far away the bot is, see refused.
+func (g *groundSource) moved() { g.next, g.begun = nil, nil }
 
 // ---- the interface
 

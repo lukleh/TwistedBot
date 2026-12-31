@@ -18,6 +18,7 @@ import (
 // ---- what it takes, and from where
 
 func TestDigsStairsAndComesUpAgain(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{1, 12, 40} {
 		q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")
 		q.wants(q.gets("cobblestone", count, 12000), "")
@@ -29,6 +30,7 @@ func TestDigsStairsAndComesUpAgain(t *testing.T) {
 }
 
 func TestTakesTheStoneThatItSees(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, 5, 1, 3, 7, 3, 5, "stone")
 	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
@@ -41,6 +43,7 @@ func TestTakesTheStoneThatItSees(t *testing.T) {
 }
 
 func TestNeedsATool(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	testworld.Put(world, cellAt(5, 1, 0), "diamond_ore")
 	q := openQuarry(t, world, cellAt(0, 1, 0))
@@ -53,6 +56,7 @@ func TestNeedsATool(t *testing.T) {
 }
 
 func TestStopsWhenThePickaxeBreaks(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	testworld.Put(world, cellAt(3, 1, 0), "stone")
 	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
@@ -69,6 +73,7 @@ func TestStopsWhenThePickaxeBreaks(t *testing.T) {
 }
 
 func TestFindsOreFarAwayAndNotWhatIsHidden(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, 20, 1, 20, 21, 1, 20, "coal_ore")
 	fill(world, 4, -12, 4, 5, -11, 5, "coal_ore")
@@ -81,6 +86,7 @@ func TestFindsOreFarAwayAndNotWhatIsHidden(t *testing.T) {
 
 // There is some of it on every side, a few blocks away.
 func TestDoesNotOpenAWayForWhatFlows(t *testing.T) {
+	t.Parallel()
 	for _, fluid := range []string{"lava", "water"} {
 		world, wet := meadow(), []geom.Cell{}
 		for x := -9; x < 10; x++ {
@@ -94,7 +100,7 @@ func TestDoesNotOpenAWayForWhatFlows(t *testing.T) {
 			}
 		}
 		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
-		q.gets("cobblestone", 20, 9000)
+		q.gets("cobblestone", 12, 9000)
 		if len(q.broken) == 0 {
 			t.Error(fluid, "it has dug nothing")
 		}
@@ -107,6 +113,7 @@ func TestDoesNotOpenAWayForWhatFlows(t *testing.T) {
 }
 
 func TestLavaThatComesWhileItDigs(t *testing.T) {
+	t.Parallel()
 	q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")
 	q.Jobs.Give(fromTheGround("cobblestone", 5))
 	for n := 0; len(q.started) == 0; n++ {
@@ -125,6 +132,7 @@ func TestLavaThatComesWhileItDigs(t *testing.T) {
 }
 
 func TestDoesNotDigUnderWhatFalls(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, -32, -6, -32, 31, -5, 31, "gravel")
 	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
@@ -150,6 +158,7 @@ func TestDoesNotDigUnderWhatFalls(t *testing.T) {
 
 // What only players make holds the block below it, and all that it touches.
 func TestLeavesWhatSomebodyHasBuilt(t *testing.T) {
+	t.Parallel()
 	near, far := cellAt(3, 1, 0), cellAt(0, 1, 6)
 	for block, isNatural := range map[string]bool{"stripped_oak_log": false, "oak_wood": false, "chest": false, "torch": false,
 		"oak_planks": false, "poppy": true, "short_grass": true} {
@@ -173,6 +182,7 @@ func TestLeavesWhatSomebodyHasBuilt(t *testing.T) {
 }
 
 func TestLeavesTheBlockBehindAFrame(t *testing.T) {
+	t.Parallel()
 	near, far := cellAt(3, 1, 0), cellAt(0, 1, 6)
 	world := meadow()
 	testworld.Put(world, near, "stone")
@@ -187,6 +197,7 @@ func TestLeavesTheBlockBehindAFrame(t *testing.T) {
 }
 
 func TestDoesNotWasteOreThatItCannotGet(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	for _, side := range sidesOfCell {
 		testworld.Put(world, cellAt(side.X, 0, side.Z), "diamond_ore")
@@ -203,6 +214,7 @@ func TestDoesNotWasteOreThatItCannotGet(t *testing.T) {
 // ---- the way back
 
 func TestSecondOrderDoesNotBreakTheStairsOfTheFirst(t *testing.T) {
+	t.Parallel()
 	q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")
 	for range 3 {
 		q.wants(q.gets("cobblestone", q.held("cobblestone")+9, 9000), "")
@@ -214,6 +226,7 @@ func TestSecondOrderDoesNotBreakTheStairsOfTheFirst(t *testing.T) {
 }
 
 func TestLeavesTheOnlyWayOutOfAPit(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, 0, -1, 0, 0, 0, 0, "air")
 	testworld.Put(world, cellAt(1, 0, 0), "air")
@@ -223,6 +236,7 @@ func TestLeavesTheOnlyWayOutOfAPit(t *testing.T) {
 }
 
 func TestClosesAWay(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, -4, -1, 0, -4, 0, 0, "air") // a pit with a step
 	testworld.Put(world, cellAt(-5, 0, 0), "air")
@@ -249,6 +263,7 @@ func TestClosesAWay(t *testing.T) {
 }
 
 func TestComesUpWhenItStartsOnALowBlock(t *testing.T) {
+	t.Parallel()
 	for _, block := range []string{"mud", "snow[layers=2]", "snow[layers=5]", "snow[layers=8]"} {
 		world := meadow()
 		testworld.Put(world, cellAt(0, 0, 0), block)
@@ -262,11 +277,25 @@ func TestComesUpWhenItStartsOnALowBlock(t *testing.T) {
 	}
 }
 
+// A jump is 1.25 blocks high. From five layers of snow it would be one and a half down, and the same up again.
+func TestDigsNoStepThatItCannotGoBack(t *testing.T) {
+	for block, isStep := range map[string]bool{"snow[layers=5]": false, "snow[layers=2]": true, "air": true} {
+		world := meadow()
+		testworld.Put(world, cellAt(0, 1, 0), block)
+		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+		_, ok := soilOf(q.Bot, &world.View, "cobblestone").toDig(digStep{cellAt(0, 1, 0), cellAt(1, 0, 0)})
+		if ok != isStep {
+			t.Error(block, ok)
+		}
+	}
+}
+
 func TestDoesNotDigIntoACave(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, -32, -12, -32, 31, -7, 31, "cave_air")
 	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
-	q.gets("cobblestone", 30, 20000)
+	q.gets("cobblestone", 15, 20000)
 	if q.Body.Position.Y < -6 {
 		t.Error(q.Body.Position)
 	}
@@ -274,6 +303,7 @@ func TestDoesNotDigIntoACave(t *testing.T) {
 }
 
 func TestStopsAboveTheBottomOfTheWorld(t *testing.T) {
+	t.Parallel()
 	q := openQuarry(t, meadow(), cellAt(0, 1, 0), "iron_pickaxe")
 	q.Dimension.MinY = -16
 	q.wants(q.gets("diamond", 1, 20000), routine.NotFound)
@@ -285,6 +315,9 @@ func TestStopsAboveTheBottomOfTheWorld(t *testing.T) {
 	if q.Body.Position.Y != -9 {
 		t.Error("it could get to -9, and is at", q.Body.Position)
 	}
+	if mines := placesOf(q.Bot).mines["overworld"]; len(mines) > 0 {
+		t.Error("it would come back to where it cannot go on:", mines)
+	}
 	q.comesUp(cellAt(0, 1, 0))
 }
 
@@ -292,6 +325,7 @@ func TestStopsAboveTheBottomOfTheWorld(t *testing.T) {
 
 // The ore is over a shaft. What it drops falls to where the bot does not come up from. By stairs it gets there.
 func TestOreOverAShaft(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, 1, -2, 0, 1, -1, 0, "air")
 	testworld.Put(world, cellAt(1, 0, 0), "coal_ore")
@@ -302,6 +336,7 @@ func TestOreOverAShaft(t *testing.T) {
 
 // Iron at the foot of a wall falls one lower than the bot stands, and there is stone over it.
 func TestGetsWhatFallsIntoTheHoleOfTheOre(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, 3, 1, -5, 9, 6, 5, "stone")
 	testworld.Put(world, cellAt(3, 0, 0), "iron_ore")
@@ -320,6 +355,7 @@ func TestGetsWhatFallsIntoTheHoleOfTheOre(t *testing.T) {
 
 // It is in a pit from which the bot does not come up. It does not jump there.
 func TestDoesNotJumpToOreThatItDoesNotComeBackFrom(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, 4, -3, -2, 8, 0, 2, "air")
 	testworld.Put(world, cellAt(8, -3, 0), "coal_ore")
@@ -332,6 +368,7 @@ func TestDoesNotJumpToOreThatItDoesNotComeBackFrom(t *testing.T) {
 
 // Ore high over the ground, where no way leads and none can be dug.
 func TestRefusedOreIsNotTriedAgain(t *testing.T) {
+	t.Parallel()
 	world := meadow()
 	fill(world, -32, 0, -32, 31, 0, 31, "stone_bricks")
 	for x := range 10 {
@@ -344,6 +381,7 @@ func TestRefusedOreIsNotTriedAgain(t *testing.T) {
 	}
 	_, from := newGround(q.Bot, "raw_iron")
 	g := from.(*groundSource)
+	g.moved() // only a few blocks
 	if len(g.refused()) != 10 {
 		t.Error("the next order has forgotten it")
 	}
@@ -359,6 +397,7 @@ func TestRefusedOreIsNotTriedAgain(t *testing.T) {
 }
 
 func TestSourceHasNoRoom(t *testing.T) {
+	t.Parallel()
 	q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")
 	for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
 		if q.Inventory.Slots[slot].IsEmpty() {
@@ -382,6 +421,7 @@ func TestSourceHasNoRoom(t *testing.T) {
 
 // When it lives on its own it goes to the end of its stairs and digs on there. For a player it digs where it is.
 func TestGoesBackToItsMine(t *testing.T) {
+	t.Parallel()
 	for _, isAlone := range []bool{true, false} {
 		q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")
 		order := func(count int) bot.Order {

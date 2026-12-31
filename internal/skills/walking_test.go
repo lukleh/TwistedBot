@@ -3,6 +3,7 @@ package skills
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -57,20 +58,27 @@ func (g *game) click(cell geom.Cell) {
 
 const door = "oak_door[facing=south,half=lower,hinge=left,open=false,powered=false]"
 
-// ends runs the order and returns how it has ended.
+// ends runs the order and returns how it has ended. Only the ticks in which the bot moves count: a search on another
+// thread takes many more of them than in the real game.
 func (g *game) ends(order bot.Order, ticks int) bot.Outcome {
 	g.t.Helper()
 	g.Jobs.Give(order)
-	before := len(g.Jobs.History())
-	for range ticks {
+	before, end := len(g.Jobs.History()), time.Now().Add(30*time.Second)
+	for ticks > 0 && time.Now().Before(end) {
+		position := g.Body.Position
 		g.Tick()
 		for _, outcome := range g.Jobs.History()[before:] {
 			if outcome.Skill == order.Skill {
 				return outcome
 			}
 		}
+		if g.Body.Position.X == position.X && g.Body.Position.Z == position.Z { // in water it goes up and down
+			time.Sleep(50 * time.Microsecond)
+		} else {
+			ticks--
+		}
 	}
-	g.t.Fatalf("it is still at %v after %d ticks", g.Body.Position, ticks)
+	g.t.Fatalf("it is still at %v", g.Body.Position)
 	return bot.Outcome{}
 }
 
@@ -166,6 +174,7 @@ func TestWayIsClosedMeanwhile(t *testing.T) {
 	testworld.Fill(world, from.Offset(-1, 0, 10), from.Offset(6, 2, 10), "stone")
 	for range 400 {
 		g.Tick()
+		time.Sleep(50 * time.Microsecond) // for the search on another thread
 	}
 	if distance := g.Body.Position.Distance(player.Position()); distance > 3.5 || distance < 1 {
 		t.Error("too far or too near:", distance, g.Body.Position)

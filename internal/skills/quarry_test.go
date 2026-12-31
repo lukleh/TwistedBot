@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -194,28 +193,6 @@ func fromTheGround(item string, count int) bot.Order {
 			}
 		}
 	}}
-}
-
-// ends is that of the game, but a search on another thread takes about as many ticks as in the real one.
-func (q *quarry) ends(order bot.Order, ticks int) bot.Outcome {
-	q.t.Helper()
-	q.Jobs.Give(order)
-	before := len(q.Jobs.History())
-	for range ticks {
-		position, dug := q.Body.Position, len(q.started)+len(q.broken)
-		q.Tick()
-		for _, outcome := range q.Jobs.History()[before:] {
-			if outcome.Skill == order.Skill {
-				return outcome
-			}
-		}
-		if q.Body.Position == position && dug == len(q.started)+len(q.broken) {
-			time.Sleep(100 * time.Microsecond)
-		}
-	}
-	job, _ := q.Jobs.Current()
-	q.t.Fatalf("%s is still at %v after %d ticks, broken %v", job.Title, q.Body.Position, ticks, q.broken)
-	return bot.Outcome{}
 }
 
 func (q *quarry) gets(item string, count, ticks int) bot.Outcome {
