@@ -50,6 +50,7 @@ type Trip struct {
 func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
+	t.looked = nil
 	for {
 		interruptions, start := j.Interruptions, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
@@ -118,7 +119,8 @@ func (t *Trip) once(j *bot.Job) {
 // wayToLook leads to where the bot can see something new on the way to its goals, as a player goes to a corner or to a
 // door and looks behind it. Nil when there is nothing like that, then there is no way for certain.
 func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
-	if len(t.looked) >= mostLooks || len(t.Goals) == 0 {
+	isLoaded := func(c geom.Cell) bool { return j.Bot.Grid.IsLoaded(c.X, c.Z) }
+	if len(t.looked) >= mostLooks || !slices.ContainsFunc(t.Goals, isLoaded) { // farther away it takes waypoints
 		return nil
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()

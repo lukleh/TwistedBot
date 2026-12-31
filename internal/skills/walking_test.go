@@ -246,3 +246,17 @@ func TestGivesUpWhereThereIsNoWay(t *testing.T) {
 		t.Error(outcome)
 	}
 }
+
+// A tour takes one trip for all its signs. What it has looked at for one of them does not count for the next.
+func TestLooksAgainForTheNextGoal(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 4, 3), "stone")
+	testworld.Fill(world, from.Offset(6, 0, 3), from.Offset(6, 1, 3), "air")
+	g := joins(t, world, from)
+	used := &Trip{Goals: []geom.Cell{from.Offset(0, 0, 9)}, looked: make([]geom.Cell, mostLooks)}
+	order := bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { used.Go(j) }}
+	if outcome := g.ends(order, 3000); outcome.Reason != "" {
+		t.Error(outcome)
+	}
+}
