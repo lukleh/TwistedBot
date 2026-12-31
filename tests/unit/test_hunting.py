@@ -161,18 +161,18 @@ def test_uses_its_sword(field, server):  # noqa: F811
 @pytest.mark.parametrize("name,data", [("cow", {"custom_name": "Berta"}), ("cow", {"baby": True}), ("wolf", {}),
                                        ("villager", {}), ("player", {})])
 def test_no_sword_when_somebody_is_beside(field, server, name, data):  # noqa: F811
-    """The blow of a sword would hit both."""
+    """The blow of a sword would hit both, one with the hand does not. Alone it uses the sword again."""
     field.inventory.set_slot(0, 37, stack("iron_sword"))
-    beside = animal(field, name, 5.5, z=1.5, eid=31, **data)
+    animal(field, name, 5.5, z=1.5, eid=31, **data)
     first = animal(field, "cow", 5.5)
-    assert get(field, server, "beef", 1).reason is not None
-    assert not server.killed and not server.swept
-    beside.position = beside.position.offset(dz=5)
-    first.position = first.position.offset(1)
-    assert get(field, server, "beef", 1).reason is None and not server.swept
+    assert get(field, server, "beef", 1).reason is None
+    assert server.killed == [first] and not server.swept and field.inventory.held_item is None
+    second = animal(field, "cow", 14.5, eid=32)
+    assert get(field, server, "beef", 2).reason is None
+    assert server.killed == [first, second] and not server.swept and field.inventory.held_item.name == "iron_sword"
 
 
-def test_sword_when_another_wild_one_is_beside(field, server):  # noqa: F811
+def test_hunts_one_of_a_herd(field, server):  # noqa: F811
     field.inventory.set_slot(0, 37, stack("iron_sword"))
     animal(field, "cow", 5.5)
     animal(field, "cow", 5.5, z=1.5, eid=31)
@@ -264,3 +264,92 @@ def test_no_foot_from_the_rabbits(field, server):  # noqa: F811
     field.chat.process_command_line("bring 1 rabbit foot")
     play(field, server, 2000)
     assert field.bot.jobs.history[-1].reason is Reason.NOT_FOUND and server.killed == [rabbit]
+
+
+def fill_inventory(world, *items):
+    """The others are full of stone."""
+    for slot in range(9, 45):
+        world.inventory.set_slot(0, slot, items[slot - 9] if slot - 9 < len(items) else stack("stone", 64))
+
+
+def test_no_sword_when_one_is_behind_the_fence(field, server):  # noqa: F811
+    """Nothing tells that it is kept but the pen, and a blow with a sword goes over the fence."""
+    fill(field.grid, (3, 1, 1), (9, 1, 6), "oak_fence")
+    fill(field.grid, (4, 1, 2), (8, 1, 5), "air")
+    field.inventory.set_slot(0, 37, stack("diamond_sword"))
+    wild = animal(field, "cow", 6.5, z=0.65)
+    animal(field, "cow", 6.5, z=2.45, eid=31)
+    assert get(field, server, "beef", 1).reason is None
+    assert server.killed == [wild] and not server.swept
+
+
+@pytest.mark.parametrize("name", ["cow", "zombified_piglin", "enderman"])
+def test_no_sword_when_anybody_is_beside(field, server, name):  # noqa: F811
+    field.inventory.set_slot(0, 37, stack("iron_sword"))
+    first = animal(field, "cow", 5.5)
+    animal(field, name, 5.5, z=1.5, eid=31)
+    get(field, server, "beef", 1)
+    assert server.killed[0] is first and not server.swept
+
+
+@pytest.mark.parametrize("away,expected", [(1.89, True), (2.2, True), (3, False)])
+def test_who_is_beside(field, away, expected):  # noqa: F811
+    """A blow goes 1.9 blocks from the middle of a cow to that of another. They walk, so a little farther counts."""
+    field.bot.bot_object.set_xyz(4, 1, 0.5)
+    cow = animal(field, "cow", 5.5)
+    animal(field, "cow", 5.5, z=0.5 + away, eid=31)
+    assert hunting.is_anybody_beside(field, cow, hunting.COW) is expected
+
+
+@pytest.mark.parametrize("is_full", [False, True])
+def test_frees_its_hand_of_the_sword(field, server, is_full):  # noqa: F811
+    """The row where it can hold something has only swords. It says so when it cannot put one away."""
+    if is_full:
+        fill_inventory(field, stack("beef"))
+    for slot in range(36, 45):
+        field.inventory.set_slot(0, slot, stack("iron_sword"))
+    animal(field, "cow", 5.5)
+    animal(field, "wolf", 5.5, z=1.5, eid=31)
+    outcome = get(field, server, "beef", 2 if is_full else 1)
+    assert not server.swept and len(server.killed) == (not is_full)
+    assert "no free hand" in outcome.detail if is_full else outcome.reason is None
+
+
+def test_no_animal_whose_meat_has_no_room(field, server):  # noqa: F811
+    """There is room for beef, but not for porkchops."""
+    fill_inventory(field, stack("beef"))
+    for i in range(3):
+        animal(field, "pig", 4.5 + 2 * i, eid=30 + i)
+    outcome = get(field, server, "meat", 2)
+    assert outcome.reason is Reason.REFUSED and "no room" in outcome.detail
+    assert not server.killed
+
+
+def test_goes_to_the_one_whose_meat_has_room(field, server):  # noqa: F811
+    fill_inventory(field, stack("beef"))
+    animal(field, "pig", 4.5)
+    cow = animal(field, "cow", 12.5, eid=31)
+    assert get(field, server, "meat", 2).reason is None
+    assert server.killed == [cow] and held(field, "beef") == 2
+
+
+def test_room_that_what_lies_there_will_take(field, server):  # noqa: F811
+    """The last place is for the beef on the ground, so there is none for a porkchop."""
+    fill_inventory(field, None)
+    server.drop("beef", Vector(0.5, 1, 6.5))
+    animal(field, "pig", 3.5)
+    cow = animal(field, "cow", 14.5, eid=31)
+    assert get(field, server, "meat", 2).reason is None
+    assert server.killed == [cow] and held(field, "beef") == 2
+
+
+def test_stops_when_the_room_is_gone(field, server):  # noqa: F811
+    """Something else was picked up on the way."""
+    fill_inventory(field, stack("beef"), None)
+    pig = animal(field, "pig", 9.5)
+    field.bot.jobs.order("get", what="meat", count=2)
+    play(field, server, 8)
+    field.inventory.set_slot(0, 10, stack("dirt"))
+    play(field, server, 2000)
+    outcome = field.bot.jobs.history[-1]
+    assert outcome.reason is Reason.REFUSED and "no room" in outcome.detail and pig not in server.killed

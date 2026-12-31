@@ -347,7 +347,7 @@ async def collect_from(job, wanted, count, blocks):
             log.msg(e.detail)
             await job.wait(PAUSE)
             continue
-        if blocks.trees.keys() - blocks.unreachable:
+        if blocks.has_some_without_room():
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
@@ -394,6 +394,10 @@ class Blocks:
                 await self.job.pause()
         distances.sort()
         return [coords for *_, coords in distances]
+
+    def has_some_without_room(self):
+        """Asked when there is nothing more to dig."""
+        return bool(self.trees.keys() - self.unreachable)
 
     def are_far(self, nearest):
         return not nearest or distance_to_block(self.job.body.position_eyelevel, nearest[0]) > FAR

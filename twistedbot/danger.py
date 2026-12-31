@@ -19,6 +19,7 @@ from .moving import find_path, walk
 from .pathfinding import AStar, edge_cost
 from .skills import hold_item
 from .sleeping import get_up
+from .using import free_hand
 
 log = logbot.getlogger("DANGER")
 
@@ -212,14 +213,16 @@ async def fight(job, entity, mob, enemies):
             await get_away(job, enemies)
 
 
-async def strike(job, entity, mob, may_hit=lambda: True):
+async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: True):
     """Returns whether the mob is near enough. It hits only when the blow has its full strength, and asks right before
-    it whether it may."""
+    it whether it may. May_hold can leave out some of the weapons."""
     world, body = job.world, job.body
-    name, _, ticks = weapon([item for _, item in world.inventory.occupied_slots()])
+    name, _, ticks = weapon([item for _, item in world.inventory.occupied_slots() if may_hold(item)])
     held = world.inventory.held_item
     if name is not None and (held is None or held.name != name):
         await hold_item(job, name)
+    elif not may_hold(held):
+        await free_hand(job, may_hold)
     middle = entity.position.offset(dy=min(mob.height * 0.7, body.position_eyelevel.y - entity.position.y))
     job.bot.turn_to_point(body, middle)
     if distance_to_mob(body.position_eyelevel, entity, mob) > REACH:

@@ -1266,17 +1266,45 @@ def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     assert mobs_of(arena) == 4
 
 
+def healths(arena):
+    """Of the living. Who was killed stays there for a second."""
+    found = re.findall(r"([\d.]+)f", arena("execute as @e[tag=mob] run data get entity @s Health"))
+    return [health for health in found if float(health) > 0]
+
+
 @pytest.mark.alone
-def test_does_not_hit_who_stands_beside(bot, arena, commander):
-    """A blow with a sword would hit both."""
+@pytest.mark.parametrize("has_name", [True, False])
+def test_does_not_hit_who_stands_beside(bot, arena, commander, has_name):
+    """A blow with a sword would hit both, also over the fence of a pen. So it takes the hand."""
+    y = FLOOR
     arena(f"give {BOT} diamond_sword")
-    animal(arena, "cow", 5.5, 5.5, ",NoAI:1b")
-    animal(arena, "cow", 5.5, 6.5, ',NoAI:1b,CustomName:"Berta"')
+    if has_name:
+        animal(arena, "cow", 5.5, 6.5, ',NoAI:1b,CustomName:"Berta"')
+    else:
+        arena(f"fill ~2 {y} 6 ~9 {y} 9 oak_fence", f"fill ~3 {y} 7 ~8 {y} 8 air")
+        animal(arena, "cow", 5.5, 7.15, ",NoAI:1b")
+    animal(arena, "cow", 5.5, 5.5 if has_name else 5.85, ",NoAI:1b")
     time.sleep(1)
     before = commander.say("debug get 1 beef")
-    answer(commander, before, "cannot get to the other beef", 60)
-    healths = arena("execute as @e[tag=mob] run data get entity @s Health")
-    assert mobs_of(arena) == 2 and healths.count("10.0f") == 2, healths
+    answer(commander, before, "get 1 beef finished", 60)
+    assert healths(arena) == ["10.0"]
+
+
+@pytest.mark.alone
+def test_leaves_animals_whose_meat_has_no_room(bot, arena, commander):
+    """There is room for beef, but not for porkchops."""
+    arena(f"give {BOT} beef", f"give {BOT} stone {35 * 64}")
+    for x in (4.5, 6.5, 8.5):
+        animal(arena, "pig", x, 5.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "no room for the other meat", 60)
+    assert healths(arena) == ["10.0"] * 3
+    animal(arena, "cow", -7.5, 7.5)
+    time.sleep(1)
+    before = commander.say("debug get 2 meat")
+    answer(commander, before, "get 2 meat finished", 60)
+    assert healths(arena) == ["10.0"] * 3
 
 
 # ---- life and death
