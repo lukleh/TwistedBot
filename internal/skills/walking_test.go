@@ -260,3 +260,24 @@ func TestLooksAgainForTheNextGoal(t *testing.T) {
 		t.Error(outcome)
 	}
 }
+
+// It sees that nobody can stand there, or get to it, so it does not walk around to find a way.
+func TestDoesNotLookForAWayThatCannotBe(t *testing.T) {
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	inGlass, onPole := from.Offset(3, 0, 5), from.Offset(-3, 4, 5)
+	testworld.Fill(world, inGlass.Offset(-1, 0, -1), inGlass.Offset(1, 3, 1), "glass")
+	testworld.Fill(world, inGlass, inGlass.Offset(0, 1, 0), "air")
+	testworld.Fill(world, onPole.Offset(0, -4, 0), onPole.Offset(0, -1, 0), "stone")
+	for _, to := range []geom.Cell{inGlass, onPole} {
+		g := joins(t, world, from)
+		for end := g.Looks() + 8; g.Looks() < end; { // all sides of it
+			g.tick()
+		}
+		used := &Trip{Goals: []geom.Cell{to}}
+		outcome := g.ends(bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) { used.Go(j) }}, 3000)
+		if outcome.Reason != routine.NoPath || len(used.looked) > 0 {
+			t.Error(to, outcome, used.looked)
+		}
+	}
+}

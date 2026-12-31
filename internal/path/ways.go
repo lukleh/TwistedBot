@@ -2,10 +2,12 @@ package path
 
 import (
 	"cmp"
+	"context"
 	"math"
 	"slices"
 	"strings"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 )
@@ -116,4 +118,59 @@ func (s *Space) IsOpenWay(from geom.Vec, to geom.Cell, near float64) bool {
 		}
 	}
 	return true
+}
+
+// CouldHide is whether there can be a way to one of the cells that the bot has not seen: one of the places that lead
+// there, or the cell itself, is beside something unseen. When not, there is none, and nothing to look for.
+func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
+	space := NewSpace(view)
+	var waiting []*Place
+	known := map[int32]bool{}
+	for _, goal := range goals {
+		if isBesideUnseen(view, goal) {
+			return true
+		}
+		if p := space.reachable(goal); p != nil && !known[p.id] {
+			known[p.id] = true
+			waiting = append(waiting, p)
+		}
+	}
+	var before []*Place
+	for ; len(waiting) > 0; waiting = waiting[1:] {
+		if len(known) > UsualCells || ctx.Err() != nil {
+			return true // nobody knows
+		}
+		before = space.appendBefore(before[:0], waiting[0])
+		for _, p := range before {
+			if known[p.id] {
+				continue
+			}
+			if isBesideUnseen(view, p.Cell) {
+				return true
+			}
+			known[p.id] = true
+			waiting = append(waiting, p)
+		}
+	}
+	return false
+}
+
+// isBesideUnseen looks where somebody can come from: from the sides, and down from three blocks above. What is under
+// a wall does not matter.
+func isBesideUnseen(view *grid.View, c geom.Cell) bool {
+	if view.At(c) == blocks.Unseen || view.At(c.Offset(0, 1, 0)) == blocks.Unseen || view.At(c.Offset(0, -1, 0)) == blocks.Unseen {
+		return true
+	}
+	for _, side := range sides {
+		for up := 0; up <= 4; up++ {
+			state := view.At(c.Offset(side[0], up, side[1]))
+			if state == blocks.Unseen {
+				return true
+			}
+			if len(state.Passage) > 0 && up > 0 { // closed above
+				break
+			}
+		}
+	}
+	return false
 }

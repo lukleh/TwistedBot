@@ -125,21 +125,25 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
+	goals := t.Goals
 	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
+		if !path.CouldHide(ctx, view, goals) {
+			return nil
+		}
 		if t.Return != path.Anyhow { // it wants to come back from there too
 			query.Return = path.ByEachStep
 		}
 		reach := path.Flood(ctx, view, query)
 		best, least := []geom.Cell(nil), math.Inf(1)
 		for place, cost := range reach.All() {
-			total := cost + distanceToNearest(place.Cell, t.Goals)
+			total := cost + distanceToNearest(place.Cell, goals)
 			if total >= least || !isBeforeUnseen(view, place.Cell) ||
 				slices.ContainsFunc(looked, func(c geom.Cell) bool { return c.Distance(place.Cell) < 1.5 }) {
 				continue
 			}
 			best, least = reach.WayTo(place.Cell), total
 		}
-		if least > mostDetour+farthestDetour*distanceToNearest(from, t.Goals) {
+		if least > mostDetour+farthestDetour*distanceToNearest(from, goals) {
 			return nil
 		}
 		return best

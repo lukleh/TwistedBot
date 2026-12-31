@@ -104,6 +104,16 @@ def test_long_answer_on_a_slow_server(bot, arena, commander):
 
 # ---- walking
 
+def show(server, bot, x, y, z):
+    """The bot knows only the signs that it has seen. So it is there for a moment, and then back."""
+    back = server.position()
+    bot.teleports += 2
+    server(f"tp {BOT} ~{x + 0.5} {y} {z + 0.5}")
+    time.sleep(0.8)
+    server(f"tp {BOT} {back[0]} {back[1]} {back[2]}")
+    time.sleep(0.3)
+
+
 def go(server, commander, *target):
     commander.say(f"go {BASE}")
     arrives(server, *target)
@@ -162,8 +172,10 @@ def test_go_down_through_a_hole(bot, arena, commander):
           f"fill ~0 {y} 5 ~0 {y + 4} 5 ladder[facing=north]", f"tp {BOT} ~0.5 {y + 4} 1.5")
     bot.teleports += 1
     arena.sign(0, y, 0, "waypoint", BASE)
+    show(arena, bot, 0, y, 0)
     go(arena, commander, 0, y, 0)
     arena.sign(3, y + 4, 2, "waypoint", "up")
+    show(arena, bot, 3, y + 4, 2)
     commander.say("go up")
     arrives(arena, 3, y + 4, 2)
 
@@ -196,6 +208,7 @@ def test_go_down_from_ice(bot, arena, commander):
     arena(f"fill ~-3 {y - 1} 2 ~3 {y - 1} 14 lava", f"fill ~0 {y} 1 ~0 {y} 1 stone",
           f"fill ~0 {y + 1} 2 ~0 {y + 1} 7 packed_ice", f"setblock ~0 {y} 8 stone")
     arena.sign(0, y + 1, 8, "waypoint", BASE, block="crimson_sign")
+    show(arena, bot, 0, y + 1, 8)
     go(arena, commander, 0, y + 1, 8)
     time.sleep(2)
     assert arena.cell() == (0, y + 1, 8)
@@ -215,6 +228,7 @@ def test_go_up_a_ladder_that_starts_higher(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-3 {y} 2 ~3 {y + 4} 4 stone", f"fill ~0 {y + 1} 1 ~0 {y + 4} 1 ladder[facing=north]")
     arena.sign(0, y + 5, 3, "waypoint", BASE)
+    show(arena, bot, 0, y + 5, 3)
     go(arena, commander, 0, y + 5, 3)
     assert "stuck" not in bot.log
 
