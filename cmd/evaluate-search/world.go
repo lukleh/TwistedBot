@@ -98,7 +98,7 @@ func readChunk(region []byte, x, z int) (*grid.Chunk, error) {
 		}
 	}
 	low, high := int(saved["yPos"].(int32)), slices.Max(slices.Collect(maps.Keys(parts)))
-	chunk := &grid.Chunk{Column: grid.Column{X: x, Z: z}, MinY: 16 * low}
+	chunk := &grid.Chunk{X: x, Z: z, MinY: 16 * low}
 	for y := low; y <= high; y++ {
 		section := grid.SingleSection(blocks.Air.ID)
 		if parts[y] != nil {

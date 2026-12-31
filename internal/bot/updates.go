@@ -2,6 +2,7 @@ package bot
 
 import (
 	"fmt"
+	"maps"
 	"runtime/debug"
 	"slices"
 
@@ -263,9 +264,7 @@ func addFields(data map[string]any, kind int, fields []protocol.Field) {
 	if err != nil {
 		panic(err)
 	}
-	for name, value := range named {
-		data[name] = value
-	}
+	maps.Copy(data, named)
 }
 
 func (b *Bot) respawned(e protocol.Respawn) {

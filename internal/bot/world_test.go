@@ -496,7 +496,7 @@ func TestTour(t *testing.T) {
 	s := withServer(t)
 	for i, number := range []string{"3", "1", "2"} {
 		cell := geom.Cell{X: 1000 + i} // not loaded, so they are believed to be there
-		s.apply(protocol.SignChanged{Sign: protocol.Sign{Cell: cell, Lines: [4]string{"waypoint", number, "tour", ""}}})
+		s.apply(protocol.SignChanged{Cell: cell, Lines: [4]string{"waypoint", number, "tour", ""}})
 	}
 	for goesBack, want := range map[bool]string{false: "1 2 3 1 2", true: "1 2 3 2 1"} {
 		tour, got := Tour{Group: "tour", GoesBack: goesBack}, []string{}

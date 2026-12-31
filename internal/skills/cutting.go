@@ -3,6 +3,7 @@ package skills
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -81,9 +82,7 @@ func (t *trees) look(j *bot.Job) {
 		found := func() []grownTree {
 			defer stop()
 			view, known := t.b.Grid.Freeze(), grid.Places[int]{}
-			for cell, state := range knownLogs(t.b) {
-				known[cell] = state
-			}
+			maps.Copy(known, knownLogs(t.b))
 			return routine.Compute(j.Routine, func(ctx context.Context) []grownTree {
 				return findTrees(ctx, view, t.states, t.all, known)
 			}).Result()

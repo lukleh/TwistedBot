@@ -549,7 +549,7 @@ func isEarthOrStone(name string) bool { return earthAndStone[name] }
 
 var earthAndStone = func() map[string]bool {
 	out := map[string]bool{}
-	for _, name := range strings.Fields(`dirt grass_block coarse_dirt podzol rooted_dirt mud clay moss_block snow_block stone
+	for name := range strings.FieldsSeq(`dirt grass_block coarse_dirt podzol rooted_dirt mud clay moss_block snow_block stone
 		granite diorite andesite tuff calcite dripstone_block sandstone red_sandstone deepslate mycelium packed_ice blue_ice
 		smooth_basalt terracotta white_terracotta orange_terracotta yellow_terracotta red_terracotta brown_terracotta
 		light_gray_terracotta netherrack basalt blackstone crimson_nylium warped_nylium soul_soil end_stone`) {

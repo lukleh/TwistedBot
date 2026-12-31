@@ -96,7 +96,7 @@ func emptyWorld(around geom.Vec) *grid.Grid {
 	g, middle := grid.New(), grid.ColumnOf(geom.Floor(around.X), geom.Floor(around.Z))
 	for x := middle.X - 2; x <= middle.X+2; x++ {
 		for z := middle.Z - 2; z <= middle.Z+2; z++ {
-			chunk := &grid.Chunk{Column: grid.Column{X: x, Z: z}}
+			chunk := &grid.Chunk{X: x, Z: z}
 			for range 8 {
 				chunk.Sections = append(chunk.Sections, grid.SingleSection(0))
 			}

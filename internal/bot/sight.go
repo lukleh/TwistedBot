@@ -89,8 +89,8 @@ func (b *Bot) unloadChunk(column grid.Column) {
 	if old := b.known.Chunk(column); old != nil {
 		b.seenHere()[column] = grid.SeenOf(old)
 	}
-	if b.sent.Chunk(column) != nil {
-		b.Signs.forget(b.sent, column)
+	if b.Grid.Chunk(column) != nil {
+		b.Signs.forget(b.Grid, column)
 	}
 	b.sent.Unload(column)
 	b.known.Unload(column)

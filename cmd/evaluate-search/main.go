@@ -380,15 +380,15 @@ func table(results, before []result) string {
 	}
 	var lines []string
 	for _, row := range rows {
-		line := ""
+		var line strings.Builder
 		for i, text := range row {
 			width := 0
 			for _, other := range rows {
 				width = max(width, len(other[i]))
 			}
-			line += fmt.Sprintf("%-*s  ", width, text)
+			line.WriteString(fmt.Sprintf("%-*s  ", width, text))
 		}
-		lines = append(lines, strings.TrimRight(line, " "))
+		lines = append(lines, strings.TrimRight(line.String(), " "))
 	}
 	return strings.Join(lines, "\n")
 }

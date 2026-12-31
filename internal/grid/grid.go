@@ -265,7 +265,7 @@ type Grid struct {
 	edit      int
 }
 
-func New() *Grid { return &Grid{View: View{chunks: map[Column]*Chunk{}}} }
+func New() *Grid { return &Grid{chunks: map[Column]*Chunk{}} }
 
 // Freeze returns the world as it is now, for other threads. It costs little: what changes later is copied before that.
 func (g *Grid) Freeze() *View {

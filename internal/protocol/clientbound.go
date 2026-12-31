@@ -241,7 +241,7 @@ func readLevelChunk(r *reader) Event {
 		r.VarInt()
 		r.Bytes(r.VarInt() * 8)
 	}
-	chunk := &grid.Chunk{Column: grid.Column{X: x, Z: z}, MinY: r.minY}
+	chunk := &grid.Chunk{X: x, Z: z, MinY: r.minY}
 	data := wire.NewReader(r.Bytes(r.VarInt()))
 	for data.Remaining() > 0 {
 		data.U16() // number of blocks

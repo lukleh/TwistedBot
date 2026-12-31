@@ -24,9 +24,9 @@ type life struct {
 type itemCounts = map[string]int
 
 func newLife(t *testing.T, has itemCounts) *life {
-	return &life{t: t, refused: map[string]bool{}, facts: facts{has: withItems(has), freeSlots: 20,
+	return &life{t: t, refused: map[string]bool{}, has: withItems(has), freeSlots: 20,
 		sheep: itemCounts{}, forRoom: append([]string{"dirt", "cobblestone"}, plankNames...),
-		forHome: append([]string{"cobblestone"}, plankNames...)}}
+		forHome: append([]string{"cobblestone"}, plankNames...)}
 }
 
 func (l *life) look() facts {

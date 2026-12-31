@@ -76,17 +76,19 @@ func (s *Signs) At(g *grid.Grid, cell geom.Cell) (Sign, bool) {
 	if i < 0 {
 		return Sign{}, false
 	}
-	// The server sends the text also of a sign out of sight. So it is kept, but nobody knows of it before it is seen.
-	if g.IsLoaded(cell.X, cell.Z) && !g.At(cell).IsSign {
-		return Sign{}, false
-	}
-	return s.signs[i], true
+	return s.signs[i], s.isKnown(g, s.signs[i])
 }
 
-// forget those that are gone, when the column goes out of range.
-func (s *Signs) forget(sent *grid.Grid, column grid.Column) {
+// isKnown: the server sends the text also of a sign out of sight. So it is kept, but nobody knows of it before it is
+// seen.
+func (*Signs) isKnown(g *grid.Grid, sign Sign) bool {
+	return !g.IsLoaded(sign.Cell.X, sign.Cell.Z) || g.At(sign.Cell).IsSign
+}
+
+// forget those that are gone or have never been seen, when the column goes out of range. It comes with their text again.
+func (s *Signs) forget(g *grid.Grid, column grid.Column) {
 	s.signs = slices.DeleteFunc(s.signs, func(sign Sign) bool {
-		return grid.ColumnOf(sign.Cell.X, sign.Cell.Z) == column && !sent.At(sign.Cell).IsSign
+		return grid.ColumnOf(sign.Cell.X, sign.Cell.Z) == column && !g.At(sign.Cell).IsSign
 	})
 }
 

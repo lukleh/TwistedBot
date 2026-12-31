@@ -17,7 +17,7 @@ import (
 )
 
 // What the bot remembers when it is started again: its places, the ways between them, its mines and its home. The file
-// is the same as that of the bot in Python.
+// is the same as that of the bot in Python. What it has seen is in a file next to it.
 
 var memoryLog = logbook.Log("MEMORY")
 
@@ -57,12 +57,18 @@ func Memory(file string) bot.Plugin {
 		}
 		kept := &memoryFile{name: file}
 		kept.load(known)
+		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
+		seen.loadSeen(b)
 		b.EachTick(func() {
 			if b.Ticks%saveEvery == saveEvery-1 {
 				kept.save(known, false)
+				seen.write(b.Seen(), false)
 			}
 		})
-		bot.On(b, func(bot.Ending) { kept.save(known, true) })
+		bot.On(b, func(bot.Ending) {
+			kept.save(known, true)
+			seen.write(b.Seen(), true)
+		})
 	}
 }
 
@@ -84,28 +90,46 @@ func MemoryFile(folder, host string, port int, name string) string {
 type memoryFile struct {
 	name    string
 	written []byte     // what is in it, as far as the bot knows
-	writing chan error // the result of what is being written now, or nil
-	text    []byte     // of that
+	writing chan wrote // the result of what is being written now, or nil
 }
 
-// load: a file that cannot be read is kept for somebody to look at, and the bot starts without it.
-func (m *memoryFile) load(p *places) {
+type wrote struct {
+	text []byte
+	err  error
+}
+
+// read the file: one that cannot be understood is kept for somebody to look at, and the bot starts without it.
+func (m *memoryFile) read(understand func([]byte) error) bool {
 	text, err := os.ReadFile(m.name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return
+		return false
 	} else if err != nil {
 		memoryLog.Msg("cannot read %s: %v", m.name, err)
-		return
+		return false
 	}
-	if err := p.fromJSON(text); err != nil {
+	if err := understand(text); err != nil {
 		aside := strings.TrimSuffix(m.name, ".json") + ".damaged"
 		memoryLog.Msg("%s is damaged, it is %s now: %v", m.name, aside, err)
 		if err := os.Rename(m.name, aside); err != nil {
 			memoryLog.Msg("cannot rename it: %v", err)
 		}
-		return
+		return false
 	}
 	m.written = text
+	return true
+}
+
+func (m *memoryFile) loadSeen(b *bot.Bot) {
+	columns := 0
+	if m.read(func(text []byte) (err error) { columns, err = b.Remember(text); return err }) {
+		memoryLog.Msg("I remember what I have seen in %d columns of the world", columns)
+	}
+}
+
+func (m *memoryFile) load(p *places) {
+	if !m.read(p.fromJSON) {
+		return
+	}
 	points, home := 0, ""
 	for _, t := range p.trails {
 		points += len(t.points)
@@ -116,38 +140,41 @@ func (m *memoryFile) load(p *places) {
 	memoryLog.Msg("I remember %d places, %d points of ways%s", len(p.named), points, home)
 }
 
-// save when there is something new. It waits for the end only when the program ends.
 func (m *memoryFile) save(p *places, waits bool) {
+	if m.written == nil && m.writing == nil && len(p.named) == 0 && len(p.trails) == 0 && p.home == nil {
+		return
+	}
+	text, err := p.toJSON()
+	m.write(func() ([]byte, error) { return text, err }, waits)
+}
+
+// write when there is something new. It waits for the end only when the program ends.
+func (m *memoryFile) write(textOf func() ([]byte, error), waits bool) {
 	if m.writing != nil {
 		if !waits && len(m.writing) == 0 {
 			return // the disk is slow, the next time then
 		}
-		m.wrote(<-m.writing)
+		m.finish()
 	}
-	if m.written == nil && len(p.named) == 0 && len(p.trails) == 0 && p.home == nil {
-		return
-	}
-	text, err := p.toJSON()
-	if err != nil {
-		memoryLog.Msg("cannot write %s: %v", m.name, err)
-		return
-	}
-	if bytes.Equal(text, m.written) {
-		return
-	}
-	name, done := m.name, make(chan error, 1)
-	m.writing, m.text = done, text
-	go func() { done <- writeWhole(name, text) }()
+	name, before, done := m.name, m.written, make(chan wrote, 1)
+	m.writing = done
+	go func() {
+		text, err := textOf()
+		if err == nil && !bytes.Equal(text, before) {
+			err = writeWhole(name, text)
+		}
+		done <- wrote{text, err}
+	}()
 	if waits {
-		m.wrote(<-done)
+		m.finish()
 	}
 }
 
-func (m *memoryFile) wrote(err error) {
-	if err != nil {
-		memoryLog.Msg("cannot write %s: %v", m.name, err)
+func (m *memoryFile) finish() {
+	if result := <-m.writing; result.err != nil {
+		memoryLog.Msg("cannot write %s: %v", m.name, result.err)
 	} else {
-		m.written = m.text
+		m.written = result.text
 	}
 	m.writing = nil
 }

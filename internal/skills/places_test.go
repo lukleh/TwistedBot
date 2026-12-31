@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -350,6 +351,13 @@ func TestMemoryIsWrittenAtTheEnd(t *testing.T) {
 	b.Run(t.Context(), events, nil)
 	if p, _ := loadedFrom(file); p.named["camp"].Cell != cellAt(1, 2, 3) {
 		t.Error(p.named)
+	}
+	text, err := os.ReadFile(strings.TrimSuffix(file, ".json") + ".seen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bot.New("Boss").Remember(text); err != nil {
+		t.Error(err)
 	}
 }
 

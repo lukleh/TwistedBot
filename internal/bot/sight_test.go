@@ -76,7 +76,7 @@ func TestSeesNoMobBehindAWall(t *testing.T) {
 	y := height()
 	s := withServer(t)
 	s.joins(geom.Vec{X: 8.5, Y: float64(y), Z: 8.5}, func(put func(x, y, z int, block string)) {
-		for x := 0; x < 16; x++ {
+		for x := range 16 {
 			for up := range 4 {
 				put(x, y+up, 11, "stone")
 			}
@@ -109,7 +109,7 @@ func TestSeesWhereItIsAboutToStep(t *testing.T) {
 	s.joins(geom.Vec{X: 8.5, Y: float64(y), Z: 8.5}, func(put func(x, y, z int, block string)) {})
 	field := geom.Cell{X: 8, Y: y - 1, Z: 12}
 	var wall []protocol.BlockChange
-	for x := 0; x < 16; x++ {
+	for x := range 16 {
 		for up := range 4 {
 			wall = append(wall, protocol.BlockChange{Cell: geom.Cell{X: x, Y: y + up, Z: 10}, State: testworld.State("stone")})
 		}
@@ -135,14 +135,14 @@ func TestKnowsASignOnceItSeesIt(t *testing.T) {
 	stone, sign := testworld.State("stone"), testworld.State("oak_sign")
 	cell := geom.Cell{X: 8, Y: y, Z: 13}
 	var wall []protocol.BlockChange
-	for x := 0; x < 16; x++ {
+	for x := range 16 {
 		for up := range 4 {
 			wall = append(wall, protocol.BlockChange{Cell: geom.Cell{X: x, Y: y + up, Z: 10}, State: stone})
 		}
 	}
 	s.apply(protocol.BlocksChanged{Changes: wall})
 	s.apply(protocol.BlocksChanged{Changes: []protocol.BlockChange{{Cell: cell, State: sign}}})
-	s.apply(protocol.SignChanged{Sign: protocol.Sign{Cell: cell, Lines: [4]string{"waypoint", "back"}}})
+	s.apply(protocol.SignChanged{Cell: cell, Lines: [4]string{"waypoint", "back"}})
 	if _, ok := s.Signs.At(s.Grid, cell); ok {
 		t.Error("it knows what is behind the wall")
 	}

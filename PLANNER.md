@@ -158,7 +158,7 @@ A restart, a crash or a lost connection must not cost the bot what it knows.
 Before the move to Go, no more than this:
 
 - [x] trails, places with a name, the home, its mines, what is in its chest; the same file as that of the bot in Python
-- [ ] what it has seen, for each chunk, and the signs. The bot in Python does not need it, because it sees everything
+- [x] what it has seen, for each chunk, and the signs. The bot in Python does not need it, because it sees everything
 
 After it:
 

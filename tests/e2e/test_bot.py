@@ -1695,6 +1695,31 @@ def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
         bot.stop()
 
 
+def test_remembers_what_it_has_seen_when_it_is_started_again(arena, commander, tmp_path):
+    """While it is away somebody puts a wall before one sign. The other one it has never seen."""
+    options = "--idle", "--memory", str(tmp_path)
+    arena.sign(9, FLOOR, 0, "waypoint", "den")
+    arena(f"fill ~8 {FLOOR} 5 ~10 {FLOOR + 2} 7 stone")
+    arena.sign(9, FLOOR, 6, "waypoint", "secret")
+    bot = join(arena, options=options)
+    try:
+        time.sleep(3)  # it looks around
+    finally:
+        bot.stop()
+    arena(f"fill ~4 {FLOOR} -5 ~4 {FLOOR + 2} 5 stone")
+    bot = Bot(options=options)
+    try:
+        bot.wait_for("I remember what I have seen", 10)
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        time.sleep(2)
+        answer(commander, commander.say("go secret"), "cannot identify sign with name secret")
+        commander.say("go den")
+        wait_until(lambda: math.dist(arena.position()[::2], (9, 0)) < 2, 20, "it goes round the wall")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 @pytest.mark.alone
 def test_builds_a_home_and_stays_there(arena, commander, morning):
     """In the morning it leaves the house as it is, comes back to it in the evening and makes things there."""

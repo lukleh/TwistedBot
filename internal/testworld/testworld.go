@@ -19,7 +19,7 @@ func New(radius int, ground string) *grid.Grid {
 	for x := -radius; x < radius; x++ {
 		for z := -radius; z < radius; z++ {
 			air := []*grid.Section{grid.SingleSection(0), grid.SingleSection(0), grid.SingleSection(0), grid.SingleSection(0)}
-			g.Load(&grid.Chunk{Column: grid.Column{X: x, Z: z}, MinY: -16, Sections: air})
+			g.Load(&grid.Chunk{X: x, Z: z, MinY: -16, Sections: air})
 		}
 	}
 	if ground != "" {
