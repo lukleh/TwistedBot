@@ -29,10 +29,10 @@ const (
 // living is what the bot remembers of its life.
 type living struct {
 	planner *plan.Planner[facts]
-	refused map[string]refusal // by the key of the step
+	refused map[string]refusedStep // by the key of the step
 }
 
-type refusal struct {
+type refusedStep struct {
 	until, ticks int
 	at           geom.Vec
 }
@@ -40,7 +40,7 @@ type refusal struct {
 func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
-		l.planner, l.refused = newPlanner(), map[string]refusal{}
+		l.planner, l.refused = newPlanner(), map[string]refusedStep{}
 	}
 	return l
 }
@@ -54,7 +54,7 @@ func (l *living) refuse(b *bot.Bot, key string) {
 	if before, ok := l.refused[key]; ok && before.at.Distance(b.Body.Position) < otherPlace {
 		ticks = min(2*before.ticks, mostRefused)
 	}
-	l.refused[key] = refusal{b.Ticks + ticks, ticks, b.Body.Position}
+	l.refused[key] = refusedStep{b.Ticks + ticks, ticks, b.Body.Position}
 }
 
 func (l *living) refusedNow(b *bot.Bot) map[string]bool {

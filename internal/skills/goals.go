@@ -69,7 +69,7 @@ type arriving struct {
 }
 
 // How long it takes to get one of what is dug, and what the pickaxe has to be made of: others get nothing.
-type mined struct {
+type miningTime struct {
 	item  string
 	ticks int
 	needs []string
@@ -80,7 +80,7 @@ var (
 	ironOrBetter  = []string{"iron", "diamond", "netherite"}
 	anyMaterial   = append([]string{"wooden", "golden"}, stoneOrBetter...)
 
-	minedItems = []mined{{"cobblestone", 60, anyMaterial}, {"coal", 200, anyMaterial}, {"raw_iron", 200, stoneOrBetter}}
+	miningTimes = []miningTime{{"cobblestone", 60, anyMaterial}, {"coal", 200, anyMaterial}, {"raw_iron", 200, stoneOrBetter}}
 
 	// What the bot gets more of when all is done: a part of a stock, the smallest one that is worth the way.
 	stocks = []struct {
@@ -288,7 +288,7 @@ func (a arriving) step() plan.Step {
 }
 
 func diggingWay(item string, count int) plan.Way {
-	for _, m := range minedItems {
+	for _, m := range miningTimes {
 		if m.item == item {
 			return plan.Way{toolOf("pickaxe", m.needs), gettingStep(item, item, count, m.ticks)}
 		}
@@ -313,7 +313,7 @@ func addSources(p *plan.Planner[facts]) {
 		return []plan.Way{{gettingStep(item, item, count, 40)}}
 	})
 	var names []string
-	for _, m := range minedItems {
+	for _, m := range miningTimes {
 		names = append(names, m.item)
 	}
 	p.Source(names, func(_ facts, _ *plan.Draft, item string, count int) []plan.Way {
