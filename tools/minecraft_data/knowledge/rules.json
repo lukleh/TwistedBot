@@ -1,6 +1,6 @@
 {"rules": [
 {"says": "A player starts there.",
- "class": "PlayerSpawnFinder", "action": "none", "gives": {"place:overworld": 1}},
+ "class": "PlayerSpawnFinder.findSpawn", "action": "none", "gives": {"place:overworld": 1}},
 {"says": "Ten blocks of obsidian without the corners, two wide and three high inside, and fire in it.",
  "class": "PortalShape.isValid, BaseFireBlock.onPlace", "action": "enter portal", "gives": {"place:the_nether": 1},
  "uses": {"item:obsidian": 10}, "with": ["place:overworld", "item:flint_and_steel|item:fire_charge"], "ticks": "PORTAL"},

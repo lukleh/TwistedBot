@@ -1,9 +1,15 @@
 import java.io.PrintWriter;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.ClassTransform;
+import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.instruction.BranchInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
+import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -216,6 +222,87 @@ public class Know {
         found.forEach((c, things) -> things.forEach(t -> w.println("mentions " + c + " " + t)));
     }
 
+    /**
+     * A sum over each method, so that somebody looks again at those that knowledge/rules.json is about when they change.
+     * It is over what the instructions say, and not over the bytes: the numbers in them point into a table of the whole
+     * class, and all move when another method of it changes.
+     */
+    static void methods(PrintWriter w) throws Exception {
+        checkSums();
+        var jar = Block.class.getProtectionDomain().getCodeSource().getLocation();
+        try (JarFile file = new JarFile(new java.io.File(jar.toURI()))) {
+            for (var entry : java.util.Collections.list(file.entries())) {
+                String path = entry.getName();
+                if (path.matches("net/minecraft/(world|server/(level|network))/.*\\.class")) {
+                    ClassModel c = ClassFile.of().parse(file.getInputStream(entry).readAllBytes());
+                    sums(c).forEach((name, sum) -> w.println("method "
+                            + path.substring(path.lastIndexOf('/') + 1, path.length() - 6) + "." + name + " " + sum));
+                }
+            }
+        }
+    }
+
+    /** Another table with the names in another order changes no sum, and one instruction changes the sum of its method. */
+    static void checkSums() throws Exception {
+        ClassModel c = ClassFile.of().parse(Block.class.getResourceAsStream("Block.class").readAllBytes());
+        ClassFile fresh = ClassFile.of(ClassFile.ConstantPoolSharingOption.NEW_POOL);
+        byte[] moved = fresh.build(c.thisClass().asSymbol(), b -> {
+            b.constantPool().utf8Entry("a name that moves all others");
+            c.forEach(b::with);
+        });
+        byte[] changed = fresh.transformClass(c, ClassTransform.transformingMethodBodies(
+                m -> m.methodName().equalsString("popExperience"), (b, e) -> {
+                    if (e instanceof ReturnInstruction) {
+                        b.nop();
+                    }
+                    b.with(e);
+                }));
+        var before = sums(c);
+        var after = sums(ClassFile.of().parse(changed));
+        if (!before.equals(sums(ClassFile.of().parse(moved))) || before.get("popExperience").equals(after.remove("popExperience"))
+                || !before.entrySet().containsAll(after.entrySet())) {
+            throw new IllegalStateException("the sums of methods do not work");
+        }
+    }
+
+    /** By the name of the method. Those that have the same name count together, and lambdas to the method they are in. */
+    static Map<String, String> sums(ClassModel c) {
+        Map<String, List<String>> texts = new TreeMap<>();
+        for (MethodModel m : c.methods()) {
+            String name = m.methodName().stringValue();
+            String of = name.startsWith("lambda$") ? name.split("\\$")[1] : name;
+            StringBuilder text = new StringBuilder(m.methodType().stringValue());
+            m.code().ifPresent(code -> code.forEach(e -> {
+                switch (e) {
+                    case BranchInstruction b -> text.append('\n').append(b.opcode()).append(' ').append(
+                            ((CodeAttribute) code).labelToBci(b.target()));
+                    case InvokeDynamicInstruction i -> text.append('\n').append(i.name()).append(i.type()).append(
+                            i.bootstrapArgs().stream().map(Know::plain).toList());
+                    case Instruction i -> text.append('\n').append(i);
+                    default -> { } // numbers of lines, names of variables
+                }
+            }));
+            texts.computeIfAbsent(of, k -> new ArrayList<>()).add(text.toString());
+        }
+        Map<String, String> out = new TreeMap<>();
+        texts.forEach((name, all) -> out.put(name, sum(String.join("\n", all.stream().sorted().toList()))));
+        return out;
+    }
+
+    /** The name of a lambda has a number, which moves when there is one more before it. */
+    static String plain(Object argument) {
+        return argument.toString().replaceAll("(lambda\\$\\w+)\\$\\d+", "$1");
+    }
+
+    static String sum(String text) {
+        try {
+            byte[] all = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes("UTF-8"));
+            return java.util.HexFormat.of().formatHex(all, 0, 6);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -226,6 +313,7 @@ public class Know {
             mobs(w);
             jobs(w);
             mentions(w);
+            methods(w);
         }
         System.exit(0);
     }
