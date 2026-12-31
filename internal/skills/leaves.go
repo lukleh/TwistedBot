@@ -22,7 +22,8 @@ import (
 //
 // It cuts through leaves, but not through those that a player has placed, or that hold something, and through the logs
 // of trees that it knows. When it lives alone it also digs through earth and stone as they are in nature. And then it
-// jumps down from where it gets hurt, when that is better than all other ways.
+// jumps down from where it gets hurt, when that is better than all other ways, and places the earth and the rubble that it
+// has: under its feet, or over a gap. See laying.go.
 //
 // A trip does this by itself when it has found no way.
 
@@ -75,14 +76,17 @@ func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 		!isHeldBy(view, d.hanging, cell)
 }
 
-// trade is what the hands of the bot can do, with what it has. It does not change while the bot gets out of one place.
+// trade is what the hands of the bot can do, with what it has. It does not change while the bot gets out of one place,
+// apart from the blocks that it uses up.
 type trade struct {
 	ticks     map[int]float64 // to dig each kind of block that it may dig, on dry ground
 	submerged float64         // the part of its speed that is left under water
+	soil      *soil
+	replaces  replaceable
 }
 
 func tradeOf(b *bot.Bot) *trade {
-	return &trade{ticksToCut(b), b.Body.Attributes.SubmergedMiningSpeed}
+	return &trade{ticksToCut(b), b.Body.Attributes.SubmergedMiningSpeed, soilOf(b, nil, ""), replaceableBlocks(b)}
 }
 
 // ticksToDig a block of the kind, with looking at it and waiting for the server. Infinite when it is not worth it.
@@ -122,6 +126,10 @@ func (d digger) hands(b *bot.Bot, t *trade) *path.Hands {
 			}
 			return t.ticksToDig(state.BlockID, how)
 		}}
+	if _, count := toLay(b); count > 0 && d.isAlone {
+		l := &layer{t.soil, t.replaces, placesOf(b).laidIn(b.Dimension.Name)}
+		h.Put, h.PutFor, h.Blocks, h.MayPut = laidState, ticksToLay+ticksToGetAgain, count, l.mayLay
+	}
 	return h
 }
 
@@ -194,8 +202,8 @@ func getOutOf(j *bot.Job, size int) bool {
 			j.Tick()
 			continue
 		}
-		leavesLog.Msg("get out from %v to %v, through %s", here.cell, found.Way[len(found.Way)-1],
-			whatIsCut(view, found.Work))
+		leavesLog.Msg("get out from %v to %v, through %s, with %d blocks of mine", here.cell, found.Way[len(found.Way)-1],
+			whatIsCut(view, found.Work), blocksToPut(found.Work))
 		failed := routine.Try(func() { t.walkAndWork(j, hands, found.Way, found.Work) })
 		if failed == nil {
 			break
@@ -208,6 +216,13 @@ func getOutOf(j *bot.Job, size int) bool {
 		return false
 	}
 	return true
+}
+
+func blocksToPut(work []path.Work) (count int) {
+	for _, w := range work {
+		count += len(w.Put)
+	}
+	return count
 }
 
 func whatIsCut(view *grid.View, work []path.Work) string {

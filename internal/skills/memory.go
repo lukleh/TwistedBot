@@ -300,6 +300,7 @@ type remembered struct {
 	Trails  map[string]*trailsInFile `json:"trails"`
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
+	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
 	Chest   map[string]int           `json:"chest"`
 	Home    *homeInFile              `json:"home"`
 	Burning *burningInFile           `json:"burning,omitempty"`
@@ -339,11 +340,13 @@ func (p *places) toJSON() ([]byte, error) {
 		out.Named[name] = placeInFile(at)
 	}
 	for dimension, mines := range p.mines {
-		cells := []cellInFile{}
-		for _, mine := range mines {
-			cells = append(cells, cellInFile(mine))
+		out.Mines[dimension] = toFile(mines)
+	}
+	if len(p.laid) > 0 {
+		out.Laid = map[string][]cellInFile{}
+		for dimension, laid := range p.laid {
+			out.Laid[dimension] = toFile(laid)
 		}
-		out.Mines[dimension] = cells
 	}
 	for _, s := range p.underWay.all {
 		if out.Burning == nil {
@@ -355,8 +358,16 @@ func (p *places) toJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// fromJSON changes nothing when there is an error. Mines, the chest and the furnaces came later than the rest, so
-// they can be missing.
+func toFile(cells []geom.Cell) []cellInFile {
+	out := []cellInFile{}
+	for _, cell := range cells {
+		out = append(out, cellInFile(cell))
+	}
+	return out
+}
+
+// fromJSON changes nothing when there is an error. Mines, the blocks on its ways, the chest and the furnaces came later
+// than the rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -393,6 +404,15 @@ func (p *places) fromJSON(text []byte) error {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
 		}
 	}
+	var laid map[string][]geom.Cell
+	for dimension, cells := range in.Laid {
+		if laid == nil {
+			laid = map[string][]geom.Cell{}
+		}
+		for _, cell := range cells {
+			laid[dimension] = append(laid[dimension], geom.Cell(cell))
+		}
+	}
 	burning := underWay{}
 	if in.Burning == nil {
 		in.Burning = &burningInFile{}
@@ -407,6 +427,7 @@ func (p *places) fromJSON(text []byte) error {
 		burning.all = append(burning.all, s)
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
+	p.laid = laid
 	p.named, p.trails, p.mines, p.chest, p.home = named, all, mines, in.Chest, (*home)(in.Home)
 	return nil
 }

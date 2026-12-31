@@ -1,0 +1,432 @@
+package skills
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/blocks"
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+	"github.com/lukleh/TwistedBot/internal/wire"
+)
+
+// den is a server that answers after some ticks, digs and places by the rules that tools/placing_reference has recorded, and
+// lets the bot run out of breath.
+type den struct {
+	*lot
+	real    *grid.Grid // what the server knows; the bot can know less
+	late    int        // ticks
+	answers []answer
+	digs    *geom.Cell
+	since   int
+	air     int
+	leastOf int // breath that it had
+	laid    []geom.Cell
+	dug     []geom.Cell
+	refused int
+	hidden  bool
+}
+
+type answer struct {
+	at int
+	do func()
+}
+
+// inDen puts the bot into the cell. With spots it has seen only what is in sight from there and from the cell.
+func inDen(t *testing.T, world *grid.Grid, cell geom.Cell, items map[string]int, spots ...geom.Cell) *den {
+	d := &den{lot: onLot(t, world, cell, items), real: world, late: 2, air: fullBreath, leastOf: fullBreath, hidden: len(spots) > 0}
+	Safety(d.Bot) // it comes up for air
+	d.Tags["block"]["logs"] = []int{blocks.Of(testworld.State("oak_log")).BlockID}
+	d.Game = protocol.NewGame(d.hears, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
+	d.setTime(1000)
+	if !d.hidden {
+		return d
+	}
+	d.real = copyOf(world) // the search of the bot reads its own on another thread
+	slots := d.Inventory.Slots
+	d.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	d.Inventory.Slots = slots
+	d.setTime(1000)
+	for _, column := range world.Columns() {
+		d.Apply(protocol.LevelChunk{Chunk: world.Chunk(column)})
+	}
+	for _, spot := range append(spots, cell) {
+		d.Apply(protocol.PlayerPosition{Position: middle(spot)})
+		for before := d.Looks(); d.Looks() < before+4; {
+			d.tick()
+		}
+	}
+	return d
+}
+
+func copyOf(world *grid.Grid) *grid.Grid {
+	copied := testworld.New(3, "")
+	for _, column := range world.Columns() {
+		for i := range 16 * 16 {
+			for y := -16; y < 32; y++ {
+				c := geom.Cell{X: column.X*16 + i%16, Y: y, Z: column.Z*16 + i/16}
+				copied.Change(c, world.State(c.X, c.Y, c.Z).ID)
+			}
+		}
+	}
+	return copied
+}
+
+func (d *den) hears(name string, body []byte) {
+	r := wire.NewReader(slices.Clone(body))
+	switch name {
+	case "player_input":
+		d.isSneaking = body[0]&32 != 0
+	case "use_item_on":
+		r.VarInt()
+		cell, face := r.Position(), protocol.Face(r.VarInt())
+		r.Bytes(3*4 + 2)
+		number, at := r.VarInt(), cell.Add(normals[face])
+		if hit, ok := d.Grid.Ray(d.Body.Eyes(), geom.Direction(d.Body.Yaw, d.Body.Pitch), reachDistance+0.01, false); !ok || hit.Cell != cell {
+			d.t.Errorf("clicks on %v and looks at %v", cell, hit)
+		}
+		held := d.Inventory.Held()
+		isRight := !held.IsEmpty() && len(d.real.At(at).Collision) == 0 && d.real.At(cell).IsFull && !d.Body.Box().Collides(geom.CellBox(at))
+		if isRight {
+			stack := &d.Inventory.Slots[bot.FirstRowSlot+d.Inventory.ActiveSlot]
+			if stack.Count--; stack.Count == 0 {
+				*stack = protocol.Stack{}
+			}
+			d.laid = append(d.laid, at)
+		} else {
+			d.refused++
+		}
+		d.later(func() {
+			if isRight {
+				d.sets(at, held.Name())
+			}
+			d.Acknowledged = max(d.Acknowledged, number)
+		})
+	case "player_action":
+		action, cell := protocol.DigAction(r.VarInt()), r.Position()
+		r.U8()
+		number := r.VarInt()
+		switch state := d.Grid.At(cell); action {
+		case protocol.DigStart:
+			d.digs, d.since = &cell, d.Ticks
+			if digProgress(d.Bot, state, d.Inventory.Held()) >= 1 {
+				d.breaksNow(cell)
+			}
+		case protocol.DigAbort:
+			d.digs = nil
+		case protocol.DigStop: // by the speed at the end, for the whole time
+			if d.digs == nil || *d.digs != cell || float64(d.Ticks-d.since+1)*digProgress(d.Bot, state, d.Inventory.Held()) < 0.7 {
+				d.t.Errorf("it has not dug %v long enough: %d ticks", cell, d.Ticks-d.since)
+			}
+			d.breaksNow(cell)
+		}
+		d.later(func() { d.Acknowledged = max(d.Acknowledged, number) })
+	default:
+		d.lot.hears(name, body)
+	}
+}
+
+func (d *den) breaksNow(cell geom.Cell) {
+	d.dug = append(d.dug, cell)
+	d.later(func() { d.sets(cell, "air") })
+}
+
+func (d *den) later(do func()) { d.answers = append(d.answers, answer{d.Ticks + d.late, do}) }
+
+func (d *den) sets(cell geom.Cell, block string) {
+	if d.hidden {
+		testworld.Put(d.real, cell, block)
+	}
+	d.Apply(protocol.BlocksChanged{Changes: []protocol.BlockChange{{Cell: cell, State: testworld.State(block)}}})
+	if box := geom.CellBox(cell); d.Body.Box().Collides(box) && blocks.Of(testworld.State(block)).IsFull { // it puts the bot back
+		at := d.Body.Position
+		at.Y = box.MaxY
+		d.Apply(protocol.PlayerPosition{Position: at})
+	}
+}
+
+func (d *den) tick() {
+	for len(d.answers) > 0 && d.answers[0].at <= d.Ticks {
+		do := d.answers[0].do
+		d.answers = d.answers[1:]
+		do()
+	}
+	if d.real.At(d.Body.Eyes().Cell()).IsWater {
+		d.air--
+	} else {
+		d.air = min(fullBreath, d.air+4)
+	}
+	if d.leastOf = min(d.leastOf, d.air); d.air < 0 {
+		d.t.Fatal("it drowns at ", d.Body.Position)
+	}
+	d.Status.Data["air_supply"] = d.air
+	d.lot.tick()
+}
+
+// goesTo is what the bot tries as long as it lives alone. It returns after how many ticks it was there, and false when it
+// was not.
+func (d *den) goesTo(goal geom.Cell, ticks int) (took int, isThere bool) {
+	d.t.Helper()
+	d.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, GoesOn: true, Run: func(j *bot.Job) {
+		for {
+			routine.Try(func() { (&Trip{Goals: []geom.Cell{goal}}).Go(j) })
+			j.Wait(20)
+		}
+	}})
+	for took = range ticks {
+		if here := standsOn(d.Bot); here.found && here.cell == goal {
+			return took, true
+		}
+		d.tick()
+	}
+	return ticks, false
+}
+
+// ---- alone in small worlds
+
+// aPit in ground that nobody can dig, with the land around it. Its bottom is at y 1.
+func aPit(deep, wide int, ground string) *grid.Grid {
+	world := testworld.New(2, "obsidian")
+	box(world, -32, 1, -32, 31, deep, 31, ground)
+	box(world, 0, 1, 0, wide-1, deep, wide-1, "air")
+	return world
+}
+
+func TestGetsOutOfAPitWithItsBlocks(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		deep      int
+		water     int
+		wide      int
+		ground    string
+		has, uses int
+	}{
+		{"a wall of three", 3, 0, 1, "obsidian", 9, 2}, {"sand", 5, 0, 2, "sand", 9, 4}, {"exactly enough", 6, 0, 1, "obsidian", 5, 5},
+		{"one is missing", 6, 0, 1, "obsidian", 4, 0}, {"no blocks", 3, 0, 1, "obsidian", 0, 0},
+		{"water one deep", 2, 1, 1, "obsidian", 9, 1}, {"water two deep", 3, 2, 3, "obsidian", 9, 1},
+		{"water five deep", 6, 5, 3, "obsidian", 9, 1}, {"low water", 6, 2, 3, "obsidian", 9, 4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			world := aPit(c.deep, c.wide, c.ground)
+			if c.water > 0 {
+				box(world, 0, 1, 0, c.wide-1, c.water, c.wide-1, "water")
+			}
+			d := inDen(t, world, geom.Cell{Y: 1}, map[string]int{"cobblestone": c.has})
+			took, isOut := d.goesTo(geom.Cell{X: 6, Y: c.deep + 1, Z: 2}, 1200)
+			if isOut != (c.uses > 0) || len(d.laid) != c.uses || d.refused > 0 {
+				t.Errorf("out %v after %d ticks, placed %v, refused %d, at %v", isOut, took, d.laid, d.refused, d.Body.Position)
+			}
+			t.Log(took, "ticks")
+		})
+	}
+}
+
+// ledge is a place high in the air for the bot, and land so many blocks away.
+func ledge(wide int, below string) *grid.Grid {
+	world := testworld.New(3, below)
+	box(world, -4, 1, -2, 0, 9, 2, "obsidian")
+	box(world, wide+1, 1, -20, 40, 9, 20, "obsidian")
+	return world
+}
+
+func TestBridgesTheGapsAroundIt(t *testing.T) {
+	for _, wide := range []int{1, 3, 8} {
+		for _, below := range []string{"stone", "lava"} {
+			d := inDen(t, ledge(wide, below), geom.Cell{X: -2, Y: 10}, map[string]int{"dirt": 12})
+			took, isOut := d.goesTo(geom.Cell{X: wide + 5, Y: 10}, 1500)
+			if !isOut || len(d.laid) != wide || d.refused > 0 {
+				t.Errorf("%d over %s: out %v after %d ticks, placed %v, refused %d, at %v", wide, below, isOut, took, d.laid, d.refused, d.Body.Position)
+			}
+			t.Log(wide, below, took, "ticks")
+		}
+	}
+}
+
+// Where it can walk it places nothing, however long the way is.
+func TestPlacesNothingWhereItCanWalk(t *testing.T) {
+	world := ledge(2, "stone")
+	box(world, 1, 9, 20, 2, 9, 20, "obsidian")
+	box(world, -4, 9, 2, 0, 9, 20, "obsidian")
+	d := inDen(t, world, geom.Cell{X: -2, Y: 10}, map[string]int{"dirt": 12})
+	if _, isOut := d.goesTo(geom.Cell{X: 5, Y: 10}, 1500); !isOut || len(d.laid)+len(d.dug) > 0 {
+		t.Error(isOut, d.laid, d.dug)
+	}
+}
+
+// From the bottom of the pit one side is a house of a player. The bot goes up at another side and touches nothing of it.
+func TestDoesNotBuildAtAHouse(t *testing.T) {
+	house := func(world *grid.Grid) { box(world, 0, 1, 0, 1, 5, 4, "oak_planks") }
+	world := aPit(5, 5, "obsidian")
+	house(world)
+	d := inDen(t, world, geom.Cell{X: 2, Y: 1, Z: 2}, map[string]int{"cobblestone": 20})
+	if _, isOut := d.goesTo(geom.Cell{X: 8, Y: 6, Z: 2}, 1500); !isOut || len(d.laid) == 0 {
+		t.Fatal("out ", isOut, d.laid, d.Body.Position)
+	}
+	for _, cell := range d.laid {
+		if cell.X < 3 {
+			t.Error("it builds at the house:", cell)
+		}
+	}
+	world = aPit(5, 3, "obsidian") // here is nothing else
+	house(world)
+	box(world, 2, 1, 2, 2, 5, 2, "obsidian")
+	d = inDen(t, world, geom.Cell{X: 2, Y: 1}, map[string]int{"cobblestone": 20})
+	if _, isOut := d.goesTo(geom.Cell{X: 8, Y: 6, Z: 2}, 600); isOut || len(d.laid) > 0 {
+		t.Error("out", isOut, d.laid)
+	}
+}
+
+// Something throws it down again when it has placed two. It goes on with what is there, also when it does not know any more
+// what it was doing.
+func TestGoesOnWithItsPillarAfterADanger(t *testing.T) {
+	for _, isNew := range []bool{false, true} {
+		d := inDen(t, aPit(6, 2, "obsidian"), geom.Cell{Y: 1}, map[string]int{"cobblestone": 9})
+		goal, isDown := geom.Cell{X: 6, Y: 7, Z: 1}, false
+		for range 3 {
+			d.goesTo(goal, 1)
+			for n := 0; n < 1500 && standsOn(d.Bot).cell != goal; n++ {
+				d.tick()
+				if len(d.laid) == 2 && !isDown && len(d.answers) == 0 {
+					isDown = true
+					d.Apply(protocol.PlayerPosition{Position: at(1.5, 1, 1.5)})
+					if isNew { // the next start: only what is in its file
+						text, err := placesOf(d.Bot).toJSON()
+						if err != nil {
+							t.Fatal(err)
+						}
+						*placesOf(d.Bot) = places{}
+						if err := placesOf(d.Bot).fromJSON(text); err != nil {
+							t.Fatal(err)
+						}
+						break
+					}
+				}
+			}
+		}
+		if standsOn(d.Bot).cell != goal || !isDown || len(d.laid) > 7 {
+			t.Errorf("new %v: at %v, placed %v, down %v", isNew, d.Body.Position, d.laid, isDown)
+		}
+	}
+}
+
+// While it builds its bridge, somebody closes the land behind it. Then no block more is of any use.
+func TestLooksAgainBeforeEachBlock(t *testing.T) {
+	d := inDen(t, ledge(8, "stone"), geom.Cell{X: -2, Y: 10}, map[string]int{"dirt": 12})
+	d.goesTo(geom.Cell{X: 13, Y: 10}, 1)
+	for n := 0; n < 1500 && len(d.laid) < 3; n++ {
+		d.tick()
+	}
+	for len(d.answers) > 0 { // the third is there
+		d.tick()
+	}
+	box(d.real, 9, 10, -47, 9, 30, 47, "obsidian")
+	before := len(d.laid)
+	for range 1000 {
+		d.tick()
+	}
+	if before > 4 || len(d.laid) != before {
+		t.Errorf("it had placed %d, and then %v", before, d.laid[before:])
+	}
+}
+
+// ---- what it may, and how long it takes
+
+func TestWhereItMayLayBlocks(t *testing.T) {
+	world := testworld.Flat()
+	put := func(x, y, z int, block string) { testworld.Put(world, geom.Cell{X: x, Y: y, Z: z}, block) }
+	put(5, 1, 0, "oak_planks")
+	put(-5, 1, 0, "cobblestone")
+	put(-9, 1, 0, "cobblestone")
+	put(0, 1, 5, "short_grass")
+	put(0, 1, -5, "wheat[age=7]")
+	put(9, 1, 9, "water")
+	put(9, 1, -9, "torch")
+	d := inDen(t, world, geom.Cell{Y: 1}, map[string]int{"dirt": 1})
+	placesOf(d.Bot).hasLaid(d.Bot, geom.Cell{X: -5, Y: 1})
+	d.Jobs.Give(alone())
+	d.tick()
+	may := handsOf(d.Bot, tradeOf(d.Bot)).MayPut
+	for cell, want := range map[geom.Cell]bool{{X: 2, Y: 1}: true, {X: 4, Y: 1}: false, {X: 4, Y: 2, Z: 1}: false, {X: 3, Y: 1}: true, {X: -4, Y: 1}: true,
+		{X: -8, Y: 1}: false, {Y: 1, Z: 5}: true, {Y: 1, Z: -5}: false, {X: 9, Y: 1, Z: 9}: true, {X: 8, Y: 1, Z: -9}: true, {X: 1}: false} {
+		if may(&d.Grid.View, cell) != want {
+			t.Errorf("%v: %v", cell, !want)
+		}
+	}
+}
+
+func TestWhatItLays(t *testing.T) {
+	d := inDen(t, testworld.Flat(), geom.Cell{Y: 1}, map[string]int{"cobblestone": 5, "dirt": 3, "granite": 2, "sand": 9, "oak_planks": 9, "packed_ice": 4, "raw_iron": 3})
+	names, count := toLay(d.Bot)
+	if !slices.Equal(names, []string{"dirt", "granite", "cobblestone"}) || count != 10 {
+		t.Error(names, count)
+	}
+	if h := handsOf(d.Bot, tradeOf(d.Bot)); h.Put != nil {
+		t.Error("for the order of somebody it builds nothing")
+	}
+}
+
+// It hangs in the water of a shaft, and the only way out is through the earth over the water, where it has no ground.
+func TestDigsWhileItSwims(t *testing.T) {
+	world := aPit(9, 1, "obsidian")
+	box(world, 0, 1, 0, 0, 4, 0, "water")
+	box(world, 1, 5, 0, 3, 6, 0, "dirt")
+	box(world, 3, 7, 0, 3, 9, 0, "air")
+	box(world, 2, 7, 0, 2, 8, 0, "air")
+	box(world, 4, 8, 0, 9, 11, 0, "air")
+	box(world, 4, 7, 0, 4, 7, 0, "air")
+	box(world, 5, 9, 0, 5, 9, 0, "air")
+	d := inDen(t, world, geom.Cell{Y: 4}, nil)
+	for n := 0; n < 40; n++ {
+		d.tick()
+	}
+	var failed *routine.Failed
+	isDone := false
+	d.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) {
+		trade := tradeOf(j.Bot)
+		hands := func() *path.Hands { return handsOf(j.Bot, trade) }
+		found := path.Find(t.Context(), j.Bot.Grid.Freeze(), path.Query{Start: geom.Cell{Y: 4}, Goals: []geom.Cell{{X: 2, Y: 5}}, Hands: hands()})
+		if found.Outcome != path.Found {
+			t.Error(found.Outcome)
+		} else {
+			failed = routine.Try(func() { (&Trip{}).walkAndWork(j, hands, found.Way, found.Work) })
+		}
+		isDone = true
+		j.Wait(1000)
+	}})
+	for n := 0; n < 1500 && !isDone; n++ {
+		d.tick()
+	}
+	if here := standsOn(d.Bot); failed != nil || here.cell != (geom.Cell{X: 2, Y: 5}) || len(d.dug) != 4 {
+		t.Error(failed, here, d.dug)
+	}
+}
+
+func TestRemembersWhatItHasLaid(t *testing.T) {
+	d := inDen(t, testworld.Flat(), geom.Cell{Y: 1}, nil)
+	known := placesOf(d.Bot)
+	for n := range mostLaid + 5 {
+		known.hasLaid(d.Bot, geom.Cell{X: n})
+		known.hasLaid(d.Bot, geom.Cell{X: n})
+	}
+	text, err := known.toJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &places{}
+	if err := again.fromJSON(text); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.EqualFunc(again.laid, known.laid, slices.Equal) || len(again.laidIn("overworld")) != mostLaid || again.laidIn("overworld")[geom.Cell{X: 4}] {
+		t.Error(len(again.laid["overworld"]))
+	}
+	if text, _ := (&places{}).toJSON(); strings.Contains(string(text), "laid") {
+		t.Error("the file of who has laid nothing stays as it was")
+	}
+}

@@ -11,7 +11,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// Along a way for which the bot has to dig.
+// Along a way for which the bot has to dig or to place blocks.
 
 const (
 	mostCuts      = 40 // for one block, with those before it
@@ -19,7 +19,7 @@ const (
 )
 
 // walkAndWork goes along the way and does the work before each step that has some. The hands are those that the bot has
-// now. Before it breaks anything it looks whether the rest of the way is still possible, because the world can have
+// now. Before it breaks or places anything it looks whether the rest of the way is still possible, because the world can have
 // changed since the search, and behind each block that it digs it sees something new. When something is wrong the step is
 // among those to avoid, and the bot fails where it is. From there it can search again.
 func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell, work []path.Work) {
@@ -48,9 +48,16 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		if !isDown {
 			check(at)
 		}
+		for _, cell := range w.Put {
+			if failed := routine.Try(func() { lay(j, hands, from, to, cell) }); failed != nil {
+				t.stuck(from, to, "%s", failed.Detail)
+			}
+		}
 		switch {
 		case w.Hurt > 0:
 			jumpDown(j, to)
+		case len(w.Put) > 0 && path.IsRise(from, to): // it stands on the block
+			j.Until(func() bool { return isAt(b, to) && b.Body.OnGround }, mostFallTicks, routine.Moved, "I am not on my block at %v", to)
 		case !isDown || isAt(b, from):
 			t.step(j, stride{from: from, to: to, ahead: to})
 		}
