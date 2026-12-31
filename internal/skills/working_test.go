@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"testing"
 
@@ -118,9 +119,15 @@ func TestDoesNotJumpBeforeItHasLookedAgain(t *testing.T) {
 	}
 }
 
-// The bot knows the land from before, and nothing of the rock around its cave. On the straight way up is lava, and behind
-// a wall another cave without a floor.
+// The bot knows nothing of the rock around its cave, and the land only when it has been there before. On the straight way
+// up is lava, and behind a wall another cave without a floor.
 func TestGetsOutOfACaveInRockThatItHasNotSeen(t *testing.T) {
+	for _, knowsLand := range []bool{true, false} {
+		t.Run(fmt.Sprint("knows the land ", knowsLand), func(t *testing.T) { getsOutOfTheRock(t, knowsLand) })
+	}
+}
+
+func getsOutOfTheRock(t *testing.T, knowsLand bool) {
 	world := testworld.New(2, "stone")
 	box(world, -30, 1, -30, 30, 15, 30, "stone")
 	box(world, 0, 4, 0, 3, 6, 3, "air")
@@ -137,9 +144,11 @@ func TestGetsOutOfACaveInRockThatItHasNotSeen(t *testing.T) {
 			y.tick()
 		}
 	}
-	stay(at(0.5, 16, 0.5))
+	if knowsLand {
+		stay(at(0.5, 16, 0.5))
+	}
 	stay(at(1.5, 4, 1.5))
-	if y.Grid.At(geom.Cell{X: 1, Y: 10, Z: 1}).IsKnown() || !y.Grid.At(geom.Cell{X: 1, Y: 15, Z: 1}).IsKnown() {
+	if y.Grid.At(geom.Cell{X: 1, Y: 10, Z: 1}).IsKnown() || y.Grid.At(geom.Cell{X: 1, Y: 15, Z: 1}).IsKnown() != knowsLand {
 		t.Fatal("this is not what it should know")
 	}
 	y.alone(func(j *bot.Job) {

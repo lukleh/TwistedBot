@@ -29,6 +29,7 @@ const (
 
 	usualDug     = 8000 // cells to look at with hands. Each takes ten times as long as without, and most ways need a hundred
 	aroundPocket = 24   // blocks, in which it looks for the ground outside
+	upAtOnce     = 8    // blocks higher, when it knows no ground outside
 	outsideBits  = 3    // places outside in the same 8 x 8 x 8 blocks are close together
 	overestimate = 1.05 // of the way through rock. So it finishes one way and does not try all that are as good
 
@@ -435,11 +436,14 @@ func (s *search) workOn(id int32) (work []Work) {
 // ---- out of a small place
 
 // outside is where the bot wants to get when it is caught: to any place from which it can walk to so many cells. All of
-// it is judged in the world as it is before the bot digs.
+// it is judged in the world as it is before the bot digs. When it knows no such place, such as after a new start in a
+// cave, it wants to get higher up: there is the open land, and on the way it sees more.
 type outside struct {
 	ctx       context.Context
 	size      int
-	top       int // of the world
+	top       int  // of the world
+	isUp      bool // it wants to get up to the height of start and upAtOnce, because it knows no place
+	start     geom.Cell
 	view      *grid.View
 	pocket    *Reach
 	space     *Space             // of the view, without hands
@@ -460,8 +464,8 @@ type area struct {
 }
 
 func newOutside(ctx context.Context, view *grid.View, q *Query, pocket *Reach) *outside {
-	o := &outside{ctx: ctx, size: q.Out, view: view, pocket: pocket, space: NewSpace(view), small: map[geom.Cell]bool{},
-		near: map[geom.Cell]bool{}, areas: map[geom.Cell]*area{}, rock: q.Hands.Rock / TicksPerBlock}
+	o := &outside{ctx: ctx, start: q.Start, size: q.Out, view: view, pocket: pocket, space: NewSpace(view),
+		small: map[geom.Cell]bool{}, near: map[geom.Cell]bool{}, areas: map[geom.Cell]*area{}, rock: q.Hands.Rock / TicksPerBlock}
 	if chunk := view.Chunk(grid.ColumnOf(q.Start.X, q.Start.Z)); chunk != nil {
 		o.top = chunk.MinY + 16*len(chunk.Sections)
 	}
@@ -470,7 +474,16 @@ func newOutside(ctx context.Context, view *grid.View, q *Query, pocket *Reach) *
 }
 
 // isGone is whether there is nothing to get to, as far as it knows.
-func (o *outside) isGone() bool { return o.hasLooked && len(o.order) == 0 && !o.lookHigher() }
+func (o *outside) isGone() bool { return o.hasLooked && !o.knowsAny() && !o.isUp }
+
+// knowsAny place that could be outside. When not, up is the way.
+func (o *outside) knowsAny() bool {
+	if !o.hasLooked || len(o.order) > 0 || o.lookHigher() {
+		return len(o.order) > 0
+	}
+	o.isUp = o.start.Y+upAtOnce < o.top
+	return false
+}
 
 func partOf(c geom.Cell) geom.Cell {
 	return geom.Cell{X: c.X >> outsideBits, Y: c.Y >> outsideBits, Z: c.Z >> outsideBits}
@@ -592,6 +605,11 @@ func (o *outside) getsFar(c geom.Cell) bool {
 
 // has is whether the bot is out at the cell. IsAnother says that it has just learned of another small place.
 func (o *outside) has(c geom.Cell) (isOut, isAnother bool) {
+	if o.isUp && !o.small[c] { // also where there is air above ground that it has not seen, such as under the open sky
+		if state := o.view.At(c); c.Y >= o.start.Y+upAtOnce || state.IsKnown() && !isInTheWay(state) {
+			return true, false
+		}
+	}
 	if o.small[c] || o.space.reachable(c) == nil {
 		return false, false
 	}
@@ -603,13 +621,13 @@ func (o *outside) has(c geom.Cell) (isOut, isAnother bool) {
 // of a stair three. It can be too much, when there is a way around. Other caves are no place to go to, so it looks
 // whether the nearest place is a large one before it counts on it.
 func (o *outside) estimate(c geom.Cell) float64 {
-	for len(o.order) > 0 || o.lookHigher() {
+	for o.knowsAny() {
 		var best *area
 		nearest := math.Inf(1)
 		for _, a := range o.order {
 			aside := max(a.low.X-c.X, c.X-a.high.X, 0) + max(a.low.Z-c.Z, c.Z-a.high.Z, 0)
 			up := max(a.low.Y-c.Y, c.Y-a.high.Y, 0)
-			if cost := float64(float64(max(aside, up))*(1+2*o.rock)) + float64(float64(up)*(o.rock+0.5)); cost < nearest {
+			if cost := o.through(aside, up); cost < nearest {
 				best, nearest = a, cost
 			}
 		}
@@ -617,5 +635,13 @@ func (o *outside) estimate(c geom.Cell) float64 {
 			return overestimate * nearest
 		}
 	}
+	if o.isUp {
+		return overestimate * o.through(0, max(0, o.start.Y+upAtOnce-c.Y))
+	}
 	return 0
+}
+
+// through rock, so far aside and up or down.
+func (o *outside) through(aside, up int) float64 {
+	return float64(float64(max(aside, up))*(1+2*o.rock)) + float64(float64(up)*(o.rock+0.5))
 }

@@ -635,6 +635,49 @@ func TestDigsDownOntoLowGround(t *testing.T) {
 	wants(t, path.Find(context.Background(), g.Freeze(), q), path.Found)
 }
 
+// It has just started in a cave and has seen nothing else. It goes up, and from there it searches again.
+func TestGoesUpWhenItKnowsNothingOutside(t *testing.T) {
+	g := testworld.New(3, "")
+	for x := -48; x < 48; x++ {
+		for z := -48; z < 48; z++ {
+			for y := -16; y < 48; y++ {
+				g.Change(cell(x, y, z), blocks.UnseenID)
+			}
+		}
+	}
+	testworld.Fill(g, cell(-1, 0, -1), cell(3, 0, 3), "stone")
+	testworld.Fill(g, cell(0, 1, 0), cell(2, 2, 2), "air")
+	q := path.Query{Start: here, Out: 300, Hands: hands(0)}
+	result := wants(t, path.Find(context.Background(), g.Freeze(), q), path.Found)
+	if end := result.Way[len(result.Way)-1]; end.Y != here.Y+8 || result.Reached.Len() > 200 {
+		t.Error(result.Way, result.Reached.Len())
+	}
+	testworld.Fill(g, cell(-48, 5, -48), cell(47, 47, 47), "air") // the open sky, it has not seen what is under that
+	result = wants(t, path.Find(context.Background(), g.Freeze(), q), path.Found)
+	if end := result.Way[len(result.Way)-1]; end.Y != 5 {
+		t.Error(result.Way)
+	}
+	q.Hands = &path.Hands{Dig: mayNotDig, Rock: 20}
+	wants(t, path.Find(context.Background(), g.Freeze(), q), path.GaveUp)
+}
+
+// Nobody sees what is under mud or a path, and the bot stands on it all the same. What is under a whole block it does not
+// ask either, but it has to have seen the block.
+func TestStandsOnLowGroundThatHidesWhatIsUnderIt(t *testing.T) {
+	for name, y := range map[string]int{"mud": 0, "dirt_path": 0, "stone": 1} {
+		g := ground(1, fill(-16, 0, -16, 15, 0, 15, name))
+		for x := -16; x < 16; x++ {
+			for z := -16; z < 16; z++ {
+				g.Change(cell(x, -1, z), blocks.UnseenID)
+			}
+		}
+		q := path.Query{Start: cell(0, y, 0), Goals: []geom.Cell{cell(5, y, 3)}}
+		wants(t, path.Find(context.Background(), g.Freeze(), q), path.Found)
+		g.Change(cell(5, 0, 3), blocks.UnseenID)
+		wants(t, path.Find(context.Background(), g.Freeze(), q), path.NoWay)
+	}
+}
+
 // With hands that may not do anything it is a search like the others.
 func TestHandsThatMayDoNothing(t *testing.T) {
 	bound := &path.Hands{Dig: mayNotDig, Rock: 20}
