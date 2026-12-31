@@ -144,6 +144,7 @@ func (a *asked) price(h hint, bag bool) *prices {
 		if _, planned := h.many[r.gives]; !planned || !h.found {
 			p.cost[i] += a.once(w, r.gives)
 		}
+		p.cost[i] += partOfWait * w.Grows
 	}
 	if bag {
 		for t, n := range a.all {

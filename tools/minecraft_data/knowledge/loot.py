@@ -31,7 +31,14 @@ def add(book, game):
         source = f"loot_table/{name}"
         found = drops.drops(game, table)
         if folder == "blocks":
-            digging(book, game, hands, source, found, [b for b, *t in game.tables["table"] if t == [name]])
+            blocks = [b for b, *t in game.tables["table"] if t == [name]]
+            if not (ages := drops.ages(table)):
+                digging(book, game, hands, source, found, blocks)
+                continue
+            first = game.first_state[blocks[0]]["age"]
+            for age in dict.fromkeys([first, max(ages)]):  # a young plant, and one that is ripe
+                found = drops.drops(game, drops.at_age(table, age))
+                digging(book, game, hands, source, found, blocks, "" if age == first else f"{{age={age}}}")
         elif folder == "entities":
             if "/" not in rest:  # the others are parts of these
                 killing(book, hands, source, found, rest)
@@ -84,7 +91,7 @@ def extra(needs):
             raise SystemExit(f"nobody knows what to do for {need}")
 
 
-def digging(book, game, hands, source, found, blocks):
+def digging(book, game, hands, source, found, blocks, age=""):
     for needs, gives in by_needs(found):
         if any(name.startswith("item:dynamic") for name in gives):  # the sherds of a pot, in rules.json
             continue
@@ -92,7 +99,7 @@ def digging(book, game, hands, source, found, blocks):
         if (state := kinds.pop("state", None)) is not None:
             names = [f"block:{b}{{{state}}}" for b in blocks if state_exists(game, b, state)]
         else:
-            names = [f"block:{b}" for b in blocks]
+            names = [f"block:{b}{age}" for b in blocks]
         if game.hardness[blocks[0]] < 0:
             continue
         only = kinds.pop("tool", None) or (["shears"] if "shears" in kinds else None)

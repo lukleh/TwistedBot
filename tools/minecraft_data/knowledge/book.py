@@ -63,7 +63,7 @@ class Book:
         self.facts = collections.defaultdict(dict)
         self.none = {}  # thing -> why it cannot be had in survival
 
-    def way(self, action, gives, *needs, source, once=0, ticks=0, wait=0, danger=0, itself=0, when=()):
+    def way(self, action, gives, *needs, source, once=0, ticks=0, wait=0, grows=0, danger=0, itself=0, when=()):
         """`gives` is a name, or name -> how many are expected, or name -> (how many, the chance of any)."""
         if action not in ACTIONS:
             raise SystemExit(f"{source}: there is no action {action}")
@@ -78,7 +78,7 @@ class Book:
             if name.partition(":")[0] not in KINDS:
                 raise SystemExit(f"{source}: {name} has no kind")
         self.ways.append({"action": action, "gives": gifts, "needs": needs, "once": once, "ticks": ticks, "wait": wait,
-                          "danger": danger, "itself": itself, "when": tuple(when), "source": source})
+                          "grows": grows, "danger": danger, "itself": itself, "when": tuple(when), "source": source})
 
     def one_of(self, name, members, source):
         """Who has a member of it has it."""
@@ -97,7 +97,8 @@ class Book:
                 needs.append([*need, [short(n.work[i]) for i in order]] if n.work else need)
             gives = [[names.of(g[0]), short(g[1]), short(g[2])] for g in w["gives"]]
             ways.append([actions.of(w["action"]), gives, needs,
-                         short(w["once"]), short(w["ticks"]), short(w["wait"]), short(w["danger"]), short(w["itself"]),
+                         short(w["once"]), short(w["ticks"]), short(w["wait"]), short(w["grows"]), short(w["danger"]),
+                         short(w["itself"]),
                          [list(c) for c in w["when"]], sources.of(w["source"])])
         for name in [*self.facts, *self.none]:
             names.of(name)

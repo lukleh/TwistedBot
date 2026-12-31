@@ -146,7 +146,7 @@ func (s *sweep) take(road int32, t Thing, count float64) bool {
 	w := s.way(road)
 	mean := s.l.roads[road].mean
 	n := runs(count, mean)
-	step := Step{Way: w, Gives: t, Count: n * mean, Runs: n, Ticks: s.once(w, t) + n*w.Ticks, Wait: n * w.Wait}
+	step := Step{Way: w, Gives: t, Count: n * mean, Runs: n, Ticks: s.once(w, t) + n*w.Ticks, Wait: n*w.Wait + w.Grows}
 	for i := range w.Needs {
 		need := &w.Needs[i]
 		k := need.needed(n)

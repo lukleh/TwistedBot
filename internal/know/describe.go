@@ -34,7 +34,7 @@ func (w *Way) String() string {
 	for _, part := range []struct {
 		name  string
 		value float64
-	}{{"once", w.Once}, {"ticks", w.Ticks}, {"wait", w.Wait}, {"danger", w.Danger}} {
+	}{{"once", w.Once}, {"ticks", w.Ticks}, {"wait", w.Wait}, {"grows", w.Grows}, {"danger", w.Danger}} {
 		if part.value > 0 {
 			fmt.Fprintf(&out, "; %s %s", part.name, number(part.value))
 		}

@@ -10,7 +10,7 @@
     with     things that are there afterwards
     tools    things that wear out by one use
     fight    a mob that has to be killed for it, with any weapon
-    ticks, once, wait, danger, itself, when: as in book.py; a word is one of costs.py
+    ticks, once, wait, grows, danger, itself, when: as in book.py; a word is one of costs.py
 
 "item:a|item:b" is any of them, and "item:#planks" any of the tag.
 """
@@ -22,7 +22,7 @@ from . import costs
 from .book import there, tool, used
 from .hands import Hands
 
-FIELDS = {"says", "class", "for", "action", "gives", "uses", "with", "tools", "fight", "ticks", "once", "wait",
+FIELDS = {"says", "class", "for", "action", "gives", "uses", "with", "tools", "fight", "ticks", "once", "wait", "grows",
           "danger", "itself", "when"}
 
 
@@ -81,7 +81,7 @@ class Braces(dict):
 def one(book, game, hands, rule, values):
     needs = [used(names(game, k, values), n) for k, n in rule.get("uses", {}).items()]
     needs += [there(names(game, k, values)) for k in rule.get("with", [])]
-    cost = {k: number(rule.get(k, 0)) for k in ("once", "ticks", "wait", "danger", "itself")}
+    cost = {k: number(rule.get(k, 0), values) for k in ("once", "ticks", "wait", "grows", "danger", "itself")}
     if "tools" in rule:
         needs.append(tool(dict.fromkeys(names(game, rule["tools"], values), cost.pop("ticks"))))
     if "fight" in rule:
@@ -92,6 +92,8 @@ def one(book, game, hands, rule, values):
     book.way(rule["action"], gives, *needs, **cost, when=[tuple(c) for c in rule.get("when", [])], source=rule["class"])
 
 
-def number(cost):
-    """Also by its name in costs.py."""
-    return getattr(costs, cost) if isinstance(cost, str) else cost
+def number(cost, values):
+    """Also a value of the rule, or a name in costs.py."""
+    if isinstance(cost, str):
+        return values[cost[1:-1]] if cost.startswith("{") else getattr(costs, cost)
+    return cost

@@ -59,8 +59,9 @@ def contradict(needs):
 def entries_of(game, table):
     for pool in table.get("pools", []):
         rolls = average(pool["rolls"])
+        entries = [e | {"modifier": many(e.get("modifier")) + many(pool.get("modifier"))} for e in pool["entries"]]
         for share, needs in cases(game, pool.get("condition")):
-            for d in one_roll(game, pool["entries"], needs):
+            for d in one_roll(game, entries, needs):
                 yield Drop(d.item, share * rolls * d.mean, share * (1 - (1 - d.chance) ** rolls), d.needs)
 
 
@@ -93,6 +94,8 @@ def entry(game, e, needs):
         table = game.loot[strip(value)] if isinstance(value, str) else value
         for d in drops(game, table):
             yield d._replace(needs=d.needs | needs)
+            if d.item in game.smelted and any(strip(m["type"]) == "furnace_smelt" for m in many(e.get("modifier"))):
+                yield Drop(game.smelted[d.item], d.mean, d.chance, d.needs | needs | {("fire", "")})
     elif kind == "alternatives":  # the first one whose condition is true
         rest = 1
         for child in e["children"]:
@@ -112,6 +115,27 @@ def entry(game, e, needs):
     else:
         raise SystemExit(f"nobody knows entries of loot of the type {kind}")
 
+
+def ages(table):
+    """The ages of the plant for which the table says something."""
+    if isinstance(table, dict):
+        own = {table["state"]["age"]} if "age" in table.get("state", {}) else set()
+        return own.union(*map(ages, table.values()))
+    return set().union(*map(ages, table)) if isinstance(table, list) else set()
+
+
+def at_age(table, age):
+    """The table for a plant of this age, without a question about it."""
+    if isinstance(table, list):
+        return [at_age(t, age) for t in table]
+    if not isinstance(table, dict):
+        return table
+    if "age" in table.get("state", {}):
+        return {"type": "all_of", "terms": []} if table["state"]["age"] == age else NEVER
+    return {k: at_age(v, age) for k, v in table.items()}
+
+
+NEVER = {"type": "random_chance", "chance": 0}
 
 # ---- conditions
 
@@ -260,7 +284,7 @@ def amounts(game, name, modifiers, needs):
     count, kinds, cooked, sides = {1: 1}, None, False, False
     for m in modifiers:
         kind = strip(m["type"])
-        met = [n for _, n in cases(game, m.get("condition"))]
+        met = [n for share, n in cases(game, m.get("condition")) if share]
         if kind == "furnace_smelt":
             cooked = True
             continue

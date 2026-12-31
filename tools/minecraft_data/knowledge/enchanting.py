@@ -4,6 +4,7 @@ import json
 
 from . import costs
 from .book import item, part, there, used
+from .game import strip
 
 TABLE_LEVEL = 30  # with all fifteen shelves
 SHELVES = 15
@@ -34,6 +35,10 @@ def add(book, game):
                      source="AnvilMenu.createResult")
         with_it = [item(n, enchantment) for n in ["enchanted_book", *game.any_of(content["supported_items"])]]
         book.way("none", f"enchantment:{enchantment}", there(with_it), source="an item that has it")
+        for step in content.get("effects", {}).get("minecraft:location_changed", []):
+            if state := step["effect"].get("block_state"):  # who walks over water with it makes ice
+                book.way("place", f"block:{strip(state['id'])}", there(f"enchantment:{enchantment}"),
+                         there("block:water"), ticks=costs.WALK, source=f"enchantment/{enchantment}")
         book.facts[f"enchantment:{enchantment}"] = {"highest": content["max_level"], "weight": content["weight"]}
     for kind, sentences in json.loads((game.here / "says.json").read_text()).items():
         if set(sentences) != set(game.registries.get("mob_effect" if kind == "effect" else "", game.enchantments)):

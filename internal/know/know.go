@@ -52,6 +52,7 @@ type Way struct {
 	Once   float64 // ticks to find the first one, not again for the next ones
 	Ticks  float64 // at work, for each run
 	Wait   float64 // for each run, while the bot can do something else
+	Grows  float64 // the same, but all runs do it at the same time: plants, copper, animals
 	Danger float64 // health that it is expected to cost, for each run, without armour
 	Itself float64 // so many of Gives[0] have to be there first and stay, such as for breeding
 	When   []Condition
@@ -152,7 +153,7 @@ func (r *row) UnmarshalJSON(text []byte) error {
 	var gives [][3]float64
 	var needs []needRow
 	w := &r.way
-	if err := json.Unmarshal(text, &[]any{&w.Action, &gives, &needs, &w.Once, &w.Ticks, &w.Wait, &w.Danger, &w.Itself,
+	if err := json.Unmarshal(text, &[]any{&w.Action, &gives, &needs, &w.Once, &w.Ticks, &w.Wait, &w.Grows, &w.Danger, &w.Itself,
 		&w.When, &r.source}); err != nil {
 		return err
 	}
