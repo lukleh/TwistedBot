@@ -127,10 +127,8 @@ func Live() bot.Order {
 func live(j *bot.Job) {
 	for {
 		j.LookAfterItself()
-		if _, lies := placesOf(j.Bot).find(j.Bot, whereDied); lies && !isDark(j.Bot) {
-			if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
-				livingLog.Msg("I do not get my things: %s", failed.Detail)
-			}
+		if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
+			livingLog.Msg("I do not get my things: %s", failed.Detail)
 		}
 		liveOn(j)
 		j.Tick()
