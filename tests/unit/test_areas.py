@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from builder import fill, find_state, make_grid
 
-from twistedbot import moving
+from twistedbot import areas, moving
 from twistedbot.areas import SIZE, Areas, Route, section_of
 from twistedbot.gridspace import GridSpace
 from twistedbot.pathfinding import AStar
@@ -53,7 +53,7 @@ def agrees(grid, start, goal, both_ways):
     if exact.path is None:
         assert found.cells is None, (start, goal)
     else:
-        assert found.cells is not None and not found.is_sure, (start, goal)
+        assert found.cells is not None and not found.is_done, (start, goal)
         assert run(AStar(grid, start, [goal], both_ways=both_ways, among=found.cells)).path[-1] == goal
     return exact.path is not None
 
@@ -117,14 +117,52 @@ def test_change_while_it_divides_is_not_lost():
     assert (0, 0, 0) not in grid.areas.sections
 
 
-def test_is_sure_only_when_everything_is_loaded():
+def test_is_done_when_it_has_seen_all():
     walled = make_grid([((-9, 1, -9), (9, 4, -9), "stone"), ((-9, 1, 9), (9, 4, 9), "stone"),
                         ((-9, 1, -9), (-9, 4, 9), "stone"), ((9, 1, -9), (9, 4, 9), "stone")])
-    assert route(walled, Vector(0, 1, 0), [Vector(20, 1, 0)]).is_sure
+    assert route(walled, Vector(0, 1, 0), [Vector(20, 1, 0)]).is_done
     island = Vector(0, 20, 0)
     grid = make_grid([((0, 19, 0), (0, 19, 0), "stone")])
-    assert not route(grid, Vector(5, 1, 5), [island]).is_sure
-    assert not route(walled, Vector(0, 1, 0), [Vector(500, 1, 0)]).is_sure
+    assert route(grid, Vector(5, 1, 5), [island]).is_done
+    assert route(walled, Vector(0, 1, 0), [Vector(500, 1, 0)]).is_done
+
+
+def test_gives_up_and_goes_on_the_next_time(monkeypatch):
+    """The sea has thousands of cells in each section. What it has looked at counts for the next search."""
+    monkeypatch.setattr(areas, "MAX_NEW", 1500)
+    grid = make_grid([((-48, -4, -16), (63, 0, 15), "water")], radius=4)
+    start, goal = Vector(-40, 0, 0), Vector(60, 0, 0)
+    first = route(grid, start, [goal])
+    assert first.cells is None and not first.is_done and len(grid.areas.sections) < 6
+    for _ in range(20):
+        if route(grid, start, [goal]).cells:
+            break
+    else:
+        raise AssertionError("it never gets there")
+
+
+@pytest.mark.parametrize("is_closed", [True, False])
+def test_does_not_search_everything_for_a_closed_place(world, monkeypatch, is_closed):
+    """Ore in the rock with a hole beside it. When the graph gives up, a look from there is enough."""
+    monkeypatch.setattr(areas, "MAX_NEW", 0)
+    world.dimension.grid = world.sign_waypoints.grid = make_grid([
+        ((-48, -20, -48), (48, 0, 48), "stone"), ((20, -9, 20), (21, -7, 20), "air"),
+        *([] if is_closed else [((20 + i, -8 + i, 21), (20 + i, 4, 21), "air") for i in range(9)])], radius=3)
+    found, area, done = [], moving.Area(), []
+    search = AStar._search
+
+    def count(self):
+        yield from search(self)
+        done.append(len(self.closed))
+    monkeypatch.setattr(AStar, "_search", count)
+
+    async def go():
+        found.append(await moving.find_path(SimpleNamespace(world=world, pause=pause), Vector(-20, 1, -20),
+                                            [Vector(20, -9, 20)], area=area))
+    asyncio.run(go())
+    assert (found[0] is None) is is_closed
+    if is_closed:
+        assert not done and not area.is_whole and len(area.cells) >= 1000
 
 
 @pytest.mark.parametrize("has_gap", [True, False])

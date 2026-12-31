@@ -375,13 +375,13 @@ def test_searches_the_whole_area_only_once(world, server, monkeypatch):
         fill(world.grid, (x, 9, z), (x, 11, z), "oak_log", axis="y")
     tree(world.grid, -20, 20)
     searches = []
-    search = AStar.__iter__
+    search = moving.find_path
 
-    def count_search(self):
-        yield from search(self)
-        if self.both_ways:  # the others are for ways that go only there
-            searches.append(self.path is not None)
-    monkeypatch.setattr(AStar, "__iter__", count_search)
+    async def count_search(*args, **kwargs):
+        path = await search(*args, **kwargs)
+        searches.append(path is not None)
+        return path
+    monkeypatch.setattr(moving, "find_path", count_search)
     world.chat.process_command_line("bring 6 logs")
     play(world, server, 6000)
     assert "I have 5 and cannot get to the other logs that I see, or not back" in said(world)
@@ -393,13 +393,14 @@ def test_looks_around_again_before_it_gives_up(world, server, monkeypatch):
     fill(world.grid, (3, 8, 3), (5, 12, 5), "oak_leaves", **LEAVES)
     fill(world.grid, (4, 1, 4), (4, 8, 4), "stone")
     fill(world.grid, (4, 9, 4), (4, 11, 4), "oak_log", axis="y")
-    search = AStar.__iter__
+    search = moving.find_path
 
-    def search_and_grow(self):
-        yield from search(self)
-        if self.path is None:
+    async def search_and_grow(*args, **kwargs):
+        path = await search(*args, **kwargs)
+        if path is None:
             tree(world.grid, -6, 6)
-    monkeypatch.setattr(AStar, "__iter__", search_and_grow)
+        return path
+    monkeypatch.setattr(moving, "find_path", search_and_grow)
     world.chat.process_command_line("bring 3 logs")
     play(world, server, 4000)
     assert "bring 3 logs finished" in said(world)
