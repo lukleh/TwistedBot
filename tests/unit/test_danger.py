@@ -464,3 +464,21 @@ def test_log_says_who_hit_the_bot(field, caplog, sees_it):  # noqa: F811
          position=None)
     assert ("hit by zombie at <" if sees_it else "hit by nobody that I see at ?") in caplog.text
     assert "my health was 13" in caplog.text
+
+
+def test_runs_far_from_zombies_that_it_cannot_beat(field):
+    """A zombie follows from 35 blocks. The bot stopped 8 blocks away, and they came again before it could do anything
+    else, the whole night."""
+    zombies = [mob(field, "zombie", 5.5, z, eid=20 + z) for z in (-2, 0, 2)]
+    run(field, 200)
+    here = field.bot.bot_object.position
+    assert field.bot.jobs.urgent is None and min(zombie.position.distance(here) for zombie in zombies) > 18
+
+
+def test_does_not_run_far_from_zombies_that_it_does_not_see(field):
+    zombies = [mob(field, "zombie", 5.5, z, eid=20 + z) for z in (-2, 0, 2)]
+    run(field, 10)
+    fill(field.grid, (4, 1, -20), (4, 4, 20), "stone")
+    run(field, 200)
+    here = field.bot.bot_object.position
+    assert field.bot.jobs.urgent is None and min(zombie.position.distance(here) for zombie in zombies) < 15

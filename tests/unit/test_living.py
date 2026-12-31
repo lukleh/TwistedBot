@@ -159,3 +159,65 @@ def test_goes_on_after_any_number_of_deaths(world):
         world.bot.jobs.on_death()
         world.bot.jobs.on_alive()
     assert world.bot.jobs.command is None
+
+
+@skill("spend a night for the test", title=lambda world: "spend a night")
+async def a_night(job):
+    await living.spend_night(job)
+
+
+@pytest.mark.parametrize("wakes,expected", [
+    ([], ["sleep", "bed"]),  # the night is over then
+    ([3], ["sleep", "sleep", "bed"]),
+    ([9], ["sleep", "hut", "bed"]),  # driven away: not back through the dark
+    ([3, 20], ["sleep", "sleep", "hut", "bed"]),
+    ([3] * 9, ["sleep"] * 3 + ["hut", "bed"]),
+])
+def test_night_when_mobs_wake_it(field, monkeypatch, wakes, expected):  # noqa: F811
+    """Each entry is how far from its bed the bot is when it has got rid of them."""
+    done, wakes = [], list(wakes)
+    field.dimension.name = "overworld"
+    field.day_clock.set(NIGHT, 0, 0)
+    field.inventory.set_slot(0, 10, stack("red_bed"))
+
+    async def sleep(job):
+        done.append("sleep")
+        field.inventory.set_slot(0, 10, None)
+        field.bot.placed_bed = Vector(0, 1, 0)
+        if wakes:
+            field.bot.bot_object.set_xyz(wakes.pop(0) + 0.5, 1, 0.5)
+        else:
+            field.day_clock.set(NOON, 0, 0)
+
+    async def stay(job):
+        done.append("hut")
+        field.day_clock.set(NOON, 0, 0)
+
+    async def take_bed(job):
+        done.append("bed")
+        assert not living.is_dark(field.day_clock)
+    monkeypatch.setattr(living, "sleep", sleep)
+    monkeypatch.setattr(living, "stay", stay)
+    monkeypatch.setattr(living, "take_bed", take_bed)
+    field.bot.jobs.order("spend a night for the test")
+    play(field, DiggingServer(field), 200)
+    assert done == expected and field.bot.jobs.history[-1].reason is None
+
+
+def test_goes_to_the_hut_when_it_may_not_sleep(field, monkeypatch):  # noqa: F811
+    """There are monsters near the bed."""
+    done = []
+    field.dimension.name = "overworld"
+    field.day_clock.set(NIGHT, 0, 0)
+    field.inventory.set_slot(0, 10, stack("red_bed"))
+
+    async def sleep(job):
+        raise Failed(Reason.REFUSED, "there are monsters near the bed")
+
+    async def stay(job):
+        done.append("hut")
+    monkeypatch.setattr(living, "sleep", sleep)
+    monkeypatch.setattr(living, "stay", stay)
+    field.bot.jobs.order("spend a night for the test")
+    play(field, DiggingServer(field), 100)
+    assert done == ["hut"]

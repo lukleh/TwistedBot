@@ -14,7 +14,7 @@ from .exploring import explore
 from .hunting import COLOURS, MEAT, is_wild
 from .jobs import LIVE_ALONE, Failed, Reason, is_alone, need, skill
 from .shelter import stay
-from .sleeping import BEDS, is_dark, is_free, own_bed, sleep
+from .sleeping import BEDS, MAX_ANSWER_TICKS, is_dark, is_free, own_bed, sleep
 from .using import break_block, place
 
 log = logbot.getlogger("LIVING")
@@ -32,6 +32,8 @@ WOOL = 3  # for a bed, of one colour
 ENOUGH_FOOD = 24  # what it fills, of the 20 that a player has
 MEAT_AT_ONCE = 3
 SEARCHES = 3  # legs of a way to another place, before it looks at the rest of the list
+NEAR = 8  # blocks to its bed, to go back there at night
+MAX_WAKES = 3  # times that it goes to bed again in a night
 LATER = 300  # ticks until it tries again what did not work
 REST = 100  # ticks, when it has everything
 WAIT_FOR_DROPS = 15
@@ -192,21 +194,26 @@ def night_alone(world):
 
 
 async def spend_night(job):
-    if own_bed(job.world) is not None or job.bot.placed_bed is not None:
+    """In its bed. When mobs have driven it away from there, in a hut right where it is: on the way back through the
+    dark others would only drive it further. It takes the bed with it in the morning."""
+    for _ in range(MAX_WAKES):
+        if not is_dark(job.world.day_clock) or not has_bed_near(job.world):
+            break
         try:
-            return await sleep_and_take_bed(job)
+            await sleep(job)
+            await job.wait(MAX_ANSWER_TICKS)  # the time comes after it has got up
         except Failed as e:
             log.msg(e.detail)
+            break
     if is_dark(job.world.day_clock):
         await make_planks(job, FOR_HUT)
         await stay(job)
+    await take_bed(job)
 
 
-async def sleep_and_take_bed(job):
-    try:
-        await sleep(job)
-    finally:
-        await take_bed(job)
+def has_bed_near(world):
+    placed = world.bot.placed_bed
+    return own_bed(world) is not None or placed is not None and placed.distance(world.bot.bot_object.position) <= NEAR
 
 
 async def take_bed(job):
