@@ -75,6 +75,42 @@ class Walker:
         assert self.world.grid.standing_on(self.body.aabb).tuple == goal
 
 
+def interrupted(walker, move):
+    """A job that a danger interrupts in each pause of a search."""
+    job = walker.job
+    old = job.pause
+
+    async def pause():
+        job.interruptions += 1
+        assert job.interruptions < 200, "it searches again and again"
+        move(job)
+        await old()
+    job.pause = pause
+    return job
+
+
+def test_does_not_search_again_when_a_danger_has_not_moved_it():
+    """A zombie behind a fence interrupts, but it cannot come to the bot."""
+    grid = make_grid(radius=1)
+    fill(grid, (5, 1, 5), (7, 4, 7), "stone")
+    walker = Walker(grid, (0, 1, 0))
+    with pytest.raises(Failed) as failed:
+        walker.run(travel(interrupted(walker, lambda job: None), utils.Vector(6, 1, 6)))
+    assert failed.value.reason is Reason.NO_PATH
+
+
+def test_searches_again_when_a_danger_has_moved_it():
+    """It was closed in, and the flight has brought it out."""
+    grid = make_grid(radius=2)
+    fill(grid, (-9, 1, -9), (9, 3, 9), "stone")
+    fill(grid, (-8, 1, -8), (8, 3, 8), "air")
+    walker = Walker(grid, (0, 1, 0))
+    moves = iter([True])
+    job = interrupted(walker, lambda job: next(moves, False) and walker.body.set_xyz(12.5, 1, 0.5))
+    walker.run(travel(job, utils.Vector(14, 1, 0)))
+    assert grid.standing_on(walker.body.aabb).tuple == (14, 1, 0)
+
+
 def shaft(kind, height, above):
     """An upper floor with a hole, and in it something to climb on a wall in the south."""
     grid = make_grid(radius=1)

@@ -77,13 +77,16 @@ async def travel(job, coords, near=None, avoid=None, area=None):
     """
     await job.look_after_itself()
     avoid = set() if avoid is None else avoid
+    grid = job.world.grid
     while True:
-        interruptions = job.interruptions
+        interruptions, start = job.interruptions, grid.standing_on(job.body.aabb)
         try:
             return await travel_once(job, coords, near, avoid, area)
         except Failed as e:
             if job.interruptions == interruptions:
                 raise
+            if e.reason is Reason.NO_PATH and start == grid.standing_on(job.body.aabb):
+                raise  # the danger has not moved the bot, and another search would find the same
             log.msg(f"on the way again after a danger: {e.detail}")
             avoid.clear()
             await job.tick()
