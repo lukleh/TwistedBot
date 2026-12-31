@@ -1902,7 +1902,8 @@ def test_gets_food_and_a_bed_of_one_colour(bot, arena, commander, morning):
 @pytest.mark.alone
 def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     """Something has hurt it. It closes itself in, heals as the server does it, and opens the hut again."""
-    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}")
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true")
     commander.say("live")
     bot.wait_for("start: live on my own")
     arena(f"damage {BOT} 14 minecraft:generic")
