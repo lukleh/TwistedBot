@@ -20,7 +20,8 @@ func Debug(b *bot.Bot) {
 	b.Command(bot.Command{Verb: "debug", Help: []string{
 		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', " +
 			"'debug place item x y z', 'debug use x y z', also break, open and close, " +
-			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z'"},
+			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', " +
+			"'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table"},
 		Do: func(args []string) {
 			if len(args) == 0 {
 				b.Chat.Say("debug what?")
@@ -39,6 +40,9 @@ func debugOrder(what string, args []string) (order bot.Order, problem string) {
 		}
 		item, problem := itemOf(args)
 		return HoldItem(item), problem
+	}
+	if what == "craft" {
+		return craftOrder(args)
 	}
 	if !slices.Contains([]string{"place", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
 		return order, "unknown subject"
@@ -84,6 +88,26 @@ func debugOrder(what string, args []string) (order bot.Order, problem string) {
 		return Take(item, count, cell), problem
 	}
 	return Smelt(item, count, fuel, cell), problem
+}
+
+func craftOrder(args []string) (order bot.Order, problem string) {
+	var table *geom.Cell
+	if at := slices.Index(args, "at"); at >= 0 {
+		cell, ok := cellOf(args[at+1:])
+		if !ok {
+			return order, "where? Three whole numbers, for example 10 64 -3"
+		}
+		args, table = args[:at], &cell
+	}
+	if len(args) < 2 {
+		return order, "craft how many of what?"
+	}
+	count, ok := countOf(args[0])
+	if !ok {
+		return order, "craft how many of what?"
+	}
+	item, problem := itemOf(args[1:])
+	return Craft(item, count, table), problem
 }
 
 func itemOf(words []string) (name, problem string) {

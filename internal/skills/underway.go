@@ -1,0 +1,133 @@
+package skills
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/routine"
+)
+
+// What goes on without the bot, such as smelting: a step starts it and ends, the planner counts on what will come of it,
+// and another step gets it from there. Meanwhile the bot does something else nearby.
+
+const (
+	keepsRunning  = 48 // blocks; nearer than that the server surely keeps the place running
+	mostGameSteps = 100
+	arrivalMargin = 20 // ticks; the server says the time of the game once in a second
+	mostFetches   = 3  // that fail
+	nearWay       = 32 // blocks; a farther place is reached over the ways that the bot remembers
+)
+
+// started is one thing that is under way.
+type started struct {
+	what      string // for the log, such as "iron_ingot"
+	dimension string
+	cell      geom.Cell
+	isThere   func(name string) bool // whether the block there is still the one
+	gives     []plan.Amount
+	ready     int // tick of the game time
+	fetch     func(*bot.Job, *started)
+	failed    int
+}
+
+func (s *started) String() string { return fmt.Sprintf("%s at %v", s.what, s.cell) }
+
+type underWay struct {
+	all   []*started
+	watch bool
+	last  int // game time
+}
+
+func underWayOf(b *bot.Bot) *underWay { return bot.State[underWay](b) }
+
+func (u *underWay) add(b *bot.Bot, s *started) {
+	s.dimension = b.Dimension.Name
+	u.all = append(u.all, s)
+	livingLog.Msg("%v is under way for %d s", s, (s.ready-b.GameTime)/20)
+	if !u.watch {
+		u.watch, u.last = true, b.GameTime
+		b.EachTick(func() { u.look(b) })
+	}
+}
+
+func (u *underWay) forget(s *started) {
+	u.all = slices.DeleteFunc(u.all, func(other *started) bool { return other == s })
+}
+
+// look what has become of all: nothing goes on where the bot is not near, and what is gone is forgotten.
+func (u *underWay) look(b *bot.Bot) {
+	passed := b.GameTime - u.last
+	u.last = b.GameTime
+	for _, s := range slices.Clone(u.all) {
+		if s.dimension != b.Dimension.Name || !b.Grid.IsLoaded(s.cell.X, s.cell.Z) || !s.isNear(b) || passed > mostGameSteps {
+			s.ready += max(0, passed)
+			continue
+		}
+		if name := b.Grid.At(s.cell).Name; !s.isThere(name) {
+			livingLog.Msg("%v is gone, there is %s", s, name)
+			u.forget(s)
+		}
+	}
+}
+
+func (s *started) isNear(b *bot.Bot) bool {
+	return s.cell.Vec().Distance(b.Body.Position) <= keepsRunning
+}
+
+func isInUse(b *bot.Bot, cell geom.Cell) bool {
+	return slices.ContainsFunc(underWayOf(b).all, func(s *started) bool {
+		return s.cell == cell && s.dimension == b.Dimension.Name
+	})
+}
+
+// hasToStay is whether something goes on only as long as the bot is near.
+func hasToStay(b *bot.Bot) bool {
+	return slices.ContainsFunc(underWayOf(b).all, func(s *started) bool {
+		return s.dimension == b.Dimension.Name && s.isNear(b) && s.ready > b.GameTime
+	})
+}
+
+// arrivals are what the planner can count on, in this dimension.
+func arrivals(b *bot.Bot) (out []arriving) {
+	for _, s := range underWayOf(b).all {
+		if s.dimension != b.Dimension.Name {
+			continue
+		}
+		way := ticksTo(b, s.cell)
+		out = append(out, arriving{key: "fetch " + s.String(), gives: slices.Clone(s.gives), way: way,
+			wait: max(0, s.ready-b.GameTime-way), fetch: func(int) bot.Order {
+				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: s.get}
+			}})
+	}
+	return out
+}
+
+// get goes there, waits for the rest of the time, and takes it.
+func (s *started) get(j *bot.Job) {
+	defer j.Doing("fetch %v", s)()
+	b := j.Bot
+	failed := routine.Try(func() {
+		if s.cell.Vec().Distance(b.Body.Position) > nearWay {
+			goFar(j, s.cell)
+		}
+		for s.ready > b.GameTime && slices.Contains(underWayOf(b).all, s) {
+			j.LookAfterItself()
+			j.Tick()
+		}
+		if !slices.Contains(underWayOf(b).all, s) {
+			routine.Fail(routine.NotFound, "%v is gone", s)
+		}
+		s.fetch(j, s)
+	})
+	if failed == nil {
+		return
+	}
+	if s.failed++; s.failed >= mostFetches {
+		livingLog.Msg("I give up %v", s)
+		underWayOf(b).forget(s)
+	}
+	panic(failed)
+}
