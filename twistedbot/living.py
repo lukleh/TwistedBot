@@ -1,18 +1,20 @@
-"""Living alone, without an order for every step: a fixed list of what the bot wants to have, always the first that it
-does not have yet. It looks for a place with trees or animals when it sees none. At night it sleeps or stays in a hut.
+"""Living alone, without an order for every step: a list of what the bot wants to have, always the first that it does
+not have yet. It looks for a place with trees or animals when it sees none. At night it sleeps or stays in a hut.
 
-This is a routine and not a plan. What it needs is written here, and it does not learn.
+For the hut and the tools it plans the steps, see planning.py. The rest is still a routine that is written here.
 """
 
+import functools
 from collections import Counter
 from dataclasses import dataclass
 
-from . import gamedata, logbot
+from . import gamedata, logbot, planning
 from .collecting import collect, pick_up, source_of
 from .crafting import craft
 from .exploring import explore
 from .hunting import COLOURS, MEAT, is_wild
-from .jobs import LIVE_ALONE, Failed, Reason, is_alone, need, skill
+from .jobs import LIVE_ALONE, SKILLS, Failed, Reason, is_alone, need, skill
+from .planning import CRAFT_AT_TABLE, HAVE, Step, have, method
 from .shelter import stay
 from .sleeping import BEDS, MAX_ANSWER_TICKS, is_dark, is_free, own_bed, sleep
 from .using import break_block, place
@@ -25,14 +27,13 @@ LOGS = {name: f"{wood}_planks" for wood in WOODS for name in (f"{wood}_log", f"{
         if name in gamedata.ITEM_IDS}
 PLANKS = 4  # from a log
 FOR_HUT = 10  # planks
-FOR_TOOLS = 12  # planks: the table 4, sticks 2, the sword 2, the axe 3, and one that is left
-LOGS_AT_ONCE = 6
-STICKS = 4
 WOOL = 3  # for a bed, of one colour
 ENOUGH_FOOD = 24  # what it fills, of the 20 that a player has
 MEAT_AT_ONCE = 3
 SEARCHES = 3  # legs of a way to another place, before it looks at the rest of the list
 NEAR = 8  # blocks to its bed, to go back there at night
+GET_MORE = "get more"  # the skill
+TICKS_FOR_A_LOG = 80  # a guess
 MAX_WAKES = 3  # times that it goes to bed again in a night
 LATER = 300  # ticks until it tries again what did not work
 REST = 100  # ticks, when it has everything
@@ -45,6 +46,7 @@ class Goal:
     name: str
     is_met: object  # from the world
     reach: object  # an async function that gets the job
+    key: object  # to remember that it did not work
 
 
 # ---- what it has
@@ -56,34 +58,17 @@ def counts_of(world):
     return counts
 
 
-def planks_of(counts):
-    """Also those that are still logs."""
-    return sum(PLANKS * counts[name] + counts[planks] for name, planks in LOGS.items())
-
-
 def food_of(world):
     return sum(item.count * item.get("food")[0] for _, item in world.inventory.occupied_slots()
                if item.get("food") and item.name != "rotten_flesh")
 
 
-def has_tools(world):
-    counts = counts_of(world)
-    return all(any(name.endswith(kind) for name in counts) for kind in ("_sword", "_axe"))
-
-
-def has_wood(world):
-    return planks_of(counts_of(world)) >= FOR_HUT + FOR_TOOLS * (not has_tools(world))
-
-
 # ---- how it gets that
 
+@skill(GET_MORE, title=lambda world, what, more: f"get {more} more {what.replace('_', ' ')}")
 async def get(job, what, more):
     wanted, source = source_of(job.world, what)
     await collect(job, wanted, wanted.held() + more, source)
-
-
-async def get_wood(job):
-    await get(job, "logs", LOGS_AT_ONCE)
 
 
 async def get_food(job):
@@ -101,16 +86,9 @@ async def make_planks(job, count):
             await craft(job, planks, min(missing, PLANKS * counts[name]))
 
 
-async def make_tools(job):
-    await make_planks(job, FOR_TOOLS)
-    if counts_of(job.world)["stick"] < STICKS:
-        await craft(job, "stick", STICKS)
-
-    async def make(coords):
-        for kind in ("wooden_sword", "wooden_axe"):
-            if not counts_of(job.world)[kind]:
-                await craft(job, kind, 1, coords)
-    await at_table(job, make)
+@skill(CRAFT_AT_TABLE, title=lambda world, item_name, count: f"craft {count} {item_name} at my table")
+async def craft_at_table(job, item_name, count):
+    await at_table(job, lambda coords: craft(job, item_name, count, coords))
 
 
 async def at_table(job, make):
@@ -180,11 +158,50 @@ async def get_bed(job):
 
 
 GOALS = [
-    Goal("wood", has_wood, get_wood),
-    Goal("tools", has_tools, make_tools),
-    Goal("food", lambda world: food_of(world) >= ENOUGH_FOOD, get_food),
-    Goal("a bed", own_bed, get_bed),
+    Goal("food", lambda world: food_of(world) >= ENOUGH_FOOD, get_food, "food"),
+    Goal("a bed", own_bed, get_bed, "a bed"),
 ]
+
+
+# ---- what it plans, before the other goals
+
+PLANNED = ["hut", "tools"]
+
+
+@method("hut")
+def planks_for_hut(plan):
+    yield [have(LOGS.values(), FOR_HUT)]
+
+
+@method("tools")
+def sword_and_axe(plan):
+    yield [have((name for name in gamedata.ITEM_IDS if name.endswith(kind)), stays=True) for kind in ("_sword", "_axe")]
+
+
+@method(HAVE, gathers=LOGS)
+def cut_trees(plan, name, count):
+    """Oak stands for whatever trees there are. When the bot has the logs it plans again, for the kind that they are."""
+    if name == "oak_log":
+        yield [Step(GET_MORE, ("logs", count), ((name, count),), TICKS_FOR_A_LOG * count)]
+
+
+async def do_step(step, job):
+    before = result_of(job.world, step)
+    try:
+        await SKILLS[step.skill].run(job, *step.args)
+    except Failed as e:
+        if result_of(job.world, step) <= before:
+            raise
+        log.msg(f"a part of it is done: {e.detail}")
+
+
+def result_of(world, step):
+    """How many it has of what the step gets. Only that tells whether it was of use: while the bot tries it can also eat
+    something or pick something up."""
+    if step.skill == GET_MORE:
+        return source_of(world, step.args[0])[0].held()
+    counts = counts_of(world)
+    return sum(counts[name] for name, _ in step.gives)
 
 
 # ---- the night
@@ -233,20 +250,32 @@ async def take_bed(job):
 
 @skill(LIVE_ALONE, title=lambda world: "live on my own", goes_on=True)
 async def live(job):
-    later = {}  # goals that did not work: until which tick it does the others
+    later = {}  # goals and steps that did not work: until which tick it does the others
     while True:
         await job.look_after_itself()
-        now = job.world.game_ticks
-        goal = next((goal for goal in GOALS if later.get(goal, 0) <= now and not goal.is_met(job.world)), None)
+        goal = await next_goal(job, later)
         if goal is None:
             await job.wait(REST)
             continue
-        log.msg(f"next: {goal.name}")
         try:
             await look_for(job, goal)
         except Failed as e:
             log.msg(f"{goal.name}: {e.detail}")
-            later[goal] = job.world.game_ticks + LATER
+            later[goal.key] = job.world.game_ticks + LATER
+        await job.tick()
+
+
+async def next_goal(job, later):
+    plan = await planning.make(job, PLANNED, later)
+    if plan.steps:
+        step = plan.first()
+        log.msg(f"next: {' '.join(map(str, (step.skill, *step.args)))}, the first of {len(plan.steps)} steps")
+        return Goal(step.skill, None, functools.partial(do_step, step), step.key)
+    now = job.world.game_ticks
+    goal = next((goal for goal in GOALS if later.get(goal.key, 0) <= now and not goal.is_met(job.world)), None)
+    if goal is not None:
+        log.msg(f"next: {goal.name}")
+    return goal
 
 
 async def look_for(job, goal):
