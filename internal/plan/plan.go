@@ -145,8 +145,39 @@ type Plan struct {
 	Bugs   []string // of methods
 	Ticks  int
 	Trials int // how many ways it has looked at
+	Tried  []Tried
 	steps  []planned
 	stays  bool
+}
+
+// Tried is one of the ways to a goal, and how many ticks the plan has with it, -1 when that is not possible or the way
+// takes as long as another one.
+type Tried struct {
+	Goal  string
+	Way   Way
+	Ticks int
+}
+
+func (w Way) String() string {
+	var out []string
+	for _, part := range w {
+		switch part := part.(type) {
+		case Have:
+			items := strings.Join(part.Items[:min(len(part.Items), 3)], " or ")
+			if len(part.Items) > 3 {
+				items += fmt.Sprintf(" or %d others", len(part.Items)-3)
+			}
+			out = append(out, fmt.Sprintf("have %d %s", part.Count, items))
+		case Step:
+			out = append(out, part.String())
+		case There:
+			out = append(out, "use what is there")
+		}
+	}
+	if len(out) == 0 {
+		return "nothing to do"
+	}
+	return strings.Join(out, ", ")
 }
 
 // Steps are all of them, in the order in which they are needed.
@@ -243,7 +274,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 		draft = done
 		plan.steps = draft.steps
 	}
-	plan.Ticks, plan.Trials, plan.Bugs = draft.ticks, s.all, s.bugs
+	plan.Ticks, plan.Trials, plan.Bugs, plan.Tried = draft.ticks, s.all, s.bugs, s.tried
 	return plan
 }
 

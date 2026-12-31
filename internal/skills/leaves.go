@@ -172,7 +172,7 @@ func (p *passages) Pop() any {
 // false when the bot can get from the start to so many cells that it is no small place.
 func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell, size int) (way []cutStep, isCaught bool) {
 	pocketOf := func(cell geom.Cell) *path.Reach {
-		return path.Flood(ctx, view, path.Query{Start: cell, MaxCells: size})
+		return path.Flood(ctx, view, path.Query{Start: cell, MaxCells: size, For: "whether the bot is caught"})
 	}
 	pocket := pocketOf(start)
 	if pocket.Len() >= size {

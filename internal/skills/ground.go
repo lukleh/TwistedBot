@@ -306,7 +306,8 @@ func (l *look) look(ctx context.Context) (out found) {
 	}
 	wanted, isMore := l.candidates()
 	out.seesMore = isMore || len(wanted) > 0
-	near := path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear})
+	near := path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear,
+		For: "where to dig"})
 	reached := standsIn(near)
 	if out.plan = l.block(wanted, reached); out.plan != nil {
 		return out
@@ -318,7 +319,8 @@ func (l *look) look(ctx context.Context) (out found) {
 	}
 	if l.isOre() && len(wanted) > 0 {
 		if !near.IsWhole {
-			reached = standsIn(path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep}))
+			reached = standsIn(path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep,
+				For: "where to dig, farther away"}))
 			if out.plan = l.block(wanted, reached); out.plan != nil {
 				return out
 			}

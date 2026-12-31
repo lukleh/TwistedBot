@@ -214,7 +214,7 @@ func (h *herd) isPenned(j *bot.Job, animal *bot.Entity, kind *mobKind, mayBeFree
 		view := h.bot.Grid.Freeze()
 		if start, ok := cellOfMob(view, animal, kind); ok {
 			return routine.Compute(j.Routine, func(ctx context.Context) bool {
-				reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal})
+				reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal, For: "whether an animal can get away"})
 				if reach.Len() >= penCells {
 					return false
 				}
@@ -279,7 +279,8 @@ func (h *herd) goNearer(j *bot.Job, trip *Trip, animal *bot.Entity, kind *mobKin
 		return true
 	}
 	view := b.Grid.Freeze()
-	query := path.Query{Start: here.cell, Goals: []geom.Cell{goal}, MaxCells: huntCells, Price: priceOfDangers(b, view)}
+	query := path.Query{Start: here.cell, Goals: []geom.Cell{goal}, MaxCells: huntCells, Price: priceOfDangers(b, view),
+		For: "to the " + animal.Name}
 	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
 		way := path.Find(ctx, view, query).Way
 		if len(way) == 0 {

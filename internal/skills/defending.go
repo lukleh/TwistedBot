@@ -45,16 +45,22 @@ func defendMyself(b *bot.Bot) *bot.Order {
 
 func defend(j *bot.Job) {
 	getUp(j.Bot)
-	c, followers := newCombat(j), map[int]bool{}
+	c, followers := newCombat(j, "defend myself"), map[int]bool{}
+	c.followers = followers
+	c.judge = func(e *bot.Entity) (foe, bool, string) { return judge(j.Bot, e, 2, followers) }
+	ending := "it has fought for long enough"
 	for range mostDefendTicks {
 		foes := c.whoCanCome(threats(j.Bot, 2, followers))
+		c.judgeAll()
 		if len(foes) == 0 {
+			ending = "nobody counts as a danger any more"
 			break
 		}
-		if canWin(j.Bot, foes) {
+		if c.noted.chance = chanceOf(j.Bot, foes); c.noted.chance.wins {
 			if target := c.firstToHit(foes); c.fight(target, foes) {
 				continue
 			} else if !target.kind.shoots { // it waits until the others come
+				c.noted.step = "wait until they come, there is no way to them"
 				c.tick(c.footwork(foes, -1, 0, false))
 				continue
 			}
@@ -66,6 +72,7 @@ func defend(j *bot.Job) {
 		}
 		c.flee(foes)
 	}
+	c.describeEnd(ending)
 	d := dangersOf(j.Bot)
 	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer for ever
 		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && kind.shoots {
@@ -93,11 +100,18 @@ type combat struct {
 	hits      int
 
 	isUnderWay bool // whether the last step was one of the way, and not one aside
+
+	// for the debug log
+	what      string
+	judge     func(*bot.Entity) (f foe, isDanger bool, why string)
+	followers map[int]bool
+	judged    []judged
+	noted     noted
 }
 
-func newCombat(j *bot.Job) *combat {
+func newCombat(j *bot.Job, what string) *combat {
 	d := dangersOf(j.Bot)
-	return &combat{j: j, d: d, hits: d.hits}
+	return &combat{j: j, d: d, hits: d.hits, what: what}
 }
 
 // whoCanCome leaves out who is behind a fence or has a long way. It looks at one of them in a tick. A spider climbs
@@ -117,7 +131,8 @@ func (c *combat) whoCanCome(foes []foe) []foe {
 		}
 		// So few cells do not need another thread.
 		way := path.Find(context.Background(), &b.Grid.View,
-			path.Query{Start: start, Goals: []geom.Cell{here.cell}, MaxCells: comingCells, Price: asAnAnimal})
+			path.Query{Start: start, Goals: []geom.Cell{here.cell}, MaxCells: comingCells, Price: asAnAnimal,
+				For: "whether " + f.Name + " can come to the bot"})
 		if way.Outcome == path.Found {
 			return foes
 		}
@@ -185,8 +200,10 @@ func (c *combat) watch(f foe) *acquaintance {
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
 	target, isTooLate := c.fuses(target, foes)
+	c.noted.target = target.ID
 	if isTooLate { // first away from there
 		c.dropWay()
+		c.noted.step = "away from a creeper that is about to explode"
 		c.tick(c.footwork(foes, -1, 0, true))
 		return true
 	}
@@ -204,6 +221,7 @@ func (c *combat) fight(target foe, foes []foe) bool {
 			way := target.Position().Sub(b.Body.Position)
 			keys = physics.Keys{Direction: geom.Vec2{X: way.X, Z: way.Z}.Normalized(), Sprint: true}
 		}
+		c.noted.step = "hit"
 		b.LookAt(chestOf(b, target.Entity, target.kind))
 		c.tick(keys)
 		blow(b, target.Entity, target.kind)
@@ -217,6 +235,16 @@ func (c *combat) fight(target foe, foes []foe) bool {
 		aim = target.ID
 	}
 	keys := c.footwork(foes, aim, readyIn, false)
+	switch {
+	case distance > swordReach && mayGo:
+		c.noted.step = "go to it"
+	case distance > swordReach:
+		c.noted.step = "let it come"
+	case readyIn > 0:
+		c.noted.step = "keep the right distance until the blow has its strength"
+	default:
+		c.noted.step = "it is in reach, but the bot does not see it"
+	}
 	b.LookTowards(chestOf(b, target.Entity, target.kind))
 	c.tick(keys)
 	return true
@@ -294,7 +322,7 @@ func (c *combat) goTo(target foe) bool {
 		return true
 	}
 	c.place, c.lookAgain = here.cell, b.Ticks+lookAgainTicks
-	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: []geom.Cell{goal}}
+	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: []geom.Cell{goal}, For: "to hit " + target.Name}
 	c.search = routine.Compute(c.j.Routine, func(ctx context.Context) []geom.Cell { return path.Find(ctx, view, query).Way })
 	return true
 }
@@ -319,6 +347,16 @@ func (c *combat) flee(foes []foe) {
 	if c.run != nil && !c.run.isAtEnd() {
 		lookAhead(b, ahead(c.run.way, c.run.next))
 	}
+	switch {
+	case c.run == nil && c.search != nil:
+		c.noted.step = "run, and look for a way meanwhile"
+	case c.run == nil:
+		c.noted.step = "run without a way, there is none"
+	case c.run.isAtEnd():
+		c.noted.step = "stay at the end of the way, it is the safest place"
+	default:
+		c.noted.step = "run along the way"
+	}
 	c.tick(keys)
 }
 
@@ -335,6 +373,7 @@ func (c *combat) hitsBack(f foe, keys physics.Keys) bool {
 		return false
 	}
 	b.LookAt(chestOf(b, f.Entity, f.kind))
+	c.noted.step, c.noted.target = "hit back, it does not get away from it", f.ID
 	c.tick(keys) // the server has to know where the bot looks
 	if isReady {
 		blow(b, f.Entity, f.kind)
@@ -448,6 +487,7 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 	}
 	c.isUnderWay = false
 	free, harm, unease := o.bestStep(b.Body, sprints)
+	c.noted.harm, c.noted.unease, c.noted.isAside = harm, unease, true
 	if c.run == nil {
 		return free(&b.Body)
 	}
@@ -457,6 +497,7 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 		isOpen = isOpen && ok
 		return keys
 	})
+	c.noted.wayHarm, c.noted.wayUnease, c.noted.hasWay = wayHarm, wayUnease, true
 	if !isOpen {
 		c.dropWay()
 		c.lookAgain = 0
@@ -465,12 +506,13 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 	if wayHarm > harm+worthLeaving || c.run.isAtEnd() && wayHarm+wayUnease > harm+unease {
 		return free(&b.Body)
 	}
-	c.isUnderWay = !c.run.isAtEnd()
+	c.isUnderWay, c.noted.isAside = !c.run.isAtEnd(), false
 	keys, _ := c.run.keys(o.view, &b.Body)
 	return keys
 }
 
 func (c *combat) tick(keys physics.Keys) {
+	c.describe(keys)
 	c.j.Bot.Press(keys)
 	c.j.Tick()
 }

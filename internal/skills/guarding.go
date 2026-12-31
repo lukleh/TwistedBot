@@ -24,20 +24,11 @@ func monstersAtCommander(b *bot.Bot) (found []foe) {
 	if commander == nil {
 		return nil
 	}
-	d, view := dangersOf(b), &b.Grid.View
 	all := []foe{}
 	for _, e := range b.Entities.All() {
-		kind := mobKinds[e.Type]
-		if kind == nil || !isNearCommander(b, e) || !kind.canFight && !kind.explodes || isDying(e) ||
-			d.about(e).outOfReachUntil > b.Ticks || kind.isNeutral && !isDark(b) { // a spider in the light
-			continue
+		if f, isDanger, _ := judgeForCommander(b, commander, e); isDanger {
+			all = append(all, f)
 		}
-		at := e.Position()
-		distance := at.Distance(b.Body.Position)
-		if distance > mostWayToFoe || !sees(view, commander.Eyes(), at, kind) && !sees(view, b.Body.Eyes(), at, kind) {
-			continue
-		}
-		all = append(all, foe{e, kind, distance})
 	}
 	slices.SortStableFunc(all, func(a, c foe) int {
 		return cmp.Compare(a.Position().Distance(commander.Position()), c.Position().Distance(commander.Position()))
@@ -56,6 +47,34 @@ func monstersAtCommander(b *bot.Bot) (found []foe) {
 	return found
 }
 
+// judgeForCommander whether they have to fear somebody whom the bot can get to, and why. The reason is empty for those who
+// are never a danger.
+func judgeForCommander(b *bot.Bot, commander, e *bot.Entity) (f foe, isDanger bool, why string) {
+	kind, view := mobKinds[e.Type], &b.Grid.View
+	if kind == nil || commander == nil {
+		return f, false, ""
+	}
+	at := e.Position()
+	f = foe{e, kind, at.Distance(b.Body.Position)}
+	switch {
+	case !isNearCommander(b, e):
+		return f, false, "not near the commander"
+	case !kind.canFight && !kind.explodes:
+		return f, false, "the bot does not fight with it"
+	case isDying(e):
+		return f, false, "it dies"
+	case dangersOf(b).about(e).outOfReachUntil > b.Ticks:
+		return f, false, "the bot has found no way to it"
+	case kind.isNeutral && !isDark(b): // a spider in the light
+		return f, false, "it does nothing in the light"
+	case f.distance > mostWayToFoe:
+		return f, false, "too far from the bot"
+	case !sees(view, commander.Eyes(), at, kind) && !sees(view, b.Body.Eyes(), at, kind):
+		return f, false, "neither the commander nor the bot sees it"
+	}
+	return f, true, "it is near the commander"
+}
+
 func guardCommander(b *bot.Bot) *bot.Order {
 	if b.Ticks%guardLookTicks != 0 || !isMortal(b) || len(monstersAtCommander(b)) == 0 {
 		return nil
@@ -65,12 +84,16 @@ func guardCommander(b *bot.Bot) *bot.Order {
 
 func protect(j *bot.Job) {
 	getUp(j.Bot)
-	c := newCombat(j)
+	c := newCombat(j, "protect the commander")
+	c.judge = func(e *bot.Entity) (foe, bool, string) { return judgeForCommander(j.Bot, j.Bot.Commander.Entity(), e) }
 	for {
 		foes := monstersAtCommander(j.Bot)
+		c.judgeAll()
 		if len(foes) == 0 {
+			c.describeEnd("the commander has nobody to fear whom the bot could beat")
 			return
 		}
+		c.noted.chance = chance{wins: true}
 		target := c.firstToHit(foes)
 		if !c.fight(target, foes) {
 			dangerLog.Msg("cannot get to %s at %v", target.Name, target.Position())

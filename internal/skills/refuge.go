@@ -7,6 +7,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
 )
 
@@ -75,7 +76,7 @@ func (f *fears) at(place *path.Place) float64 {
 // the bot is when it is in the first cell now, or nil.
 func refuge(ctx context.Context, view *grid.View, start geom.Cell, body *geom.Vec, foes []lurker) []geom.Cell {
 	fears := &fears{view, foes, map[geom.Cell]float64{}}
-	reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: refugeCells, Price: func(from, to *path.Place) float64 {
+	reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: refugeCells, For: "to run from the mobs", Price: func(from, to *path.Place) float64 {
 		at := from.Middle()
 		if from.Cell == start && body != nil {
 			at = *body
@@ -97,7 +98,13 @@ func refuge(ctx context.Context, view *grid.View, start geom.Cell, body *geom.Ve
 			best, least = place.Cell, bad
 		}
 	}
-	return reach.WayTo(best)
+	way := reach.WayTo(best)
+	if logbook.IsDebugging() {
+		space := path.NewSpaceFrom(view, start)
+		logbook.Debug("refuge").Cell("from", start).Num("fear_there", fears.at(space.At(start))).Cell("to", best).
+			Num("fear", fears.at(space.At(best))).Int("length", len(way)).Int("cells", reach.Len()).End()
+	}
+	return way
 }
 
 // leadsPast is whether the straight way ends nearer to a mob that is already near, or goes through it: less than 45

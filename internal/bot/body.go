@@ -2,8 +2,10 @@ package bot
 
 import (
 	"math"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 )
@@ -33,6 +35,15 @@ func (b *Bot) CanMove() bool {
 func (b *Bot) Tick() {
 	if !b.LoggedIn {
 		return
+	}
+	if logbook.IsDebugging() {
+		logbook.SetTick(b.Ticks)
+		began := time.Now()
+		defer func() {
+			b.Ticks-- // the state is that of the tick that ends
+			b.describe(time.Since(began))
+			b.Ticks++
+		}()
 	}
 	if b.CanMove() {
 		if !b.isLoaded { // the server ignores moves and keys before this

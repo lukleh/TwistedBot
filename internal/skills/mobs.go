@@ -233,46 +233,64 @@ func isMortal(b *bot.Bot) bool {
 // followers are those from which the bot runs away already: they come after it further than it notices them, the worst
 // ones also when it does not see them.
 func threats(b *bot.Bot, extra float64, followers map[int]bool) (found []foe) {
-	d, eyes := dangersOf(b), b.Body.Eyes()
 	for _, e := range b.Entities.All() {
-		kind := mobKinds[e.Type]
-		known := d.about(e)
-		hasHit := known.hasHitUntil > b.Ticks
-		if kind == nil && !hasHit && e.Type != polarBear && !followers[e.ID] {
-			continue
-		}
-		isAngry := hasHit || guardsACub(b, e, extra)
-		if kind == nil && isAlive[e.Type] && !e.IsPlayer() && (isAngry || followers[e.ID]) {
-			kind = &strangerKind
-		}
-		if kind == nil || isDying(e) {
-			continue
-		}
-		at := e.Position()
-		distance := at.Distance(b.Body.Position)
-		isHarmless := known.harmlessUntil > b.Ticks && !hasHit
-		if followers[e.ID] && distance <= kind.safe &&
-			(!kind.canFight || !isHarmless && sees(&b.Grid.View, eyes, at, kind)) {
-			found = append(found, foe{e, kind, distance})
-			continue
-		}
-		notice := kind.notice
-		if hasHit && kind.shoots {
-			notice = max(notice, shotFrom)
-		} else if hasHit {
-			notice = max(notice, hitFrom)
-		}
-		switch {
-		case distance > notice+extra || kind.isNeutral && !isAngry:
-		case distance > kind.fromAfar && isHarmless:
-		case kind.shoots && known.flights >= mostFlights && known.flightsUntil > b.Ticks && distance > boldDistance &&
-			healthOf(b) >= boldHealth: // there is no other way
-		case hasHit && !kind.shoots || sees(&b.Grid.View, eyes, at, kind):
-			found = append(found, foe{e, kind, distance})
+		if f, isDanger, _ := judge(b, e, extra, followers); isDanger {
+			found = append(found, f)
 		}
 	}
 	slices.SortStableFunc(found, func(a, c foe) int { return cmp.Compare(a.distance, c.distance) })
 	return found
+}
+
+// judge whether somebody is one of the threats, and why. The reason is empty for those who are never a danger.
+func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f foe, isDanger bool, why string) {
+	d, eyes := dangersOf(b), b.Body.Eyes()
+	kind := mobKinds[e.Type]
+	known := d.about(e)
+	hasHit := known.hasHitUntil > b.Ticks
+	if kind == nil && !hasHit && e.Type != polarBear && !followers[e.ID] {
+		return f, false, ""
+	}
+	isAngry := hasHit || guardsACub(b, e, extra)
+	if kind == nil && isAlive[e.Type] && !e.IsPlayer() && (isAngry || followers[e.ID]) {
+		kind = &strangerKind
+	}
+	if kind == nil {
+		return f, false, ""
+	}
+	at := e.Position()
+	distance := at.Distance(b.Body.Position)
+	f = foe{e, kind, distance}
+	if isDying(e) {
+		return f, false, "it dies"
+	}
+	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
+	if followers[e.ID] && distance <= kind.safe &&
+		(!kind.canFight || !isHarmless && sees(&b.Grid.View, eyes, at, kind)) {
+		return f, true, "the bot runs from it and is not far enough yet"
+	}
+	notice := kind.notice
+	if hasHit && kind.shoots {
+		notice = max(notice, shotFrom)
+	} else if hasHit {
+		notice = max(notice, hitFrom)
+	}
+	switch {
+	case distance > notice+extra:
+		return f, false, "too far"
+	case kind.isNeutral && !isAngry:
+		return f, false, "it does nothing as long as nobody hits it"
+	case distance > kind.fromAfar && isHarmless:
+		return f, false, "it has no way to the bot"
+	case kind.shoots && known.flights >= mostFlights && known.flightsUntil > b.Ticks && distance > boldDistance &&
+		healthOf(b) >= boldHealth: // there is no other way
+		return f, false, "the bot has run from it often enough and goes on under its arrows"
+	case hasHit && !kind.shoots:
+		return f, true, "it has hit the bot"
+	case sees(&b.Grid.View, eyes, at, kind):
+		return f, true, "it is near and sees the bot"
+	}
+	return f, false, "something stands between it and the bot"
 }
 
 // guardsACub: a grown polar bear goes for a player within 10 blocks when a cub is near it.

@@ -198,7 +198,12 @@ func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	b.Game.UseItemOn(now.cell, now.face, now.point.Sub(now.cell.Vec()), number)
 	b.Game.Punch()
 	onSent(number)
+	was := b.Grid.At(now.cell)
 	j.Until(func() bool { return b.Acknowledged >= number }, mostAnswerTicks, routine.Refused, "the server does not answer")
+	if logbook.IsDebugging() {
+		logbook.Debug("click").Cell("cell", now.cell).Text("was", was.String()).Text("now", b.Grid.At(now.cell).String()).
+			Text("with", b.Inventory.Held().String()).Bool("sneaks", sneaks).End()
+	}
 }
 
 // again when the bot or a block has moved in the meantime.

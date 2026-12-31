@@ -217,7 +217,7 @@ func goBack(j *bot.Job, place geom.Cell) {
 		if start := standsOn(b); start.found {
 			view, nearest := b.Grid.Freeze(), start.cell
 			for _, cell := range routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
-				return path.Flood(ctx, view, path.Query{Start: start.cell}).Cells()
+				return path.Flood(ctx, view, path.Query{Start: start.cell, For: "where the commander could be reached"}).Cells()
 			}).Result() {
 				if cell.Distance(place) < nearest.Distance(place) {
 					nearest = cell
