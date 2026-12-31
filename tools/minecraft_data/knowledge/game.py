@@ -4,9 +4,11 @@ import collections
 import functools
 import json
 import zipfile
+from pathlib import Path
 
 PREFIX = "minecraft:"
 DATA = "data/minecraft/"
+OVERWORLD, NETHER, END, OUTER_END = "overworld", "the_nether", "the_end", "outer_end"
 
 
 def strip(name):
@@ -21,6 +23,8 @@ def many(value):
 
 
 class Game:
+    here = Path(__file__).resolve().parent
+
     def __init__(self, work):
         """`work` is a directory in which update.py has kept what the generators have written."""
         self.jar = zipfile.ZipFile(next((work / "versions").glob("*/*.jar")))
@@ -51,6 +55,7 @@ class Game:
         self.attributes = collections.defaultdict(dict)  # mob -> attribute -> value
         for mob, name, value in self.tables["attribute"]:
             self.attributes[mob][name] = float(value)
+        self.spawn_place = dict(self.tables["spawns"])  # mob -> on_ground, in_water, in_lava...
         self.item_of = dict(self.tables["item"])  # block -> what places it, air for nothing
 
     def files(self, kind):
@@ -62,6 +67,10 @@ class Game:
     @functools.cached_property
     def loot(self):
         return dict(self.files("loot_table"))
+
+    @functools.cached_property
+    def structures(self):
+        return dict(self.files("worldgen/structure"))
 
     @functools.cached_property
     def enchantments(self):

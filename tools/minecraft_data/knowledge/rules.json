@@ -1,0 +1,16 @@
+{"rules": [
+{"says": "A player starts there.",
+ "class": "PlayerSpawnFinder", "action": "none", "gives": {"place:overworld": 1}},
+{"says": "Ten blocks of obsidian without the corners, two wide and three high inside, and fire in it.",
+ "class": "PortalShape.isValid, BaseFireBlock.onPlace", "action": "enter portal", "gives": {"place:the_nether": 1},
+ "uses": {"item:obsidian": 10}, "with": ["place:overworld", "item:flint_and_steel|item:fire_charge"], "ticks": "PORTAL"},
+{"says": "The portal of the stronghold has twelve frames, and one in ten has an eye already.",
+ "class": "EnderEyeItem.useOn, StrongholdPieces$PortalRoom.postProcess", "action": "enter portal",
+ "gives": {"place:the_end": 1}, "uses": {"item:ender_eye": 10.8}, "with": ["place:stronghold"], "ticks": "PORTAL"},
+{"says": "When the dragon is dead there is a gateway, and an ender pearl that is thrown into it goes to the outer islands.",
+ "class": "EnderDragonFight.setDragonKilled", "action": "enter portal", "gives": {"place:outer_end": 1},
+ "uses": {"item:ender_pearl": 1}, "fight": "ender_dragon", "ticks": "PORTAL"},
+{"says": "The dragon is there when a player comes.",
+ "class": "EnderDragonFight.findOrCreateDragon", "action": "find", "gives": {"mob:ender_dragon": 1},
+ "with": ["place:the_end"], "ticks": 500}
+]}

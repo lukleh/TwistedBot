@@ -22,3 +22,27 @@ DANGER = {"creeper": 6, "skeleton": 6, "stray": 7, "bogged": 6, "parched": 6, "i
           "witch": 8, "pillager": 8, "evoker": 20, "shulker": 10, "guardian": 15, "elder_guardian": 40, "wither": 100,
           "ender_dragon": 60, "breeze": 10, "warden": 400}
 LURE = 1500  # a mob to a place, or two mobs to each other
+
+# ---- finding. All of these are guesses until the logbook says better.
+WALK = 5  # for one block
+SEEN = 160  # how wide a strip of the land the bot sees on its way
+SEEN_UNDERGROUND = 32
+PATCH = 500  # a biome is about so many blocks wide
+CAVE_BIOMES = 0.15  # those under the ground count so much less
+FAR = 400000  # nobody goes on looking longer than this
+HIDDEN = {"buried_treasure": 20}  # these are not seen by who walks over them
+LOOK_AROUND = 200  # in a structure that is found
+EYES_THROWN = 2  # of those that break on the way to the stronghold
+IN_STRUCTURE = 40  # to a block of it
+CHESTS = 3  # of one kind in one structure
+MOBS = 3  # that a structure has at once
+PORTAL = 2000  # to build one and go through
+IN_CODE = 12  # blocks of one kind in a structure that is built by code, and not from templates
+IN_VIEW = 80  # by the number of blocks in a chunk that touch air: until the next one is seen
+TUNNEL = 12288  # by the number in the best 16 layers of a chunk: a tunnel of one step shows ten blocks for two dug
+DIG_DOWN = 600  # to the layers where it is
+RARE_GROUND = 20000  # until a part of the land is found that has this ground, when nobody has counted it
+NEXT_PLANT = 40  # by the root of the number in a chunk
+NEXT_MOB = 200  # by the root of its share of all mobs of its kind
+AT_SPAWNER = 300  # where they come again and again
+ROOM = 12000  # until a room with a spawner is found under the ground. There is one in fifty chunks, by counted.json

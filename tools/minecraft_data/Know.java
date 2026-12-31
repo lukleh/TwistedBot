@@ -1,25 +1,37 @@
 import java.io.PrintWriter;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.jar.JarFile;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import net.minecraft.world.entity.ai.village.poi.PoiType;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.ConcretePowderBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
@@ -27,6 +39,7 @@ import net.minecraft.world.level.block.SuspiciousEffectHolder;
 import net.minecraft.world.level.block.WeatheringCopper;
 import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 
 /**
  * Prints what the game holds as tables in its code and not in its data, one line for each fact: "kind name value...".
@@ -151,6 +164,52 @@ public class Know {
         }
     }
 
+    static final Map<String, Class<?>> CONSTANTS = Map.of("Blocks", Blocks.class, "Items", Items.class,
+            "EntityTypes", EntityTypes.class, "BuiltInLootTables", BuiltInLootTables.class);
+
+    /** The thing in a constant, such as "block:stone" for Blocks.STONE, or nothing for a constant of another kind. */
+    static String constant(String owner, String field) throws Exception {
+        Class<?> c = CONSTANTS.get(owner.substring(owner.lastIndexOf('/') + 1));
+        if (c == null || !c.getName().replace('.', '/').equals(owner)) {
+            return null;
+        }
+        Object value = read(c, field, null);
+        return value instanceof Block b ? "block:" + name(b)
+                : value instanceof Item i ? "item:" + name(i)
+                : value instanceof EntityType<?> e ? "mob:" + BuiltInRegistries.ENTITY_TYPE.getKey(e).getPath()
+                : value instanceof ResourceKey<?> k ? "loot:" + k.identifier().getPath() : null;
+    }
+
+    /** What the classes that build structures and features mention: all that they place, and some that they look at. */
+    static void mentions(PrintWriter w) throws Exception {
+        var jar = Block.class.getProtectionDomain().getCodeSource().getLocation();
+        Map<String, Collection<String>> found = new TreeMap<>();
+        try (JarFile file = new JarFile(new java.io.File(jar.toURI()))) {
+            for (var entry : java.util.Collections.list(file.entries())) {
+                String path = entry.getName();
+                if (!path.startsWith("net/minecraft/world/level/levelgen/") || !path.endsWith(".class")) {
+                    continue;
+                }
+                ClassModel c = ClassFile.of().parse(file.getInputStream(entry).readAllBytes());
+                for (MethodModel m : c.methods()) {
+                    if (m.code().isEmpty()) {
+                        continue;
+                    }
+                    for (var element : m.code().get()) {
+                        if (element instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC) {
+                            String thing = constant(f.owner().asInternalName(), f.name().stringValue());
+                            if (thing != null) {
+                                String of = path.substring(path.lastIndexOf('/') + 1, path.length() - 6);
+                                found.computeIfAbsent(of, k -> new TreeSet<>()).add(thing);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        found.forEach((c, things) -> things.forEach(t -> w.println("mentions " + c + " " + t)));
+    }
+
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -160,6 +219,7 @@ public class Know {
             effects(w);
             mobs(w);
             jobs(w);
+            mentions(w);
         }
         System.exit(0);
     }
