@@ -57,7 +57,7 @@ def counts_of(world):
 
 def planks_of(counts):
     """Also those that are still logs."""
-    return sum(PLANKS * counts[name] + counts[planks] * name.endswith(("_log", "_stem")) for name, planks in LOGS.items())
+    return sum(PLANKS * counts[name] + counts[planks] for name, planks in LOGS.items())
 
 
 def food_of(world):

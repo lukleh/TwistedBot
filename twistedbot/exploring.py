@@ -14,19 +14,19 @@ log = logbot.getlogger("EXPLORING")
 
 MAX_CELLS = 5000  # that it looks at: about 35 blocks to each side
 MIN_GAIN = 8  # blocks from all places where it has been
-WATER = 4  # what a step in water costs more; the bot swims slowly and does not see the ground
 CELLS_AT_ONCE = 20  # before others get a chance to run
 
 
 @skill("explore", title=lambda world: "explore")
 async def explore(job):
-    """One leg, to the place that is the farthest from all where it has been. From there the bot can come back."""
+    """One leg, to the place that is the farthest from all where it has been. From there the bot can come back, unless
+    it has been everywhere else: then it also jumps down from a ledge or a treetop."""
     start = job.world.grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
     places = job.bot.explored.setdefault(job.world.dimension.name, [])
     places.append(start)
-    goal = await farthest(job, start, places)
+    goal = await farthest(job, start, places) or await farthest(job, start, places, comes_back=False)
     if goal is None:
         raise Failed(Reason.NO_PATH, "I have been everywhere I can get to from here")
     log.msg(f"explore from {start} to {goal}")
@@ -37,9 +37,9 @@ async def explore(job):
         raise
 
 
-async def farthest(job, start, places):
-    """The cell with the best gain for the way to it, or None. It takes only steps that it can take back, so it does not
-    get into a pit."""
+async def farthest(job, start, places, comes_back=True):
+    """The cell on land, or None. To come back it takes only steps that it can take
+    back, so it does not get into a pit."""
     space, order = GridSpace(job.world.grid, start), itertools.count()
     costs, heap, closed = {start: 0}, [(0, next(order), start)], set()
     best, most = None, 0
@@ -50,11 +50,11 @@ async def farthest(job, start, places):
         closed.add(current)
         here = space.get_state_coords(current)
         gain = min(math.hypot(current.x - place.x, current.z - place.z) for place in places)
-        if here.can_stand and gain >= MIN_GAIN and gain - cost / 100 > most:
-            best, most = current, gain - cost / 100
+        if not here.block.is_water and gain >= MIN_GAIN and gain > most:
+            best, most = current, gain
         for state in space.neighbours_of(current):
-            total = cost + edge_cost(current, state.coords) + WATER * state.block.is_water
-            if total < costs.get(state.coords, math.inf) and space.can_go(state, here):
+            total = cost + edge_cost(current, state.coords)
+            if total < costs.get(state.coords, math.inf) and (not comes_back or space.can_go(state, here)):
                 costs[state.coords] = total
                 heapq.heappush(heap, (total, next(order), state.coords))
         if len(closed) % CELLS_AT_ONCE == 0:

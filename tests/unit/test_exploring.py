@@ -6,7 +6,8 @@ from builder import fill
 from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 
-from twistedbot.jobs import Reason
+from twistedbot import exploring
+from twistedbot.jobs import Failed, Reason
 
 
 def explore(world, ticks=1500):
@@ -47,6 +48,15 @@ def test_does_not_go_down_where_it_could_not_come_back(field):  # noqa: F811
     assert explore(field).reason is None and place(field).y == 1 and place(field).x == -10
 
 
+def test_jumps_down_when_there_is_nothing_else(field):  # noqa: F811
+    """From a treetop, for example. Not deeper than what does not hurt."""
+    fill(field.grid, (-48, -8, -48), (47, 0, 47), "air")
+    fill(field.grid, (-48, -8, -48), (0, -8, 47), "stone")
+    fill(field.grid, (1, -3, -48), (47, -3, 47), "stone")
+    fill(field.grid, (-3, 0, -3), (3, 0, 3), "oak_leaves")
+    assert explore(field).reason is None and place(field).y == -2
+
+
 def test_goes_down_stairs(field):  # noqa: F811
     fill(field.grid, (-48, -1, -48), (47, 0, 47), "air")
     fill(field.grid, (-48, -2, -48), (47, -2, 47), "stone")
@@ -55,12 +65,23 @@ def test_goes_down_stairs(field):  # noqa: F811
     assert explore(field).reason is None and place(field).y == -1
 
 
-def test_rather_not_through_water(field):  # noqa: F811
-    """On the other side of a lake it would be a little farther."""
-    fill(field.grid, (6, 0, -48), (40, 0, 47), "water")
-    fill(field.grid, (6, -1, -48), (40, -1, 47), "stone")
-    assert explore(field).reason is None and place(field).x < 6
-    assert field.grid.get_state(*place(field).tuple).name == "air"
+def test_does_not_stay_in_water(field):  # noqa: F811
+    """An island with a lake all around."""
+    fill(field.grid, (-48, 0, -48), (47, 0, 47), "water")
+    fill(field.grid, (-48, -1, -48), (47, -1, 47), "stone")
+    fill(field.grid, (-10, 0, -10), (12, 0, 10), "stone")
+    assert explore(field).reason is None and place(field).y == 1
+
+
+def test_another_side_when_it_did_not_get_there(field, monkeypatch):  # noqa: F811
+    goals = []
+
+    async def travel(job, goal):
+        goals.append(goal)
+        raise Failed(Reason.STUCK, "stuck")
+    monkeypatch.setattr(exploring, "travel", travel)
+    assert explore(field).reason is explore(field).reason is Reason.STUCK
+    assert distance(*goals) > 20
 
 
 def test_another_dimension_is_new(field):  # noqa: F811
