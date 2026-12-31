@@ -6,7 +6,7 @@ import math
 
 from . import config, logbot
 from .gridspace import GridSpace
-from .jobs import Failed, Reason, skill
+from .jobs import Failed, Reason, is_alone, skill
 from .moving import MAX_POCKET, get_free, walk
 from .pathfinding import edge_cost
 from .utils import grid_shift
@@ -36,7 +36,7 @@ async def explore(job):
         await lands(job)
         await get_free(job)
         start = await lands(job)
-        path = await way_to_new_place(job, start, places, View(job))
+        path = await way_to_new_place(job, start, places, View(job), is_alone(job.world) and not has_got_out)
         if start != grid.standing_on(job.body.aabb):
             log.msg("moved during the search")
             continue
@@ -44,8 +44,7 @@ async def explore(job):
             if not has_got_out and job.bot.no_way_from == start:
                 has_got_out = True
                 await job.look_after_itself()  # it can cut a way out
-                if start != grid.standing_on(job.body.aabb):
-                    continue
+                continue
             raise Failed(Reason.NO_PATH, "there is nowhere to go from here")
         log.msg(f"explore from {path[0]} to {path[-1]}")
         interruptions = job.interruptions
@@ -116,12 +115,15 @@ class View:
         return self.news[dx, dz]
 
 
-async def way_to_new_place(job, start, places, view):
-    """When it has been everywhere, it goes where it was the longest ago."""
+async def way_to_new_place(job, start, places, view, gets_out=False):
+    """When it has been everywhere, it goes where it was the longest ago. In a closed tunnel that is only to and fro, so
+    first it gets out when it can."""
     for known in (places, []):
         for comes_back, swims in (True, False), (False, False), (True, True):
             if path := await way_to_farthest(job, start, known, view, comes_back, swims):
                 return path
+        if gets_out and job.bot.no_way_from == start:
+            return None
         places.clear()
         view.forget()
     return None
