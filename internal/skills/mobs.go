@@ -25,6 +25,7 @@ const (
 	harmlessTicks    = 100 // so long a mob is left out that has no way to the bot
 	comingCheckTicks = 20  // between two looks whether it has one
 	afraidTicks      = 100 // of who has hit the bot
+	remembersTicks   = 60  // so long the bot knows that a danger is still there, when something hides it
 	angryTicks       = 200 // so long a mob goes for the bot that has hit it
 	hitFrom          = 16  // blocks: who has hit the bot is a danger at least from there
 	shotFrom         = 24  // the same for who shoots
@@ -132,6 +133,7 @@ type acquaintance struct {
 	staysWithCommander bool // a creeper, whatever the bot does
 	drawsSince         int  // tick; the bow
 	stillSince         int  // tick
+	seenUntil          int  // as a danger, and a little longer
 	swelling           int  // ticks that a creeper has swollen, as far as the bot has seen it
 }
 
@@ -251,8 +253,13 @@ func threats(b *bot.Bot, extra float64, followers map[int]bool) (found []foe) {
 		at := e.Position()
 		distance := at.Distance(b.Body.Position)
 		isHarmless := known.harmlessUntil > b.Ticks && !hasHit
-		if followers[e.ID] && distance <= kind.safe &&
-			(!kind.canFight || !isHarmless && sees(&b.Grid.View, eyes, at, kind)) {
+		isThere := func() bool { // or was right now, and has only gone behind something
+			if sees(&b.Grid.View, eyes, at, kind) {
+				d.of(e).seenUntil = b.Ticks + remembersTicks
+			}
+			return d.about(e).seenUntil > b.Ticks
+		}
+		if followers[e.ID] && distance <= kind.safe && (!kind.canFight || !isHarmless && isThere()) {
 			found = append(found, foe{e, kind, distance})
 			continue
 		}
@@ -267,7 +274,7 @@ func threats(b *bot.Bot, extra float64, followers map[int]bool) (found []foe) {
 		case distance > kind.fromAfar && isHarmless:
 		case kind.shoots && known.flights >= mostFlights && known.flightsUntil > b.Ticks && distance > boldDistance &&
 			healthOf(b) >= boldHealth: // there is no other way
-		case hasHit && !kind.shoots || sees(&b.Grid.View, eyes, at, kind):
+		case hasHit && !kind.shoots || isThere():
 			found = append(found, foe{e, kind, distance})
 		}
 	}
