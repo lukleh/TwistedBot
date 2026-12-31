@@ -11,7 +11,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Own body and inventory | 8 | 11 | 0 |
 | Moving | 6 | 19 | 0 |
 | Fighting | 2 | 28 | 0 |
-| What happens by itself | 1 | 32 | 0 |
+| What happens by itself | 2 | 31 | 0 |
 | Living from the world | 1 | 21 | 0 |
 | Redstone and machines | 0 | 7 | 0 |
 | Other dimensions | 0 | 5 | 0 |
@@ -32,7 +32,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 13 | 37 | 19 |
-| **All** | **68** | **699** | **53** |
+| **All** | **69** | **698** | **53** |
 
 ## Own body and inventory
 
@@ -120,7 +120,7 @@ Done means that a test on the official server shows it. Things that work alike s
 ## What happens by itself
 
 - [x] day and night: know the time
-- [ ] shelter: wait there for the day *first*
+- [x] shelter: wait there for the day *first*
 - [ ] monsters appear in the dark: light places up *first*
 - [ ] undead monsters burn in the sun *first*
 - [ ] monsters appear away from players and disappear far from them

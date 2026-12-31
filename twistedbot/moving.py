@@ -225,12 +225,13 @@ async def walk_step(job, step):
 class Step:
     """One step of a path, from the middle of a cell to a neighbouring one. Following is the cell after that."""
 
-    def __init__(self, world, start, target, following=None):
+    def __init__(self, world, start, target, following=None, sprints=False):
         self.world = world
         self.bot = world.bot
         self.start_coords = start
         self.target_coords = target
         self.following_coords = following
+        self.sprints = sprints
         self.was_at_target = False
 
     def is_done(self, b_obj):
@@ -345,3 +346,11 @@ class Step:
         elif self.is_on_ice:  # do not slide to the side
             direction = self.bot.physics.keys_to_stop_at(b_obj, x + self.step[0], z + self.step[1])
         b_obj.direction = direction
+        b_obj.is_sprinting = self.sprints and not self.has_to_brake and not self._goes_down()
+
+    def _goes_down(self):
+        """Here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it."""
+        states = [self.start_state, self.target_state]
+        if self.following_coords is not None:
+            states.append(GridSpace(self.world.grid, self.start_coords).get_state_coords(self.following_coords))
+        return any(after.platform_y < before.platform_y for before, after in itertools.pairwise(states))
