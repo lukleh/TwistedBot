@@ -1853,6 +1853,37 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
+    """At the bottom of the stairs that it digs to ore no cell is free, and its pickaxe gets no iron any more. One hole
+    is enough for the table and the furnace."""
+    steps = [(0, 0), (1, 0), (1, 1), (0, 1)] * 2
+    arena(f"fill ~-4 {FLOOR} -4 ~5 {FLOOR + len(steps) - 1} 5 stone")
+    for up, (x, z) in enumerate(steps):
+        arena(f"fill ~{x} {FLOOR + up} {z} ~{x} {FLOOR + up + 2} {z} air")
+    bot = join(arena)  # not before, or it would remember air where the stone is
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "cooked_beef 20", "white_bed", "dirt 24", "stone_sword", "stone_axe", "wooden_pickaxe",
+            "cobblestone 64", "oak_planks 60", "oak_log 32", "torch 16", "crafting_table", "furnace", "raw_iron 3",
+            "coal 3")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "stone_pickaxe") == 1, 30, "it has made a pickaxe")
+        wait_until(lambda: held(arena, "crafting_table") == 1, 10, "it has taken its table with it")
+        assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) < 2, "it has made it down there"
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has smelted the iron")
+        lying = 'execute as @e[type=item,nbt={Item:{id:"minecraft:furnace"}}] run data get entity @s Pos'
+        wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20,
+                   lambda: "it takes them again, it lies at " + arena.rcon(lying))
+        assert "there is no room for my" not in bot.log
+        for new in "craft crafting_table", "craft at my table furnace":
+            assert new not in bot.log, "it has lost its own"
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("has_zombies", [False, True])
 def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
     """It builds it in the evening, places its bed inside, and takes all with it in the morning."""

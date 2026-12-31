@@ -19,6 +19,7 @@ import (
 const (
 	tableFallTicks = 15 // until what falls from a block can be picked up
 	tableFallsNear = 5  // blocks
+	mostTableLooks = 4  // places from where it looks for it; somebody else can have taken it
 	workshopSize   = 3  // cells around the bot where it places something
 	yardOfHome     = 8  // blocks around the entrance where it digs no hole for that
 )
@@ -197,17 +198,43 @@ func (s *soil) whyDigNoHole(cell geom.Cell) noDig {
 	return noDig{}
 }
 
-// takeAway what the bot has placed itself, if it is still there, and picks it up.
+// takeAway what the bot has placed itself, if it is still there, and picks it up. From where it breaks it, it may not see
+// what has fallen into a hole or from there on a step below. Then it goes to each place around until it has it.
 func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
-	if !is(j.Bot.Grid.At(cell).Name) {
+	b := j.Bot
+	if !is(b.Grid.At(cell).Name) {
 		return
 	}
+	held := func() (count int) {
+		for name, n := range b.Inventory.Counts() {
+			if is(name) {
+				count += n
+			}
+		}
+		return count
+	}
+	pickUpSeen := func() {
+		for _, entity := range b.Entities.Near(cell.Vec(), tableFallsNear) {
+			if item, ok := entity.Item(); ok && is(item.Name()) {
+				pickUp(j, entity, nil)
+			}
+		}
+	}
+	before, falls := held(), isDroppedWith(b, b.Grid.At(cell))
 	breakBlock(j, cell)
 	j.Wait(tableFallTicks)
-	for _, entity := range j.Bot.Entities.Near(cell.Vec(), tableFallsNear) {
-		if item, ok := entity.Item(); ok && is(item.Name()) {
-			pickUp(j, entity, nil)
+	pickUpSeen()
+	places := cellsToPickUpFrom(&b.Grid.View, middle(cell))
+	for looks := 0; falls && held() == before && len(places) > 0 && looks < mostTableLooks; looks++ {
+		(&Trip{Goals: places, Return: path.ByAnyWay}).Go(j)
+		standStill(j)
+		j.Wait(pauseTicks)
+		here := standsOn(b).cell
+		if !slices.Contains(places, here) {
+			return
 		}
+		places = slices.DeleteFunc(places, func(place geom.Cell) bool { return place == here })
+		pickUpSeen()
 	}
 }
 

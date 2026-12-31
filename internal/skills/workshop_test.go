@@ -217,3 +217,49 @@ func TestUsesItsHoleAgain(t *testing.T) {
 		t.Error(first, again)
 	}
 }
+
+// The bot breaks its furnace in a hole over the bottom of its stairs, and that rolls out and down. From the step from
+// where it reaches into the hole, near enough to get what lies in it, it does not see that. Only down there it does.
+func TestTakesWhatItDoesNotSeeFall(t *testing.T) {
+	world := testworld.New(2, "stone")
+	fill(world, -8, 1, -8, 8, 4, 8, "stone")
+	fill(world, 0, 1, 0, 0, 8, 0, "air")
+	fill(world, 0, 2, -1, 0, 8, -1, "air")
+	hole := cellAt(-1, 2, 0) // it rolls out of it
+	fill(world, -1, 2, 0, -1, 2, 0, "furnace")
+	q := openQuarry(t, world, cellAt(0, 2, -1), "stone_pickaxe")
+	isThere := false
+	q.EachTick(func() {
+		if !isThere && q.Grid.At(hole).IsAir && standsOn(q.Bot).cell == cellAt(0, 1, 0) {
+			isThere = true
+			q.drop("furnace", geom.Vec{X: 0.2, Y: 1, Z: 0.5})
+		}
+	})
+	outcome := q.ends(bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) {
+		takeAway(j, hole, isNamed("furnace"))
+	}}, 600)
+	if q.held("furnace") != 1 {
+		t.Error("it has left its furnace there", outcome, standsOn(q.Bot).cell)
+	}
+}
+
+// Without a pickaxe nothing falls from a furnace, and what falls somebody else can take.
+func TestDoesNotLookLongForWhatIsNotThere(t *testing.T) {
+	for tool, most := range map[string]int{"stick": 0, "stone_pickaxe": mostTableLooks} {
+		world := meadow()
+		fill(world, 2, 1, 0, 2, 1, 0, "furnace")
+		q := openQuarry(t, world, cellAt(0, 1, 0), tool)
+		cells := map[geom.Cell]bool{}
+		q.EachTick(func() {
+			if q.Grid.At(cellAt(2, 1, 0)).IsAir {
+				cells[standsOn(q.Bot).cell] = true
+			}
+		})
+		q.ends(bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) {
+			takeAway(j, cellAt(2, 1, 0), isNamed("furnace"))
+		}}, 900)
+		if len(q.broken) != 1 || len(cells) > 1+2*most || most == 0 && len(cells) != 1 {
+			t.Error(tool, q.broken, cells)
+		}
+	}
+}
