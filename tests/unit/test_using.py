@@ -25,7 +25,7 @@ class UsingServer:
         self.protocol.tags["minecraft:block"]["minecraft:replaceable"] = {
             blocks.state(find_state(name)).block_id for name in ("air", "water", "short_grass", "snow")}
         self.seen, self.is_sneaking = 0, False
-        self.clicks, self.used = [], []
+        self.clicks, self.used, self.changed = [], [], []
         self.answers = self.allows = True
         self.is_late = False  # when a block has changed while the click was on the way
 
@@ -62,12 +62,18 @@ class UsingServer:
                 self.put(coords, "oak_slab", type="double")
             elif state.name == held.name == "snow" and face == 1:
                 self.put(coords, "snow", layers=str(int(state.properties["layers"]) + 1))
-            elif self.world.is_in_tag("block", grid.get_state(*cell.tuple).block_id, "replaceable"):
+            elif (self.world.is_in_tag("block", grid.get_state(*cell.tuple).block_id, "replaceable")
+                  and not self.is_in_the_way(cell, held.name)):
                 self.put(cell, self.world.inventory.held_item.name)
         if self.answers:
             came(self.world, "block_changed_ack", sequence=sequence)
 
+    def is_in_the_way(self, cell, name):
+        """The server places nothing solid into a player."""
+        return blocks.state(find_state(name)).is_full and using.is_in_cell(self.world.bot.bot_object.aabb, cell)
+
     def put(self, coords, name, **properties):
+        self.changed.append(coords)
         self.world.grid.change_block(*coords.tuple, find_state(name, **properties))
 
 

@@ -653,7 +653,10 @@
   ]
  },
  "world: shelter: wait there for the day": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_takes_shelter_for_the_night"
+  ]
  },
  "world: monsters appear in the dark: light places up": {
   "first": true

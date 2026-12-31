@@ -6,6 +6,7 @@ from . import (  # noqa: F401, they register what the bot can do
     hunting,
     logbot,
     packets,
+    shelter,
     skills,
     sleeping,
     using,
@@ -41,6 +42,7 @@ class BotEntity:
         self.is_holding_position = True
         self.dangers = Dangers()
         self.hazards = Hazards()
+        self.hut = None  # that the bot has built around itself
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.no_way_from = None  # the cell from which a search has found nearly no other

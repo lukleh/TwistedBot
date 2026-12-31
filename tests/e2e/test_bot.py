@@ -1346,6 +1346,67 @@ def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     assert air > 200 and arena.cell()[0] == x + 6
 
 
+# ---- a hut for the night
+
+@pytest.mark.alone
+@pytest.mark.parametrize("place", ["open", "tree"])
+def test_takes_shelter_for_the_night(bot, arena, commander, night, place):
+    """Without a weapon among monsters. In the morning it takes its blocks with it."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12")
+    if place == "tree":
+        arena(f"fill ~4 {y} 0 ~4 {y + 4} 0 oak_log")
+    ask(commander, "debug shelter", timeout=60)
+    assert held(arena, "oak_planks") == (2 if place == "open" else 5)
+    cell, health = arena.cell(), arena.health()
+    for name, x, z in (("zombie", 7.5, 0.5), ("skeleton", -6.5, 6.5), ("spider", 0.5, 7.5), ("creeper", 5.5, -6.5)):
+        arena(f"summon {name} ~{x} {y} {z} {{PersistenceRequired:1b,Tags:[mob]}}")
+    time.sleep(20)
+    assert arena.health() >= health and mobs_of(arena) == 4 and arena.cell() == cell
+    arena("kill @e[tag=mob]", "time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
+
+
+@pytest.mark.alone
+def test_leaves_its_hut_for_an_order(bot, arena, commander, night):
+    """The order does not need a step. What somebody else has placed there stays."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
+    ask(commander, "debug shelter", timeout=60)
+    x, y, z = arena.cell()
+    arena(f"setblock ~{x + 1} {y} {z} air", f"setblock ~{x + 1} {y} {z} dirt")
+    ask(commander, "debug inventoryselect stick", timeout=60)
+    assert held(arena, "oak_planks") == 11
+    assert "Test passed" in arena(f"execute if block ~{x + 1} {y} {z} dirt")
+
+
+@pytest.mark.alone
+def test_comes_out_of_its_hut_after_a_new_connection(bot, arena, commander, night):
+    """It still knows which blocks are its own. Until the morning it stays in."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12")
+    ask(commander, "debug shelter", timeout=60)
+    cell = arena.cell()
+    arena(f"kick {BOT} restart")
+    wait_until(lambda: BOT not in arena.players())
+    wait_until(lambda: BOT in arena.players())
+    time.sleep(5)
+    bot.teleports = bot.count("received location")
+    assert arena.cell() == cell and held(arena, "oak_planks") == 2
+    arena("time set noon")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 60, "the bot has its blocks back")
+
+
+@pytest.mark.alone
+def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
+    """The order ends while the bot opens the hut for it."""
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 12", f"give {BOT} stick")
+    ask(commander, "debug shelter", timeout=60)
+    x, y, z = arena.cell()
+    commander.say("debug inventoryselect stick")
+    wait_until(lambda: "Test passed" in arena(f"execute if block ~{x} {y + 2} {z} air"), 60, "the roof is open")
+    commander.say("stop")
+    wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
+
+
 # ---- animals
 
 def animal(arena, name, x, z, data=""):
