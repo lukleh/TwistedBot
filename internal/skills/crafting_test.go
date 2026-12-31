@@ -438,7 +438,7 @@ func TestCommandToCraft(t *testing.T) {
 	for line, want := range map[string]string{"5 stick": "craft 5 stick", "1 stone pickaxe at 3 1 0": "craft 1 stone_pickaxe",
 		"stick": "craft how many of what?", "0 stick": "craft how many of what?", "": "craft how many of what?",
 		"1 nonsense": "unknown item nonsense", "1 stick at 3 1": "where?", "9999 stick": "craft how many of what?"} {
-		order, problem := debugOrder("craft", strings.Fields(line))
+		order, problem := craftOrder(strings.Fields(line))
 		if got := problem + order.Title; !strings.HasPrefix(got, want) {
 			t.Errorf("%q: %q", line, got)
 		}
