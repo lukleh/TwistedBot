@@ -38,7 +38,7 @@ The bot knows what a player would know: what was in view from where it has been.
 - What has changed out of view stays in `Grid` as it was until the bot looks there again. A mob is known for five seconds after it was last in view.
 - When there is no way, `Trip` goes where it can see more, and searches again. To find ore, the bot walks through caves or digs.
 - When somebody has built a way out of its sight, where it remembers air, it says that there is none until it looks there again. A player would too. Tests that build behind its back show it the place first (`show`).
-- Not covered: it sees also in the dark, looks to all sides at once, and what it has seen is not saved when it ends.
+- Not covered: it sees also in the dark, looks to all sides at once, and what it has seen is not saved when it ends. The last has to come before the switch, see `PLANNER.md`.
 
 ## Rules
 

@@ -149,6 +149,21 @@ The bot knows only what a player would have seen, so what it has seen is worth r
 - [ ] the planner compares the way to iron that it remembers with the cost of looking for new iron
 - [ ] ends of what it has seen are places to explore, the near ones first; a dead end is remembered as one
 
+## What it remembers over a restart
+
+A restart, a crash or a lost connection must not cost the bot what it knows. Before the bot of a player moves to Go.
+
+- [x] trails, places with a name, the home, its mines, what is in its chest; the same file as that of the bot in Python
+- [ ] what it has seen, for each chunk, and the signs. Otherwise it would have to look at its own house and mines again
+- [ ] what it was doing: the order or the goal, the step, and why. After the start it looks first whether that still makes
+      sense, at this time of the day and with what it carries, and goes on or plans again
+- [ ] what it has started: smelting, a field, a room for the night with the way out of it
+- [ ] what did not work, where and why, so that it does not go down the same dead end again
+- [ ] what it has built itself, so that it knows what it may take down
+- [ ] written every few seconds when there is something new, and at the end. A process that is killed loses seconds, and a
+      damaged file is put aside, never the reason not to start
+- [ ] the test: kill the bot without a warning in the middle of each kind of step, start it again, and it finishes the step
+
 ## Light
 
 After the move to Go. The bot sees in the dark, so it digs without torches. A player sees next to nothing there.
