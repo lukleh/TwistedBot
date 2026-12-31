@@ -183,3 +183,40 @@ func TestNoWayIntoDeepWater(t *testing.T) {
 		}
 	}
 }
+
+// Under the ceiling of a flooded cave the air is not above. The bot had dived again and again from the only hole with air,
+// to look for a way, until it drowned. It goes through where there is air soon enough on the other side.
+func TestNoWayFarFromTheAirInAFloodedCave(t *testing.T) {
+	for _, c := range []struct {
+		long       int
+		isPossible bool
+	}{{6, true}, {30, false}} {
+		world := testworld.Flat()
+		testworld.Fill(world, geom.Cell{X: -3, Y: 1, Z: -1}, geom.Cell{X: c.long + 3, Y: 4, Z: 1}, "stone")
+		testworld.Fill(world, geom.Cell{X: -2, Y: 1}, geom.Cell{X: c.long + 2, Y: 2}, "air")
+		testworld.Fill(world, geom.Cell{X: 1, Y: 1}, geom.Cell{X: c.long, Y: 2}, "water")
+		f := start(t, world, geom.Cell{Y: 1})
+		found := path.Result{}
+		f.Jobs.Give(bot.Order{Skill: "look", Title: "look", Run: func(j *bot.Job) {
+			found = Search(j, path.Query{Start: geom.Cell{Y: 1}, Goals: []geom.Cell{{X: c.long + 1, Y: 1}}})
+		}})
+		for range 5 {
+			f.tick()
+		}
+		if (found.Outcome == path.Found) != c.isPossible {
+			t.Error(c, found.Outcome)
+		}
+	}
+}
+
+func TestLooksForAirWhenItKnowsOfNone(t *testing.T) {
+	world := testworld.Flat()
+	testworld.Fill(world, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 12, Y: 4, Z: 1}, "stone")
+	testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{X: 11, Y: 2}, "water")
+	f := start(t, world, geom.Cell{Y: 1})
+	price := priceOfDangers(f.Bot, &f.Grid.View)
+	space := path.NewSpace(&f.Grid.View)
+	if from := space.At(geom.Cell{Y: 1}); price(from, space.At(geom.Cell{X: 1, Y: 1})) != 0 {
+		t.Error("it must not move")
+	}
+}

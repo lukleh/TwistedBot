@@ -34,9 +34,9 @@ const (
 	waysOut         = 8
 	shore           = 10 // blocks
 
-	airUnknown    = 200 // ticks, when the way up is not straight
+	airUnknown    = 200 // ticks, when it knows of no air
 	airReserve    = 40
-	ticksToRise   = 8 // a block
+	ticksToSwim   = 10 // a block
 	mostWaterSeen = 3000
 )
 
@@ -310,9 +310,9 @@ func isShortOfAir(b *bot.Bot) bool {
 			return false
 		}
 	}
-	needs, eyes := airUnknown, b.Body.Eyes().Cell()
-	if depth := waterOver(&b.Grid.View, eyes); depth > 0 || len(b.Grid.At(eyes.Offset(0, 1, 0)).Collision) == 0 {
-		needs = airReserve + ticksToRise*(depth+1)
+	needs := airUnknown
+	if way := wayToAir(&b.Grid.View, b.Body.Eyes().Cell()); way != nil {
+		needs = airReserve + ticksToSwim*len(way)
 	}
 	return b.Status.Air() < needs
 }

@@ -129,11 +129,12 @@ func asAnAnimal(_, to *path.Place) float64 {
 // ---- all other ways
 
 const (
-	watchedRadius = 40  // blocks around the bot, for the mobs that make a way worse
-	costOfMob     = 8   // blocks of way rather than one step right beside it
-	costOfCreeper = 16  // the same
-	costOfArrows  = 2   // a step where an archer sees the bot
-	mostDepth     = 5   // blocks of water over the head: it sinks a block in 40 ticks, and has air for 300
+	watchedRadius = 40 // blocks around the bot, for the mobs that make a way worse
+	costOfMob     = 8  // blocks of way rather than one step right beside it
+	costOfCreeper = 16 // the same
+	costOfArrows  = 2  // a step where an archer sees the bot
+	mostToAir     = 5  // blocks to swim to the air: it sinks a block in 40 ticks, and has air for 300
+	farFromAir    = 1000
 	mostToCount   = 100 // blocks of water
 )
 
@@ -154,10 +155,23 @@ func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) floa
 		}
 		mobs = append(mobs, l)
 	}
+	known := map[geom.Cell]int{}
+	air := func(cell geom.Cell) int {
+		far, ok := known[cell]
+		if !ok {
+			far = toAir(view, cell)
+			known[cell] = far
+		}
+		return far
+	}
 	return func(from, to *path.Place) float64 {
 		price := 0.0
-		if to.Block.IsWater && isTooDeep(view, from, to) {
-			return math.Inf(1)
+		// It would have to turn back for air before it gets anywhere. It may always go nearer to the air, and when it
+		// knows of none it has to look for some.
+		if to.Block.IsWater {
+			if far, before := air(to.Cell), air(from.Cell); far > mostToAir && far >= before && before != farFromAir {
+				return math.Inf(1)
+			}
 		}
 		for i := range mobs {
 			m := &mobs[i]
@@ -180,21 +194,15 @@ func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) floa
 	}
 }
 
-// isTooDeep is whether the bot would have to turn back for air before it gets anywhere. It may always go up.
-func isTooDeep(view *grid.View, from, to *path.Place) bool {
-	depth := waterOver(view, to.Cell)
-	return depth > mostDepth && depth > waterOver(view, from.Cell)
-}
-
-// waterOver the cell, up to the air. 0 when there is something else over it: how far it is to the air is not known then.
-func waterOver(view *grid.View, cell geom.Cell) int {
-	for up := 1; up < mostToCount; up++ {
-		if state := view.At(cell.Offset(0, up, 0)); !state.IsWater {
-			if len(state.Collision) > 0 {
-				return 0
-			}
-			return up - 1
-		}
+// toAir is how far the bot has to swim from the cell until it can breathe, in blocks: up, or to the side under the ceiling
+// of a cave. 0 when its head is not in the water, and farFromAir when it knows of no air.
+func toAir(view *grid.View, cell geom.Cell) int {
+	head := cell.Offset(0, 1, 0)
+	if !view.At(head).IsWater {
+		return 0
 	}
-	return mostToCount
+	if way := wayToAir(view, head); way != nil {
+		return len(way)
+	}
+	return farFromAir
 }
