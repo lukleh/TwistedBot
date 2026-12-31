@@ -8,13 +8,14 @@ from collections import Counter
 
 from . import gamedata, logbot
 from .collecting import pick_up
-from .digging import dig
+from .digging import dig, stand_still
+from .fops import TOLERANCE
 from .gridspace import GridSpace
 from .jobs import PATIENCE, Failed, Reason, alarm, skill
 from .moving import travel
 from .skills import hold_item
 from .sleeping import is_dark
-from .using import PAUSE, click, click_on, click_to_place, is_from_item, is_replaceable
+from .using import PAUSE, click, click_on, click_to_place, is_from_item, is_replaceable, reach
 
 log = logbot.getlogger("SHELTER")
 
@@ -34,39 +35,70 @@ BEFORE_ORDERS = -1  # but after every danger
 
 
 class Hut:
-    """What the bot has placed around itself. The grid takes a block out as soon as it changes, so what is left here is
-    its own, also when somebody has placed the same again."""
+    """What the bot has placed around itself, and only that. The grid takes a block out as soon as it changes, so what
+    is left here is its own, also when somebody has placed the same again. When the server sends the blocks again, as
+    after a new connection, those that are the same as before are still its own."""
 
-    def __init__(self, world, order):
+    def __init__(self, world, cell, order):
         self.grid, self.dimension = world.grid, world.dimension.name
+        self.cell = cell  # in which the bot stands
         self.order = order  # for which it stands, or None
-        self.is_ready = False
         self.blocks = {}  # coordinates: name
-        self.sent = {}  # coordinates: name and tick, of clicks without an answer
+        self.sent = {}  # coordinates: name, number and tick, of clicks without an answer
         self.retry_at = 0
-        self.watched = [self.blocks]
-        self.grid.watches.append(self.watched)
+        self.grid.kept.append(self.blocks)
 
-    def settle(self, world):
-        for place, (name, tick) in list(self.sent.items()):
-            if is_from_item(world, self.grid.get_state(*place.tuple), name):
-                self.blocks[place] = name
+    def on_answer(self, world, number):
+        """The changed blocks have come before. What is not there now was refused, and what comes later is
+        not its own."""
+        for place, (name, of_click, _) in list(self.sent.items()):
+            if of_click <= number:
                 del self.sent[place]
-            elif world.game_ticks - tick > MAX_WAIT_TICKS:
+                if world.grid.get_state(*place.tuple).name == name:
+                    self.blocks[place] = name
+
+    def look(self, world):
+        """Compares it with what the grid shows. Returns whether everything is known."""
+        if self.is_over(world):
+            return True
+        if self.grid is not world.grid:  # the answers to the last clicks are lost
+            self.stop_watching()
+            self.grid = world.grid
+            self.grid.kept.append(self.blocks)
+            self.blocks.update({place: name for place, (name, *_) in self.sent.items()})
+            self.sent.clear()
+        for place, (_, _, tick) in list(self.sent.items()):
+            if world.game_ticks - tick > MAX_WAIT_TICKS:
                 del self.sent[place]
+        seen = [place for place in self.blocks if self.grid.is_loaded(place.x, place.z)]
+        is_all = len(seen) == len(self.blocks)
+        for place in seen:
+            if self.grid.get_state(*place.tuple).name != self.blocks[place]:
+                del self.blocks[place]
+        return is_all and not self.sent
+
+    def is_closed(self, world):
+        """The bot is in it, and sees no opening."""
+        here = world.bot.bot_object.position.offset(dy=TOLERANCE).grid_shift()
+        return here == self.cell and not any(
+            world.grid.is_loaded(place.x, place.z) for place in openings(world.grid, self.cell))
 
     def is_wanted(self, world):
-        """While the order runs that has built it. Without an order until the morning."""
+        """While the order runs that has built it. Without an order until the morning, when it is closed."""
         command = world.bot.jobs.command
-        return self.order is command if command is not None else self.is_ready and is_dark(world.day_clock)
+        return self.order is command if command is not None else is_dark(world.day_clock) and self.is_closed(world)
 
     def is_over(self, world):
         """There is nothing left, or the bot is elsewhere."""
         here = world.bot.bot_object.position
-        return self.grid is not world.grid or not self.sent and all(place.distance(here) > FAR for place in self.blocks)
+        return self.dimension != world.dimension.name or all(
+            place.distance(here) > FAR for place in [*self.blocks, *self.sent])
+
+    def stop_watching(self):
+        self.grid.kept[:] = [blocks for blocks in self.grid.kept if blocks is not self.blocks]
 
     def forget(self, world):
-        self.grid.watches[:] = [watched for watched in self.grid.watches if watched is not self.watched]
+        self.stop_watching()
         world.bot.hut = None
 
 
@@ -146,16 +178,23 @@ async def take_shelter(job):
 
 async def build(job, cell):
     world, grid = job.world, job.world.grid
-    await travel(job, cell, comes_back=False)
+    await stand_in(job, cell)
     needed, have = blocks_for_hut(world, cell), sum(material_of(world).values())
     if have < needed:
         raise Failed(Reason.MISSING, f"I need {needed} blocks for my hut, such as planks, and have {have}")
-    if job.bot.hut is not None:
-        job.bot.hut.forget(world)
-    hut = job.bot.hut = Hut(world, job.order)
-    while places := openings(grid, cell):
+    hut = job.bot.hut
+    if hut is not None and hut.is_over(world):
+        hut.forget(world)
+        hut = None
+    if hut is None:
+        hut = job.bot.hut = Hut(world, cell, job.order)
+    hut.cell, hut.order = cell, job.order  # one that did not open is still its own
+    while True:
         if grid.standing_on(job.body.aabb) != cell:
             raise Failed(Reason.MOVED, "something has pushed me out of my hut")
+        places = openings(grid, cell)
+        if not places:
+            break
         place, roof = places[0], cell.offset(dy=2)
         if place != roof:
             await put(job, hut, place)
@@ -163,8 +202,17 @@ async def build(job, cell):
             await put(job, hut, support_for(world, roof), is_jumping=True)
         else:
             await put(job, hut, roof)
-    hut.is_ready = True
     log.msg(f"closed in at {cell}")
+
+
+async def stand_in(job, cell):
+    """With the whole body: after a way it slides on for a while, and the server places nothing into the bot."""
+    for _ in range(MAX_ATTEMPTS):
+        await travel(job, cell, comes_back=False)
+        await stand_still(job)
+        if GridSpace(job.world.grid).get_state_coords(cell).base_in(job.body.aabb):
+            return
+    raise Failed(Reason.MOVED, f"I cannot stand still at {cell}")
 
 
 def material_of(world):
@@ -187,27 +235,27 @@ def support_for(world, roof):
 
 async def put(job, hut, place, is_jumping=False):
     """From where the bot is. It sees the top of a wall only when it jumps."""
-    world = job.world
-    name = next(iter(material_of(world)), None)
-    if name is None:
-        raise Failed(Reason.MISSING, "I have no more blocks for my hut")
+    world, name, reason = job.world, None, None
 
     def find(eyes):
-        return click_to_place(world, eyes, place, name)
+        """Nothing when the bot holds something else by now."""
+        held = world.inventory.held_item
+        return click_to_place(world, eyes, place, name) if held is not None and held.name == name else None
 
     def on_sent():
-        hut.sent[place] = name, world.game_ticks
+        hut.sent[place] = name, job.bot.sequence, world.game_ticks
 
-    await hold_item(job, name)
-    reason = None
     for _ in range(MAX_ATTEMPTS):
+        name = next(iter(material_of(world)), None)
+        if name is None:
+            raise Failed(Reason.MISSING, "I have no more blocks for my hut")
+        await hold_item(job, name)
         try:
             if is_jumping:
                 await jump_until(job, lambda: find(job.body.position_eyelevel))
             await click(job, find, is_sneaking=not is_jumping, on_sent=on_sent)
         except Failed as e:
             reason = e
-        hut.settle(world)
         if is_from_item(world, world.grid.get_state(*place.tuple), name):
             await job.until(lambda: job.body.on_ground, JUMP_TICKS, Reason.MOVED, "nothing to stand on")
             return
@@ -230,9 +278,12 @@ async def jump_until(job, is_there):
 
 @alarm(urgency=BEFORE_ORDERS)
 def hut_in_the_way(world):
-    """In the morning, before every other order, and when it did not get ready, whatever the reason was."""
+    """In the morning, before every other order, and when it is not closed, whatever the reason is."""
     hut = world.bot.hut
-    if hut is None or hut.is_wanted(world) or hut.retry_at > world.game_ticks:
+    if hut is None:
+        return None
+    hut.look(world)
+    if hut.is_wanted(world) or hut.retry_at > world.game_ticks:
         return None
     return "open my hut"
 
@@ -243,43 +294,52 @@ async def open_hut(job):
     world, hut = job.world, job.bot.hut
     if hut is None:
         return
-    await job.until(lambda: hut.settle(world) or not hut.sent, MAX_WAIT_TICKS + 1, Reason.REFUSED,
-                    "the server does not answer")
+    was_busy, job.is_busy_with_itself = job.is_busy_with_itself, True  # it does not go to bed on the way
+    try:
+        for _ in range(MAX_WAIT_TICKS + 1):
+            if hut.look(world):
+                break
+            await job.tick()
+        if not hut.is_over(world):
+            for place in reversed(list(hut.blocks)):
+                await take_away(job, hut, place)
+            await pick_up_blocks(job, hut)
+    finally:
+        job.is_busy_with_itself = was_busy
     if not hut.is_over(world):
-        for place in reversed(list(hut.blocks)):
-            await take_away(job, hut, place)
-        await pick_up_blocks(job)
-    if hut.is_over(world):
-        hut.forget(world)
-        return
-    hut.order, hut.retry_at = None, world.game_ticks + PATIENCE
-    raise Failed(Reason.REFUSED, "I cannot open my hut")
+        hut.order, hut.retry_at = None, world.game_ticks + PATIENCE
+        raise Failed(Reason.REFUSED, "I cannot open my hut")
+    hut.forget(world)
+    if hut.is_closed(world):
+        job.say("I am shut in by blocks that are not mine")
+        raise Failed(Reason.BLOCKED, "there are blocks around me that are not mine")
 
 
 async def take_away(job, hut, place):
+    """From where the bot is, or, when something has pushed it out, from where it can reach the block."""
+    def find(eyes):
+        return click_on(job.world.grid, eyes, place)
+
     for _ in range(MAX_ATTEMPTS):
-        point = click_on(hut.grid, job.body.position_eyelevel, place)
-        if place not in hut.blocks or point is None:
+        if place not in hut.blocks:
             return
         try:
-            await dig(job, place, point.point, may_go_on=lambda: place in hut.blocks)
+            await reach(job, place, find, keep_out=[place.offset(dy=1)])
+            if (point := find(job.body.position_eyelevel)) is not None:
+                await dig(job, place, point.point, may_go_on=lambda: place in hut.blocks)
         except Failed as e:
             log.msg(e.detail)
             await job.wait(PAUSE)
 
 
-async def pick_up_blocks(job):
+async def pick_up_blocks(job, hut):
     await job.wait(WAIT_FOR_DROPS)
-    was_busy, job.is_busy_with_itself = job.is_busy_with_itself, True  # it does not go to bed on the way
-    try:
-        for entity in job.world.entities.near(job.body.position, DROPS_NEAR):
-            if entity.name == "item" and entity.data.get("item") and entity.data["item"].name in MATERIAL:
-                try:
-                    await pick_up(job, entity)
-                except Failed as e:
-                    log.msg(e.detail)
-    finally:
-        job.is_busy_with_itself = was_busy
+    for entity in job.world.entities.near(hut.cell.offset(0.5, 0, 0.5), DROPS_NEAR):
+        if entity.name == "item" and entity.data.get("item") and entity.data["item"].name in MATERIAL:
+            try:
+                await pick_up(job, entity)
+            except Failed as e:
+                log.msg(e.detail)
 
 
 @skill("stay in shelter", title=lambda world: "stay in my hut until the morning")

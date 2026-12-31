@@ -73,6 +73,10 @@ class Wanted:
             return state.block_id is not None and self.world.is_in_tag("block", state.block_id, self.name)
         return state.name == self.name
 
+    def kind_of_block(self, state):
+        """The item that comes from it, by the name of its stack."""
+        return state.name
+
     def state_ids(self):
         ids = set()
         for i, block in enumerate(gamedata.BLOCKS):
@@ -347,7 +351,9 @@ async def collect_from(job, wanted, count, blocks):
             log.msg(e.detail)
             await job.wait(PAUSE)
             continue
-        if blocks.trees.keys() - blocks.unreachable:
+        if why := blocks.why_no_more():
+            raise Failed(Reason.MISSING, f"I have {held} and {why}")
+        if blocks.has_some_without_room():
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
@@ -371,8 +377,16 @@ class Blocks:
 
     def may_break(self, block):
         """A log of a tree when there is room for it, or a leaf in the way. Nothing that holds something."""
-        has_room = block.coords in self.trees and self.wanted.has_room_for(block.state.name, self.lying)
-        return (has_room or is_grown_leaf(block.state)) and not holds_something(self.job.world, block.coords)
+        has_room = block.coords in self.trees and self.wanted.has_room_for(
+            self.wanted.kind_of_block(block.state), self.lying)
+        return (has_room or is_grown_leaf(block.state)) and not self.holds_something(block.coords)
+
+    def holds_something(self, coords):
+        return holds_something(self.job.world, coords)
+
+    def is_needed(self, coords):
+        """Whether some way would be closed without the block. Asked once, right before the bot digs it."""
+        return False
 
     def may_dig(self, coords):
         """The same, and it is not what the bot stands on. True has to hold in every tick of the digging."""
@@ -386,26 +400,40 @@ class Blocks:
         for number, coords in enumerate(list(self.trees)):
             state = self.trees.get(coords)
             if state is not None and coords not in self.unreachable:
-                if state.name not in fitting:
-                    fitting[state.name] = self.wanted.has_room_for(state.name, self.lying)
-                if fitting[state.name]:
+                kind = self.wanted.kind_of_block(state)
+                if kind not in fitting:
+                    fitting[kind] = self.wanted.has_room_for(kind, self.lying)
+                if fitting[kind]:
                     distances.append(((coords.x - x) ** 2 + (coords.y - y) ** 2 + (coords.z - z) ** 2, number, coords))
             if number % 100 == 99:
                 await self.job.pause()
         distances.sort()
         return [coords for *_, coords in distances]
 
+    def has_some_without_room(self):
+        """Asked when there is nothing more to dig."""
+        return bool(self.trees.keys() - self.unreachable)
+
     def are_far(self, nearest):
         return not nearest or distance_to_block(self.job.body.position_eyelevel, nearest[0]) > FAR
 
+    def why_no_more(self):
+        """What the bot needs to dig at all, or None."""
+
     async def pick_up(self, entity):
         await pick_up(self.job, entity)
+
+    async def go_to(self, cells, area):
+        await travel(self.job, cells, avoid=self.avoid, area=area)
+
+    async def look_around(self):
+        return await find_trees(self.job, self.wanted)
 
     async def dig_next(self, nearest):
         """Returns False when there is nothing more to dig, not even after another look around."""
         while True:
             if not nearest:
-                for tree in await find_trees(self.job, self.wanted):
+                for tree in await self.look_around():
                     self.trees.update(tree)
                 self.area = None
                 nearest = await self.remaining()
@@ -415,7 +443,7 @@ class Blocks:
             if cells:
                 area = Area()
                 try:
-                    await travel(self.job, set().union(*cells.values()), avoid=self.avoid, area=area)
+                    await self.go_to(set().union(*cells.values()), area)
                 except Failed as e:
                     if e.reason is not Reason.NO_PATH:
                         raise
@@ -442,11 +470,11 @@ class Blocks:
         cells = {}
         for coords in nearest:
             found = set()
-            if not holds_something(self.job.world, coords):
+            if not self.holds_something(coords):
                 for cell in cells_to_dig_from(self.job.world.grid, coords, self.may_break, among):
                     if cell is None:
                         await self.job.pause()
-                    elif (cell, coords) not in self.useless:
+                    elif (cell, coords) not in self.useless and self.may_dig_from(cell, coords):
                         found.add(cell)
             if found:
                 cells[coords] = found
@@ -455,6 +483,9 @@ class Blocks:
             if len(cells) == NEAREST_BLOCKS:
                 break
         return cells
+
+    def may_dig_from(self, cell, coords):
+        return True
 
     async def dig_one_of(self, cells):
         """One of the blocks that can be dug from the cell where the bot is, with what is before it."""
@@ -475,13 +506,16 @@ class Blocks:
             if aim is None:
                 break
             hit, point = aim
+            if self.is_needed(hit.coords):
+                self.unreachable.add(coords)
+                return
             is_ours = hit.coords in self.trees
             await dig(self.job, hit.coords, point, functools.partial(self.may_dig, hit.coords))
             self.cut += is_ours
             if hit.coords == coords:
                 return
             if is_ours:
-                self.lying[hit.state.name] += 1
+                self.lying[self.wanted.kind_of_block(hit.state)] += 1
         self.useless.add((cell, coords))
         raise Failed(Reason.BLOCKED, f"something is before the block at {coords}")
 

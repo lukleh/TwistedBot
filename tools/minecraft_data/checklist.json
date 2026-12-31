@@ -585,7 +585,11 @@
   "first": true
  },
  "move: digging a way: stairs down and up, not into lava or a cave": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_gets_stone_out_of_a_hill",
+   "test_mines_beside_what_flows"
+  ]
  },
  "move: gliding with elytra, faster with rockets": {},
  "move: riptide: flying with a trident in water or rain": {},
@@ -703,7 +707,12 @@
   "first": true
  },
  "live: wood, stone and coal: find them": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_brings_logs",
+   "test_gets_coal_from_a_wall",
+   "test_gets_stone_out_of_a_hill"
+  ]
  },
  "live: ores: at which height, in caves and by digging": {},
  "live: speed of breaking: tool, effects, slower under water and in the air": {},

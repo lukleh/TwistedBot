@@ -12,8 +12,8 @@ class Bring(PluginChatBase):
 
     @property
     def help(self):
-        return ("bring you logs from trees, or what animals drop, for example 'bring 10 logs', "
-                "'bring 5 birch logs', 'bring 5 beef' or 'bring 5 meat'")
+        return ("bring you logs from trees, what is in the ground, or what animals drop, for example 'bring 10 logs', "
+                "'bring 5 birch logs', 'bring 20 cobblestone', 'bring 5 beef' or 'bring 5 meat'")
 
     def command(self, verb, args):
         if len(args) < 2 or not (args[0].isascii() and args[0].isdigit() and 0 < int(args[0]) <= MAX_COUNT):
@@ -23,7 +23,8 @@ class Bring(PluginChatBase):
         if what == "log":
             what = "logs"
         elif what not in SPECIAL and (not what.endswith("_log") or what not in gamedata.ITEM_IDS):
-            self.send_chat_message("I can only bring logs so far, and what animals drop, like beef")
+            self.send_chat_message("I can only bring logs so far, what is in the ground, like cobblestone, "
+                                   "and what animals drop, like beef")
             return
         self.world.bot.jobs.order("bring", what=what, count=int(args[0]))
 

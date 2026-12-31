@@ -152,7 +152,8 @@ def cells_beside(grid, coords):
 
 
 def is_in(grid, body, cell):
-    return cell.base_in(body.aabb) and grid.standing_on(body.aabb) is not None
+    """Not only above or below it: a fall from there could hurt."""
+    return cell.base_in(body.aabb) and grid.standing_on(body.aabb) == cell.coords
 
 
 def comes_to(grid, body, cell):
@@ -358,6 +359,11 @@ class Step:
         elif self.is_on_ice:  # do not slide to the side
             direction = self.bot.physics.keys_to_stop_at(b_obj, x + self.step[0], z + self.step[1])
         b_obj.direction = direction
-        # not down a step: it would jump over what is narrow there, or into what is behind it
-        b_obj.is_sprinting = (self.sprints and not self.has_to_brake
-                              and self.target_state.platform_y >= self.start_state.platform_y)
+        b_obj.is_sprinting = self.sprints and not self.has_to_brake and not self._goes_down()
+
+    def _goes_down(self):
+        """Here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it."""
+        states = [self.start_state, self.target_state]
+        if self.following_coords is not None:
+            states.append(GridSpace(self.world.grid, self.start_coords).get_state_coords(self.following_coords))
+        return any(after.platform_y < before.platform_y for before, after in itertools.pairwise(states))

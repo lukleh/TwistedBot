@@ -16,7 +16,7 @@ MAX_CELLS = 5000  # that it looks at: about 35 blocks to each side
 MIN_GAIN = 8  # blocks from all places where it has been
 MAX_LANDING_TICKS = 100
 SEEN_EVERY = 8  # blocks of the way
-MAX_INTERRUPTIONS = 5  # by dangers
+MAX_ATTEMPTS = 5  # when a danger moves the bot or the place is flooded
 CELLS_AT_ONCE = 20  # before others get a chance to run
 
 
@@ -25,20 +25,24 @@ async def explore(job):
     """One leg, to the place that is the farthest from all where it has been. From there the bot can come back, unless
     it has been everywhere else: then it also jumps down from a ledge or a treetop."""
     await job.look_after_itself()
+    grid = job.world.grid
     places = job.bot.explored.setdefault(job.world.dimension.name, [])
     has_got_out = False
-    for _ in range(MAX_INTERRUPTIONS):
-        try:
-            path = await way_to_new_place(job, places)
-        except Failed as e:
-            start = job.world.grid.standing_on(job.body.aabb)
-            if e.reason is not Reason.NO_PATH or has_got_out or start is None or job.bot.no_way_from != start:
-                raise
-            has_got_out = True
-            await job.look_after_itself()  # it can cut a way out
-            if job.world.grid.standing_on(job.body.aabb) == start:
-                raise
+    for _ in range(MAX_ATTEMPTS):
+        await job.until(lambda: grid.standing_on(job.body.aabb), MAX_LANDING_TICKS, Reason.MOVED, "in the air")
+        await get_free(job)
+        start = grid.standing_on(job.body.aabb)
+        path = await way_to_new_place(job, start, places)
+        if start != grid.standing_on(job.body.aabb):
+            log.msg("moved during the search")
             continue
+        if path is None:
+            if not has_got_out and job.bot.no_way_from == start:
+                has_got_out = True
+                await job.look_after_itself()  # it can cut a way out
+                if start != grid.standing_on(job.body.aabb):
+                    continue
+            raise Failed(Reason.NO_PATH, "there is nowhere to go from here")
         log.msg(f"explore from {path[0]} to {path[-1]}")
         interruptions = job.interruptions
         try:
@@ -47,26 +51,27 @@ async def explore(job):
             if job.interruptions == interruptions:
                 raise
             log.msg("a danger came")
-            await job.until(lambda: job.world.grid.standing_on(job.body.aabb), MAX_LANDING_TICKS, Reason.MOVED,
-                            "in the air")
         else:
-            return
+            if is_land(GridSpace(grid).get_state_coords(path[-1])):
+                return
+            log.msg("the place is not on land any more")
         finally:  # also when it did not get there, so that it goes to another side next time
             places += [*path[::SEEN_EVERY], path[-1]]
-    raise Failed(Reason.STUCK, "there are too many dangers on the way")
+    raise Failed(Reason.STUCK, "too much has changed on the way")
 
 
-async def way_to_new_place(job, places):
-    await get_free(job)
-    start = job.world.grid.standing_on(job.body.aabb)
-    if start is None:
-        raise Failed(Reason.MOVED, "in the air")
-    for known in (places, []):  # when it has been everywhere, it goes where it was the longest ago
+def is_land(state):
+    return state.can_stand and not state.block.is_water
+
+
+async def way_to_new_place(job, start, places):
+    """When it has been everywhere, it goes where it was the longest ago."""
+    for known in (places, []):
         for comes_back in (True, False):
             if path := await way_to_farthest(job, start, known, comes_back):
                 return path
         places.clear()
-    raise Failed(Reason.NO_PATH, "there is nowhere to go from here")
+    return None
 
 
 async def way_to_farthest(job, start, places, comes_back=True):
@@ -82,7 +87,7 @@ async def way_to_farthest(job, start, places, comes_back=True):
         closed.add(current)
         here = space.get_state_coords(current)
         gain = min(math.hypot(current.x - place.x, current.z - place.z) for place in [start, *places])
-        if here.can_stand and not here.block.is_water and gain >= MIN_GAIN and gain > most:
+        if is_land(here) and gain >= MIN_GAIN and gain > most:
             best, most = current, gain
         for state in space.neighbours_of(current):
             total = cost + edge_cost(current, state.coords) + config.COST_WATER * state.block.is_water

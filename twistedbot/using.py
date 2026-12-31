@@ -207,20 +207,20 @@ def is_harmless(item):
     return item is None or item.name.endswith(("_pickaxe", "_sword"))
 
 
-async def free_hand(job):
+async def free_hand(job, may_hold=is_harmless):
     """A block that does nothing with the click leaves it to the item, which would be placed there or used."""
     inventory = job.world.inventory
-    if is_harmless(inventory.held_item):
+    if may_hold(inventory.held_item):
         return
     row = inventory.slots[FIRST_ACTIVE_SLOT:OFFHAND_SLOT]
-    slot = next((i for i, item in enumerate(row) if is_harmless(item)), None)
+    slot = next((i for i, item in enumerate(row) if may_hold(item)), None)
     if slot is not None:
         inventory.hold_slot(FIRST_ACTIVE_SLOT + slot)
         return
     if None not in inventory.slots[MAIN_SLOT:FIRST_ACTIVE_SLOT]:
         raise Failed(Reason.REFUSED, "I have no free hand and no room for what I hold")
     inventory.hold_slot(inventory.slots.index(None, MAIN_SLOT))
-    await job.until(lambda: is_harmless(inventory.held_item), MAX_ANSWER_TICKS, Reason.REFUSED,
+    await job.until(lambda: may_hold(inventory.held_item), MAX_ANSWER_TICKS, Reason.REFUSED,
                     "the server did not let me free my hand")
 
 

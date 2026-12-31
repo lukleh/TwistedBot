@@ -36,6 +36,7 @@ class Grid:
     def __init__(self):
         self.chunks = {}
         self.watches = []
+        self.kept = []  # also dicts by coordinates; of these only a change takes a block out, not a chunk that has gone
 
     def is_loaded(self, x, z):
         return (x >> 4, z >> 4) in self.chunks
@@ -59,9 +60,9 @@ class Grid:
         chunk = self.chunks.get((x >> 4, z >> 4))
         if chunk is None:
             return
-        if self.watches and chunk.get(x, y, z) != state_id:
+        if (self.watches or self.kept) and chunk.get(x, y, z) != state_id:
             coords = utils.Vector(x, y, z)
-            for places in self.watched_places():
+            for places in [*self.watched_places(), *self.kept]:
                 places.pop(coords, None)
         chunk.set(x, y, z, state_id)
 
