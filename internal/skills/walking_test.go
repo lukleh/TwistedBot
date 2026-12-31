@@ -172,13 +172,16 @@ func TestWayIsClosedMeanwhile(t *testing.T) {
 		protocol.AddEntity{Entity: 5, UUID: wire.UUID{1}, Type: 0, Position: middle(from.Offset(0, 0, 20))})
 	player := g.Entities.Get(5)
 	player.Name, player.Username = "player", "Boss"
+	quiet := runtime.NumGoroutine()
 	g.Jobs.Give(Follow(g.Bot))
 	for range 30 {
 		g.Tick()
+		waitForSearch(quiet)
 	}
 	testworld.Fill(world, from.Offset(-1, 0, 10), from.Offset(6, 2, 10), "stone")
 	for range 400 {
 		g.Tick()
+		waitForSearch(quiet)
 	}
 	if distance := g.Body.Position.Distance(player.Position()); distance > 3.5 || distance < 1 {
 		t.Error("too far or too near:", distance, g.Body.Position)
