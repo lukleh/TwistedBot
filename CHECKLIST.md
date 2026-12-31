@@ -8,9 +8,9 @@ Done means that a test on the official server shows it. Things that work alike s
 
 | | done | to do | left out |
 |---|---:|---:|---:|
-| Own body and inventory | 6 | 13 | 0 |
+| Own body and inventory | 8 | 11 | 0 |
 | Moving | 5 | 20 | 0 |
-| Fighting | 0 | 30 | 0 |
+| Fighting | 2 | 28 | 0 |
 | What happens by itself | 1 | 32 | 0 |
 | Living from the world | 0 | 22 | 0 |
 | Redstone and machines | 0 | 7 | 0 |
@@ -25,14 +25,14 @@ Done means that a test on the official server shows it. Things that work alike s
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
 | Windows | 4 | 22 | 0 |
 | Recipes, by type | 3 | 19 | 0 |
-| Blocks that act on who touches them | 1 | 35 | 0 |
+| Blocks that act on who touches them | 2 | 34 | 0 |
 | Blocks that react to a hit or a projectile | 0 | 14 | 0 |
 | Blocks that give a redstone signal | 0 | 17 | 0 |
 | Effects | 0 | 39 | 2 |
-| Kinds of damage | 0 | 49 | 2 |
+| Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 11 | 39 | 19 |
-| **All** | **55** | **712** | **53** |
+| What a client can tell the server | 13 | 37 | 19 |
+| **All** | **66** | **701** | **53** |
 
 ## Own body and inventory
 
@@ -46,8 +46,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] health: comes back when not hungry *first*
 - [ ] hunger: work makes hungry, eat in time, cannot sprint when hungry *first*
 - [x] breath: stay up when idle in deep water
-- [ ] breath: come up in time when diving *first*
-- [ ] burning: get out of the fire, water puts it out *first*
+- [x] breath: come up in time when diving *first*
+- [x] burning: get out of the fire, water puts it out *first*
 - [ ] freezing in powder snow, leather armour protects
 - [ ] experience: collect it, levels pay for enchanting and the anvil
 - [x] sleeping: in the dark, not with monsters near, skips the night *first*
@@ -86,7 +86,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 ## Fighting
 
-- [ ] charge of a blow: wait until it is full *first*
+- [x] charge of a blow: wait until it is full *first*
 - [ ] critical hit while falling, sweep of a sword, knockback of a sprint
 - [ ] short protection after each hit
 - [ ] shield: blocks from the front, an axe disables it
@@ -97,7 +97,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] trident: throw it and get it back
 - [ ] monsters that walk up: zombie, spider *first*
 - [ ] monsters that shoot: skeleton, take cover *first*
-- [ ] creeper: get away before it explodes *first*
+- [x] creeper: get away before it explodes *first*
 - [ ] enderman: do not look at it *first*
 - [ ] witch, slime, silverfish, phantom, drowned
 - [ ] animals that can hurt: wolf, bee, goat, polar bear, llama
@@ -636,7 +636,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 ## Blocks that act on who touches them
 
-- [ ] base fire: fire, soul_fire
+- [x] base fire: fire, soul_fire
 - [ ] base pressure plate: acacia_pressure_plate, bamboo_pressure_plate, birch_pressure_plate, cherry_pressure_plate and 13 more
 - [ ] big dripleaf
 - [ ] brittle ice
@@ -762,7 +762,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] campfire
 - [ ] cramming
 - [ ] dragon breath
-- [ ] drown *first*
+- [x] drown *first*
 - [ ] dry out
 - [ ] ender pearl
 - [ ] explosion *first*
@@ -777,17 +777,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] generic (left out: only an operator or creative mode)
 - [ ] generic kill (left out: only an operator or creative mode)
 - [ ] hot floor
-- [ ] in fire *first*
+- [x] in fire *first*
 - [ ] in wall *first*
 - [ ] indirect magic
-- [ ] lava *first*
+- [x] lava *first*
 - [ ] lightning bolt
 - [ ] mace smash
 - [ ] magic
 - [ ] mob attack *first*
 - [ ] mob attack no aggro
 - [ ] mob projectile *first*
-- [ ] on fire *first*
+- [x] on fire *first*
 - [ ] out of world
 - [ ] outside border
 - [ ] player attack
@@ -857,7 +857,7 @@ Done means that a test on the official server shows it. Things that work alike s
 ## What a client can tell the server
 
 - [x] accept teleportation
-- [ ] attack *first*
+- [x] attack *first*
 - [ ] block entity tag query (left out: only an operator or creative mode)
 - [ ] bundle item selected
 - [ ] change difficulty (left out: only an operator or creative mode)
@@ -923,5 +923,5 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] spectator action (left out: only an operator or creative mode)
 - [ ] teleport to entity (left out: only an operator or creative mode)
 - [ ] test instance block action (left out: only an operator or creative mode)
-- [ ] use item *first*
+- [x] use item *first*
 - [x] use item on *first*
