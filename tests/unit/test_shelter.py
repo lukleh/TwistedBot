@@ -2,12 +2,13 @@
 
 import pytest
 from builder import fill, find_state
-from fakes import stack
+from fakes import said, stack
 from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 from test_using import UsingServer
 
 from twistedbot import shelter, wire
+from twistedbot.digging import tool_rules
 from twistedbot.jobs import Reason
 from twistedbot.utils import Vector
 
@@ -23,18 +24,20 @@ class HutServer(DiggingServer):
         inventory = self.world.inventory
         for name, body in self.protocol.sent[self.seen:]:
             if name == "use_item_on":
-                item, before = inventory.held_item, len(self.using.clicks)
+                item, before = inventory.held_item, len(self.using.changed)
                 self.using.click(wire.Reader(body))
-                if len(self.using.clicks) > before and self.using.allows:
+                if len(self.using.changed) > before:
                     slot = inventory.find_item(item.name)
                     inventory.set_slot(0, slot, stack(item.name, item.count - 1) if item.count > 1 else None)
         super().tick()
 
     def break_block(self, coords, state):
         super().break_block(coords, state)
-        if state.name in shelter.MATERIAL and "stone" not in state.name:  # that needs a pickaxe
-            here = self.world.bot.bot_object.position  # they fly a little away from there
-            self.drop(state.name, Vector(coords[0] * 2 + 1 - here.x, 1.0, coords[2] * 2 + 1 - here.z))
+        if state.name in shelter.MATERIAL and tool_rules(self.world, state, self.world.inventory.held_item)[1]:
+            here = self.world.bot.bot_object.position  # they fly a little away from there, at most a block
+            x, z = (middle + max(-1, min(1, middle - from_)) for middle, from_ in (
+                (coords[0] + 0.5, here.x), (coords[2] + 0.5, here.z)))
+            self.drop(state.name, Vector(x, 1.0, z))
 
 
 @pytest.fixture
@@ -198,7 +201,7 @@ def test_nothing_is_left_of_a_hut_that_did_not_get_ready(field, server, ends):  
     else:
         field.bot.jobs.order("nothing")
     idle(field, server, 1500)
-    assert count(field) == 0 and field.bot.hut is None and field.grid.watches == []
+    assert count(field) == 0 and field.bot.hut is None and field.grid.watches == field.grid.kept == []
 
 
 def test_the_answer_comes_after_the_end(field, server):  # noqa: F811
@@ -287,3 +290,209 @@ def test_every_night(field, server):  # noqa: F811
         field.day_clock.set(NOON, 0, 0)
         idle(field, server, 1500)
         assert held(field) == 10
+
+
+@pytest.mark.parametrize("name", ["cobblestone", "cobbled_deepslate", "netherrack"])
+def test_stone_is_lost_without_a_pickaxe(field, server, name):  # noqa: F811
+    field.inventory.set_slot(0, 36, stack(name, 12))
+    order(field, server, "take shelter")
+    order(field, server, "nothing", 4000)
+    assert count(field, name) == 0 and held(field, name) == 2
+
+
+def build_until(field, server, clicks):  # noqa: F811
+    field.bot.jobs.order("take shelter")
+    play(field, server, 1500, until=lambda: len(server.using.clicks) >= clicks)
+    assert len(server.using.clicks) == clicks
+
+
+def test_somebody_else_places_after_a_refusal(field, server):  # noqa: F811
+    """The server has answered the click and there was nothing. What comes later is not from the bot."""
+    server.using.allows = False
+    build_until(field, server, 1)
+    place = shelter.openings(field.grid, cell(field))[0]
+    play(field, server, 2)
+    assert field.bot.acknowledged and field.grid.get_state(*place.tuple).is_air
+    field.grid.change_block(*place.tuple, find_state("oak_planks"))
+    server.using.allows = True
+    play(field, server, 1500)
+    assert is_closed(field) and held(field) == 3
+    order(field, server, "nothing")
+    idle(field, server, 1500)
+    assert field.grid.get_state(*place.tuple).name == "oak_planks" and count(field) == 1 and held(field) == 12
+
+
+def reconnect(field, position=(0.5, 1, 0.5), changes=(), missing=()):  # noqa: F811
+    """The server sends everything again, also what has changed in the meantime. Some chunks come later."""
+    old, slots, protocol, eid = field.grid, field.inventory.slots, field.protocol, field.bot.eid
+    field.on_connection_lost()
+    field.dimension_change("overworld", 0)
+    field.protocol, field.logged_in, field.bot.eid, field.inventory.slots = protocol, True, eid, slots
+    for place, name in changes:
+        old.chunks[place.x >> 4, place.z >> 4].set(*place.tuple, find_state(name))
+    for key, chunk in old.chunks.items():
+        if key not in missing:
+            field.grid.load_chunk(chunk)
+    field.bot.new_location(Vector(*position), Vector(0, 0, 0), 0, 0)
+    field.bot.bot_object.on_ground = True
+    return old
+
+
+def test_stays_in_after_a_new_connection(field, server):  # noqa: F811
+    """And comes out in the morning, with its blocks."""
+    order(field, server, "take shelter")
+    reconnect(field)
+    idle(field, server, 600)
+    assert is_closed(field) and count(field) == 10 and field.bot.hut is not None
+    field.day_clock.set(NOON, 0, 0)
+    idle(field, server, 1500)
+    assert count(field) == 0 and held(field) == 12 and field.bot.hut is None
+
+
+def test_leaves_what_has_changed_while_it_was_away(field, server):  # noqa: F811
+    order(field, server, "take shelter")
+    place = list(field.bot.hut.blocks)[2]
+    reconnect(field, changes=[(place, "dirt")])
+    order(field, server, "nothing")
+    idle(field, server, 1500)
+    assert field.grid.get_state(*place.tuple).name == "dirt" and count(field) == 0 and held(field) == 11
+
+
+def test_wall_that_the_server_sends_later(field, server):  # noqa: F811
+    """What the bot does not see yet is neither open nor somebody else's."""
+    order(field, server, "take shelter")
+    old = reconnect(field, missing=[(-1, 0)])
+    idle(field, server, 100)
+    assert sum(name == "player_action" for name, _ in field.protocol.sent) == 0
+    field.grid.load_chunk(old.chunks[-1, 0])
+    idle(field, server, 100)
+    assert is_closed(field) and count(field) == 10
+    field.day_clock.set(NOON, 0, 0)
+    idle(field, server, 1500)
+    assert count(field) == 0 and field.bot.hut is None
+
+
+def test_waits_for_the_whole_hut_before_it_opens_it(field, server):  # noqa: F811
+    order(field, server, "take shelter")
+    old = reconnect(field, missing=[(-1, 0)])
+    field.bot.jobs.order("nothing")
+    play(field, server, 100)
+    assert server.broken == [] and count(field) == 8
+    field.grid.load_chunk(old.chunks[-1, 0])
+    play(field, server, 1500, until=lambda: field.bot.jobs.job and field.bot.jobs.job.order.is_command)
+    assert count(field) == 0 and field.bot.hut is None
+
+
+def test_chunk_that_the_server_sends_again(field, server):  # noqa: F811
+    order(field, server, "take shelter")
+    chunk = field.grid.chunks[0, 0]
+    field.grid.unload_chunk(0, 0)
+    field.grid.load_chunk(chunk)
+    field.day_clock.set(NOON, 0, 0)
+    idle(field, server, 1500)
+    assert count(field) == 0 and field.bot.hut is None
+
+
+def test_new_connection_while_it_builds(field, server):  # noqa: F811
+    """Right after a click, whose answer is lost. The order goes on with the same hut."""
+    build_until(field, server, 3)
+    server.using.answers = False
+    play(field, server, 60, until=lambda: len(server.using.clicks) == 4)
+    assert len(field.bot.hut.blocks) == 3 and count(field) == 4
+    reconnect(field)
+    server.using.answers = True
+    play(field, server, 1500)
+    assert is_closed(field) and count(field) == 10
+    field.day_clock.set(NOON, 0, 0)
+    idle(field, server, 1500)
+    assert count(field) == 0 and held(field) == 12
+
+
+def test_says_that_others_have_shut_it_in(field, server):  # noqa: F811
+    """It does not dig what is not its own, and the order runs."""
+    order(field, server, "take shelter")
+    for place in list(field.bot.hut.blocks):
+        field.grid.change_block(*place.tuple, 0)
+        field.grid.change_block(*place.tuple, find_state("cobblestone"))
+    outcome = order(field, server, "hold item", item_name="oak_planks")
+    assert outcome.reason is None and server.broken == [] and field.bot.hut is None
+    outcome = next(outcome for outcome in field.bot.jobs.history if outcome.skill == "open my hut")
+    assert outcome.reason is Reason.BLOCKED and "not mine" in outcome.detail
+    assert any("not mine" in text for text in said(field))
+
+
+def test_second_shelter_when_the_first_does_not_open(field, server):  # noqa: F811
+    """It is still the same hut."""
+    order(field, server, "take shelter")
+    server.allows = False
+    assert order(field, server, "take shelter", 4000).reason is None and is_closed(field)
+    server.allows = True
+    field.day_clock.set(NOON, 0, 0)
+    idle(field, server, 3000)
+    assert count(field) == 0 and field.bot.hut is None and held(field) == 12
+
+
+@pytest.mark.parametrize("ends", ["stop", "refused"])
+def test_hut_that_is_partly_open_at_night(field, server, ends):  # noqa: F811
+    """Nothing keeps the bot safe there any more. It takes away the rest without an order, still at night."""
+    field.inventory.set_slot(0, 20, stack("stick"))
+    order(field, server, "take shelter")
+    field.bot.jobs.order("hold item", item_name="stick")
+    play(field, server, 1500, until=lambda: len(server.broken) == 4)
+    assert count(field) == 6
+    if ends == "stop":
+        field.bot.jobs.stop()
+    else:
+        server.allows = False
+        play(field, server, 6000)
+        assert field.bot.jobs.command is None and count(field) == 6
+        server.allows = True
+    idle(field, server, 2500)
+    assert count(field) == 0 and field.bot.hut is None and held(field) == 12
+
+
+@pytest.mark.parametrize("clicks", [6, 10])
+def test_pushed_out_of_the_hut(field, server, clicks):  # noqa: F811
+    """Also right after the last click. It takes away what it has built, and builds where it is now or there again."""
+    build_until(field, server, clicks)
+    field.bot.bot_object.set_xyz(3.5, 1, 0.5)
+    play(field, server, 4000)
+    assert field.bot.jobs.history[-1].reason is None and is_closed(field) and count(field) == 10
+    field.day_clock.set(NOON, 0, 0)
+    idle(field, server, 1500)
+    assert count(field) == 0 and field.bot.hut is None and held(field) == 12
+
+
+@pytest.mark.parametrize("name", ["dirt", "cobblestone"])
+def test_holds_something_else_before_the_click(field, server, name):  # noqa: F811
+    """The server has changed it while the bot was turning. The bot places only what it knows about."""
+    build_until(field, server, 4)
+    field.inventory.set_slot(0, 37, stack(name, 1))
+    turn, turns = field.bot.turn_to_point, []
+
+    def turn_and_change(body, point):
+        turn(body, point)
+        if not turns:
+            turns.append(point)
+            field.updates.on_set_held_slot(1)
+    field.bot.turn_to_point = turn_and_change
+    play(field, server, 60, until=lambda: turns)
+    play(field, server, 60, until=lambda: len(server.using.clicks) >= 5)
+    assert turns and len(server.using.clicks) == 5
+    field.bot.jobs.stop()
+    idle(field, server, 1500)
+    assert count(field) == count(field, name) == 0 and held(field) == 12 and held(field, name) == 1
+
+
+def test_slides_into_the_cell(field, server, monkeypatch):  # noqa: F811
+    """The server places nothing into the bot, so it has to stand in the cell with its whole body."""
+    travel, ways = shelter.travel, []
+
+    async def travel_fast(job, cell):
+        await travel(job, cell)
+        if not ways:
+            job.body.velocities = Vector(0, 0, -0.2)
+        ways.append(cell)
+    monkeypatch.setattr(shelter, "travel", travel_fast)
+    assert order(field, server, "take shelter").reason is None
+    assert is_closed(field) and count(field) == 10 and len(server.using.clicks) == 10

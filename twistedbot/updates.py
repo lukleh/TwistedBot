@@ -266,6 +266,8 @@ class Updates:
 
     def on_block_changed_ack(self, sequence):
         self.world.bot.acknowledged = sequence
+        if self.world.bot.hut is not None:
+            self.world.bot.hut.on_answer(self.world, sequence)
 
     # ---- inventory
 
