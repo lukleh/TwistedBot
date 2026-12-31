@@ -7,7 +7,8 @@
     min         how long the log is, in minutes
     deaths      how often it died
     hits        how often something has hit it
-    stood%      part of the time in which it stood for two seconds and more, without the nights
+    stood%      part of the time in which it stood for two seconds and more, without the nights;
+                the Go bot leaves out the time in which its hands get on with something
     longest     the longest time that it stood, in seconds
     slow        searches for a way that took more than five seconds
     failed%     part of the steps of its plans that did not work

@@ -119,6 +119,10 @@ func looksAt(b *bot.Bot, cell geom.Cell) bool {
 // Done when the server says that the block is not there. It asks in every tick whether it may go on, because anything can
 // change while it turns, takes a tool and digs.
 func dig(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
+	described(j, "dig", cell, "", func() { digAt(j, cell, point, mayGoOn) })
+}
+
+func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 	b := j.Bot
 	state := b.Grid.At(cell)
 	defer j.Doing("dig %s at %v", state.Name, cell)()

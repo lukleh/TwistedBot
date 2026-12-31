@@ -117,7 +117,7 @@ func (d design) sites(ctx context.Context, view *grid.View, rules buildingRules,
 	if d.turns {
 		ways = sidesOfCell[:]
 	}
-	for place := range path.Flood(ctx, view, path.Query{Start: start, MaxCells: mostSiteCells}).All() {
+	for place := range path.Flood(ctx, view, path.Query{Start: start, MaxCells: mostSiteCells, For: "a place to build"}).All() {
 		distance := place.Cell.Distance(start)
 		if !place.CanStand || distance > mostSiteWay {
 			continue

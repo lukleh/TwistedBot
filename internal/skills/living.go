@@ -143,6 +143,7 @@ func liveOn(j *bot.Job) {
 	made := makePlan(j, nil)
 	step, ok := made.Next()
 	if !ok {
+		defer j.Doing("rest, there is nothing that I could do now")()
 		j.Wait(restTicks)
 		return
 	}
@@ -190,6 +191,7 @@ func makePlan(j *bot.Job, goals []string) *plan.Plan {
 		planningLog.Msg("bug %s", bug)
 	}
 	planningLog.Msg("plan: %v; %d ways in %.1f ms", made, made.Trials, took.Seconds()*1000)
+	describePlan(made, question, took)
 	return made
 }
 

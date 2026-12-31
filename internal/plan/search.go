@@ -17,6 +17,7 @@ type search[W any] struct {
 	trials  int // for the goal: wool can be dyed in endless ways
 	all     int
 	bugs    []string
+	tried   []Tried
 }
 
 func newSearch[W any](ctx context.Context, p *Planner[W], w W, q Question) *search[W] {
@@ -63,9 +64,12 @@ func (s *search[W]) reach(d *Draft, name string) *Draft {
 	var best *Draft
 	limit := math.MaxInt
 	for _, way := range s.ask(name, func() []Way { return s.goals[at].ways(s.facts) }) {
+		ticks := -1
 		if trial := s.follow(d.copy(), way, nil, limit); trial != nil {
 			best, limit = trial, trial.ticks
+			ticks = trial.ticks
 		}
+		s.tried = append(s.tried, Tried{name, way, ticks})
 	}
 	return best
 }

@@ -145,9 +145,14 @@ func Place(item string, cell geom.Cell) bot.Order {
 // place it sneaking, because otherwise the bot would open a chest or a door that it clicks on.
 func place(j *bot.Job, item string, cell geom.Cell) {
 	defer j.Doing("place %s at %v", item, cell)()
-	b := j.Bot
-	replaces := replaceableBlocks(b)
+	replaces := replaceableBlocks(j.Bot)
 	find := toPlace(cell, item, replaces)
+	described(j, "place", cell, item, func() { placeWith(j, item, cell, find, replaces) })
+	j.Wait(pauseTicks)
+}
+
+func placeWith(j *bot.Job, item string, cell geom.Cell, find finder, replaces replaceable) {
+	b := j.Bot
 	again(j, func() {
 		if before := b.Grid.At(cell); !replaces.isFor(before, item) {
 			routine.Fail(routine.Blocked, "there is %s at %v", before.Name, cell)
@@ -162,7 +167,6 @@ func place(j *bot.Job, item string, cell geom.Cell) {
 			routine.Fail(routine.Refused, "the server did not let me place %s at %v", item, cell)
 		}
 	})
-	j.Wait(pauseTicks)
 }
 
 // ---- using a block
