@@ -6,6 +6,8 @@ from builder import fill, make_grid
 
 from twistedbot.axisbox import AABB
 from twistedbot.gridspace import GridSpace
+from twistedbot.mining import Dug
+from twistedbot.utils import Vector
 
 KINDS = [("stone", {}), ("oak_fence", {}), ("oak_slab", {"type": "bottom"}), ("oak_slab", {"type": "top"}),
          ("white_carpet", {}), ("short_grass", {}), ("lantern", {}), ("oak_stairs", {}), ("lava", {}), ("ladder", {})]
@@ -47,3 +49,11 @@ def test_what_a_space_remembers_does_not_change_its_answers():
         assert ways == [there.coords for there in fresh.neighbours_of(state.coords)]
         found += len(ways)
     assert found > 500
+
+
+def test_free_where_it_only_thinks_that_it_has_dug():
+    grid = make_grid(radius=1)
+    fill(grid, (3, 1, 3), (3, 2, 3), "stone")
+    box = AABB(3.2, 1, 3.2, 3.8, 2.8, 3.8)
+    assert not grid.is_free(box) and not Dug(grid, [Vector(3, 1, 3)]).is_free(box)
+    assert Dug(grid, [Vector(3, 1, 3), Vector(3, 2, 3)]).is_free(box)
