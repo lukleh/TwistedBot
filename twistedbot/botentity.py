@@ -1,3 +1,5 @@
+import math
+
 from . import (  # noqa: F401, they register what the bot can do
     collecting,
     crafting,
@@ -26,6 +28,9 @@ log = logbot.getlogger("BOT_ENTITY")
 
 RESPAWN_DELAY = 2.0
 TOO_HUNGRY_TO_SPRINT = 6
+MAX_TURN, MAX_TURN_CHANGE = 15, 3  # degrees in a tick, while it does nothing with what it looks at
+PART_OF_TURN = 0.2  # of what is missing, in a tick
+TOO_NEAR_TO_TURN = 1.2  # blocks, nearly below or above
 
 
 class BotEntity:
@@ -51,6 +56,7 @@ class BotEntity:
         self.placed_bed = None  # where its own bed stands, until it takes it again
         self.no_way_from = None  # the cell from which a search has found nearly no other
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
+        self.turning, self.looked_at_tick = (0.0, 0.0), 0  # degrees in a tick, of yaw and pitch
         self.sequence = 0  # of the last click on a block
         self.acknowledged = 0  # of the last one that the server has done
 
@@ -145,10 +151,29 @@ class BotEntity:
     def turn_to_point(self, b_obj, point):
         self.turn_to_vector(b_obj, point - b_obj.position_eyelevel)
 
-    def turn_to_direction(self, b_obj, x, y, z):
-        self.turn_to_vector(b_obj, utils.Vector(x, y, z))
+    def look_towards(self, b_obj, point):
+        """A part of the way in each tick, as a head turns: it gets faster, and slower before the end. For when the bot
+        does nothing with what it looks at. The keys do not depend on it, so it walks the same."""
+        ticks = self.world.game_ticks
+        if ticks - self.looked_at_tick > 1:
+            self.turning = 0.0, 0.0
+        self.looked_at_tick = ticks
+        way = point - b_obj.position_eyelevel
+        yaw, pitch = utils.vector_to_yaw_pitch(*way.tuple)
+        if math.hypot(way.x, way.z) < TOO_NEAR_TO_TURN:
+            yaw = b_obj.yaw
+        missing = (yaw - b_obj.yaw + 180) % 360 - 180, pitch - b_obj.pitch
+        speeds = []
+        for angle, speed in zip(missing, self.turning, strict=True):
+            wanted = max(-MAX_TURN, min(MAX_TURN, angle * PART_OF_TURN))
+            speeds.append(speed + max(-MAX_TURN_CHANGE, min(MAX_TURN_CHANGE, wanted - speed)))
+        self.turning = tuple(speeds)
+        b_obj.yaw += self.turning[0]
+        b_obj.pitch = max(-90.0, min(90.0, b_obj.pitch + self.turning[1]))
 
     def turn_to_vector(self, b_obj, vect):
+        """At once, for when the server checks what the bot looks at."""
+        self.turning = 0.0, 0.0
         if vect.x == 0 and vect.z == 0:  # straight up or down, any yaw is right
             if vect.y != 0:
                 b_obj.pitch = -90.0 if vect.y > 0 else 90.0
