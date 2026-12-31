@@ -1,5 +1,6 @@
 """Paths walked with the physics, without a server: does the bot get there, and what does it touch on the way."""
 
+import itertools
 import random
 import time
 from functools import partial
@@ -11,6 +12,7 @@ from builder import fill, make_grid
 from twistedbot import jobs, moving, utils
 from twistedbot.botentity import BotEntity
 from twistedbot.dayclock import DayClock
+from twistedbot.gridspace import GridSpace
 from twistedbot.jobs import Failed, Job, Reason, next_tick
 from twistedbot.moving import Step, cell_under, find_path, shorten, travel, walk, walk_step
 from twistedbot.pathfinding import AStar
@@ -147,7 +149,41 @@ def test_does_not_search_long_for_a_way_back_that_is_not_there(monkeypatch):
     start, goals = utils.Vector(1, 4, 1), [utils.Vector(6, 1, 1)]
     assert walker.run(find_path(walker.job, start, goals, both_ways=True)) is None
     assert walker.run(find_path(walker.job, start, goals)) is not None
-    assert 1000 < max(len(search.closed) for search in searches) < 4000
+    assert max(len(search.closed) for search in searches) < 100
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 4, 5])  # to the end of 3 there is no way at all
+def test_searches_the_same_ways_from_the_end(seed):
+    """Each cell from which the usual search gets there, and no other."""
+    grid = make_grid([((-7, 0, -7), (7, 6, 7), "stone")], ground=None, radius=1)
+    rand = random.Random(seed)
+    for x, z in itertools.product(range(-6, 7), repeat=2):
+        fill(grid, (x, rand.choice([1, 2, 2, 3, 4]), z), (x, 6, z), "air")
+        if rand.random() < 0.1:
+            fill(grid, (x, 1, z), (x, 2, z), rand.choice(["water", "oak_slab", "cactus", "dirt_path"]))
+    space, walker = GridSpace(grid), Walker(grid, (0, 7, 0))
+    cells = [cell for x, y, z in itertools.product(range(-7, 8), range(1, 8), range(-7, 8))
+             if space.get_state_coords(cell := utils.Vector(x, y, z)).is_reachable]
+    end = rand.choice(cells)
+    found = walker.run(moving.cells_with_a_way_to(walker.job, end))
+    usual = {cell for cell in cells if walker.run(find_path(walker.job, cell, [end])) is not None}
+    assert usual == found and 1 < len(usual)
+
+
+def test_finds_a_long_way_back():
+    """Two blocks down to a wide terrace, two more to the ground, and from there steps up at the far end."""
+    grid = make_grid([((-64, 1, -64), (3, 2, 63), "stone"), ((4, 1, 39), (14, 5, 39), "stone")], radius=4)
+    fill(grid, (15, -2, -64), (63, -2, 63), "stone")
+    fill(grid, (4, -2, 40), (14, -2, 63), "stone")
+    fill(grid, (15, -1, -64), (63, 0, 63), "air")
+    fill(grid, (4, -1, 40), (14, 0, 63), "air")
+    for i in range(4):
+        fill(grid, (4 + i, -1, 40), (4 + i, 1 - i, 63), "stone")
+    walker, start, goal = Walker(grid, (0, 3, 0)), utils.Vector(0, 3, 0), utils.Vector(8, 1, 0)
+    back = walker.run(moving.search(walker.job, AStar(grid, goal, [start])))
+    assert back.path is not None and len(back.closed) > moving.MAX_WAY_BACK
+    path = walker.run(find_path(walker.job, start, [goal], both_ways=True))
+    assert path is not None and path[-1] == goal
 
 
 @pytest.mark.parametrize("kind,side", [("ladder", {"facing": "west"}), ("vine", {"east": "true"})])
