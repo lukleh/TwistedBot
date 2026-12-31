@@ -38,8 +38,8 @@ type search struct {
 	isMissing bool // here
 	at        geom.Vec
 	since     int // ticks; when it was missing
-	failed    int // legs of a way after which it was not there
-	looked    int // when the last one has ended
+	failed    int // legs of a way after which it was not there, or that it has not even done
+	looked    int // when the last one has ended, or when the bot has wanted it for the first time
 }
 
 type refusedStep struct {
@@ -77,9 +77,9 @@ func (l *living) refusedNow(b *bot.Bot) map[string]bool {
 	return keys
 }
 
-func (l *living) searchFor(key string) *search {
+func (l *living) searchFor(b *bot.Bot, key string) *search {
 	if l.searches[key] == nil {
-		l.searches[key] = &search{}
+		l.searches[key] = &search{looked: b.Ticks}
 	}
 	return l.searches[key]
 }
@@ -87,15 +87,16 @@ func (l *living) searchFor(key string) *search {
 // misses it: the place is what is wrong. There are no trees, or there is no room for a table. The planner knows that until
 // the bot has gone elsewhere, for this or for something else.
 func (l *living) misses(b *bot.Bot, key string) {
-	s := l.searchFor(key)
+	s := l.searchFor(b, key)
 	s.isMissing, s.at, s.since = true, b.Body.Position, b.Ticks
 }
 
-// hasLooked for them, one leg of a way. Whether something is there now shows when the bot plans and tries again.
-func (l *living) hasLooked(b *bot.Bot, keys []string) {
+// hasLooked for them, one leg of a way. Whether something is there now shows when the bot plans and tries again. A leg that
+// it has not done counts too, so that it does not try for ever, but then what was missing still is.
+func (l *living) hasLooked(b *bot.Bot, keys []string, isDone bool) {
 	for _, key := range keys {
-		s := l.searchFor(key)
-		s.isMissing, s.looked = false, b.Ticks
+		s := l.searchFor(b, key)
+		s.isMissing, s.looked = s.isMissing && !isDone, b.Ticks
 		s.failed++
 	}
 }
@@ -146,15 +147,22 @@ func liveOn(j *bot.Job) {
 		return
 	}
 	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+	for _, wanted := range made.Steps() {
+		if wanted.Search > 0 {
+			l.searchFor(b, wanted.Key)
+		}
+	}
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
 		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
 	}
 	ticks := j.Ticks
 	failed := routine.Try(func() { doStep(j, step) })
-	l.hasLooked(b, step.LooksFor)
+	l.hasLooked(b, step.LooksFor, failed == nil)
 	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
-		if step.Elsewhere > 0 && (failed.Reason == routine.NotFound || failed.Reason == routine.NoPath) {
+		if len(step.LooksFor) > 0 { // the next leg goes to another side; without any, long work would begin, also in hunger
+			j.Wait(restTicks)
+		} else if step.Elsewhere > 0 && (failed.Reason == routine.NotFound || failed.Reason == routine.NoPath) {
 			l.misses(b, step.Key)
 		} else {
 			l.refuse(b, step.Key)

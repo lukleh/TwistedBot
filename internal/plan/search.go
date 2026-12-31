@@ -90,7 +90,7 @@ func (s *search[W]) follow(d *Draft, way Way, inner *goals, limit int) *Draft {
 	for _, part := range way {
 		if step, ok := part.(Step); ok {
 			step = s.asked.priced(step)
-			if s.asked.Refused[step.Key] || step.Search > 0 && s.asked.Refused[s.looks.Key] {
+			if s.asked.Refused[step.Key] {
 				return nil
 			}
 			limit -= step.Ticks // what still comes counts from the beginning, so that a bad way ends soon

@@ -159,6 +159,52 @@ func TestLooksElsewhere(t *testing.T) {
 	}
 }
 
+// A leg that does not work is one in vain. It is tried again at once, because long work would begin without it.
+func TestGoesOnLookingAfterALegThatFails(t *testing.T) {
+	a := startAlone(t)
+	planner := livingOf(a.Bot).planner
+	planner.LooksWith(plan.Step{Key: "explore", Leaves: true, Do: func(int) bot.Order {
+		return bot.Order{Run: func(j *bot.Job) { a.did = append(a.did, "look"); j.Tick(); routine.Fail(routine.Stuck, "on the way") }}
+	}})
+	planner.Goal("meat", func(facts) []plan.Way {
+		return []plan.Way{{plan.Step{Key: "meat", Ticks: 9, Unseen: true, Elsewhere: 100, Urgent: true}}}
+	})
+	planner.Goal("work", func(facts) []plan.Way {
+		return []plan.Way{{simpleStep("work", 200, func(j *bot.Job) { a.did = append(a.did, "work"); j.Wait(100) })}}
+	})
+	a.lives(700)
+	looks := slices.Index(a.did, "work")
+	if looks < 3 || looks > 20 { // but it does not only try
+		t.Error(looks, a.did)
+	}
+	l := livingOf(a.Bot)
+	if len(l.refused) > 0 || l.searches["meat"].failed < looks {
+		t.Error(l.refused, l.searches["meat"])
+	}
+	l.misses(a.Bot, "meat")
+	if l.hasLooked(a.Bot, []string{"meat"}, false); !l.searchesNow(a.Bot)["meat"].Missing {
+		t.Error("it is still where there is none")
+	}
+}
+
+// There is always a next short work. It does not put the search off for ever.
+func TestShortWorkDoesNotPutASearchOffForEver(t *testing.T) {
+	a := startAlone(t)
+	planner := livingOf(a.Bot).planner
+	does := func(name string) func(*bot.Job) {
+		return func(j *bot.Job) { a.did = append(a.did, name); j.Wait(20) }
+	}
+	planner.LooksWith(plan.Step{Key: "explore", Leaves: true, Do: simpleStep("", 0, does("look")).Do})
+	planner.Goal("wool", func(facts) []plan.Way {
+		return []plan.Way{{plan.Step{Key: "wool", Ticks: 9, Unseen: true, Elsewhere: 400}}}
+	})
+	planner.Goal("work", func(facts) []plan.Way { return []plan.Way{{simpleStep("work", 100, does("work"))}} })
+	a.lives(600)
+	if at := slices.Index(a.did, "look"); at < 5 || at > 20 {
+		t.Error(at, a.did)
+	}
+}
+
 // What was not here may be at another place, but it is not tried again after each step there.
 func TestForgetsWhatWasMissingAtAnotherPlace(t *testing.T) {
 	a := startAlone(t)
@@ -177,7 +223,7 @@ func TestForgetsWhatWasMissingAtAnotherPlace(t *testing.T) {
 	if a.Ticks = begin + 1; !isMissing() {
 		t.Error("it has just tried")
 	}
-	if l.hasLooked(a.Bot, []string{"logs"}); isMissing() || l.searches["logs"].failed != 1 {
+	if l.hasLooked(a.Bot, []string{"logs"}, true); isMissing() || l.searches["logs"].failed != 1 {
 		t.Error(l.searches["logs"])
 	}
 }

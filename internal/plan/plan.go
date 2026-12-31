@@ -23,10 +23,12 @@ import (
 const (
 	ticksToCraft = 20 // guesses
 	ticksAtTable = 60
-	ticksToRoom  = 600 // until there is room for a table
-	mostDoubled  = 3   // times that the price of a search doubles
-	ShortWait    = 100 // ticks; for so long the bot just waits
-	mostDepth    = 12  // items that are made for each other, an axe from a stick from planks
+	ticksToRoom  = 600   // until there is room for a table
+	legsToLook   = 8     // of a way are one search: a single one of about 35 blocks finds little
+	mostSearch   = 28800 // ticks; the price of a search does not double beyond that
+	partAtLeast  = 8     // of the price stays
+	ShortWait    = 100   // ticks; for so long the bot just waits
+	mostDepth    = 12    // items that are made for each other, an axe from a stick from planks
 	mostTrials   = 4000
 )
 
@@ -62,9 +64,10 @@ type Step struct {
 	Elsewhere int                       // how long the bot looks for a place for it when this is none; 0 when all are the same
 	Unseen    bool                      // the bot sees nothing here for which it could do it
 	Search    int                       // the price of looking for it now, in Ticks too; the planner sets it, 0 when it is here
+	Urgent    bool                      // the bot looks for it also when it would have to stay for what is under way
 	LooksFor  []string                  // when it is the way to look for something: the keys of the steps that need it
 	Adds      bool                      // later steps of the same kind can be done at once with it
-	Do        func(count int) bot.Order // what to run
+	Do        func(count int) bot.Order // what to run; nil for what will come of a step that has not begun yet
 }
 
 func (Have) isPart()  {}
@@ -159,20 +162,22 @@ type Question struct {
 // Search is what the bot knows of looking for a step, by the key.
 type Search struct {
 	Missing bool // it has tried here, and there was nothing
-	Failed  int  // how often it has gone to look and has not found it
-	Rested  int  // ticks since then
+	Failed  int  // legs of a way that it has gone to look, and has not found it
+	Rested  int  // ticks since then, or since the bot has wanted it for the first time
 }
 
-// priced is the step with the price of looking for it, when it is not here. The price doubles each time that the bot has
-// looked in vain, so that the rest gets its turn, and falls with the time that it does the rest, so that it looks again.
+// priced is the step with the price of looking for it, when it is not here: so long the bot does other things first. The
+// price falls with the time, or many short ones would put the search off for ever. A search is some legs one after another,
+// and only what takes a moment comes between them. After each whole search in vain the price is twice as high, so that the
+// rest gets its turn.
 func (q *Question) priced(step Step) Step {
 	about := q.Searches[step.Key]
 	if step.Elsewhere == 0 || !step.Unseen && !about.Missing {
 		return step
 	}
-	step.Search = step.Elsewhere
-	if about.Failed > 0 {
-		step.Search = max(step.Elsewhere/4, step.Elsewhere<<min(about.Failed, mostDoubled)-about.Rested)
+	step.Search = step.Elsewhere / partAtLeast
+	if about.Failed%legsToLook == 0 {
+		step.Search = max(step.Search, min(mostSearch, step.Elsewhere<<min(about.Failed/legsToLook, 9))-about.Rested)
 	}
 	step.Ticks += step.Search
 	return step
@@ -230,7 +235,7 @@ func (p *Plan) Next() (next Step, ok bool) {
 	}
 	if at < 0 {
 		for i, s := range p.steps {
-			if s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
+			if s.Do != nil && s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
 				at = i
 			}
 		}
@@ -257,15 +262,14 @@ func (p *Plan) ready() (first, looks int) {
 	looks = -1
 	waits := make([]bool, len(p.steps))
 	for i, s := range p.steps {
-		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || slices.Contains(waits[s.from:i], true) ||
-			slices.ContainsFunc(s.uses, func(k int) bool { return waits[k] })
+		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || s.needsOneOf(waits[:i])
 		if waits[i] {
 			continue
 		}
 		if s.Search == 0 {
 			return i, looks
 		}
-		if waits[i] = true; !p.stays && (looks < 0 || s.Search < p.steps[looks].Search) {
+		if waits[i] = true; (s.Urgent || !p.stays) && (looks < 0 || s.Search < p.steps[looks].Search) {
 			looks = i
 		}
 	}
@@ -314,8 +318,8 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 			plan.NoWay = append(plan.NoWay, name)
 			continue
 		}
-		if looks >= 0 && done.work()-draft.work() > plan.steps[looks].Search {
-			break
+		if looks >= 0 && done.here()-draft.here() > plan.steps[looks].Search {
+			continue
 		}
 		if len(done.steps) > len(draft.steps) {
 			plan.For = append(plan.For, name)
@@ -352,6 +356,10 @@ type planned struct {
 	uses []int // and these
 }
 
+func (s planned) needsOneOf(steps []bool) bool {
+	return slices.Contains(steps[s.from:], true) || slices.ContainsFunc(s.uses, func(k int) bool { return steps[k] })
+}
+
 func newDraft(q Question) *Draft {
 	d := &Draft{items: make([]stock, len(gamedata.Items))}
 	for item, count := range q.Has {
@@ -365,11 +373,14 @@ func (d *Draft) copy() *Draft {
 	return &Draft{slices.Clone(d.items), slices.Clip(d.steps), d.ticks, slices.Clip(d.uses)}
 }
 
-// work is the time without the searches.
-func (d *Draft) work() int {
-	ticks := d.ticks
-	for _, s := range d.steps {
-		ticks -= s.Search
+// here is the time of all that can be done before anything is looked for.
+func (d *Draft) here() (ticks int) {
+	waits := make([]bool, len(d.steps))
+	for i, s := range d.steps {
+		waits[i] = s.Search > 0 || s.needsOneOf(waits[:i])
+		if !waits[i] {
+			ticks += s.Ticks
+		}
 	}
 	return ticks
 }

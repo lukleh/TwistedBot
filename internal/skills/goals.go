@@ -17,7 +17,7 @@ import (
 
 const (
 	planksForHut   = 10
-	scarceFood     = 16 // with what is in its stomach. With 6 it cannot run any more, and in a day it uses about 10
+	scarceFood     = 18 // with what is in its stomach. With 6 it cannot run any more, and in a day it uses about 10
 	enoughFood     = 24 // what it fills, of the 20 that a player has
 	meatAtOnce     = 3
 	wantedTorches  = 16
@@ -33,8 +33,8 @@ const (
 	ticksForLog    = 80
 	ticksForAnimal = 200
 	ticksToExplore = 600
-	ticksToFind    = 2400 // some legs of a way, until there are animals, trees or ore
-	ticksToFindNow = 125  // the same when it cannot wait: only what takes a moment comes first
+	ticksToFind    = 3600 // a search, until there are animals, trees or ore
+	ticksToFindNow = 60   // the same when it cannot wait: only what takes a moment comes first
 	ticksForBlock  = 5    // on the way
 	waitingCosts   = 4    // it is a fourth of the same time at work
 	ticksWayHome   = 7    // for a block of the way home, which is not straight
@@ -149,7 +149,7 @@ var isReached = []plan.Way{{}}
 
 // addGoals, the most important one first.
 func addGoals(p *plan.Planner[facts]) {
-	swords, axes, beds, doors := itemsEnding("_sword"), itemsEnding("_axe"), itemsNamed(isBed), itemsEnding("_door")
+	swords, axes, beds := itemsEnding("_sword"), itemsEnding("_axe"), itemsNamed(isBed)
 	wants := func(name string, parts ...plan.Part) {
 		p.Goal(name, func(facts) []plan.Way { return []plan.Way{parts} })
 	}
@@ -158,7 +158,7 @@ func addGoals(p *plan.Planner[facts]) {
 			return isReached
 		}
 		step := moreMeat(f)
-		step.Elsewhere = ticksToFindNow
+		step.Elsewhere, step.Urgent = ticksToFindNow, true
 		return []plan.Way{{step}}
 	})
 	wants("hut", plan.Have{Items: plankNames, Count: planksForHut})
@@ -200,7 +200,7 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.hasHome || !f.canBuild {
 			return isReached
 		}
-		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doors, Count: 1},
+		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doorStuff.items, Count: 1},
 			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1}, plan.Tool(beds...),
 			plan.Have{Items: []string{"torch"}, Count: torchesInHome},
 			simpleStep("build my home", ticksToBuild, buildHome)}}
