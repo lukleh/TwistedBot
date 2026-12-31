@@ -215,7 +215,7 @@ func edgesOfBlocks() []edge {
 }
 
 func stopsFlow(state *blocks.State) bool {
-	if state == blocks.Unknown || edges[state.BlockID] == byShape {
+	if state.BlockID < 0 || edges[state.BlockID] == byShape { // not sent, or not seen
 		return len(state.Collision) > 0
 	}
 	return edges[state.BlockID] == stops

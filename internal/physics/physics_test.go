@@ -3,6 +3,7 @@ package physics
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -553,5 +555,32 @@ func BenchmarkTick(b *testing.B) {
 				body.Tick(view, c.keys)
 			}
 		})
+	}
+}
+
+// Skills try their steps on what the bot has seen, so any block can be beside one that is not known.
+func TestATickEndsBesideWhatIsNotKnown(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(1, 2))
+	kinds := []int{0, blocks.UnseenID, blocks.UnseenID, testworld.State("water"), testworld.State("water[level=3]"),
+		testworld.State("water[level=8]"), testworld.State("lava"), testworld.State("lava[level=4]")}
+	for range 3000 {
+		g := grid.New()
+		g.Load(&grid.Chunk{MinY: 0, Sections: []*grid.Section{grid.SingleSection(blocks.UnseenID)}}) // and nothing around it
+		for x := range 4 {
+			for z := range 16 {
+				for y := range 5 {
+					id := kinds[r.IntN(len(kinds))]
+					if r.IntN(4) == 0 {
+						id = r.IntN(gamedata.StateCount)
+					}
+					g.Change(geom.Cell{X: x, Y: y, Z: z}, id)
+				}
+			}
+		}
+		b := New(geom.Vec{X: 3 * r.Float64(), Y: 1 + 2*r.Float64(), Z: 15 * r.Float64()})
+		for range 10 {
+			b.Tick(&g.View, Keys{Direction: geom.Vec2{X: 2*r.Float64() - 1, Z: 2*r.Float64() - 1}.Normalized(), Jump: r.IntN(2) == 0})
+		}
 	}
 }
