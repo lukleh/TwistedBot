@@ -128,3 +128,8 @@ Run it again after a change with `--compare before.json`. All runs start from a 
 ARCHITECTURE.md says how the bot decides what to do, and where new code belongs. CHECKLIST.md lists what a player can do or meet in the game, and what of it the bot can do. Most lines come from the official server. Written by hand in tools/minecraft_data/checklist.json are the lines that the server has no list of, what is done, with the live test that shows it, and what is left out on purpose.
 
 	uv run tools/minecraft_data/checklist.py
+
+How good the search for a way is shows without a server, on the ground of the same saved world. It searches the same ways each time and compares them with all that the bot could reach: whether the answer is right, how much longer the way is than the best one, and how long it computes. `--source` measures another checkout.
+
+	uv run tools/evaluate/search.py --world ~/scenarios-world --source /path/to/the/version/before --save before.json
+	uv run tools/evaluate/search.py --world ~/scenarios-world --compare before.json
