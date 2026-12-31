@@ -55,10 +55,11 @@ class AStar:
 
     def __iter__(self):
         t_start = time.monotonic()
-        yield from self._search(config.COST_FARMLAND, config.COST_WATER)
-        if self.was_cut_off and self.path is None and self.has_detours:
-            self.closed, self.was_cut_off = set(), False
-            yield from self._search(0, 0)  # when the ways around fields and lakes are too long
+        for costs in (config.COST_FARMLAND, config.COST_WATER), (config.COST_FARMLAND, 0), (0, 0):
+            self.closed, self.was_cut_off, self.has_detours = set(), False, False
+            yield from self._search(*costs)
+            if self.path is not None or not self.was_cut_off or not self.has_detours:
+                break  # otherwise the ways around lakes, and then those around fields, are too long
         result = "no path" if self.path is None else f"path {len(self.path)} steps long"
         log.msg(f"{result} from {self.start} to {self._goals_text()}, "
                 f"{time.monotonic() - t_start:.2f} sec, {len(self.closed)} nodes")
