@@ -178,7 +178,7 @@ func openHut(j *bot.Job) {
 	isStillClosed := wasClosed && h.isClosedIn(b)
 	h.forgetHut()
 	if isStillClosed {
-		getOut(j)
+		digOut(j)
 	}
 }
 

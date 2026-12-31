@@ -63,10 +63,10 @@ func shutIn(b *bot.Bot) func(*bot.Job) {
 	if !isAll || slices.ContainsFunc(b.Entities.All(), func(e *bot.Entity) bool { return e.IsPlayer() && air[e.Position().Cell()] }) {
 		return nil
 	}
-	return getOut
+	return digOut
 }
 
-func getOut(j *bot.Job) {
+func digOut(j *bot.Job) {
 	defer j.Doing("dig a way out")()
 	b := j.Bot
 	start := standsOn(b)
@@ -74,7 +74,7 @@ func getOut(j *bot.Job) {
 		routine.Fail(routine.Moved, "in the air")
 	}
 	view, mayDig := b.Grid.Freeze(), diggableWalls(b)
-	way := routine.Compute(j.Routine, func(ctx context.Context) []dugStep { return wayOut(ctx, view, start.cell, mayDig) }).Result()
+	way := routine.Compute(j.Routine, func(ctx context.Context) []dugStep { return wayThroughWalls(ctx, view, start.cell, mayDig) }).Result()
 	if way == nil {
 		j.Say("I am shut in by blocks that are not mine")
 		routine.Fail(routine.Blocked, "there are blocks around me that are not mine")
@@ -126,8 +126,8 @@ type dugStep struct {
 	dig []geom.Cell
 }
 
-// wayOut is the cheapest one to a cell from which the bot gets on without digging. Nil when there is none.
-func wayOut(ctx context.Context, view *grid.View, start geom.Cell, mayDig func(*grid.View, geom.Cell) bool) []dugStep {
+// wayThroughWalls is the cheapest one to a cell from which the bot gets on without digging. Nil when there is none.
+func wayThroughWalls(ctx context.Context, view *grid.View, start geom.Cell, mayDig func(*grid.View, geom.Cell) bool) []dugStep {
 	type reached struct {
 		cost     int
 		from     geom.Cell

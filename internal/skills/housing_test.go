@@ -28,6 +28,11 @@ type yard struct {
 	*game
 	isSneaking bool
 	allows     func() bool // whether the next click counts
+	useBed     func(cell geom.Cell)
+	getUp      func()
+	bites      int // begun
+	changes    int // clicks on slots
+	gotUp      int
 	broken     []string
 	clicked    []geom.Cell
 }
@@ -97,7 +102,14 @@ func (y *yard) hears(name string, body []byte) {
 		}
 		r.U8() // face
 		y.Acknowledged = max(y.Acknowledged, r.VarInt())
+	case "use_item":
+		y.bites++
+	case "player_command":
+		if y.gotUp++; y.getUp != nil {
+			y.getUp()
+		}
 	case "container_click":
+		y.changes++
 		r.VarInt()
 		r.VarInt()
 		slot, button, mode := int(int16(r.U16())), int(r.U8()), r.VarInt()
@@ -121,6 +133,12 @@ func (y *yard) uses(cell geom.Cell, face protocol.Face) {
 		}
 		return
 	}
+	if isBed(state.Name) && !y.isSneaking {
+		if y.useBed != nil {
+			y.useBed(cell)
+		}
+		return
+	}
 	if held.IsEmpty() || !blockNames[held.Name()] {
 		return
 	}
@@ -139,8 +157,8 @@ func (y *yard) uses(cell geom.Cell, face protocol.Face) {
 			testworld.Put(y.Grid, cell.Offset(0, up, 0), name+"[facing="+side+",half="+half+",open=false]")
 		}
 	case isBed(name):
-		testworld.Put(y.Grid, cell, name+"[facing="+side+",part=foot]")
-		testworld.Put(y.Grid, cell.Add(way), name+"[facing="+side+",part=head]")
+		testworld.Put(y.Grid, cell, name+"[facing="+side+",part=foot,occupied=false]")
+		testworld.Put(y.Grid, cell.Add(way), name+"[facing="+side+",part=head,occupied=false]")
 	default:
 		if blocks.Of(testworld.State(name)).IsFull && y.Body.Box().Collides(geom.CellBox(cell)) {
 			return // nothing solid into a player

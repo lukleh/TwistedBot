@@ -482,22 +482,22 @@ var (
 	}}
 	tableStuff   = simpleStuff("crafting_table")
 	furnaceStuff = simpleStuff("furnace")
-	torchStuff   = &stuff{name: "torch", items: []string{"torch"}, state: standing("torch"),
+	torchStuff   = &stuff{name: "torch", items: []string{"torch"}, state: stateNamed("torch"),
 		isRight: func(s *blocks.State) bool { return s.Name == "torch" || s.Name == "wall_torch" }}
 )
 
 // wallStuff is for walls and roofs. Whatever fills the whole cell is as good, so a rock or a tree can be a part of it.
 func wallStuff(items []string) *stuff {
 	return &stuff{name: "blocks", items: items, isRight: func(s *blocks.State) bool { return s.IsFull && !s.IsHarmful },
-		state: standing(items[0])}
+		state: stateNamed(items[0])}
 }
 
 func simpleStuff(name string) *stuff {
-	return &stuff{name: strings.ReplaceAll(name, "_", " "), items: []string{name}, state: standing(name),
+	return &stuff{name: strings.ReplaceAll(name, "_", " "), items: []string{name}, state: stateNamed(name),
 		isRight: func(s *blocks.State) bool { return s.Name == name }}
 }
 
-func standing(name string) func(geom.Cell, bool) *blocks.State {
+func stateNamed(name string) func(geom.Cell, bool) *blocks.State {
 	return func(geom.Cell, bool) *blocks.State { return stateOf(name) }
 }
 
