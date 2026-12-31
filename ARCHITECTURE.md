@@ -51,6 +51,12 @@ It checks with the server that it has worked, ends with a reason when it has not
 
 An example is a tree below a ledge. "Can I get back from there?" is a question to the body. "Take another way", "build steps" and "take another tree" are actions of their own, and the planner chooses.
 
+## One geometry, one search
+
+The world is geometry: a block is its shape and its effects. There is one search for a way, and all that the body can do is a step in it: to walk, jump, fall, climb and swim, and also to dig what is in the way. Placing blocks comes next. So a treetop, a pit and a closed cave are one question and have no code of their own.
+
+What the bot may change is a rule beside the search, because no shape tells who has made a block. The search returns the cells and what to dig before which step. Before each block the body looks whether the rest of the way is still possible, and when it is not, it searches again. The parts that are still to come are in PLANNER.md.
+
 ## Where something belongs
 
 - It must happen within a tick or the bot is hurt: a reflex.

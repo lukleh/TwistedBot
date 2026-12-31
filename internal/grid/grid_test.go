@@ -231,3 +231,24 @@ func BenchmarkFreeze(b *testing.B) {
 		g.Freeze()
 	}
 }
+
+// Over shows at once what its owner changes, and With keeps what was so.
+func TestOver(t *testing.T) {
+	g := testworld.Flat()
+	a, b := geom.Cell{X: 1}, geom.Cell{X: 2}
+	stone, dirt := g.At(a), blocks.Of(testworld.State("dirt"))
+	instead := map[geom.Cell]*blocks.State{}
+	view := g.Freeze().With(map[geom.Cell]*blocks.State{b: dirt}).Over(instead)
+	if view.At(a) != stone || view.At(b) != dirt {
+		t.Error("before", view.At(a), view.At(b))
+	}
+	instead[a], instead[b] = blocks.Air, blocks.Air
+	kept, twice := view.With(nil), view.Over(map[geom.Cell]*blocks.State{b: stone})
+	if view.At(a) != blocks.Air || view.At(b) != blocks.Air || twice.At(a) != blocks.Air || twice.At(b) != stone {
+		t.Error("changed", view.At(a), view.At(b), twice.At(a), twice.At(b))
+	}
+	clear(instead)
+	if view.At(a) != stone || view.At(b) != dirt || kept.At(a) != blocks.Air || g.At(b) != stone {
+		t.Error("changed back", view.At(a), view.At(b), kept.At(a), g.At(b))
+	}
+}
