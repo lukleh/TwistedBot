@@ -18,8 +18,9 @@ from .moving import MAX_POCKET, Step, walk_step
 
 log = logbot.getlogger("LEAVES")
 
-MAX_CELLS = 600  # through which it looks for a way
+MAX_CELLS = 2000  # through which it looks for a way
 COST_OF_CUTTING = 3  # steps, for each block
+COST_INSIDE = 0.1  # of a step where it can walk now, so that it looks from all places in a long tunnel
 MAX_CUTS = 40
 MAX_FALL_TICKS = 40
 MAX_REMEMBERED = 20000  # logs, that is hundreds of trees
@@ -121,7 +122,7 @@ async def way_out(job, start, pocket):
                 return steps_to(came_from, current)
             small |= cells
         for cell, leaves in steps_from(job.world, current):
-            total = cost + 1 + COST_OF_CUTTING * len(leaves)
+            total = cost + (COST_INSIDE if cell in small and not leaves else 1 + COST_OF_CUTTING * len(leaves))
             if total < costs.get(cell, total + 1):
                 costs[cell], came_from[cell] = total, (current, leaves)
                 heapq.heappush(heap, (total, next(order), cell))

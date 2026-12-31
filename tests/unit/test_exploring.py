@@ -76,6 +76,23 @@ def test_digs_itself_out_of_a_pit_when_it_lives_alone(field, monkeypatch):  # no
     assert explore(field).reason is None and place(field).y == 3
 
 
+@pytest.mark.parametrize("deep", [False, True])
+def test_digs_itself_out_of_its_own_tunnel(field, monkeypatch, deep):  # noqa: F811
+    """Stairs of thirteen steps, closed at the top with what it does not know as its own any more. It went up and down
+    in them for ever."""
+    for module in (leaves, exploring):
+        monkeypatch.setattr(module, "is_alone", lambda world: True)
+    fill(field.grid, (-48, -16, -48), (47, 0, 47), "stone")
+    for i in range(13):
+        fill(field.grid, (i, -2 - i, 0), (i, -i if i else -1, 0), "air")
+    fill(field.grid, (0, 0, 0), (0, 0, 0), "oak_planks")
+    here = Vector(12, -14, 0) if deep else Vector(0, -2, 0)
+    field.bot.bot_object.set_xyz(here.x + 0.5, here.y, 0.5)
+    field.bot.explored["overworld"] = [Vector(0, -2, 0), Vector(12, -14, 0), Vector(6, -8, 0)]
+    assert explore(field, 3000).reason is None and place(field).y == 1
+    assert field.grid.get_state(0, 0, 0).name == "oak_planks"
+
+
 def test_does_not_go_down_where_it_could_not_come_back(field):  # noqa: F811
     """All around is two blocks lower."""
     fill(field.grid, (-48, -1, -48), (47, 0, 47), "air")
