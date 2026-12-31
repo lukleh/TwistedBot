@@ -1253,6 +1253,7 @@ def test_hunts(bot, arena, commander, name, item, sword):
 
 
 @pytest.mark.alone
+@pytest.mark.alone  # the bot also sees the cows of the test beside it
 def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
