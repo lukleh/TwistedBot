@@ -848,3 +848,43 @@ func TestHasItsHomeWhenItDoesNotSeeAllOfIt(t *testing.T) {
 		t.Error("it sees that the table is gone")
 	}
 }
+
+// A bot went on to its mine with 4 of 20 health, past its own door, and the next arrow killed it.
+func TestGetsWellAgainBeforeItGoesOn(t *testing.T) {
+	for _, hasHome := range []bool{true, false} {
+		items := map[string]int{"dirt": 14}
+		if hasHome {
+			items = forHome
+		}
+		y := onLot(t, testworld.Flat(), origin, items)
+		y.Status.GameMode, y.Status.IsKnown, y.Status.Health, y.Status.Food = bot.Survival, true, 20, 20
+		y.setTime(1000)
+		isSafe := func() bool { return y.isSafe() }
+		if hasHome {
+			y.wantsEnd(BuildHome(), "", "")
+			mine, _ := homeOf(y.Bot)
+			y.wantsEnd(trip(mine.at(3, -6)), "", "")
+			isSafe = func() bool { return slices.Contains(homePlan(mine).inside, standsOn(y.Bot).cell) }
+		}
+		y.Jobs.Give(alone())
+		y.Status.Health = 11
+		y.ticks(300)
+		y.wants("goes on with half of its health", isSafe(), false)
+		y.Status.Health = 5
+		y.ticks(700)
+		y.wants("hides", isSafe(), true)
+		y.Status.Health = 15
+		y.ticks(200)
+		y.wants("still hides", isSafe(), true)
+		y.Status.Health = 16
+		y.ticks(5)
+		y.wants("is done", housingOf(y.Bot).isInUse, false)
+		if !hasHome {
+			y.ticks(700)
+			y.wants("the hut is gone", y.placed("dirt"), 0)
+		}
+		// Hungry and with nothing to eat it does not get well, and has to look for food.
+		y.Status.Health, y.Status.Food = 5, 10
+		y.wants("waits for nothing", healAlone(y.Bot) == nil, true)
+	}
+}
