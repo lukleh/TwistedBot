@@ -2162,6 +2162,24 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
         bot.stop()
 
 
+def test_fetches_the_things_of_two_deaths(arena, commander, morning):
+    """It dies again before it has fetched what it lost first. Both places are worth the way."""
+    bot = join(arena, options=())
+    try:
+        arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        for item, x in (("iron_sword", 9), ("diamond", -9)):
+            arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
+            time.sleep(1)
+            lives = bot.count("start: live on my own")
+            arena(f"kill {BOT}")
+            wait_until(lambda n=lives: bot.count("start: live on my own") > n, 10, "it is back")
+        wait_until(lambda: held(arena, "diamond") == 1 and held(arena, "iron_sword") == 2, 90, "it has its things")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 @pytest.mark.parametrize("facing", ["north", "west"])
 def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
     """There and back, in a wall round the bot."""
