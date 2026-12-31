@@ -1,10 +1,12 @@
 """Mobs that attack the bot. The numbers and the order of the packets are those of the official server."""
 
+import math
+
 import pytest
 from builder import fill, make_grid
 from fakes import came, said, stack
 
-from twistedbot import danger, gamedata
+from twistedbot import danger, gamedata, packets
 from twistedbot.entities import Entity
 from twistedbot.utils import Vector
 
@@ -260,3 +262,47 @@ def test_does_not_wait_for_a_zombie_that_was_fenced_in_after_the_flight(field):
         run(field, 1)
         busy += field.bot.jobs.urgent is not None
     assert busy < 60
+
+
+def commands(world):
+    return [body[-2] for name, body in world.protocol.sent if name == "player_command"]
+
+
+@pytest.mark.parametrize("food,fastest,sent", [
+    (20, 0.28, [packets.START_SPRINTING, packets.STOP_SPRINTING]), (6, 0.215, [])])
+def test_sprints_away_unless_it_is_hungry(field, food, fastest, sent):
+    """[LocalPlayer.hasEnoughFoodToSprint] The speeds are those of the official code in a second: 5.6 and 4.3."""
+    field.bot.status.food = food
+    mob(field, "creeper", 5.5)
+    body, speeds = field.bot.bot_object, []
+    for _ in range(100):
+        before = body.position
+        run(field, 1)
+        speeds.append(body.position.distance(before))
+    assert max(speeds) == pytest.approx(fastest, abs=0.003)
+    assert field.bot.jobs.urgent is None and commands(field)[:1] + commands(field)[-1:] == sent
+
+
+def test_does_not_stop_on_its_way(field):
+    """It did, to look for the next part of the way, and who was right behind it had it then."""
+    creeper = mob(field, "creeper", 4)
+    body, slow = field.bot.bot_object, 0
+    run(field, 15)
+    for _ in range(20):
+        before = body.position
+        run(field, 1)
+        slow += body.position.distance(before) < 0.2
+    assert slow == 0 and body.position.distance(creeper.position) > 9
+
+
+def test_looks_for_another_way_when_a_mob_comes_in_front_of_it(field):
+    mob(field, "creeper", 4)
+    body = field.bot.bot_object
+    run(field, 15)
+    way = body.velocities
+    other = mob(field, "creeper", body.x + 5 * math.copysign(1, way.x), body.z, eid=21)
+    nearest = 9
+    for _ in range(60):
+        run(field, 1)
+        nearest = min(nearest, body.position.distance(other.position))
+    assert nearest > 2.5

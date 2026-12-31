@@ -19,7 +19,7 @@ class Arena:
     kind: str
     blocks: dict  # (x, y, z) -> state id
     start: tuple
-    keys: list  # for each tick: direction x and z, jump, sneak
+    keys: list  # for each tick: direction x and z, jump, sneak, sprint
     seed: int = 0
     attributes: dict = field(default_factory=dict)
     velocities: dict = field(default_factory=dict)  # tick -> velocity that the server gives, as after a hit
@@ -41,10 +41,10 @@ def commands(arena):
     for name, value in arena.attributes.items():
         yield f"P {name} {value!r}"
     yield "S {!r} {!r} {!r}".format(*arena.start)
-    for i, (x, z, jump, sneak) in enumerate(arena.keys):
+    for i, (x, z, jump, sneak, sprint) in enumerate(arena.keys):
         if i in arena.velocities:
             yield "V {!r} {!r} {!r}".format(*arena.velocities[i])
-        yield f"K {x!r} {z!r} {jump:d} {sneak:d}"
+        yield f"K {x!r} {z!r} {jump:d} {sneak:d} {sprint:d}"
 
 
 def read_answers(lines):
@@ -88,11 +88,11 @@ def replay(arena, changes=None):
     b.set_xyz(*arena.start)
     for name, value in arena.attributes.items():
         b.set_attribute(name, value)
-    for i, (x, z, jump, sneak) in enumerate(arena.keys):
+    for i, (x, z, jump, sneak, sprint) in enumerate(arena.keys):
         if i in arena.velocities:
             b.velocities = utils.Vector(*arena.velocities[i])
         b.direction = utils.Vector2D(x, z)
-        b.is_jumping, b.is_sneaking = bool(jump), bool(sneak)
+        b.is_jumping, b.is_sneaking, b.is_sprinting = bool(jump), bool(sneak), bool(sprint)
         physics.tick(b)
         yield b.position.tuple, b.velocities.tuple, b.on_ground
         change(i)

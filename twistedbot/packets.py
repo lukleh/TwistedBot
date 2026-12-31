@@ -189,7 +189,7 @@ def player_chat(r):
     return {"sender": sender, "message": message, "signed": signature is not None, "chat_type": chat_type}
 
 
-STOP_SLEEPING = 0
+STOP_SLEEPING, START_SPRINTING, STOP_SPRINTING = 0, 1, 2
 
 
 def system_chat(r):
@@ -466,8 +466,8 @@ def move_player_pos_rot(position, yaw, pitch, on_ground, collided):
     return struct.pack(">dddffB", *position.tuple, yaw, pitch, on_ground | collided << 1)
 
 
-def player_input(jump, sneak):
-    return struct.pack(">B", jump << 4 | sneak << 5)
+def player_input(jump, sneak, sprint=False):
+    return struct.pack(">B", jump << 4 | sneak << 5 | sprint << 6)
 
 
 def chat(message, timestamp, seen):

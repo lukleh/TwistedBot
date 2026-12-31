@@ -29,7 +29,7 @@ FIST = 1, 4  # damage, and hits in a second
 ATTACK_DAMAGE, ATTACK_SPEED = 3, 5  # numbers of the attributes
 RESERVE = 6  # the health with which the bot wants to come out of a fight
 TOO_NEAR = 3  # blocks from a mob, not to run past it
-SAFE_STEPS = 6  # of a way before it looks around again
+LOOK_AHEAD = 6  # steps of the way that a mob must not come near
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
 CHECK_TICKS = 20
@@ -172,7 +172,7 @@ async def defend(job):
             await fight(job, *enemies[0], enemies)
         else:
             followers.update(entity for entity, mob in enemies if not mob.can_fight)
-            await get_away(job, enemies)
+            await get_away(job, enemies, followers)
         await job.tick()
 
 
@@ -209,7 +209,7 @@ async def fight(job, entity, mob, enemies):
     """One look or one blow. It goes nearer only to those who shoot, the others come."""
     if not await strike(job, entity, mob) and mob.notice > ZOMBIE.notice:
         if not await go_nearer(job, entity, mob):
-            await get_away(job, enemies)
+            await get_away(job, enemies, set())
 
 
 async def strike(job, entity, mob):
@@ -253,8 +253,9 @@ async def go_nearer(job, entity, mob):
     return True
 
 
-async def get_away(job, enemies):
-    """Some steps on the way to the place that is best, then it looks again where they are."""
+async def get_away(job, enemies, followers):
+    """To the place that is best, unless one of them comes in its way. It does not stop to look for a better one: who is
+    right behind it would have it then."""
     start = job.world.grid.standing_on(job.body.aabb)
     if start is None:  # in the air, for example after a blow
         return
@@ -262,12 +263,22 @@ async def get_away(job, enemies):
     if len(path) < 2:  # nowhere to go
         await strike(job, *enemies[0])
         return
-    await take_steps(job, path[:SAFE_STEPS])
+
+    def is_wrong(left):
+        now = threats(job.world, 2, followers)
+        return not now or any(comes_near(job.body, entity, left[1:LOOK_AHEAD]) for entity, _ in now)
+    await take_steps(job, path, is_wrong, sprints=True)
 
 
-async def take_steps(job, path):
+def comes_near(body, entity, cells):
+    """Whether the way leads nearer to a mob that is near then."""
+    near = min(TOO_NEAR, entity.position.distance(body.position))
+    return any(entity.position.distance(cell.offset(0.5, 0, 0.5)) < near for cell in cells)
+
+
+async def take_steps(job, path, is_wrong=None, sprints=False):
     try:
-        await walk(job, path, set())
+        await walk(job, path, set(), is_wrong, sprints)
     except Failed as e:
         log.msg(e.detail)
 

@@ -685,6 +685,20 @@ def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_sprints_away_from_a_creeper(bot, arena, commander, night):
+    """The server lets it, and does not send it back."""
+    arena(f"clear {BOT}")
+    summon(arena, "creeper", 5.5, 0.5)
+    fastest, corrections, end = 0, bot.count("received location"), time.monotonic() + 8
+    while time.monotonic() < end:
+        now, place = time.monotonic(), arena.position()
+        time.sleep(0.8)
+        fastest = max(fastest, math.dist(arena.position(), place) / (time.monotonic() - now))
+    assert fastest > 4.8 and arena.health() == 20
+    assert bot.count("received location") == corrections
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name", ["zombie", "creeper"])
 def test_sees_a_mob_in_tall_grass(bot, arena, commander, night, name):
     y = FLOOR
