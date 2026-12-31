@@ -85,7 +85,7 @@ def test_begins_for_the_commander_what_it_may_not_win(field, boss, health, begin
 
 
 def test_leaves_what_it_cannot_beat_or_what_is_peaceful(field, boss):  # noqa: F811
-    for eid, name in enumerate(("creeper", "enderman", "cow", "spider"), 20):
+    for eid, name in enumerate(("witch", "enderman", "cow", "spider"), 20):
         mob(field, name, 15.5, eid=eid)
     assert names(field) == []
     field.day_clock = clock = DayClock()
@@ -124,3 +124,36 @@ def test_one_that_it_cannot_get_to(field, boss):  # noqa: F811
 def test_reads_the_game_modes():
     packet = bytes([0x04, 1]) + BOSS.bytes + bytes([3])
     assert packets.player_info_update(Reader(packet)) == {"names": {}, "game_modes": {BOSS: 3}}
+
+
+def test_draws_a_creeper_away_and_leaves_it_when_it_swells(field, boss):  # noqa: F811
+    """One blow, and then further than 7 blocks from it before its 30 ticks are over."""
+    creeper = mob(field, "creeper", 13.5)
+    body = field.bot.bot_object
+    for _ in range(100):
+        run(field, 1)
+        if "attack" in blows(field):
+            break
+    assert "attack" in blows(field)
+    assert body.position.distance(creeper.position) > 3  # nearer it would begin to swell
+    creeper.data["swell_dir"] = 1
+    run(field, 29)
+    assert body.position.distance(creeper.position) > 7
+    assert blows(field).count("attack") == 1
+
+
+@pytest.mark.parametrize("change,found", [
+    (None, ["creeper"]), ("no weapon", []), ("weak", []), ("a corner", []), ("creative", [])])
+def test_when_it_goes_for_a_creeper(field, boss, change, found):  # noqa: F811
+    mob(field, "creeper", 16.5)
+    match change:
+        case "no weapon":
+            field.inventory.set_slot(0, 36, None)
+        case "weak":
+            field.bot.status.health = 10
+        case "a corner":
+            fill(field.grid, (-1, 1, -1), (1, 3, -1), "stone")
+            fill(field.grid, (-1, 1, 0), (-1, 3, 1), "stone")
+        case "creative":
+            field.game_modes[BOSS] = 1
+    assert names(field) == found

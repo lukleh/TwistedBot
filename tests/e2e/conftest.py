@@ -164,6 +164,7 @@ def arena(server):
 @pytest.fixture
 def commander(server):
     player = Player(HOST, PORT, COMMANDER)
+    wait_until(lambda: server.health(COMMANDER) > 0, what="the commander is alive")
     server(f"gamemode creative {COMMANDER}", f"tp {COMMANDER} ~0.5 {FLOOR} -8.5 0 0")
     yield player
     player.close()

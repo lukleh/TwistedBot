@@ -43,6 +43,8 @@ GUARDED = 16  # blocks around the commander; most monsters see a player from the
 MAX_CELLS = 250  # where it can run to
 MAX_TICKS = 600
 KEEP_OFF = 2.7  # blocks from the eyes to a mob while the next blow is not ready; it hits from about one
+KEEP_OFF_CREEPER = 3.5  # it begins to swell when the bot is within 3 blocks of its middle
+SWELL_ENDS = 7.5  # blocks; it explodes after 30 ticks, unless the bot gets further than 7 from it
 STEP_BACK = 1.6  # blocks that have to be free behind the bot
 TURNS = (0, 45, -45, 90, -90)  # degrees, where else it can step
 APPROACH, APPROACH_TICKS = 5, 15  # cells and ticks, before it looks again where the mob is
@@ -65,6 +67,7 @@ class Mob:
     can_fight: bool = True
     from_afar: float = 2  # what cannot come nearer than this to the bot is harmless
     is_neutral: bool = False  # until somebody hits it, or in the light
+    explodes: bool = False  # the bot fights it only for the commander, with a blow each time that it comes
     follows_far: bool = False  # the bot has to go on when it is further away than it would notice it
 
 
@@ -76,7 +79,7 @@ MOBS = {
     "spider": SPIDER, "cave_spider": Mob(5, health=12, height=0.5, width=0.7),
     "silverfish": Mob(1, health=8, height=0.3, width=0.4),
     "skeleton": ARCHER, "stray": ARCHER, "bogged": ARCHER, "pillager": ARCHER,
-    "creeper": Mob(43, height=1.7, notice=7, safe=18, can_fight=False, from_afar=5),
+    "creeper": Mob(43, height=1.7, notice=7, safe=18, can_fight=False, from_afar=5, explodes=True),
     "witch": Mob(6, health=26, notice=11, safe=16, can_fight=False, from_afar=11),
     "vindicator": Mob(13, health=24, notice=14, safe=20, can_fight=False),
     "wither_skeleton": Mob(8, height=2.4, notice=10, safe=16, can_fight=False),
@@ -182,16 +185,24 @@ def strength(damage, speed):
 def can_win(world, enemies):
     """Whether the bot would have enough health left after killing all of them, one after another. For the commander it
     begins also when that is not sure, as long as it is well itself. When it has to run then, they come after it."""
-    if not all(mob.can_fight for _, mob in enemies) or world.bot.status.health is None:
+    if not all(can_fight(world, *enemy) for enemy in enemies) or world.bot.status.health is None:
         return False
     name, damage, ticks = weapon([item for _, item in world.inventory.occupied_slots()])
     loss, time, can_step_back = 0, 0, name is not None and has_room(world)
+    if any(mob.explodes for _, mob in enemies) and (not can_step_back or world.bot.status.health <= WELL):
+        return False
     for entity, mob in enemies:
+        if mob.explodes:  # it does nothing to who keeps off
+            continue
         time += math.ceil(entity.data.get("health", mob.health) / damage) * max(ticks, MOB_COOLDOWN)
         part = KEPT_OFF if can_step_back and not shoots(mob) else PUSHED_BACK
         loss += mob.damage * part * time / (SHOT if shoots(mob) else MOB_ATTACK)
     is_brave = name is not None and any(is_near_commander(world, entity) for entity, _ in enemies)
     return world.bot.status.health - loss >= RESERVE or is_brave and world.bot.status.health > WELL
+
+
+def can_fight(world, entity, mob):
+    return mob.can_fight or mob.explodes and is_near_commander(world, entity)
 
 
 def has_room(world):
@@ -282,6 +293,10 @@ def first_to_hit(world, enemies):
     return next((enemy for enemy in others if distance_to_mob(eyes, *enemy) <= REACH), (others or enemies)[0])
 
 
+def is_swelling(entity):
+    return entity.data.get("swell_dir", -1) > 0
+
+
 def shoots(mob):
     return mob.notice > ZOMBIE.notice
 
@@ -289,6 +304,10 @@ def shoots(mob):
 async def fight(job, entity, mob, enemies):
     """One look or one blow. It goes nearer only to those who shoot, and to those near the commander, because they may
     go there. The others come. Returns False when it should go nearer and there is no way."""
+    if any(is_swelling(other) and is_provoked(job.world, other) for other, _ in enemies):
+        if not step_back(job, enemies):
+            await get_away(job, enemies, set())
+        return True
     if await strike(job, entity, mob, provokes=True):
         step_back(job, enemies)
         return True
@@ -300,13 +319,14 @@ async def fight(job, entity, mob, enemies):
 def step_back(job, enemies):
     """Presses the keys for this tick. A player walks twice as fast as a zombie and hits from further away, so between
     two blows it can keep out of reach. Only over open ground, and not towards the commander. Those who shoot
-    would like it."""
+    would like it. Returns whether it goes."""
     world, body = job.world, job.body
     ticks = weapon([world.inventory.held_item] if world.inventory.held_item else [])[2]
     near = [entity.position for entity, mob in enemies
-            if not shoots(mob) and distance_to_mob(body.position_eyelevel, entity, mob) < KEEP_OFF]
-    if not near or world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN) - 1:
-        return
+            if not shoots(mob) and distance_to_mob(body.position_eyelevel, entity, mob) < keep_off(entity, mob)]
+    is_ready = world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN) - 1
+    if not near or is_ready and not any(is_swelling(entity) for entity, _ in enemies):
+        return False
     if world.commander.entity is not None:
         near.append(world.commander.entity.position)
     x = z = 0
@@ -314,7 +334,7 @@ def step_back(job, enemies):
         way = Vector(body.x - place.x, 0, body.z - place.z)
         x, z = x + way.x / (way.size_pow or 1), z + way.z / (way.size_pow or 1)
     if not (size := math.hypot(x, z)):
-        return
+        return False
     space = GridSpace(world.grid)
     for turn in map(math.radians, TURNS):
         to_x, to_z = (x * math.cos(turn) - z * math.sin(turn)) / size, (x * math.sin(turn) + z * math.cos(turn)) / size
@@ -322,7 +342,14 @@ def step_back(job, enemies):
         if is_open_way(space, body, cell):
             job.bot.is_holding_position = False
             body.direction = Vector2D(to_x, to_z)
-            return
+            return True
+    return False
+
+
+def keep_off(entity, mob):
+    if not mob.explodes:
+        return KEEP_OFF
+    return SWELL_ENDS if is_swelling(entity) else KEEP_OFF_CREEPER
 
 
 async def strike(job, entity, mob, may_hit=lambda: True, may_hold=lambda item: True, provokes=False):
