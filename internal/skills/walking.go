@@ -44,6 +44,7 @@ type Trip struct {
 
 	avoid   []path.Step
 	looked  []geom.Cell // where it went to see more
+	detour  float64     // blocks that it may still walk for that
 	reached int         // cells, by the last search
 }
 
@@ -130,9 +131,12 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		return nil
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()
+	if len(t.looked) == 0 { // for all of them together: else each step away from the goal would allow the next one
+		t.detour = mostExtra + extraPerBlock*distanceToNearest(from, t.Goals)
+	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price = priceOfDangers(j.Bot, view)
-	goals := t.Goals
+	goals, detour := t.Goals, t.detour
 	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
 		if !path.CouldHide(ctx, view, goals) {
 			return nil
@@ -150,13 +154,14 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 			}
 			best, least = reach.WayTo(place.Cell), total
 		}
-		if least > mostExtra+extraPerBlock*distanceToNearest(from, goals) {
+		if least > detour {
 			return nil
 		}
 		return best
 	}).Result()
 	if way != nil {
 		t.looked = append(t.looked, way[len(way)-1])
+		t.detour -= float64(len(way))
 	}
 	return way
 }
