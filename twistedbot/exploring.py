@@ -85,16 +85,20 @@ async def way_to_farthest(job, start, places, comes_back=True):
     get into a pit."""
     space, order = GridSpace(job.world.grid, start), itertools.count()
     costs, came_from, heap, closed = {start: 0}, {start: None}, [(0, next(order), start)], set()
-    best, most = None, 0
+    best, most, known = None, 0, [start, *places]
+    middle_x, middle_z = (sum(axis) / len(known) for axis in zip(*((p.x, p.z) for p in known), strict=True))
     while heap and len(closed) < MAX_CELLS:
         cost, _, current = heapq.heappop(heap)
         if current in closed:
             continue
         closed.add(current)
         here = space.get_state_coords(current)
-        gain = min(math.hypot(current.x - place.x, current.z - place.z) for place in [start, *places])
-        if is_land(here) and gain >= MIN_GAIN and gain > most:
-            best, most = current, gain
+        gain = min(math.hypot(current.x - place.x, current.z - place.z) for place in known)
+        # On open ground many places are equally far. It goes on outwards then: it sees farther than one leg, so in a
+        # circle it would see the same again.
+        worth = gain + math.hypot(current.x - middle_x, current.z - middle_z)
+        if is_land(here) and gain >= MIN_GAIN and worth > most:
+            best, most = current, worth
         for state in space.neighbours_of(current):
             total = cost + edge_cost(current, state.coords) + config.COST_WATER * state.block.is_water
             if total < costs.get(state.coords, math.inf) and (not comes_back or space.can_go(state, here)):
