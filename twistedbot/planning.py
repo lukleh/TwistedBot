@@ -51,6 +51,9 @@ class Step:
     gives: tuple = ()  # pairs of a name and a count
     ticks: float = 0
 
+    def __str__(self):
+        return " ".join(map(str, (self.skill, *self.args)))
+
     @property
     def key(self):
         """Without how many: when 3 did not work, 2 are not a new idea."""
@@ -211,6 +214,9 @@ def parts_of(name):
 def craft_it(plan, name, count):
     for each, parts, needs_table in parts_of(name):
         times = math.ceil(count / each)
+        if any(names.isdisjoint(obtainable()) and sum(plan.free[name] for name in names) < number * times
+               for names, number in parts):
+            continue  # before the search for the other parts
         yield [*[have(TABLE, stays=True)] * needs_table,
                *(Have(names, number * times) for names, number in sorted(parts, key=lambda part: sorted(part[0]))),
                Step(CRAFT_AT_TABLE if needs_table else CRAFT, (name, count), ((name, each * times),),

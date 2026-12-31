@@ -14,6 +14,7 @@ from twistedbot.jobs import Failed, Reason, skill
 from twistedbot.utils import Vector
 
 NIGHT, NOON = 14000, 6000
+ALL = ["logs", "crafting_table", "stick", "wooden_sword", "wooden_axe", "meat", "red_wool", "red_bed"]
 
 
 @pytest.fixture
@@ -33,19 +34,18 @@ def alone(field, monkeypatch):  # noqa: F811
                 field.inventory.set_slot(0, slot, item)
         return reach
     missing = {}
-    for name, function in (
-            ("get_food", give("food", (13, stack("beef", 8)))), ("get_bed", give("bed", (14, stack("red_bed"))))):
-        goal = next(goal for goal in living.GOALS if goal.reach.__name__ == name)
-        monkeypatch.setitem(living.__dict__, "GOALS", [
-            dataclasses.replace(g, reach=function) if g is goal else g for g in living.GOALS])
-        monkeypatch.setattr(living, name, function)
-    for name, items in (
-            (living.GET_MORE, [(10, stack("oak_planks", 21))]),  # as if it had made them of the logs
-            (planning.CRAFT, [(15, stack("stick", 4)), (16, stack("crafting_table"))]),
-            (planning.CRAFT_AT_TABLE, [(11, stack("wooden_sword")), (12, stack("wooden_axe"))])):
-        run = give({living.GET_MORE: "logs", planning.CRAFT: "craft"}.get(name, "tools"), *items)
+    gives = {
+        "logs": [(10, stack("oak_planks", 24))],  # as if it had made them of the logs, also those for the bed
+        living.MEAT: [(13, stack("beef", 8))], "red_wool": [(17, stack("red_wool", 3))],
+        "wooden_sword": [(11, stack("wooden_sword"))], "wooden_axe": [(12, stack("wooden_axe"))],
+        "red_bed": [(14, stack("red_bed"))], "stick": [(15, stack("stick", 4))],
+        "crafting_table": [(16, stack("crafting_table"))]}
+    for name in (living.GET_MORE, planning.CRAFT, planning.CRAFT_AT_TABLE):
         monkeypatch.setitem(jobs.SKILLS, name, dataclasses.replace(
-            jobs.SKILLS[name], run=lambda job, *args, run=run: run(job)))
+            jobs.SKILLS[name], run=lambda job, what, count: give(what, *gives.get(what, []))(job)))
+    monkeypatch.setitem(jobs.SKILLS, living.EXPLORE, dataclasses.replace(
+        jobs.SKILLS[living.EXPLORE], run=give("explore")))
+    sheep(field, [14, 14, 14])
     monkeypatch.setattr(living, "explore", give("explore"))
     monkeypatch.setattr(living, "spend_night", give("night"))
     return field, done, missing
@@ -60,7 +60,7 @@ def live(world, ticks=300):
 def test_one_after_another(alone):
     world, done, _ = alone
     live(world)
-    assert done == ["logs", "craft", "tools", "food", "bed"] and world.bot.jobs.command is not None
+    assert done == ALL and world.bot.jobs.command is not None
 
 
 def test_begins_again_when_it_has_lost_something(alone):
@@ -69,14 +69,25 @@ def test_begins_again_when_it_has_lost_something(alone):
     done.clear()
     world.inventory.set_slot(0, 13, None)
     live(world)
-    assert done == ["food"]
+    assert done == ["meat"]
 
 
 def test_looks_elsewhere(alone):
     world, done, missing = alone
-    missing["food"] = 2
+    missing["meat"] = 2
     live(world)
-    assert done == ["logs", "craft", "tools", "food", "explore", "food", "explore", "food", "bed"]
+    assert done == [*ALL[:5], "meat", "explore", "meat", "explore", *ALL[5:]]
+
+
+def test_looks_for_sheep(alone):
+    """It does not see enough of one colour, until it comes somewhere else."""
+    world, done, _ = alone
+    world.entities.remove([42])
+    live(world)
+    assert done[:8] == [*ALL[:6], "explore", "explore"] and "red_wool" not in done
+    animal(world, "sheep", 7.5, eid=50, wool=14)
+    live(world)
+    assert done[-2:] == ["red_wool", "red_bed"]
 
 
 def test_plans_again_when_it_got_a_part(alone, monkeypatch):
@@ -99,6 +110,7 @@ def test_step_that_never_works(alone, monkeypatch, eats):
     """It does the rest meanwhile. That it has eaten something does not mean that the step was of use."""
     world, done, _ = alone
     world.inventory.set_slot(0, 30, stack("beef", 60))
+    world.inventory.set_slot(0, 31, stack("crafting_table"))
     tries = []
 
     async def craft(job, item_name, count):
@@ -108,17 +120,17 @@ def test_step_that_never_works(alone, monkeypatch, eats):
         raise Failed(Reason.REFUSED, "the server does not let me")
     monkeypatch.setitem(jobs.SKILLS, planning.CRAFT, dataclasses.replace(jobs.SKILLS[planning.CRAFT], run=craft))
     live(world, living.LATER * 2)
-    assert "bed" in done and 1 <= len(tries) <= 6
+    assert "red_wool" in done and 1 <= len(tries) <= 6
 
 
 def test_does_the_rest_when_something_is_nowhere(alone):
     """And tries that again after some time."""
     world, done, missing = alone
-    missing["food"] = 4
+    missing["meat"] = 4
     live(world)
-    assert done[-2:] == ["food", "bed"] and done.count("explore") == 3
+    assert done[-3:] == ["meat", "red_wool", "red_bed"] and done.count("explore") == 3
     live(world, 400)
-    assert done[-1] == "food"
+    assert done[-1] == "meat"
 
 
 def test_the_night_goes_before_everything(alone):
@@ -141,17 +153,6 @@ def sheep(world, colours):
         animal(world, "sheep", 5.5 + i, eid=40 + i, wool=colour)
 
 
-@pytest.mark.parametrize("held,colours,colour", [
-    ({}, [0, 14, 14, 14], "red"), ({}, [0, 14, 14], None), ({"white_wool": 1}, [0, 0], "white"),
-    ({"red_wool": 3}, [], "red"), ({"red_wool": 2, "white_wool": 1}, [14, 0, 0], "red"),
-    ({}, [16, 16, 16], None)])  # sheared
-def test_colour_of_the_bed(field, held, colours, colour):  # noqa: F811
-    for slot, (name, count) in enumerate(held.items(), 20):
-        field.inventory.set_slot(0, slot, stack(name, count))
-    sheep(field, colours)
-    assert living.wool_to_get(field) == colour
-
-
 def test_rotten_flesh_is_no_food(field):  # noqa: F811
     field.inventory.set_slot(0, 20, stack("rotten_flesh", 20))
     assert living.food_of(field) == 0
@@ -159,25 +160,13 @@ def test_rotten_flesh_is_no_food(field):  # noqa: F811
     assert living.food_of(field) == 6
 
 
-@skill("get a bed for the test", title=lambda world: "get a bed")
-async def get_bed(job):
-    await living.get_bed(job)
-
-
 def test_takes_its_bed_with_it(field):  # noqa: F811
     """Also when a mob has driven it away from there. Without that it would look for sheep again."""
     fill(field.grid, (9, 1, 0), (9, 1, 0), "red_bed", part="foot", facing="east", occupied="false")
     field.bot.placed_bed = Vector(9, 1, 0)
-    field.bot.jobs.order("get a bed for the test")
+    field.bot.jobs.order(living.TAKE_BED)
     play(field, DiggingServer(field), 400)
     assert field.grid.get_state(9, 1, 0).is_air and field.bot.placed_bed is None
-
-
-def test_forgets_a_bed_that_is_gone(field):  # noqa: F811
-    field.bot.placed_bed = Vector(900, 1, 0)
-    field.bot.jobs.order("get a bed for the test")
-    play(field, DiggingServer(field), 100)
-    assert field.bot.placed_bed is None and "too few sheep" in field.bot.jobs.history[-1].detail
 
 
 def test_goes_on_after_any_number_of_deaths(world):
