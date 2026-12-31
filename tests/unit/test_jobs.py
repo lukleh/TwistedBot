@@ -639,3 +639,31 @@ def test_program_that_ends_records_the_command_once(world, ticks, is_restarted):
     follows = [o for o in world.bot.jobs.history if o.skill == "follow"]
     assert [o.reason for o in follows] == [Reason.CANCELLED]
     assert world.bot.jobs.job is None and world.bot.jobs.command is None
+
+
+def test_lives_on_its_own_without_an_order(world):
+    """From the start and after an order, but not after stop, and not where it cannot be hungry."""
+    world.bot.status.game_mode = "creative"
+    world.bot.jobs.lives_by_default = True
+    step(world)
+    assert world.bot.jobs.job.order.skill.name == "look at player"
+    world.bot.status.game_mode = "survival"
+    step(world)
+    assert world.bot.jobs.job.order.skill.name == jobs.LIVE_ALONE
+    world.bot.jobs.order("hold item", item_name="stick")  # it has none, so this ends
+    step(world)
+    assert world.bot.jobs.history[-1].skill == "hold item"
+    step(world)
+    assert world.bot.jobs.job.order.skill.name == jobs.LIVE_ALONE
+    world.chat.process_command_line("stop")
+    step(world, 3)
+    assert world.bot.jobs.job.order.skill.name == "look at player"
+    world.bot.jobs.order("hold item", item_name="stick")
+    step(world, 2)
+    assert world.bot.jobs.job.order.skill.name == jobs.LIVE_ALONE
+
+
+def test_waits_for_orders_when_it_is_to_be_idle(world):
+    world.bot.status.game_mode = "survival"
+    step(world, 3)
+    assert world.bot.jobs.job.order.skill.name == "look at player"
