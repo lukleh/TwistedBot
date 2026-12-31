@@ -48,26 +48,26 @@ class AStar:
         self.path = None
         self.closed = set()
         self.was_cut_off = False
-        self.has_spoiled = False  # whether any step of the search falls on farmland
+        self.has_detours = False  # whether any step of the search costs more than its length
 
     def _estimate(self, coords):
         return min(heuristics(coords, goal) for goal in self.goals)
 
     def __iter__(self):
         t_start = time.monotonic()
-        yield from self._search(config.COST_FARMLAND)
-        if self.was_cut_off and self.path is None and self.has_spoiled:
+        yield from self._search(config.COST_FARMLAND, config.COST_WATER)
+        if self.was_cut_off and self.path is None and self.has_detours:
             self.closed, self.was_cut_off = set(), False
-            yield from self._search(0)  # when the ways around fields are too long
+            yield from self._search(0, 0)  # when the ways around fields and lakes are too long
         result = "no path" if self.path is None else f"path {len(self.path)} steps long"
         log.msg(f"{result} from {self.start} to {self._goals_text()}, "
                 f"{time.monotonic() - t_start:.2f} sec, {len(self.closed)} nodes")
 
-    def _search(self, cost_of_farmland):
+    def _search(self, cost_of_farmland, cost_of_water):
         order = itertools.count()  # breaks ties, coordinates cannot be compared
         came_from = {self.start: None}
         costs = {self.start: 0}
-        lengths = {self.start: 0}  # the same without what the fields cost
+        lengths = {self.start: 0}  # the same without what the fields and the water cost
         closed = self.closed
         heap = [(self._estimate(self.start), next(order), self.start)]
         while heap:
@@ -87,7 +87,10 @@ class AStar:
                 length, cost = lengths[current] + step, costs[current] + step
                 if self.graph.spoils_farmland(self.graph.get_state_coords(current), state):
                     cost += cost_of_farmland
-                    self.has_spoiled = True
+                    self.has_detours = True
+                if state.block.is_water:
+                    cost += cost_of_water
+                    self.has_detours = True
                 if length > self.max_length:
                     self.was_cut_off = True
                     continue
