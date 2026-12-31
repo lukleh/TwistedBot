@@ -1189,9 +1189,10 @@ def is_burning(arena):
 
 @pytest.mark.alone
 def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
-    """It defends its cub. The bot does not know bears."""
-    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} instant_health 1 5")
-    wait_until(lambda: arena.health() == 20, 10, "it is healthy")
+    """It defends its cub. The bot does not know bears. It has more health, so that a second hit does not decide."""
+    arena(f"clear {BOT}", f"effect give {BOT} saturation 1 255", f"effect give {BOT} health_boost 60 4")
+    arena(f"effect give {BOT} instant_health 1 5")
+    wait_until(lambda: arena.health() == 40, 10, "it is healthy")
     for z, extra in (0.5, ""), (2.5, "Age:-20000,"):
         arena(f"summon polar_bear ~4.5 {FLOOR} {z} {{{extra}PersistenceRequired:1b,Tags:[mob]}}")
     bot.wait_for("defend myself", 20)
@@ -1200,6 +1201,7 @@ def test_runs_from_a_bear_that_has_hit_it(bot, arena, commander, night):
         assert arena.health() > 0
         time.sleep(0.2)
     assert not bot.count("I am dead")
+    arena(f"effect clear {BOT}")
 
 
 def test_steps_out_of_fire(healthy, arena):
