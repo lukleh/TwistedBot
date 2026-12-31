@@ -21,13 +21,11 @@ import (
 var exploringLog = logbook.Log("EXPLORING")
 
 const (
-	cellsOfLeg  = 5000 // that it looks at: about 35 blocks to each side
-	leastGain   = 8    // blocks from all places where it has been
-	fallTicks   = 100
-	exploreEach = 8   // cells of the way, to remember where it has been
-	mostLegs    = 5   // when a danger moves the bot or the place is flooded
-	cellsCaught = 300 // who gets to more is not caught
-
+	cellsOfLeg   = 5000 // that it looks at: about 35 blocks to each side
+	leastGain    = 8    // blocks from all places where it has been
+	fallTicks    = 100
+	exploreEach  = 8 // cells of the way, to remember where it has been
+	mostLegs     = 5 // when a danger moves the bot or the place is flooded
 	chunksInView = 5 // to each side, a little more than how far away the bot notices an animal
 	partOfChunk  = 5 // of 16 places in it
 )
@@ -78,7 +76,8 @@ func explore(j *bot.Job) {
 		}
 		if found.isCaught {
 			hasGotOut = true
-			j.LookAfterItself() // it can cut a way out
+			j.LookAfterItself()
+			getOutOf(j, found.size+mostPocket)
 			continue
 		}
 		if len(found.way) == 0 {
@@ -120,7 +119,8 @@ type leg struct {
 	way      []geom.Cell
 	seen     map[grid.Column]bool
 	isAgain  bool // it has been everywhere, so it goes where it was the longest ago
-	isCaught bool // in a small place
+	isCaught bool // it has been everywhere here, and no way leads out
+	size     int  // cells of that place
 }
 
 // newLeg is the question, with copies of all that another thread needs.
@@ -178,8 +178,8 @@ func (q *legSearch) find(ctx context.Context) leg {
 		if out.way = q.farthest(andBack, true); out.way != nil {
 			return out
 		}
-		if q.mayGetOut && anyhow.IsWhole && anyhow.Len() < cellsCaught {
-			out.isCaught = true
+		if q.mayGetOut && anyhow.IsWhole {
+			out.isCaught, out.size = true, anyhow.Len()
 			return out
 		}
 	}

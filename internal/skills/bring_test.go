@@ -301,3 +301,18 @@ func TestJumpsDownWhenThereIsNoOtherWay(t *testing.T) {
 		}
 	}
 }
+
+// A pit with steep sides, large enough to walk about in. When the bot has been everywhere there, it digs itself out.
+func TestDigsItselfOutOfALargePit(t *testing.T) {
+	world := testworld.Flat()
+	box(world, -47, 1, -47, 47, 6, 47, "dirt")
+	box(world, -12, 1, -12, 12, 6, 12, "air")
+	y := newYard(t, world, at(0.5, 1, 0.5), at(60.5, 1, 0.5))
+	y.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) {
+		for {
+			explore(j)
+			j.Tick()
+		}
+	}})
+	y.until(func() bool { return y.Body.Position.Y >= 7 }, 6000)
+}

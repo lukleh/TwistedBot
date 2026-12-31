@@ -34,6 +34,7 @@ var leavesLog = logbook.Log("LEAVES")
 const (
 	mostPocket      = 300  // cells; who can get to more is not caught
 	mostPassed      = 2000 // cells through which it looks for a way out
+	passedForEach   = 40   // the same for each cell of a large place: the way out can begin at every side of it
 	costOfCutting   = 3    // steps, for each block
 	costInPocket    = 0.1  // of a step where it can walk now, so that it looks from all places in a long tunnel
 	mostCuts        = 40
@@ -168,13 +169,13 @@ func (p *passages) Pop() any {
 }
 
 // wayOut has the steps with the blocks to cut before each. It ends where the bot can go on without cutting. IsCaught is
-// false when the bot can get from the start to more than a small place.
-func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell) (way []cutStep, isCaught bool) {
+// false when the bot can get from the start to so many cells that it is no small place.
+func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell, size int) (way []cutStep, isCaught bool) {
 	pocketOf := func(cell geom.Cell) *path.Reach {
-		return path.Flood(ctx, view, path.Query{Start: cell, MaxCells: mostPocket})
+		return path.Flood(ctx, view, path.Query{Start: cell, MaxCells: size})
 	}
 	pocket := pocketOf(start)
-	if pocket.Len() >= mostPocket {
+	if pocket.Len() >= size {
 		return nil, false
 	}
 	small := map[geom.Cell]bool{}
@@ -191,7 +192,7 @@ func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell) (w
 	}
 	known, closed := map[geom.Cell]arrival{start: {}}, map[geom.Cell]bool{}
 	waiting := &passages{{cell: start}}
-	for order := 1; waiting.Len() > 0 && len(closed) < mostPassed && ctx.Err() == nil; {
+	for order := 1; waiting.Len() > 0 && len(closed) < max(mostPassed, passedForEach*pocket.Len()) && ctx.Err() == nil; {
 		here := heap.Pop(waiting).(passage)
 		if closed[here.cell] {
 			continue
@@ -199,7 +200,7 @@ func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell) (w
 		closed[here.cell] = true
 		if !small[here.cell] {
 			reach := pocketOf(here.cell)
-			if reach.Len() >= mostPocket {
+			if reach.Len() >= size {
 				for cell := here.cell; cell != start; cell = known[cell].from {
 					way = append(way, cutStep{cell: cell, blocks: known[cell].blocks})
 				}
@@ -232,7 +233,10 @@ type caughtAt struct {
 }
 
 // getOut when the bot is caught in a small place. It returns whether it is somewhere else now.
-func getOut(j *bot.Job) bool {
+func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket) }
+
+// getOutOf a place with fewer cells than that, to where there are at least as many.
+func getOutOf(j *bot.Job, size int) bool {
 	b, start := j.Bot, standsOn(j.Bot)
 	last := bot.State[caughtAt](b)
 	if !start.found || last.cell == start.cell && b.Ticks < last.until {
@@ -250,10 +254,10 @@ func getOut(j *bot.Job) bool {
 		isCaught bool
 	}
 	found := routine.Compute(j.Routine, func(ctx context.Context) result {
-		way, isCaught := d.wayOut(ctx, view, start.cell)
+		way, isCaught := d.wayOut(ctx, view, start.cell, size)
 		if isCaught && len(way) == 0 && most > 0 {
 			d.hurts = most
-			way, isCaught = d.wayOut(ctx, view, start.cell)
+			way, isCaught = d.wayOut(ctx, view, start.cell, size)
 		}
 		return result{way, isCaught}
 	}).Result()
