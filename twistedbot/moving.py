@@ -6,10 +6,11 @@ import math
 from dataclasses import dataclass, field
 
 from . import config, fops, logbot, utils
+from .areas import Areas, Route
 from .axisbox import AABB
 from .gridspace import GridSpace
 from .jobs import SKILLS, Failed, Reason
-from .pathfinding import AStar
+from .pathfinding import LONG_SEARCH, AStar
 from .physics import Physics
 
 log = logbot.getlogger("MOVING")
@@ -181,15 +182,40 @@ def comes_to(grid, body, cell):
 async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None, needs_all=True):
     """Both_ways: only over steps that the bot can also go back. The area gets all cells that the bot can get to when it
     needs them, otherwise those that the search has gone through."""
-    astar = AStar(job.world.grid, start, goals, avoid, both_ways, among, needs_all=needs_all and area is not None)
-    await search(job, astar)
+    grid = job.world.grid
+    astar = AStar(grid, start, goals, avoid, both_ways, among, needs_all=needs_all and area is not None)
+    steps = iter(astar)
+    await search(job, astar, LONG_SEARCH if among is None else math.inf, steps)
+    if among is None and astar.path is None and len(astar.closed) >= LONG_SEARCH:
+        route = await search_areas(job, start, goals, both_ways)
+        if route.cells is not None:
+            within = await search(job, AStar(grid, start, goals, avoid, both_ways, among=route.cells))
+            if within.path is not None:
+                return within.path
+        elif route.is_sure:
+            log.msg(f"there is no way from {start} to one of {len(set(goals))} cells")
+            if area is not None:
+                area.cells, area.is_whole = set().union(*(there.cells for there in route.closed)), True
+            return None
+        await search(job, astar, steps=steps)
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
 
 
-async def search(job, astar, max_cells=math.inf):
-    for _ in astar:
+async def search_areas(job, start, goals, both_ways):
+    grid = job.world.grid
+    if grid.areas is None:
+        grid.areas = Areas(grid)
+    route = Route(grid.areas, start, goals, both_ways)
+    for _ in route:
+        await job.pause()
+    return route
+
+
+async def search(job, astar, max_cells=math.inf, steps=None):
+    """The steps are those of a search that has begun already, to go on with it."""
+    for _ in steps or astar:
         if len(astar.closed) >= max_cells:
             break
         await job.pause()

@@ -36,6 +36,7 @@ class Grid:
     def __init__(self):
         self.chunks = {}
         self.watches = []
+        self.areas = None  # the graph for long ways, when somebody has asked for it
         self.kept = []  # also dicts by coordinates; of these only a change takes a block out, not a chunk that has gone
 
     def is_loaded(self, x, z):
@@ -44,10 +45,14 @@ class Grid:
     def load_chunk(self, chunk):
         self.forget_chunk(chunk.x, chunk.z)
         self.chunks[chunk.x, chunk.z] = chunk
+        if self.areas is not None:
+            self.areas.on_chunk(chunk.x, chunk.z)
 
     def unload_chunk(self, x, z):
         self.forget_chunk(x, z)
         self.chunks.pop((x, z), None)
+        if self.areas is not None:
+            self.areas.on_chunk(x, z)
 
     def get_state(self, x, y, z):
         chunk = self.chunks.get((x >> 4, z >> 4))
@@ -64,6 +69,8 @@ class Grid:
             coords = utils.Vector(x, y, z)
             for places in [*self.watched_places(), *self.kept]:
                 places.pop(coords, None)
+        if self.areas is not None:
+            self.areas.on_change(x, y, z)
         chunk.set(x, y, z, state_id)
 
     @contextlib.contextmanager
