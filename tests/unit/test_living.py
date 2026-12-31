@@ -221,3 +221,33 @@ def test_goes_to_the_hut_when_it_may_not_sleep(field, monkeypatch):  # noqa: F81
     field.bot.jobs.order("spend a night for the test")
     play(field, DiggingServer(field), 100)
     assert done == ["hut"]
+
+
+@pytest.mark.parametrize("ends", ["stops", "fails", "is done"])
+def test_takes_its_table_with_it(field, monkeypatch, ends):  # noqa: F811
+    """But not when the job is stopped: nobody would wait for that."""
+    field.inventory.set_slot(0, 10, stack("crafting_table"))
+    taken = []
+
+    async def take(job, coords, names):
+        await job.tick()
+        taken.append(names)
+
+    async def make(coords):
+        if ends == "fails":
+            raise Failed(Reason.MISSING, "no planks")
+        if ends == "stops":
+            await field.bot.jobs.job.wait(1000)
+
+    async def stand(job, name, coords):
+        pass
+    monkeypatch.setattr(living, "take", take)
+    monkeypatch.setattr(living, "place", stand)
+    monkeypatch.setattr(jobs, "SKILLS", dict(jobs.SKILLS))
+    skill("at table", title=lambda world: "at my table")(lambda job: living.at_table(job, make))
+    field.bot.jobs.order("at table")
+    play(field, DiggingServer(field), 5)
+    field.bot.jobs.close("the program ends")
+    assert taken == ([] if ends == "stops" else [{"crafting_table"}])
+    assert field.bot.jobs.history[-1].reason is {
+        "stops": Reason.CANCELLED, "fails": Reason.MISSING, "is done": None}[ends]

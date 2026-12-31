@@ -488,7 +488,7 @@ def test_slides_into_the_cell(field, server, monkeypatch):  # noqa: F811
     """The server places nothing into the bot, so it has to stand in the cell with its whole body."""
     travel, ways = shelter.travel, []
 
-    async def travel_fast(job, cell):
+    async def travel_fast(job, cell, **kwargs):
         await travel(job, cell)
         if not ways:
             job.body.velocities = Vector(0, 0, -0.2)

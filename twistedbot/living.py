@@ -124,8 +124,10 @@ async def at_table(job, make):
     await place(job, TABLE, coords)
     try:
         await make(coords)
-    finally:
+    except Failed:
         await take(job, coords, {TABLE})
+        raise
+    await take(job, coords, {TABLE})
 
 
 def place_for_table(world):
