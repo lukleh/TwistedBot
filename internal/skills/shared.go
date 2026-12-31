@@ -99,6 +99,14 @@ func (h home) at(right, far int) geom.Cell {
 	return h.Entrance.Offset(h.Inwards.X*far-h.Inwards.Z*right, 0, h.Inwards.Z*far+h.Inwards.X*right)
 }
 
+// standsOn is whether the block is in the ground under the house or before its door. The bot digs no hole there.
+func (h home) standsOn(cell geom.Cell) bool {
+	const deep, aside, behind, before = 3, 3, 5, 6
+	way := cell.Sub(h.Entrance)
+	far, right := way.X*h.Inwards.X+way.Z*h.Inwards.Z, way.Z*h.Inwards.X-way.X*h.Inwards.Z
+	return way.Y < 0 && way.Y >= -deep && right >= -aside && right <= aside && far <= behind && far >= -before
+}
+
 func (h home) door() geom.Cell    { return h.at(0, -1) }
 func (h home) bed() geom.Cell     { return h.at(-1, 2) } // its foot
 func (h home) table() geom.Cell   { return h.at(1, 3) }

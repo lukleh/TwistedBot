@@ -30,6 +30,23 @@ func TestDigsStairsAndComesUpAgain(t *testing.T) {
 	}
 }
 
+func TestDigsNoHoleAtItsHome(t *testing.T) {
+	t.Parallel()
+	for _, inwards := range []geom.Cell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+		mine := home{Dimension: "overworld", Entrance: cellAt(0, 1, 0), Inwards: inwards}
+		q := openQuarry(t, meadow(), mine.at(0, -2), "wooden_pickaxe")
+		q.Dimension.Name = mine.Dimension
+		placesOf(q.Bot).home = &mine
+		q.wants(q.gets("cobblestone", 12, 12000), "")
+		for _, cell := range q.cells() {
+			if mine.standsOn(cell) {
+				t.Error("it has dug", cell, "at the home that looks to", inwards)
+			}
+		}
+		q.comesUp(mine.at(0, -2))
+	}
+}
+
 func TestTakesTheStoneThatItSees(t *testing.T) {
 	t.Parallel()
 	world := meadow()
