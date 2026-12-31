@@ -38,10 +38,11 @@ var slotsAfterShared = map[string]int{"crafter_3x3": 1}
 // Window is an opened chest, furnace and so on.
 type Window struct {
 	ID          int
-	Menu        string           // see gamedata.Menus, empty for an animal
-	Slots       []protocol.Stack // without the shared ones, nil until the server has sent them
-	Data        map[int]int      // numbers that it shows
-	firstShared int              // -1 until the server has sent the slots
+	Menu        string                   // see gamedata.Menus, empty for an animal
+	Slots       []protocol.Stack         // without the shared ones, nil until the server has sent them
+	Data        map[int]int              // numbers that it shows
+	Offers      *protocol.MerchantOffers // of a trader, nil until the server has sent them
+	firstShared int                      // -1 until the server has sent the slots
 	after       int
 }
 
@@ -98,6 +99,10 @@ func (v *Inventory) other(id int) *Window {
 // setAll: the server does not send the shared slots again after a window is closed. So they count from that one too.
 func (v *Inventory) setAll(e protocol.ContainerSetContent) {
 	if e.Window == playerWindow {
+		if len(e.Slots) != slotCount {
+			inventoryLog.Msg("the inventory has %d slots", len(e.Slots))
+			return
+		}
 		v.Cursor = e.Carried
 		v.Slots = [slotCount]protocol.Stack(e.Slots)
 		if v.Unanswered = max(0, v.Unanswered-1); v.Unanswered == 0 {
@@ -124,7 +129,9 @@ func (v *Inventory) setAll(e protocol.ContainerSetContent) {
 
 func (v *Inventory) setOne(e protocol.ContainerSetSlot) {
 	if e.Window == playerWindow {
-		v.Slots[e.Slot] = e.Stack
+		if e.Slot >= 0 && e.Slot < slotCount {
+			v.Slots[e.Slot] = e.Stack
+		}
 		return
 	}
 	w := v.other(e.Window)
@@ -133,6 +140,7 @@ func (v *Inventory) setOne(e protocol.ContainerSetSlot) {
 	}
 	place := e.Slot - w.firstShared
 	switch {
+	case e.Slot < 0 || place >= sharedSlots && e.Slot-sharedSlots >= len(w.Slots):
 	case place < 0:
 		if w.Slots != nil {
 			w.Slots[e.Slot] = e.Stack

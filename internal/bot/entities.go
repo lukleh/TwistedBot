@@ -47,13 +47,18 @@ func (e *Entity) Position() geom.Vec {
 	if e.Vehicle == nil {
 		return e.position
 	}
-	height := riderHeight[e.Vehicle.Name]
-	if strings.HasSuffix(e.Vehicle.Name, "_boat") {
+	return e.Vehicle.riderPosition()
+}
+
+// riderPosition is where a player is who rides the entity.
+func (e *Entity) riderPosition() geom.Vec {
+	height := riderHeight[e.Name]
+	if strings.HasSuffix(e.Name, "_boat") {
 		height = -0.41
-	} else if strings.HasSuffix(e.Vehicle.Name, "_raft") {
+	} else if strings.HasSuffix(e.Name, "_raft") {
 		height = -0.1
 	}
-	return e.Vehicle.Position().Offset(0, height, 0)
+	return e.Position().Offset(0, height, 0)
 }
 
 // Item is what lies there, for an item on the ground.

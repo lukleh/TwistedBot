@@ -50,12 +50,16 @@ type Status struct {
 	LevelProgress float64 // from 0 to 1
 	GameMode      GameMode
 	Effects       map[string]int // name -> strength from 0, for example "haste": 1 for haste II
+	EffectEnds    map[string]int // name -> tick, not for one without an end; see Bot.EffectTicks
+	Cooldowns     map[string]int // group of items -> tick when it is over; see Bot.CooldownTicks
+	LastHarm      *Harm          // nil when nothing has hurt it since it lives
 	Overlay       string         // the last text over the hotbar, such as why the bot cannot sleep
 	Data          map[string]any // fields of the entity, see gamedata.EntityFields
 }
 
 func newStatus() Status {
-	return Status{GameMode: UnknownMode, Effects: map[string]int{}, Data: map[string]any{}}
+	return Status{GameMode: UnknownMode, Effects: map[string]int{}, EffectEnds: map[string]int{},
+		Cooldowns: map[string]int{}, Data: map[string]any{}}
 }
 
 // Air is how many ticks it takes until the bot starts to drown.
@@ -87,26 +91,25 @@ func (c *Commander) GameMode() GameMode {
 	return UnknownMode
 }
 
-type Dimension struct {
-	Name string
-	MinY int
-}
+type Dimension = protocol.Dimension
 
 // Bot is the whole bot.
 type Bot struct {
-	Ticks     int // of the game since the program has started
-	ID        int // of its entity
-	LoggedIn  bool
-	Game      *protocol.Game // to tell the server something; never nil
-	Tags      protocol.Tags
-	Status    Status
-	Body      physics.Body
-	IsDead    bool
-	Inventory *Inventory
+	Ticks      int // of the game since the program has started
+	ID         int // of its entity
+	LoggedIn   bool
+	Game       *protocol.Game // to tell the server something; never nil
+	Tags       protocol.Tags
+	Registries protocol.Registries // what the numbers of biomes, enchantments and so on mean
+	Status     Status
+	Body       physics.Body
+	IsDead     bool
+	Inventory  *Inventory
 
 	Dimension Dimension
 	Grid      *grid.Grid // what the bot has seen, see sight.go
 	Entities  *Entities
+	Vehicle   *Entity // what the bot rides, or nil
 	Signs     *Signs
 	Clock     DayClock
 	GameTime  int // ticks since the world began, by the last message of the server
@@ -140,6 +143,7 @@ type Bot struct {
 	watchers []func()
 	states   map[reflect.Type]any
 	eyesight
+	Around
 }
 
 // New makes a bot that is not connected yet.

@@ -100,6 +100,7 @@ func (b *Bot) unloadChunk(column grid.Column) {
 // blocksChanged: the bot notices at once what it sees, also what was behind. The rest it notices when it looks there.
 func (b *Bot) blocksChanged(changes []protocol.BlockChange) {
 	for _, change := range changes {
+		b.forgetData(change)
 		b.sent.Change(change.Cell, change.State)
 	}
 	if b.Grid != b.known {

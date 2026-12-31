@@ -40,7 +40,7 @@ func (b *Bot) change(event protocol.Event) {
 
 	// ---- the connection
 	case protocol.GameStarted:
-		b.Game, b.uuid, b.Tags = e.Game, e.UUID, e.Tags
+		b.Game, b.uuid, b.Tags, b.Registries = e.Game, e.UUID, e.Tags, e.Registries
 	case protocol.TagsChanged:
 		b.Tags = e.Tags
 	case protocol.GameEnded:
@@ -90,10 +90,14 @@ func (b *Bot) change(event protocol.Event) {
 	case protocol.UpdateMobEffect:
 		if e.Entity == b.ID {
 			b.Status.Effects[e.Effect] = e.Strength
+			if delete(b.Status.EffectEnds, e.Effect); e.Duration >= 0 {
+				b.Status.EffectEnds[e.Effect] = b.Ticks + e.Duration
+			}
 		}
 	case protocol.RemoveMobEffect:
 		if e.Entity == b.ID {
 			delete(b.Status.Effects, e.Effect)
+			delete(b.Status.EffectEnds, e.Effect)
 		}
 	case protocol.SetHealth:
 		b.Status.Health, b.Status.Food, b.Status.Saturation = e.Health, e.Food, e.Saturation
@@ -161,8 +165,12 @@ func (b *Bot) change(event protocol.Event) {
 		b.noticed(b.Entities.add(e, b.players), false)
 	case protocol.RemoveEntities:
 		b.Entities.remove(e.Entities)
+		if b.Vehicle != nil && slices.Contains(e.Entities, b.Vehicle.ID) {
+			b.gotOff()
+		}
 	case protocol.SetPassengers:
 		b.Entities.setPassengers(e.Vehicle, e.Passengers)
+		b.passengersChanged(e)
 	case protocol.SetEntityMotion:
 		if e.Entity == b.ID {
 			b.Body.Velocity = e.Velocity
@@ -182,7 +190,8 @@ func (b *Bot) change(event protocol.Event) {
 				by, at = entity.Name, entity.Position().String()
 				b.noticed(entity, true)
 			}
-			updatesLog.Msg("hit by %s at %s, I am at %v, my health was %v", by, at, b.Body.Position, b.Status.Health)
+			b.Status.LastHarm = &Harm{b.Ticks, e.Kind, b.Entities.Get(e.Attacker), b.Entities.Get(e.Direct), e.Position}
+			updatesLog.Msg("hit by %s at %s, I am at %v, my health was %v, kind %s", by, at, b.Body.Position, b.Status.Health, e.Kind)
 		}
 	case protocol.TakeItemEntity:
 		b.taken(e)
@@ -196,6 +205,7 @@ func (b *Bot) change(event protocol.Event) {
 		b.changeEntity(event)
 		b.changeInventory(event)
 	}
+	b.changeAround(event)
 }
 
 func (b *Bot) changeEntity(event protocol.Event) {
@@ -261,8 +271,9 @@ func (b *Bot) changeInventory(event protocol.Event) {
 
 func addFields(data map[string]any, kind int, fields []protocol.Field) {
 	named, err := protocol.FieldNames(kind, fields)
-	if err != nil {
-		panic(err)
+	if err != nil { // of a newer server; without them the bot goes on
+		updatesLog.Msg("cannot use what the server says of an entity: %v", err)
+		return
 	}
 	maps.Copy(data, named)
 }
@@ -279,7 +290,10 @@ func (b *Bot) respawned(e protocol.Respawn) {
 	}
 	b.Status.GameMode = GameMode(e.GameMode)
 	clear(b.Status.Effects) // the server sends them again
-	if e.KeepAttributes {   // but not these
+	clear(b.Status.EffectEnds)
+	clear(b.Status.Cooldowns)
+	b.Status.LastHarm = nil
+	if e.KeepAttributes { // but not these
 		b.Body.Attributes = old.Attributes
 	}
 	b.Game.Hold(b.Inventory.ActiveSlot) // after a death the server does not say which one it is
@@ -360,7 +374,7 @@ func (b *Bot) dimension(d protocol.Dimension) Dimension {
 	if b.signs[d.Name] == nil {
 		b.signs[d.Name] = &Signs{}
 	}
-	return Dimension{Name: d.Name, MinY: d.MinY}
+	return d
 }
 
 // newSurroundings: the bot has joined, died or gone through a portal, or is not connected any more. The server sends
@@ -368,7 +382,8 @@ func (b *Bot) dimension(d protocol.Dimension) Dimension {
 func (b *Bot) newSurroundings(dimension Dimension) {
 	b.newSight() // it keeps what it has seen in the old dimension
 	b.Dimension, b.Signs, b.Entities = dimension, b.signs[dimension.Name], &Entities{}
-	b.Body = physics.New(geom.Vec{})
+	b.newAround()
+	b.Body, b.Vehicle = physics.New(geom.Vec{}), nil
 	b.isPlaced, b.IsDead, b.isLoaded, b.toldSprint, b.toldKeys = false, false, false, false, nil
 	b.Jobs.restart()
 	if b.LoggedIn {
