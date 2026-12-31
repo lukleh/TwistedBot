@@ -78,6 +78,8 @@ async def way_to_farthest(job, start, places, comes_back=True):
         if len(closed) % CELLS_AT_ONCE == 0:
             await job.pause()
     if best is None:
+        log.msg(f"nothing among {len(closed)} cells from {start}"
+                f", the bot is at {job.body.position}, {space.get_state_coords(start)}")
         return None
     path = [best]
     while came_from[path[-1]] is not None:
