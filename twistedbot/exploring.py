@@ -4,10 +4,10 @@ import heapq
 import itertools
 import math
 
-from . import logbot
+from . import config, logbot
 from .gridspace import GridSpace
 from .jobs import Failed, Reason, skill
-from .moving import walk
+from .moving import MAX_POCKET, get_free, walk
 from .pathfinding import edge_cost
 
 log = logbot.getlogger("EXPLORING")
@@ -27,14 +27,22 @@ async def explore(job):
     await job.look_after_itself()
     grid = job.world.grid
     places = job.bot.explored.setdefault(job.world.dimension.name, [])
+    has_got_out = False
     for _ in range(MAX_ATTEMPTS):
-        start = await job.until(lambda: grid.standing_on(job.body.aabb), MAX_LANDING_TICKS, Reason.MOVED, "in the air")
+        await lands(job)
+        await get_free(job)
+        start = await lands(job)
         path = await way_to_new_place(job, start, places)
         if start != grid.standing_on(job.body.aabb):
             log.msg("moved during the search")
             continue
         if path is None:
-            raise Failed(Reason.NO_PATH, "I have been everywhere I can get to from here")
+            if not has_got_out and job.bot.no_way_from == start:
+                has_got_out = True
+                await job.look_after_itself()  # it can cut a way out
+                if start != grid.standing_on(job.body.aabb):
+                    continue
+            raise Failed(Reason.NO_PATH, "there is nowhere to go from here")
         log.msg(f"explore from {path[0]} to {path[-1]}")
         interruptions = job.interruptions
         try:
@@ -56,8 +64,20 @@ def is_land(state):
     return state.can_stand and not state.block.is_water
 
 
+async def lands(job):
+    """The cell where the bot stands then."""
+    return await job.until(lambda: job.world.grid.standing_on(job.body.aabb), MAX_LANDING_TICKS, Reason.MOVED,
+                           "in the air")
+
+
 async def way_to_new_place(job, start, places):
-    return await way_to_farthest(job, start, places) or await way_to_farthest(job, start, places, comes_back=False)
+    """When it has been everywhere, it goes where it was the longest ago."""
+    for known in (places, []):
+        for comes_back in (True, False):
+            if path := await way_to_farthest(job, start, known, comes_back):
+                return path
+        places.clear()
+    return None
 
 
 async def way_to_farthest(job, start, places, comes_back=True):
@@ -76,13 +96,17 @@ async def way_to_farthest(job, start, places, comes_back=True):
         if is_land(here) and gain >= MIN_GAIN and gain > most:
             best, most = current, gain
         for state in space.neighbours_of(current):
-            total = cost + edge_cost(current, state.coords)
+            total = cost + edge_cost(current, state.coords) + config.COST_WATER * state.block.is_water
             if total < costs.get(state.coords, math.inf) and (not comes_back or space.can_go(state, here)):
                 costs[state.coords], came_from[state.coords] = total, current
                 heapq.heappush(heap, (total, next(order), state.coords))
         if len(closed) % CELLS_AT_ONCE == 0:
             await job.pause()
     if best is None:
+        log.msg(f"nothing among {len(closed)} cells from {start}"
+                f", the bot is at {job.body.position}, {space.get_state_coords(start)}")
+        if not comes_back and len(closed) < MAX_POCKET:
+            job.bot.no_way_from = start
         return None
     path = [best]
     while came_from[path[-1]] is not None:

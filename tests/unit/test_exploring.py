@@ -7,7 +7,7 @@ from builder import fill
 from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 
-from twistedbot import exploring, jobs
+from twistedbot import exploring, jobs, leaves
 from twistedbot.jobs import Failed, Reason
 from twistedbot.utils import Vector
 
@@ -34,12 +34,26 @@ def test_goes_far_and_never_back_to_the_same_place(field):  # noqa: F811
         places.append(place(field))
 
 
-def test_ends_when_it_has_been_everywhere(field):  # noqa: F811
+def test_goes_round_again_when_it_has_been_everywhere(field):  # noqa: F811
+    """Trees grow and animals come. It had stopped looking for good."""
     fill(field.grid, (-6, 1, -6), (14, 2, 6), "stone")
     fill(field.grid, (-5, 1, -5), (13, 2, 5), "air")
     assert explore(field).reason is None and place(field).x == 13
-    results = [explore(field).reason for _ in range(4)]
-    assert results[-1] is Reason.NO_PATH
+    results = [explore(field).reason for _ in range(6)]
+    assert results == [None] * 6 and len(field.bot.explored["overworld"]) < 20
+
+
+def test_ends_when_there_is_nowhere_to_go(field):  # noqa: F811
+    fill(field.grid, (-3, 1, -3), (3, 2, 3), "stone_bricks")
+    fill(field.grid, (-2, 1, -2), (2, 2, 2), "air")
+    assert explore(field).reason is Reason.NO_PATH
+
+
+def test_digs_itself_out_of_a_pit_when_it_lives_alone(field, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(leaves, "is_alone", lambda world: True)
+    fill(field.grid, (-30, 1, -30), (30, 2, 30), "dirt")
+    fill(field.grid, (-2, 1, -2), (2, 2, 2), "air")
+    assert explore(field).reason is None and place(field).y == 3
 
 
 def test_does_not_go_down_where_it_could_not_come_back(field):  # noqa: F811
@@ -190,27 +204,35 @@ def test_ends_when_something_moves_it_all_the_time(field, monkeypatch):  # noqa:
     assert result.reason is Reason.STUCK and result.detail
 
 
-def flood_on_the_way(world, end):
-    """The end of the corridor to which the bot goes, when it is not there yet."""
+def flood_on_the_way(world, *parts):
+    """The end of the corridor to which the bot goes, when it is not there yet, and maybe more."""
     world.bot.jobs.order("explore")
     server = DiggingServer(world)
     play(world, server, 1500, until=lambda: place(world) and place(world).x > 4)
     assert place(world).x == 5
-    fill(world.grid, (end, 1, 0), (end, 1, 0), "water")
+    for start, end in parts:
+        fill(world.grid, (start, 1, 0), (end, 1, 0), "water")
     play(world, server, 1500)
     return world.bot.jobs.history[-1]
 
 
 def test_goes_elsewhere_when_the_place_is_flooded(field):  # noqa: F811
     corridor(field, -10, 13)
-    assert flood_on_the_way(field, 13).reason is None
+    assert flood_on_the_way(field, (13, 13)).reason is None
     assert place(field).x == -10
 
 
+def test_goes_back_when_the_place_is_flooded(field):  # noqa: F811
+    """It has been near the other side, but that is better than to stay in the water."""
+    corridor(field, -2, 13)
+    assert flood_on_the_way(field, (13, 13)).reason is None
+    assert place(field).x == -2
+
+
 def test_does_not_end_well_in_water(field):  # noqa: F811
-    """The other side is too near."""
-    corridor(field, -5, 13)
-    result = flood_on_the_way(field, 13)
+    """What is not flooded is too near."""
+    corridor(field, -2, 13)
+    result = flood_on_the_way(field, (13, 13), (-2, 5))
     assert result.reason is Reason.NO_PATH and result.detail
 
 

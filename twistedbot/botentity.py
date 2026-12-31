@@ -4,6 +4,7 @@ from . import (  # noqa: F401, they register what the bot can do
     eating,
     exploring,
     hunting,
+    living,
     logbot,
     mining,
     packets,
@@ -47,6 +48,7 @@ class BotEntity:
         self.tree_logs = {}  # of the trees that it has found: {name of the dimension: {coords: state}}
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
+        self.placed_bed = None  # where its own bed stands, until it takes it again
         self.no_way_from = None  # the cell from which a search has found nearly no other
         self.unmet = {}  # needs that could not be met: until which tick it does not try again
         self.sequence = 0  # of the last click on a block

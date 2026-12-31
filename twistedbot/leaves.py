@@ -2,16 +2,18 @@
 it any more. It cuts one through the leaves, but not through those that a player has placed, or that hold something.
 
 The leaves go away when the trunk is cut. Then it can stand on the rest of the trunk, too high to jump down, and cuts
-that below itself."""
+that below itself.
+
+When it lives alone it also digs itself out of a pit, through earth and stone as they are in nature."""
 
 import heapq
 import itertools
 
 from . import logbot, utils
-from .attached import holds_something
+from .attached import SIDES, holds_something
 from .digging import aim_at, dig, stand_still
 from .gridspace import MAX_FALL, GridSpace
-from .jobs import Failed, Reason, need
+from .jobs import Failed, Reason, is_alone, need
 from .moving import MAX_POCKET, Step, walk_step
 
 log = logbot.getlogger("LEAVES")
@@ -21,6 +23,10 @@ COST_OF_CUTTING = 3  # steps, for each block
 MAX_CUTS = 40
 MAX_FALL_TICKS = 40
 MAX_REMEMBERED = 20000  # logs, that is hundreds of trees
+EARTH = {"dirt", "grass_block", "coarse_dirt", "podzol", "rooted_dirt", "mud", "clay", "moss_block", "snow_block",
+         "stone", "granite", "diorite", "andesite", "tuff", "calcite", "dripstone_block", "sandstone", "terracotta",
+         "deepslate"}  # sand and gravel would fall on the bot
+FALLS = "sand", "gravel", "_powder", "anvil"  # how the names end
 
 
 def is_grown_leaf(state):
@@ -42,7 +48,22 @@ def is_tree_log(world, coords):
 
 def can_cut(world, coords):
     is_of_tree = is_leaf(world.grid, coords) or is_tree_log(world, coords)
-    return is_of_tree and not holds_something(world, coords)
+    return (is_of_tree or is_alone(world) and is_earth(world.grid, coords)) and not holds_something(world, coords)
+
+
+def is_earth(grid, coords):
+    """As it is in nature, and nothing comes in or falls down when it is gone."""
+    if grid.get_state(*coords.tuple).name not in EARTH:
+        return False
+    beside = [grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
+    above = grid.get_state(*coords.offset(dy=1).tuple)
+    return not above.name.endswith(FALLS) and all(s.block_id is not None and not s.fluid_amount for s in beside)
+
+
+def what_is(grid, coords):
+    if is_leaf(grid, coords):
+        return "leaves"
+    return "ground" if is_earth(grid, coords) else "tree"
 
 
 @need
@@ -61,8 +82,8 @@ async def cut_a_way_out(job):
     way = await way_out(job, start, pocket)
     if way is None:
         raise Failed(Reason.NO_PATH, "I cannot get out of here")
-    through = "leaves" if all(is_leaf(grid, coords) for _, blocks in way for coords in blocks) else "tree"
-    log.msg(f"cut a way through the {through} from {start} to {way[-1][0]}")
+    through = {what_is(grid, coords) for _, blocks in way for coords in blocks}
+    log.msg(f"cut a way through the {' and '.join(sorted(through))} from {start} to {way[-1][0]}")
     for cell, leaves in way:
         for coords in leaves:
             if can_cut(job.world, coords):

@@ -1588,6 +1588,36 @@ def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
     wait_until(lambda: held(arena, "oak_planks") == 12, 90, "the bot has its blocks back")
 
 
+# ---- alone
+
+@pytest.fixture
+def morning(arena):
+    arena("time set 0")
+    yield
+    arena("time set noon")
+
+
+@pytest.mark.alone
+def test_lives_alone(bot, arena, commander, morning):
+    """It has nothing, and nobody tells it what to do next. At night it is in its hut or its bed."""
+    arena(f"clear {BOT}")
+    grow(arena, (8, 6), (-7, 7), (2, 13), kind="birch")
+    commander.say("live")
+    wait_until(lambda: held(arena, "wooden_sword") and held(arena, "wooden_axe"), 150, "the bot has its tools")
+    wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
+    wait_until(lambda: held(arena, "crafting_table") == 1, 20, "it has taken its table with it")
+    arena("time set 13500")
+    wait_until(lambda: "closed in at" in bot.log, 90, "it is in its hut")  # in a treetop leaves can be the walls
+    assert is_closed_in(arena)
+
+
+def is_closed_in(arena):
+    """On all sides and above."""
+    x, y, z = arena.cell()
+    return not any("Test passed" in arena(f"execute if block ~{x + dx} {y + dy} {z + dz} air")
+                   for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
+
+
 # ---- animals
 
 def animal(arena, name, x, z, data=""):

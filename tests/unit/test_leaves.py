@@ -198,3 +198,44 @@ def test_does_not_cut_what_holds_something(world, server, block, properties):  #
     fill(world.grid, (2, 1, 0), (4, 2, 0), "air")
     fill(world.grid, (1, 2, 1), (1, 2, 1), block, **properties)
     assert walk(world, server, (7, 1, 0)) is Reason.NO_PATH and count(world) == 2
+
+
+def pit(world, wall="dirt", size=1):
+    """In the ground, two blocks deep."""
+    fill(world.grid, (-9, 1, -9), (9, 2, 9), wall)
+    fill(world.grid, (-size, 1, -size), (size, 2, size), "air")
+    put(world, 0, 1, 0)
+
+
+@pytest.fixture
+def alone(monkeypatch):
+    monkeypatch.setattr(leaves, "is_alone", lambda world: True)
+
+
+def test_digs_itself_out_of_a_pit_when_it_lives_alone(world, server, alone):  # noqa: F811
+    pit(world)
+    before = count(world, "dirt")
+    assert walk(world, server, (7, 3, 0)) is None and place(world) == (7, 3, 0)
+    assert 1 <= before - count(world, "dirt") <= 2
+
+
+def test_does_not_dig_with_a_commander(world, server):  # noqa: F811
+    pit(world)
+    before = count(world, "dirt")
+    assert walk(world, server, (7, 3, 0)) is Reason.NO_PATH and count(world, "dirt") == before
+
+
+@pytest.mark.parametrize("wall", ["stone_bricks", "oak_planks", "gravel", "bedrock"])
+def test_does_not_dig_through_what_somebody_has_built_or_what_falls(world, server, alone, wall):  # noqa: F811
+    pit(world, wall)
+    before = count(world, wall)
+    assert walk(world, server, (7, 3, 0)) is Reason.NO_PATH and count(world, wall) == before
+
+
+@pytest.mark.parametrize("name", ["water", "lava", "gravel"])
+def test_does_not_let_anything_in_when_it_digs(world, server, alone, name):  # noqa: F811
+    pit(world)
+    fill(world.grid, (-9, 3, -9), (9, 3, 9), name)
+    fill(world.grid, (-1, 3, -1), (1, 3, 1), "air")
+    before = count(world, "dirt")
+    assert walk(world, server, (7, 4, 0), 400) is Reason.NO_PATH and count(world, "dirt") == before

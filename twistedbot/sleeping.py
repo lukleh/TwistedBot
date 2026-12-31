@@ -6,7 +6,7 @@ The rules are those of the official server, ServerPlayer.startSleepInBed.
 from . import gamedata, logbot, packets
 from .blocks import state
 from .jobs import Failed, Reason, need, skill
-from .using import click, click_on, place, reach, repeat
+from .using import click, click_on, is_replaceable, place, reach, repeat
 
 log = logbot.getlogger("SLEEPING")
 
@@ -98,6 +98,7 @@ async def sleep(job):
     if coords is None:
         raise Failed(Reason.NOT_FOUND, "there is no room for my bed")
     await place(job, name, coords)
+    job.bot.placed_bed = coords
     await sleep_in(job, coords)
 
 
@@ -130,18 +131,21 @@ async def sleep_in(job, coords):
 
 def place_for_bed(world):
     """The middle of nine free cells on firm ground, so that it does not matter where the bot looks."""
-    grid, here = world.grid, world.grid.standing_on(world.bot.bot_object.aabb)
+    here = world.grid.standing_on(world.bot.bot_object.aabb)
     if here is None:
         return None
     around = [here.offset(dx, dy, dz) for dx in range(-3, 4) for dz in range(-3, 4) for dy in (0, 1, -1)]
     around = [cell for cell in around if max(abs(cell.x - here.x), abs(cell.z - here.z)) > 1]
     for cell in sorted(around, key=lambda cell: cell.distance(here)):
-        if all(is_free(grid, cell.offset(dx, 0, dz)) for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
+        if all(is_free(world, cell.offset(dx, 0, dz)) for dx in (-1, 0, 1) for dz in (-1, 0, 1)):
             return cell
     return None
 
 
-def is_free(grid, cell):
+def is_free(world, cell):
+    """Also with grass, which goes away."""
+    grid = world.grid
     below = grid.get_state(*cell.offset(dy=-1).tuple)
-    return (all(grid.get_state(*cell.offset(dy=dy).tuple).is_air for dy in (0, 1))
+    states = [grid.get_state(*cell.offset(dy=dy).tuple) for dy in (0, 1)]
+    return (all(is_replaceable(world, state) and not state.fluid_amount and not state.is_harmful for state in states)
             and any(box[4] == 1 for box in below.outline))
