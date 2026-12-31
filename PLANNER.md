@@ -117,6 +117,28 @@ A step ends when its result is there, so the bot stands at the furnace until eve
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
 
+## One geometry, one search
+
+The first thing after the move to Go. No more routines for single places, such as a treetop, a pit, a cave or a shaft.
+
+A block is its shape and its effects: slippery, sticky, climbable, fluid, harmful, falls, and how long it takes to dig. No rule
+about ways asks for the name of a block, only for these.
+
+- [ ] one list of moves for every search: walk, jump, fall, climb, swim, and with them dig a block or place one. Each has what it
+      needs, what it changes, and a price in ticks. Health lost in a fall is a price too
+- [ ] a move is good when the exact physics gets there. What the search allows by a quick rule is held against the physics in
+      random worlds from all blocks, in both directions: steps that do not arrive, and steps that it does not know
+- [ ] getting out of a tree, a pit and a cave, stairs to ore, and the way out of a night room are then the same question with other
+      goals. The searches in `leaves.go`, `tunnel.go` and `shutin.go` go away
+- [ ] what the bot may dig or place is a rule of its own beside the moves: nothing that a player has built, nothing that lets water or lava in
+- [ ] a live problem is first a world for the general test. Only when the model of the world is right and the bot still fails is it
+      something else
+
+First measurement, 31 December: 378,762 steps in 7,659 random worlds, walked with the physics. 527 do not arrive (0.14 %), most of
+them diagonals beside thin things such as panes and bars. Of 69,920 straight steps that the search refuses, the physics makes 6,336
+(9 %); some of those are refused on purpose, because they touch something harmful. Closed doors, and starts in water or on a
+ladder, were not a part of it.
+
 ## The price of digging and building
 
 The search takes the world as it is. To reach ore it asks for one block after another whether there is a way, and only then digs stairs somewhere. It cannot see that three blocks of a bridge are better than eighty steps around.
