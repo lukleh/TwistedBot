@@ -27,6 +27,18 @@ Kept is the behaviour that was proven: the recordings of the official server, it
 - A plugin is a function that gets the bot and registers commands, needs, alarms and handlers of events. There are no global tables, so each test has its own bot.
 - A bug in a skill, an alarm or a plugin is written to the log with its place, and the bot goes on.
 
+## What the bot knows
+
+The bot knows what a player would know: what was in view from where it has been. The server sends more, such as ore inside the rock, closed caves and mobs behind a wall.
+
+- `Bot.Grid` and `Bot.Entities` hold what it has seen. Skills, searches and plans have nothing else, and there is no setting that changes it.
+- What the server sent is in unexported fields of `bot`. Only the physics of the body and `sight` use it, because the ground stops a body also where nobody looks.
+- What it has not seen is `blocks.Unseen`: it hides what is behind it and no way leads through it. `blocks.Unknown` is a chunk that the server has not sent.
+- Glass, leaves, water and plants can be seen through. Lava cannot.
+- What has changed out of view stays in `Grid` as it was until the bot looks there again. A mob is known for five seconds after it was last in view.
+- When there is no way, `Trip` goes where it can see more, and searches again. To find ore, the bot walks through caves or digs.
+- Not covered: it sees also in the dark, looks to all sides at once, and what it has seen is not saved when it ends.
+
 ## Rules
 
 - `x*y + z` may be rounded once instead of twice, on some processors. In the physics write `float64(x*y) + z`.
@@ -45,6 +57,7 @@ Kept is the behaviour that was proven: the recordings of the official server, it
 | `protocol` | packets, components, the connection |
 | `physics` | the body, one tick at a time |
 | `routine`, `logbook` | a skill as a coroutine, the log |
+| `sight` | what can be seen from a point |
 | `path` | steps between cells and the search for a way |
 | `bot` | the world, the tick, jobs, needs, alarms, the chat, plugins |
 | `skills` | what the bot can do, and the planner |

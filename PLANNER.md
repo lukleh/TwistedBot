@@ -113,6 +113,18 @@ Cases from runs that this has to solve, and that get no patch of their own:
   in half an hour on a player's server, and it walked 60 seconds to a place where it had given up the same iron before
 - standing at 40 cells beside iron without a way to any, twice in a row, 26 and 37 seconds, and then 24 more
 
+## What it has seen and where
+
+The bot knows only what a player would have seen, so what it has seen is worth remembering. A waypoint can carry it:
+
+- [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
+      chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
+- [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes
+      back and sees none
+- [ ] what the bot takes, or finds gone, is forgotten
+- [ ] the planner compares the way to iron that it remembers with the cost of looking for new iron
+- [ ] ends of what it has seen are places to explore, the near ones first; a dead end is remembered as one
+
 ## Water and falls
 
 Cases from runs, for when swimming is done:
