@@ -33,6 +33,7 @@ func (l *life) look() facts {
 	f := l.facts
 	f.has = maps.Clone(l.has)
 	f.food = 3*l.has["beef"] + l.food
+	f.refused = l.refused
 	return f
 }
 
@@ -42,7 +43,7 @@ func (l *life) plan(goals ...string) *plan.Plan {
 
 func (l *life) ask(q plan.Question) *plan.Plan {
 	l.t.Helper()
-	q.Has, q.Refused = maps.Clone(l.has), l.refused
+	q.Has, q.Refused, q.Stored = maps.Clone(l.has), l.refused, l.stored()
 	made := newPlanner().Make(context.Background(), l.look(), q)
 	if len(made.Bugs) > 0 {
 		l.t.Fatal(made.Bugs)
@@ -407,6 +408,16 @@ func TestWaitsOnlyWhenNothingElseCanBeDone(t *testing.T) {
 	l.wants(nextOf(l.nextGoals()), "explore")
 }
 
+// The iron that comes is enough for one of the three tools, and there is no other now.
+func TestMakesTheToolsThatItCan(t *testing.T) {
+	l := newLife(t, forIron)
+	l.smelts(3, 50, 1500)
+	l.refused["get more raw_iron"] = true
+	if got := textsOf(l.nextGoals())[:2]; !slices.Equal(got, []string{"fetch iron_ingot at <9 64 0>", "craft at my table iron_pickaxe 1"}) {
+		t.Errorf("%q", got)
+	}
+}
+
 // Three pieces are coming and eight are needed: only the rest is new.
 func TestCountsOnAPartThatIsComing(t *testing.T) {
 	l := newLife(t, forIron)
@@ -502,6 +513,17 @@ func TestTakesItOutRatherThanToDig(t *testing.T) {
 	if got := textsOf(l.plan("stock")); !slices.Contains(got, "get more cobblestone 4") || !slices.Contains(got, "take out cobblestone 60") {
 		t.Errorf("%q", got)
 	}
+}
+
+// Also what it could not get in any other way.
+func TestTakesOutWhatItCannotMake(t *testing.T) {
+	l := newLife(t, withItems(hasTools, itemCounts{"beef": 20}))
+	l.livesAt(100)
+	p := newPlanner()
+	p.Goal("shiny", func(facts) []plan.Way { return []plan.Way{{plan.Tool("diamond")}} })
+	l.hasInChest(itemCounts{"diamond": 2})
+	made := p.Make(context.Background(), l.look(), plan.Question{Has: l.has, Stored: l.stored(), Goals: []string{"shiny"}})
+	l.wants(nextOf(made), "take out diamond 1")
 }
 
 func TestBuildsAHomeOnlyInTime(t *testing.T) {

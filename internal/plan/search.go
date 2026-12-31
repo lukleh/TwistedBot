@@ -20,7 +20,7 @@ type search[W any] struct {
 }
 
 func newSearch[W any](ctx context.Context, p *Planner[W], w W, q Question) *search[W] {
-	s := &search[W]{Planner: p, ctx: ctx, facts: w, refused: q.Refused, special: map[int32]int{}, canGet: known(p.gathers, q.Has)}
+	s := &search[W]{Planner: p, ctx: ctx, facts: w, refused: q.Refused, special: map[int32]int{}, canGet: known(p.gathers, q)}
 	for item, count := range q.Special {
 		s.special[numberOf(item)] = count
 	}

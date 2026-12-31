@@ -16,9 +16,10 @@ import (
 const (
 	keepsRunning  = 48 // blocks; nearer than that the server surely keeps the place running
 	mostGameSteps = 100
-	arrivalMargin = 20 // ticks; the server says the time of the game once in a second
-	mostFetches   = 3  // that fail
-	nearWay       = 32 // blocks; a farther place is reached over the ways that the bot remembers
+	arrivalMargin = 20  // ticks; the server says the time of the game once in a second
+	mostFetches   = 3   // that fail
+	mostWaiting   = 200 // ticks; then the bot looks again whether there is something to do meanwhile
+	nearWay       = 32  // blocks; a farther place is reached over the ways that the bot remembers
 )
 
 // started is one thing that is under way.
@@ -105,7 +106,7 @@ func arrivals(b *bot.Bot) (out []arriving) {
 	return out
 }
 
-// get goes there, waits for the rest of the time, and takes it.
+// get goes there and takes it. When it is not ready the bot waits a little, but not until then: the planner is asked again.
 func (s *started) get(j *bot.Job) {
 	defer j.Doing("fetch %v", s)()
 	b := j.Bot
@@ -113,12 +114,17 @@ func (s *started) get(j *bot.Job) {
 		if s.cell.Vec().Distance(b.Body.Position) > nearWay {
 			goFar(j, s.cell)
 		}
-		for s.ready > b.GameTime && slices.Contains(underWayOf(b).all, s) {
+		until := b.Ticks + mostWaiting
+		for s.ready > b.GameTime && b.Ticks < until && slices.Contains(underWayOf(b).all, s) {
 			j.LookAfterItself()
 			j.Tick()
 		}
 		if !slices.Contains(underWayOf(b).all, s) {
 			routine.Fail(routine.NotFound, "%v is gone", s)
+		}
+		if s.ready > b.GameTime {
+			livingLog.Msg("%v is not ready yet", s)
+			return
 		}
 		s.fetch(j, s)
 	})

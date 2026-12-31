@@ -56,6 +56,7 @@ type facts struct {
 	forRoom   []string       // what a room or a hut can be made of
 	forHome   []string
 	underWay  []arriving
+	refused   map[string]bool // steps, by the key
 }
 
 // arriving is something under way as the planner sees it.
@@ -110,8 +111,18 @@ func toolOf(kind string, materials []string) plan.Have {
 	return plan.Tool(names...)
 }
 
-func toolsOf(materials []string) []plan.Way {
-	return []plan.Way{{toolOf("pickaxe", materials), toolOf("sword", materials), toolOf("axe", materials)}}
+// addTools: the pickaxe first, it gets the stone for the others. What they need is planned for all at once; when there is
+// no way to that, the bot makes those that it can.
+func addTools(p *plan.Planner[facts], name string, materials []string) {
+	kinds := []string{"pickaxe", "sword", "axe"}
+	var all plan.Way
+	for _, kind := range kinds {
+		all = append(all, toolOf(kind, materials))
+	}
+	p.Goal(name+" tools", func(facts) []plan.Way { return []plan.Way{all} })
+	for _, kind := range kinds {
+		p.Goal(name+" "+kind, func(facts) []plan.Way { return []plan.Way{{toolOf(kind, materials)}} })
+	}
 }
 
 func newPlanner() *plan.Planner[facts] {
@@ -167,8 +178,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{plan.Have{Items: []string{"dirt"}, Count: blocksForRoom}},
 			{plan.Have{Items: f.forRoom, Count: blocksForRoom}}}
 	})
-	// The pickaxe first, it gets the stone for the others.
-	p.Goal("stone tools", func(facts) []plan.Way { return toolsOf(stoneOrBetter) })
+	addTools(p, "stone", stoneOrBetter)
 	wants("torches", plan.Have{Items: []string{"torch"}, Count: wantedTorches, Stays: true})
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
 		if f.hasHome || !f.canBuild {
@@ -200,33 +210,42 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
 			plan.Have{Items: []string{"cobblestone"}, Count: stockOfStone, Stays: true})}
 	})
-	p.Goal("iron tools", func(facts) []plan.Way { return toolsOf(ironOrBetter) })
+	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
-	for times := 1; times <= mostStocks; times++ { // it is never idle, and more of this is always of use
-		p.Goal(fmt.Sprintf("more %d", times), func(f facts) []plan.Way { return moreStock(f, times) })
-	}
+	p.Goal("more stock", moreStock) // it is never idle, and more of this is always of use
+	p.Goal("what comes", func(f facts) []plan.Way {
+		way := plan.Way{}
+		for _, a := range f.underWay {
+			if a.way <= nearHome*ticksForBlock {
+				way = append(way, a.step())
+			}
+		}
+		return []plan.Way{way}
+	})
 	p.Goal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
 }
 
-// moreStock are the ways to get a part of what is missing to so many times the stock. What is in the chest counts.
-func moreStock(f facts, times int) (ways []plan.Way) {
+// moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in
+// the chest counts, and what did not work just now is left out.
+func moreStock(f facts) (ways []plan.Way) {
 	if f.freeSlots < freeForStock {
 		return isReached
 	}
-	for _, stock := range stocks {
-		there := 0
-		for _, name := range stock.names {
-			there += f.has[name] + f.chest[name]
-		}
-		if there >= stock.count*times {
-			continue
-		}
-		if stock.get == "logs" {
-			ways = append(ways, plan.Way{gettingStep("logs", "", stock.count, ticksForLog)})
-		} else {
-			ways = append(ways, diggingWay(stock.get, stock.count))
+	for times := 1; times <= mostStocks && ways == nil; times++ {
+		for _, stock := range stocks {
+			there := 0
+			for _, name := range stock.names {
+				there += f.has[name] + f.chest[name]
+			}
+			switch {
+			case there >= stock.count*times || f.refused["get more "+stock.get]:
+			case stock.get == "logs":
+				ways = append(ways, plan.Way{gettingStep("logs", "", stock.count, ticksForLog)})
+			default:
+				ways = append(ways, diggingWay(stock.get, stock.count))
+			}
 		}
 	}
 	if ways == nil {
@@ -397,6 +416,22 @@ func smelting(_ facts, _ *plan.Draft, item string, count int) (ways []plan.Way) 
 			plan.Have{Items: fuel.names, Count: (count*smeltingTicks + fuel.ticks - 1) / fuel.ticks}, load, later})
 	}
 	return ways
+}
+
+// stored are the items that are somewhere for the bot.
+func (f facts) stored() (names []string) {
+	if f.bed != "" {
+		names = append(names, f.bed)
+	}
+	for _, a := range f.underWay {
+		for _, amount := range a.gives {
+			names = append(names, amount.Item)
+		}
+	}
+	if f.hasChest {
+		names = slices.AppendSeq(names, maps.Keys(f.chest))
+	}
+	return names
 }
 
 // ---- what is true now

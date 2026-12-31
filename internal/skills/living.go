@@ -116,12 +116,17 @@ func makePlan(j *bot.Job, goals []string) *plan.Plan {
 	defer j.Doing("plan")()
 	b := j.Bot
 	planner, now, question := plannerOf(b), factsOf(b), questionOf(b, goals)
-	begin := time.Now()
-	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan { return planner.Make(ctx, now, question) }).Result()
+	now.refused, question.Stored = question.Refused, now.stored()
+	var took time.Duration
+	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {
+		begin := time.Now()
+		defer func() { took = time.Since(begin) }()
+		return planner.Make(ctx, now, question)
+	}).Result()
 	for _, bug := range made.Bugs {
 		planningLog.Msg("bug %s", bug)
 	}
-	planningLog.Msg("plan: %v; %d ways in %.1f ms", made, made.Trials, time.Since(begin).Seconds()*1000)
+	planningLog.Msg("plan: %v; %d ways in %.1f ms", made, made.Trials, took.Seconds()*1000)
 	return made
 }
 

@@ -131,6 +131,7 @@ func (p *Planner[W]) Source(gathers []string, ways func(w W, d *Draft, item stri
 type Question struct {
 	Has      map[string]int  // plain things that can be used up
 	Special  map[string]int  // with damage or a name: they are tools, but no material
+	Stored   []string        // items that a source can get now, besides those that it always can, such as from a chest
 	Refused  map[string]bool // keys of steps that did not work just now
 	Goals    []string        // all of the planner when it is nil
 	Together int             // the first ones that are planned at once
@@ -341,13 +342,16 @@ func (d *Draft) add(step Step, from int) {
 
 // known are the items that can be got from the world, or made from those and from what the bot has. The search leaves
 // out the rest. Those that it only has are not among them.
-func known(gathers map[string]bool, has map[string]int) []bool {
+func known(gathers map[string]bool, q Question) []bool {
 	canGet := make([]bool, len(gamedata.Items))
 	isThere := make([]bool, len(gamedata.Items))
 	for item := range gathers {
 		canGet[numberOf(item)], isThere[numberOf(item)] = true, true
 	}
-	for item := range has {
+	for _, item := range q.Stored {
+		canGet[numberOf(item)], isThere[numberOf(item)] = true, true
+	}
+	for item := range q.Has {
 		isThere[numberOf(item)] = true
 	}
 	for isNew := true; isNew; {
