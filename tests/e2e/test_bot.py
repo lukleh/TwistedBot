@@ -1813,6 +1813,39 @@ def test_makes_room_in_a_full_chest(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_room_in_a_chest_with_all_kinds_of_stone(arena, commander, morning):
+    """There is not too much of any of them, but together they leave no room for what is worth more."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        chest = f"~{x - MIDDLE} {y} {z}"
+        stones = ["cobblestone"] * 4 + ["andesite", "cobbled_deepslate", "diorite", "granite"] * 2 + ["dirt"]
+        trifles = ["arrow", "feather", "leather", "bone", "bow", "egg", "acacia_door", "black_wool", "white_wool",
+                   "oak_sapling", "acacia_sapling", "white_banner", "string", "gunpowder"]
+        arena(*(f"item replace block {chest} container.{slot} with {name} {64 if slot < len(stones) else 1}"
+                for slot, name in enumerate(stones + trifles)))
+        count = bot.count("put away {")
+        arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
+        wait_until(lambda: bot.count("put away {") > count, 60, "it puts them away")
+        wait_until(lambda: bot.count("thrown away {") == 2, 20, "it throws the rest away")
+        there = arena(f"data get block {chest} Items")
+        assert "raw_copper" in there and there.count("cobblestone") == 4 and "minecraft:dirt" in there, there
+        assert sum(there.count(f"minecraft:{name}") for name in trifles) == len(trifles), there
+        assert sum(there.count(name) for name in ("andesite", "cobbled_deepslate", "diorite", "granite")) == 1, there
+        assert "my chest is full" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
     """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
     options = "--memory", str(tmp_path)
