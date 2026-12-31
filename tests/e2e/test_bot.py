@@ -1629,6 +1629,35 @@ def test_lives_alone(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("has_zombies", [False, True])
+def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
+    """It builds it in the evening, places its bed inside, and takes all with it in the morning."""
+    bot = join(arena, options=())
+    try:
+        arena(f"give {BOT} white_bed", f"give {BOT} dirt 24", "time set 11600")
+        bot.wait_for("closed in at", 60)
+        assert not bot.count("sleep in the bed") and held(arena, "white_bed") == 1
+        if has_zombies:
+            arena("difficulty normal")
+            for x in (-6.5, 6.5):
+                arena(f"summon zombie ~{x} {FLOOR} 0.5 {{PersistenceRequired:1b,Tags:[mob]}}")
+            arena("time set 13000")
+            time.sleep(15)
+            assert arena.health() == 20 and held(arena, "white_bed") == 0
+            arena("kill @e[tag=mob]")
+        else:
+            arena("time set 12600")
+        bot.wait_for("sleep in the bed", 40)
+        wait_until(lambda: held(arena, "white_bed") == 1, 30, "it has taken its bed")
+        wait_until(lambda: held(arena, "dirt") >= 22, 90, lambda: held(arena, "dirt"))
+        assert "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena("difficulty peaceful")
+
+
+@pytest.mark.alone
 def test_plans_only_what_is_missing(bot, arena, commander, morning):
     """It has a better sword than one of wood, and some sticks. So it makes an axe, and no second sword."""
     arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with stone_sword",
