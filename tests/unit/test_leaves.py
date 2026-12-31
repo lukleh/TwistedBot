@@ -255,3 +255,15 @@ def test_does_not_let_anything_in_when_it_digs(world, server, alone, name):  # n
     fill(world.grid, (-1, 3, -1), (1, 3, 1), "air")
     before = count(world, "dirt")
     assert walk(world, server, (7, 4, 0), 400) is Reason.NO_PATH and count(world, "dirt") == before
+
+
+@pytest.mark.parametrize("block,comes_down", [("packed_ice", True), ("red_terracotta", True), ("netherrack", True),
+                                              ("ice", False), ("quartz_block", False)])
+def test_digs_itself_down_from_a_spike(world, server, alone, block, comes_down):  # noqa: F811
+    """Seven blocks high, with nothing beside it. It would be there for ever."""
+    fill(world.grid, (0, 1, 0), (0, 7, 0), block)
+    world.bot.bot_object.set_xyz(0.5, 8, 0.5)
+    before = count(world, block)
+    reason = walk(world, server, (6, 1, 0))
+    assert (reason is None) is comes_down
+    assert (count(world, block) < before) is comes_down
