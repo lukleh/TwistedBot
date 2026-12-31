@@ -147,14 +147,14 @@ class AStar:
                 came_from[coords] = current
                 heapq.heappush(heap, (cost + self._estimate(coords), next(order), coords))
             if len(closed) == LOOKS_FROM_GOAL and not self.needs_all:
-                yield from self._look_from_goal()
+                yield from self.look_from_goal()
                 if self.is_enclosed:
                     self.was_cut_off = True
                     break
             if len(closed) % NODES_PER_ITERATION == 0:
                 yield
 
-    def _look_from_goal(self):
+    def look_from_goal(self):
         """Goes against the way of the bot. The search itself goes through all that is around the start before it ends
         without a path, and that can take minutes."""
         found, following = set(self.goals), list(self.goals)

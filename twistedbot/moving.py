@@ -192,15 +192,23 @@ async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, amo
             within = await search(job, AStar(grid, start, goals, avoid, both_ways, among=route.cells))
             if within.path is not None:
                 return within.path
-        elif route.is_sure:
-            log.msg(f"there is no way from {start} to one of {len(set(goals))} cells")
+        elif route.is_done or route.size() >= config.PATHFIND_MAX_NODES or await is_enclosed(job, astar):
+            log.msg(f"there is no way from {start} to one of {len(set(goals))} cells")  # nor would the cells show one
             if area is not None:
-                area.cells, area.is_whole = set().union(*(there.cells for there in route.closed)), True
+                area.cells, area.is_whole = astar.closed.union(*(there.cells for there in route.closed)), route.is_done
             return None
         await search(job, astar, steps=steps)
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path
+
+
+async def is_enclosed(job, astar):
+    """Whether only a few cells lead to the goals. A search that needs all cells has not looked at that."""
+    if astar.needs_all:
+        for _ in astar.look_from_goal():
+            await job.pause()
+    return astar.is_enclosed
 
 
 async def search_areas(job, start, goals, both_ways):

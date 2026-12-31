@@ -19,7 +19,7 @@ from .utils import Vector
 SIZE = 16
 CELLS_PER_ITERATION = 8  # how much is done before others get a chance to run
 SIDEWAYS, UP_OR_DOWN = 1, 5  # so far from a block are the steps that it can change
-MAX_NEW = 150  # sections that one search divides
+MAX_NEW = 20000  # cells in the sections that one search divides, about two seconds; the next one goes on from there
 WET = 0.5  # share of the cells in water, from which it counts as water
 
 
@@ -28,7 +28,6 @@ class Area:
     section: tuple
     cells: set = field(default_factory=set)
     links: dict = field(default_factory=dict)  # cells outside of it to which it leads: whether also back
-    is_at_unknown: bool = False  # there may be more ways, where nothing is loaded
     is_wet: bool = False
     middle: Vector = None
 
@@ -36,8 +35,8 @@ class Area:
 class Divided:
     """A section with its areas."""
 
-    def __init__(self, areas):
-        self.areas = areas
+    def __init__(self, areas, size=0):
+        self.areas, self.size = areas, size  # the size is how much there was to look at
         self.area_at = {cell: area for area in areas for cell in area.cells}
 
 
@@ -72,6 +71,7 @@ class Areas:
             return divided
         self.in_work.add(key)
         space, steps, wet = GridSpace(self.grid), {}, set()
+        number = 0
         for number, cell in enumerate(places_to_be(self.grid, key), 1):
             state = space.get_state_coords(cell)
             if state.is_reachable:
@@ -80,7 +80,7 @@ class Areas:
                     wet.add(cell)
             if number % CELLS_PER_ITERATION == 0:
                 yield
-        divided = Divided(list(self.areas_of(key, steps, wet)))
+        divided = Divided(list(self.areas_of(key, steps, wet)), number)
         if key in self.in_work:  # nothing has changed in the meantime
             self.in_work.discard(key)
             self.sections[key] = divided
@@ -100,15 +100,10 @@ class Areas:
             for cell in area.cells:
                 area.links.update((to, is_both_ways) for to, is_both_ways in steps[cell].items()
                                   if to not in area.cells and not area.links.get(to))
-                area.is_at_unknown = area.is_at_unknown or self.is_at_unknown(cell)
             area.is_wet = len(area.cells & wet) > WET * len(area.cells)
             count = len(area.cells)
             area.middle = Vector(*(sum(axis) / count for axis in zip(*(c.tuple for c in area.cells), strict=True)))
             yield area
-
-    def is_at_unknown(self, cell):
-        return any(not self.grid.is_loaded(cell.x + dx, cell.z + dz)
-                   for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
 
 
 def section_of(cell):
@@ -146,12 +141,15 @@ def places_to_be(grid, key):
 
 class Route:
     """A search over the areas. Iterate over it, others can run between the steps. After that `cells` are those of all
-    areas on the way, or None. When `is_sure`, there is no way at all; `closed` are the areas that the bot can get
-    to."""
+    areas on the way, or None. When it `is_done`, there is no way where something is loaded; `closed` are the areas that
+    the bot can get to."""
 
     def __init__(self, areas, start, goals, both_ways=False):
         self.areas, self.start, self.goals, self.both_ways = areas, start, goals, both_ways
-        self.cells, self.closed, self.is_sure = None, set(), False
+        self.cells, self.closed, self.is_done = None, set(), False
+
+    def size(self):
+        return sum(len(area.cells) for area in self.closed)
 
     def __iter__(self):
         first = (yield from self.areas.divide(section_of(self.start))).area_at.get(self.start)
@@ -163,11 +161,10 @@ class Route:
             if area is not None:
                 ends.add(area)
         if not ends:
-            self.is_sure = all(self.areas.grid.is_loaded(goal.x, goal.z) for goal in self.goals)
+            self.is_done = True
             return
         order, before, costs, new = itertools.count(), {first: None}, {first: 0}, 0
         heap = [(0, next(order), first)]
-        is_all_known = all(self.areas.grid.is_loaded(goal.x, goal.z) for goal in self.goals)
         while heap:
             _, _, area = heapq.heappop(heap)
             if area in self.closed:
@@ -179,17 +176,17 @@ class Route:
                     area = before[area]
                 return
             self.closed.add(area)
-            is_all_known = is_all_known and not area.is_at_unknown
             seen = set()
             for cell, is_both_ways in area.links.items():
                 if cell in seen or self.both_ways and not is_both_ways:
                     continue
                 key = section_of(cell)
-                if key not in self.areas.sections:
-                    new += 1
-                    if new > MAX_NEW:
-                        return
-                to = (yield from self.areas.divide(key)).area_at.get(cell)
+                is_new = key not in self.areas.sections
+                if is_new and new > MAX_NEW:
+                    return
+                divided = yield from self.areas.divide(key)
+                new += divided.size * is_new
+                to = divided.area_at.get(cell)
                 if to is None or to in self.closed:
                     continue
                 seen |= to.cells
@@ -198,4 +195,4 @@ class Route:
                     costs[to], before[to] = cost, area
                     left = min(to.middle.distance(end.middle) for end in ends)
                     heapq.heappush(heap, (cost + left, next(order), to))
-        self.is_sure = is_all_known
+        self.is_done = True
