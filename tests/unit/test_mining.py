@@ -1,6 +1,7 @@
 """Digging in the ground. The bot moves by the physics that is compared with the official game."""
 
 import itertools
+from types import SimpleNamespace
 
 import pytest
 from builder import fill, make_grid
@@ -46,6 +47,7 @@ def ground(world):
     world.dimension.min_y = -64
     world.bot.bot_object.set_xyz(0.5, 1, 0.5)
     world.bot.bot_object.on_ground = True
+    world.commander.entity.position = Vector(-3.5, 1, 0.5)
     world.inventory.set_slot(0, 36, stack("wooden_pickaxe"))
     return MiningServer(world)
 
@@ -130,6 +132,45 @@ def test_does_not_dig_under_what_falls(world, ground):
     grid = world.grid
     assert outcome.reason is Reason.NOT_FOUND
     assert all(grid.get_state(x, y + 1, z).name != "gravel" for _, (x, y, z) in ground.broken)
+
+
+def test_leaves_the_stone_that_holds_gravel(world, ground):
+    """The bot sees it from the side, and takes the one that is farther."""
+    fill(world.grid, (3, 1, 0), (3, 1, 0), "stone")
+    fill(world.grid, (3, 2, 0), (3, 2, 0), "gravel")
+    fill(world.grid, (0, 1, 6), (0, 1, 6), "stone")
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert [coords for _, coords in ground.broken] == [(0, 1, 6)]
+
+
+def step(world):
+    """The first step of the stairs from the start to the east, and what decides about it."""
+    ground = mining.Ground(SimpleNamespace(world=world), mining.Mined(world, "cobblestone"))
+    return ground, ground.is_good_step(Vector(0, 1, 0), (1, 0))
+
+
+@pytest.mark.parametrize("floor,is_good", [
+    ("dirt", True), ("stone", True), ("cave_air", False), ("oak_slab", False), ("gravel", False),
+    ("magma_block", False), ("water", False)])
+def test_steps_only_on_what_is_firm(world, ground, floor, is_good):
+    fill(world.grid, (1, -1, 0), (1, -1, 0), floor)
+    assert step(world)[1] is is_good
+
+
+@pytest.mark.parametrize("place", [(1, 3, 0), (1, 0, 1), (2, 1, 0), (1, 1, -1)])
+@pytest.mark.parametrize("name", ["water", "lava"])
+def test_does_not_step_beside_what_flows(world, ground, place, name):
+    fill(world.grid, place, place, name)
+    assert not step(world)[1]
+
+
+def test_does_not_break_its_stairs(world, ground):
+    mined, _ = step(world)
+    block = SimpleNamespace(coords=Vector(1, -4, 0), state=world.grid.get_state(1, -4, 0))
+    mined.trees[block.coords] = block.state  # it is one of those that it wants
+    assert mined.may_break(block)
+    mined.floors.add(block.coords)
+    assert not mined.may_break(block)
 
 
 def test_does_not_dig_into_a_cave(world, ground):

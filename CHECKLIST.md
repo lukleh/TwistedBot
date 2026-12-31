@@ -9,10 +9,10 @@ Done means that a test on the official server shows it. Things that work alike s
 | | done | to do | left out |
 |---|---:|---:|---:|
 | Own body and inventory | 4 | 15 | 0 |
-| Moving | 5 | 20 | 0 |
+| Moving | 6 | 19 | 0 |
 | Fighting | 0 | 30 | 0 |
 | What happens by itself | 1 | 32 | 0 |
-| Living from the world | 0 | 22 | 0 |
+| Living from the world | 1 | 21 | 0 |
 | Redstone and machines | 0 | 7 | 0 |
 | Other dimensions | 0 | 5 | 0 |
 | Breaking blocks, by the tool | 6 | 6 | 1 |
@@ -32,7 +32,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 0 | 49 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 10 | 40 | 19 |
-| **All** | **47** | **720** | **53** |
+| **All** | **49** | **718** | **53** |
 
 ## Own body and inventory
 
@@ -71,7 +71,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] soul sand, honey and slime: slow, sticky, bouncing
 - [x] pushed by a current and by an explosion
 - [ ] building a way: a bridge over a gap, a pillar under oneself *first*
-- [ ] digging a way: stairs down and up, not into lava or a cave *first*
+- [x] digging a way: stairs down and up, not into lava or a cave *first*
 - [ ] gliding with elytra, faster with rockets
 - [ ] riptide: flying with a trident in water or rain
 - [ ] riding a boat
@@ -156,7 +156,7 @@ Done means that a test on the official server shows it. Things that work alike s
 ## Living from the world
 
 - [ ] food: find it, from animals and plants *first*
-- [ ] wood, stone and coal: find them *first*
+- [x] wood, stone and coal: find them *first*
 - [ ] ores: at which height, in caves and by digging
 - [ ] speed of breaking: tool, effects, slower under water and in the air
 - [ ] fishing: wait for the bite
