@@ -113,6 +113,15 @@ Cases from runs that this has to solve, and that get no patch of their own:
   in half an hour on a player's server, and it walked 60 seconds to a place where it had given up the same iron before
 - standing at 40 cells beside iron without a way to any, twice in a row, 26 and 37 seconds, and then 24 more
 
+## Water and falls
+
+Cases from runs, for when swimming is done:
+
+- down a shaft of water of 25 blocks to ore: "come up for air" took it up again each time, twelve times in 35 seconds. Then it left
+  the water at the side and fell to its death from full health. The way down has to count the air that it needs, or not be taken
+- at sea without trees: hit by a polar bear and by a trident from below, with no boat and no land as a goal
+- on top of a tree whose leaves decay
+
 ## Building, after the first home
 
 The first home has one fixed shape. That is to get a bot that settles, not how it should build.
