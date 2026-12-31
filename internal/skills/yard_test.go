@@ -135,7 +135,7 @@ func (y *yard) tick() {
 		do()
 	}
 	if y.Body.Position == position {
-		time.Sleep(time.Microsecond) // for the searches on other threads
+		time.Sleep(100 * time.Microsecond) // for the searches on other threads
 	}
 }
 
@@ -376,3 +376,5 @@ var (
 func (y *yard) String() string {
 	return fmt.Sprintf("held %d, cut %d, got %d, lying %d", y.held(), len(y.cut), y.got, len(y.lying))
 }
+
+func entityNumber(name string) int { return slices.Index(gamedata.Entities, name) }

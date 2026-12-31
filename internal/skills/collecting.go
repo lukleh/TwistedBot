@@ -191,9 +191,8 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 		from.moved()
 	}
 	fallen, gained, failures := 0, 0, 0
-	held := w.held(b)
-	for {
-		askForContent(j) // what was picked up comes into the inventory later than it is gone from the ground
+	askForContent(j) // what was picked up comes into the inventory later than it is gone from the ground
+	for held := w.held(b); ; askForContent(j) {
 		before := held
 		if held = w.held(b); held >= count {
 			return

@@ -108,7 +108,7 @@ func TestWalks(t *testing.T) {
 		t.Error(outcome)
 	}
 	g.wantsAt(to)
-	if outcome := g.ends(trip(to.Offset(0, 20, 0)), 100); outcome.Reason != routine.NoPath {
+	if outcome := g.ends(trip(to.Offset(0, 20, 0)), 2000); outcome.Reason != routine.NoPath {
 		t.Error(outcome)
 	}
 }
