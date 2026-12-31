@@ -92,6 +92,10 @@ func explore(j *bot.Job) {
 					known.places[dimension] = append(known.places[dimension], found.way[i])
 				}
 				known.places[dimension] = append(known.places[dimension], goal)
+				// What it does not see from there is behind a hill, and it would come here for it again and again.
+				for _, column := range columnsAround(&b.Grid.View, goal) {
+					found.seen[column] = true
+				}
 			}()
 			return routine.Try(func() { (&Trip{}).walk(j, found.way) })
 		}()
@@ -141,12 +145,8 @@ type legSearch struct {
 }
 
 func (q *legSearch) find(ctx context.Context) leg {
-	here, loaded := grid.ColumnOf(q.start.X, q.start.Z), q.view.Columns()
-	for _, c := range loaded {
-		if math.Hypot(float64(c.X-here.X), float64(c.Z-here.Z)) <= chunksInView {
-			q.around = append(q.around, c)
-		}
-	}
+	loaded := q.view.Columns()
+	q.around = columnsAround(q.view, q.start)
 	look := func() {
 		for _, c := range loaded {
 			q.seen[c] = q.seen[c] || hasSeen(q.view, c)
@@ -184,6 +184,14 @@ func (q *legSearch) find(ctx context.Context) leg {
 		}
 	}
 	return out
+}
+
+// columnsAround are those that the bot would see from the cell, if nothing was in the way.
+func columnsAround(view *grid.View, cell geom.Cell) []grid.Column {
+	here := grid.ColumnOf(cell.X, cell.Z)
+	return slices.DeleteFunc(view.Columns(), func(c grid.Column) bool {
+		return math.Hypot(float64(c.X-here.X), float64(c.Z-here.Z)) > chunksInView
+	})
 }
 
 // hasSeen is whether the bot has seen a good part of the surface of the chunk: animals are where there is ground.

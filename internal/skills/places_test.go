@@ -404,3 +404,28 @@ func TestExploresWhatItHasNotSeen(t *testing.T) {
 		}
 	}
 }
+
+// Behind a hill there is land that it never gets to see. It does not go to and fro for that.
+func TestExploresNoPlaceTwiceForWhatStaysHidden(t *testing.T) {
+	world := testworld.New(12, "stone")
+	q := openQuarry(t, world, geom.Cell{Y: 1})
+	for _, column := range q.Grid.Columns() {
+		if max(column.X, -column.X) != 4 || max(column.Z, -column.Z) > 1 {
+			continue
+		}
+		for x := range 16 {
+			for z := range 16 {
+				for y := range 3 {
+					q.Grid.Change(geom.Cell{X: 16*column.X + x, Y: y, Z: 16*column.Z + z}, blocks.UnseenID)
+				}
+			}
+		}
+	}
+	for range 5 {
+		q.wants(q.ends(Explore(), 3000), "")
+		t.Log(q.Body.Position)
+	}
+	if q.Body.Position.Distance(geom.Vec{Y: 1}) < 90 {
+		t.Error("it is still around where it began", q.Body.Position)
+	}
+}

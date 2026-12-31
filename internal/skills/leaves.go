@@ -14,6 +14,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -23,7 +24,8 @@ import (
 // The leaves go away when the trunk is cut. Then it can stand on the rest of the trunk, too high to jump down, and cuts
 // that below itself.
 //
-// When it lives alone it also digs itself out of a pit, through earth and stone as they are in nature.
+// When it lives alone it also digs itself out of a pit, through earth and stone as they are in nature. And when there is
+// no other way it jumps down from where it gets hurt, as from the rest of a trunk that is cut away below.
 //
 // A trip does this by itself when it has found no way.
 
@@ -35,6 +37,7 @@ const (
 	costOfCutting   = 3    // steps, for each block
 	costInPocket    = 0.1  // of a step where it can walk now, so that it looks from all places in a long tunnel
 	mostCuts        = 40
+	costOfHurt      = 50 // steps, for each point of health
 	mostFallTicks   = 40
 	caughtAnewTicks = 200 // until it tries again to get out from the same cell
 )
@@ -71,9 +74,12 @@ type digger struct {
 	logs    grid.Places[int] // of trees
 	hanging []hanging
 	isAlone bool
+	hurts   int // points of health that a fall may cost
 }
 
-func newDigger(b *bot.Bot) digger { return digger{knownLogs(b), hangingAround(b), isAlone(b)} }
+func newDigger(b *bot.Bot) digger {
+	return digger{logs: knownLogs(b), hanging: hangingAround(b), isAlone: isAlone(b)}
+}
 
 func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 	state := view.At(cell)
@@ -94,6 +100,7 @@ func (d digger) canPass(view *grid.View, cell geom.Cell) bool {
 type cutStep struct {
 	cell   geom.Cell
 	blocks []geom.Cell
+	hurt   int // points of health
 }
 
 // stepsFrom the cell: to the four sides, also up a block, and down through what is under the bot.
@@ -109,18 +116,21 @@ func (d digger) stepsFrom(view *grid.View, cell geom.Cell) (out []cutStep) {
 				continue
 			}
 			way = slices.DeleteFunc(way, func(c geom.Cell) bool { return len(view.At(c).Collision) == 0 })
-			if landing, ok := d.fall(view, beside, path.MaxFall*(1-up)); ok {
-				out = append(out, cutStep{landing, way})
+			if landing, ok := d.fall(view, beside, (path.MaxFall+d.hurts)*(1-up)); ok {
+				out = append(out, cutStep{landing, way, hurtOf(cell, landing)})
 			}
 		}
 	}
 	if under := cell.Offset(0, -1, 0); d.canCut(view, under) {
-		if landing, ok := d.fall(view, under, path.MaxFall-1); ok {
-			out = append(out, cutStep{landing, []geom.Cell{under}})
+		if landing, ok := d.fall(view, under, path.MaxFall+d.hurts-1); ok {
+			out = append(out, cutStep{landing, []geom.Cell{under}, hurtOf(cell, landing)})
 		}
 	}
 	return out
 }
+
+// hurtOf a fall: one point for each block after the third. [LivingEntity.calculateFallDamage]
+func hurtOf(from, landing geom.Cell) int { return max(0, from.Y-landing.Y-path.MaxFall) }
 
 // fall is where the bot lands when it comes to the cell. Other leaves hold it. A fence is too high to jump on it.
 func (d digger) fall(view *grid.View, cell geom.Cell, most int) (landing geom.Cell, ok bool) {
@@ -191,7 +201,7 @@ func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell) (w
 			reach := pocketOf(here.cell)
 			if reach.Len() >= mostPocket {
 				for cell := here.cell; cell != start; cell = known[cell].from {
-					way = append(way, cutStep{cell, known[cell].blocks})
+					way = append(way, cutStep{cell: cell, blocks: known[cell].blocks})
 				}
 				slices.Reverse(way)
 				return way, true
@@ -199,8 +209,8 @@ func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell) (w
 			add(reach)
 		}
 		for _, step := range d.stepsFrom(view, here.cell) {
-			cost := here.cost + 1 + costOfCutting*float64(len(step.blocks))
-			if small[step.cell] && len(step.blocks) == 0 {
+			cost := here.cost + 1 + costOfCutting*float64(len(step.blocks)) + costOfHurt*float64(step.hurt)
+			if small[step.cell] && len(step.blocks) == 0 && step.hurt == 0 {
 				cost = here.cost + costInPocket
 			}
 			if before, ok := known[step.cell]; !ok || cost < before.cost {
@@ -231,12 +241,20 @@ func getOut(j *bot.Job) bool {
 	defer j.Doing("get out of %v", start.cell)()
 	d, view := newDigger(b), b.Grid.Freeze()
 	d.logs = maps.Clone(d.logs)
+	most := 0
+	if isAlone(b) {
+		most = int(healthOf(b) / 2)
+	}
 	type result struct {
 		way      []cutStep
 		isCaught bool
 	}
 	found := routine.Compute(j.Routine, func(ctx context.Context) result {
 		way, isCaught := d.wayOut(ctx, view, start.cell)
+		if isCaught && len(way) == 0 && most > 0 {
+			d.hurts = most
+			way, isCaught = d.wayOut(ctx, view, start.cell)
+		}
 		return result{way, isCaught}
 	}).Result()
 	if !found.isCaught {
@@ -313,7 +331,17 @@ func cutThrough(j *bot.Job, cell geom.Cell) {
 
 func stepTo(j *bot.Job, cell geom.Cell) {
 	b := j.Bot
-	if here := standsOn(b); here.found && here.cell != cell {
+	if here := standsOn(b); here.found && hurtOf(here.cell, cell) > 0 && (here.cell.X != cell.X || here.cell.Z != cell.Z) {
+		leavesLog.Msg("jump down from %v to %v", here.cell, cell)
+		for range mostStepTicks { // no step of a way goes so far down
+			if here := standsOn(b); here.found && here.cell == cell {
+				return
+			}
+			at := cell.Vec().Offset(0.5, 0, 0.5)
+			b.Press(physics.Keys{Direction: b.Body.SteerTo(&b.Grid.View, at.X, at.Z, false)})
+			j.Tick()
+		}
+	} else if here.found && here.cell != cell {
 		(&Trip{}).step(j, stride{from: here.cell, to: cell, ahead: cell})
 	}
 	j.Until(func() bool { return standsOn(b).found }, mostFallTicks, routine.Moved, "in the air")

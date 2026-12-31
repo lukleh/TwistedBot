@@ -276,3 +276,28 @@ func TestGetsOutOfAPit(t *testing.T) {
 		}
 	}
 }
+
+// Five blocks up on something that it does not dig: it jumps when it lives alone and can bear it.
+func TestJumpsDownWhenThereIsNoOtherWay(t *testing.T) {
+	for _, c := range []struct {
+		skill  string
+		health float64
+		jumps  bool
+	}{{liveAlone, 20, true}, {liveAlone, 3, false}, {"walk", 20, false}} {
+		world := testworld.Flat()
+		box(world, 0, 1, 0, 0, 5, 0, "obsidian")
+		y := newYard(t, world, at(0.5, 6, 0.5), at(9.5, 1, 0.5))
+		y.Status.IsKnown, y.Status.Health = true, c.health
+		y.Jobs.Give(bot.Order{Skill: c.skill, Title: c.skill, Run: func(j *bot.Job) {
+			(&Trip{Goals: []geom.Cell{{X: 9, Y: 1}}}).Go(j)
+		}})
+		for range 600 {
+			if y.tick(); y.Body.Position.X > 9 {
+				break
+			}
+		}
+		if (y.Body.Position.Y == 1) != c.jumps || c.jumps && y.Body.Position.X <= 9 {
+			t.Errorf("%+v: %v", c, y.Body.Position)
+		}
+	}
+}
