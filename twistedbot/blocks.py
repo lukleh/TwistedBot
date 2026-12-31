@@ -1,6 +1,8 @@
 """Block states, built from the generated data. A state is a block with all its properties, such as an open door."""
 
 import copy
+import functools
+import math
 
 from . import gamedata
 
@@ -54,8 +56,22 @@ class BlockState:
         self.is_falling_fluid = self.name in ("water", "lava") and int(self.properties["level"]) >= 8
         self.is_sign = self.name in gamedata.SIGNS
         self.is_climbable = self.name in gamedata.CLIMBABLE
+        self.is_closed_door = (self.name.endswith("_door") and self.name != "iron_door"
+                               and self.properties["open"] == "false")  # that opens by hand
         self.is_harmful = self.is_lava or self.name in HARMFUL
         self.stuck_speed = STUCK_SPEED.get(self.name)
+
+    @functools.cached_property
+    def passage(self):
+        """What is in the way of somebody who opens doors."""
+        if not self.is_closed_door:
+            return self.collision
+        properties = gamedata.BLOCKS[self.block_id]["properties"]
+        names = [name for name, _ in properties]
+        place = names.index("open")
+        values = properties[place][1]
+        step = math.prod(len(values) for _, values in properties[place + 1:])
+        return state(self.id + (values.index("true") - values.index("false")) * step).collision
 
     def __repr__(self):
         if not self.properties:

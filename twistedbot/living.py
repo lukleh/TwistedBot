@@ -5,15 +5,17 @@ planner makes the steps, see planning.py. At night the bot sleeps or stays in a 
 import math
 from collections import Counter
 
-from . import gamedata, logbot, planning
+from . import gamedata, home, logbot, planning
 from .collecting import collect, pick_up, source_of
 from .crafting import craft
 from .exploring import explore
+from .home import go_home, home_of
 from .hunting import COLOUR, COLOURS, MEAT, SHEARED, is_wild
 from .jobs import LIVE_ALONE, SKILLS, Failed, Reason, is_alone, need, skill
+from .places import DIED, fetch_things
 from .planning import CRAFT_AT_TABLE, HAVE, Step, have, method
 from .shelter import BLOCKS_FOR_ROOM, MATERIAL, material_of, open_hut, stay, take_shelter
-from .sleeping import BEDS, MAX_ANSWER_TICKS, is_dark, is_evening, is_free, own_bed, sleep, sleep_in
+from .sleeping import BEDS, DARK, DAY, MAX_ANSWER_TICKS, is_dark, is_evening, is_free, own_bed, sleep, sleep_in
 from .using import break_block, place
 from .windows import smelt
 
@@ -43,6 +45,10 @@ GET_MORE, TAKE_BED, EXPLORE = "get more", "take my bed", "explore"  # the skills
 SMELT = "smelt at my furnace"
 TICKS_TO_SMELT, TICKS_FOR_STONE, TICKS_FOR_ORE, TICKS_FOR_EARTH = 200, 60, 200, 40
 TICKS_FOR_A_LOG, TICKS_FOR_AN_ANIMAL, TICKS_TO_EXPLORE, TICKS_FOR_A_BLOCK = 80, 200, 600, 5  # guesses
+TICKS_TO_BUILD = 2000
+COMES_HOME = 12200  # tick of the day at which it wants to be there
+NEAR_HOME = 64  # blocks; it goes there to make something
+WALK_IN_THE_DARK = 48  # blocks
 ROOM = 3  # cells in a row: the one where it stands, and two for the bed
 MAX_WAKES = 3  # times that it goes to bed again in a night
 LATER = 300  # ticks until it tries again what did not work
@@ -99,8 +105,24 @@ async def craft_at_table(job, item_name, count):
     await at_table(job, lambda coords: craft(job, item_name, count, coords))
 
 
+async def is_at_home(job):
+    """Or has gone there, because it is near."""
+    mine = home_of(job.world)
+    if mine is None or mine.entrance.distance(job.body.position) > NEAR_HOME:
+        return False
+    try:
+        await go_home(job, mine)
+    except Failed as e:
+        log.msg(f"I do not get home: {e.detail}")
+        return False
+    return True
+
+
 async def at_table(job, make):
-    """Places a crafting table, makes something there and takes the table with it again."""
+    """At home when that is near. Otherwise it places a crafting table, makes something there and takes the table
+    with it again."""
+    if await is_at_home(job):
+        return await make(home_of(job.world).table)
     if not counts_of(job.world)[TABLE]:
         await make_planks(job, PLANKS)
         await craft(job, TABLE, 1)
@@ -118,7 +140,7 @@ async def at_table(job, make):
 
 @skill(SMELT, title=lambda world, result, count: f"make {count} {result} in my furnace")
 async def smelt_at_furnace(job, result, count):
-    """Of what it has the most, whatever wood it is. It places its furnace, waits there and takes it with it again."""
+    """Of what it has the most, whatever wood it is. Away from home it places its furnace and takes it with it again."""
     counts = counts_of(job.world)
     item_name = max((name for names in SMELTED[result] for name in names), key=lambda name: counts[name])
     burns = {name: each * counts[name] for names, each in FUELS for name in names}
@@ -126,6 +148,8 @@ async def smelt_at_furnace(job, result, count):
     count = min(count, counts[item_name])
     if not count:
         raise Failed(Reason.MISSING, f"I have nothing to make {result} of")
+    if await is_at_home(job):
+        return await smelt(job, item_name, count, fuel, home_of(job.world).furnace)
     coords = place_for_table(job.world)
     if coords is None:
         raise Failed(Reason.NOT_FOUND, "there is no room for my furnace")
@@ -162,7 +186,7 @@ async def take(job, coords, names):
 # ---- what it plans
 
 BASICS = ["hut", "tools", "food", "bed"]
-PLANNED = [*BASICS, "shelter", "stone tools", "torches", "stock", "iron tools", "armor"]
+PLANNED = [*BASICS, "shelter", "stone tools", "torches", "home", "stock", "iron tools", "armor"]
 
 
 @method("hut")
@@ -185,7 +209,7 @@ def cut_trees(plan, name, count):
 @method("shelter")
 def blocks_for_room(plan):
     """Earth is everywhere and needs no tool."""
-    yield [have(MATERIAL, BLOCKS_FOR_ROOM, stays=True)]
+    yield [] if home_of(plan.job.world) else [have(MATERIAL, BLOCKS_FOR_ROOM, stays=True)]
 
 
 @method("stone tools")
@@ -202,6 +226,17 @@ def torches(plan):
 @method("iron tools")
 def tools_of_iron(plan):
     yield [tool(kind, IRON_OR_BETTER) for kind in ("pickaxe", "sword", "axe")]
+
+
+@method("home")
+def a_home(plan):
+    """With all that is in it, before it begins. It is of wood or stone. In the afternoon it waits for the next day."""
+    world = plan.job.world
+    if home_of(world) or home.is_too_late(world):
+        yield []
+    else:
+        yield [have(home.MATERIAL, home.BLOCKS), have(home.DOORS), have(TABLE), have(FURNACE), have(BEDS, stays=True),
+               have("torch", home.TORCHES), Step(home.BUILD, (), (), TICKS_TO_BUILD)]
 
 
 @method("stock")
@@ -255,7 +290,7 @@ def meat(plan):
 
 @method("bed")
 def any_bed(plan):
-    yield [have(BEDS, stays=True)]
+    yield [] if home_of(plan.job.world) else [have(BEDS, stays=True)]
 
 
 @method(HAVE)
@@ -307,8 +342,13 @@ def result_of(world, step):
 
 @need
 def night_alone(world):
-    """Whatever it is doing."""
-    if not is_evening(world.day_clock) or world.dimension.name != "overworld" or not is_alone(world):
+    """Whatever it is doing. It goes home so early that it is there before the monsters come."""
+    if world.dimension.name != "overworld" or not is_alone(world) or world.day_clock.ticks is None:
+        return None
+    if (mine := home_of(world)) is not None:
+        begins = COMES_HOME - mine.ticks_away(world)
+        return spend_night if begins <= world.day_clock.ticks % DAY < DARK.stop else None
+    if not is_evening(world.day_clock):
         return None
     return spend_night if is_dark(world.day_clock) or can_build_room(world) else None
 
@@ -319,7 +359,17 @@ def can_build_room(world):
 
 async def spend_night(job):
     """In its bed. When mobs have driven it away from there, in a hut right where it is: on the way back through the
-    dark others would only drive it further. It takes the bed with it in the morning."""
+    dark others would only drive it further. It takes the bed with it in the morning, but not from its home."""
+    mine = home_of(job.world)
+    if mine is not None and (not is_dark(job.world.day_clock) or mine.entrance.distance(
+            job.body.position) <= WALK_IN_THE_DARK):
+        try:
+            await go_home(job, mine)
+            return await sleep_until_morning(job, mine.bed)
+        except Failed as e:
+            log.msg(f"no night at home: {e.detail}")
+        if not is_evening(job.world.day_clock):
+            return
     if can_build_room(job.world):
         try:
             return await sleep_in_a_room(job)
@@ -351,6 +401,13 @@ async def sleep_in_a_room(job):
         raise Failed(Reason.MISSING, "I have lost my bed")
     await place(job, name, foot)
     job.bot.placed_bed = foot
+    await sleep_until_morning(job, foot)
+    await take_bed(job)
+    await open_hut(job)
+
+
+async def sleep_until_morning(job, foot):
+    """In a closed room."""
     while is_evening(job.world.day_clock):
         if is_dark(job.world.day_clock):
             try:
@@ -361,8 +418,6 @@ async def sleep_in_a_room(job):
                 await job.wait(REST)
         await job.look_after_itself()
         await job.tick()
-    await take_bed(job)
-    await open_hut(job)
 
 
 def has_bed_near(world):
@@ -388,6 +443,11 @@ async def live(job):
     later = {}  # steps that did not work: until which tick it does the others
     while True:
         await job.look_after_itself()
+        if job.bot.places.find(job.world, DIED) and not is_dark(job.world.day_clock):
+            try:
+                await fetch_things(job)
+            except Failed as e:
+                log.msg(f"I do not get my things: {e.detail}")
         plan = await planning.make(job, PLANNED, later, together=len(BASICS))
         if not plan.steps:
             await job.wait(REST)

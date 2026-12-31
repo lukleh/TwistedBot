@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from . import config, fops, logbot, utils
 from .axisbox import AABB
 from .gridspace import GridSpace
-from .jobs import Failed, Reason
+from .jobs import SKILLS, Failed, Reason
 from .pathfinding import AStar
 from .physics import Physics
 
@@ -28,6 +28,7 @@ MAX_STRAIGHT = 10  # blocks, how far ahead it goes in a straight line over open 
 AROUND = (-0.5, 0, 0.5)  # blocks from the middle of the bot, all that has to be open ground there
 TOUCHED = (-0.3, 0, 0.3)  # what the bot itself takes
 NEAR_CELL = 1.5  # blocks
+SLOW = 0.02  # blocks in a tick
 MAX_PUSH = 3  # blocks in what is one tick for the job
 
 
@@ -247,7 +248,7 @@ async def walk(job, path, avoid):
     if len(walked) > MAX_WALKED:
         walked.clear()
     walked.update(path[:1])
-    done = -1
+    done, opened = -1, set()
     # The first step only gets the bot to the middle of the block it stands on.
     for i, (start, target, following) in enumerate(zip(path[:1] + path, path, [*path[1:], None], strict=False)):
         if i <= done:
@@ -255,12 +256,33 @@ async def walk(job, path, avoid):
         if not avoid and (done := await walk_straight(job, path, i, avoid)) >= i:
             continue
         try:
+            for cell in dict.fromkeys((start, target)):
+                await open_door(job, cell, opened)
             await walk_step(job, Step(job.world, start, target, following, ahead=ahead(path, i)))
             walked.add(target)
+            if start in opened and start != target:
+                await close_door(job, start)
+                opened.remove(start)
         except Failed as e:
             if e.reason is Reason.STUCK:
                 avoid.add((start, target))
             raise
+
+
+async def open_door(job, cell, opened):
+    if job.world.grid.get_state(*cell.tuple).is_closed_door:
+        await job.until(lambda: math.hypot(job.body.velocities.x, job.body.velocities.z) < SLOW, MAX_STEP_TICKS,
+                        Reason.MOVED, "I slide")
+        await SKILLS["open"].run(job, cell)
+        opened.add(cell)
+
+
+async def close_door(job, cell):
+    """Behind it, so that nothing comes after it. It does not matter much when that does not work."""
+    try:
+        await SKILLS["open"].run(job, cell, is_open=False)
+    except Failed as e:
+        log.msg(e.detail)
 
 
 async def walk_straight(job, path, i, avoid):
@@ -314,7 +336,7 @@ def is_open_way(space, body, coords, around=AROUND):
         cells.update((utils.grid_shift(x + i), utils.grid_shift(z + j)) for i in around for j in around)
     states = (space.get_state(x, coords.y, z) for x, z in cells)
     return all(state.can_stand and not state.can_hold and not state.is_slippery and state.platform_y == body.y
-               for state in states)
+               and not state.block.name.endswith("_door") for state in states)
 
 
 def ahead(path, i):

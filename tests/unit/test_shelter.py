@@ -25,7 +25,9 @@ class HutServer(DiggingServer):
     def tick(self):
         inventory = self.world.inventory
         for name, body in self.protocol.sent[self.seen:]:
-            if name == "use_item_on":
+            if name == "player_input":
+                self.using.is_sneaking = bool(body[0] & 32)
+            elif name == "use_item_on":
                 item, before = inventory.held_item, len(self.using.changed)
                 self.using.click(wire.Reader(body))
                 if len(self.using.changed) > before:
@@ -518,7 +520,7 @@ def test_builds_where_a_danger_has_driven_it(field, server, monkeypatch):  # noq
 
 # ---- a room for the bed
 
-def way_out(world):
+def way_out(world, shut=()):
     """Whether something as small as a baby zombie or a spider gets from the bot to the outside: a search through all
     cells without a full block, which does not ask the code that builds the room."""
     start = cell(world)
@@ -528,7 +530,7 @@ def way_out(world):
             return True
         for way in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
             there = here.offset(*way)
-            if there not in seen and not world.grid.get_state(*there.tuple).is_full:
+            if there not in seen and there not in shut and not world.grid.get_state(*there.tuple).is_full:
                 seen.add(there)
                 waiting.append(there)
     return False

@@ -38,7 +38,7 @@ BLOCKED = {
     "wall": ("stone", 3), "fence": ("oak_fence", 1), "stone wall": ("cobblestone_wall", 1), "lava": ("lava", 1),
     "fire": ("fire", 1), "cactus": ("cactus", 1), "cobweb": ("cobweb", 2), "berries": ("sweet_berry_bush", 1),
     "powder snow": ("powder_snow", 1), "glass pane": ("glass_pane", 2), "closed gate": ("oak_fence_gate", 1),
-    "closed door": ("oak_door", 2), "campfire": ("campfire", 1), "portal": ("nether_portal", 2),
+    "iron door": ("iron_door", 2), "campfire": ("campfire", 1), "portal": ("nether_portal", 2),
 }
 
 

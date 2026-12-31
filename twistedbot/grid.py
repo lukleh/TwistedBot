@@ -100,15 +100,16 @@ class Grid:
                 out.append(AABB(*box).offset(blk.x, blk.y, blk.z))
         return out
 
-    def is_free(self, bb):
-        """The same as that nothing of collision_aabbs_in collides with it. The search for a way spends most of its
-        time here, so it makes no objects."""
+    def is_free(self, bb, opens_doors=False):
+        """The same as that nothing of collision_aabbs_in collides with it, except for closed doors when it opens them.
+        The search for a way spends most of its time here, so it makes no objects."""
         low_y, high_y = bb.min_y, bb.max_y
         heights = _cells(low_y + 1 - MAX_BOX_HEIGHT, high_y)
         for x in _cells(bb.min_x, bb.max_x):
             for z in _cells(bb.min_z, bb.max_z):
                 for y in heights:
-                    for x0, y0, z0, x1, y1, z1 in self.get_state(x, y, z).collision:
+                    state = self.get_state(x, y, z)
+                    for x0, y0, z0, x1, y1, z1 in state.passage if opens_doors else state.collision:
                         if (fops.gt(y1 + y, low_y) and fops.lt(y0 + y, high_y)
                                 and fops.gt(x1 + x, bb.min_x) and fops.lt(x0 + x, bb.max_x)
                                 and fops.gt(z1 + z, bb.min_z) and fops.lt(z0 + z, bb.max_z)):
