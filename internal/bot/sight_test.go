@@ -160,3 +160,34 @@ func TestKnowsASignOnceItSeesIt(t *testing.T) {
 		t.Error("the sign is still gone")
 	}
 }
+
+// A mob walks on, but what lies there lies there. The bot knows it only once it has seen it.
+func TestRemembersWhatLiesThere(t *testing.T) {
+	y := height()
+	s := withServer(t)
+	s.joins(geom.Vec{X: 8.5, Y: float64(y), Z: 8.5}, func(func(x, y, z int, block string)) {})
+	add := func(id int, name string) {
+		s.Apply(protocol.AddEntity{Entity: id, Type: entityType(name), Position: geom.Vec{X: float64(id-66) + 0.5, Y: float64(y), Z: 12.5}})
+	}
+	add(70, "item")
+	add(72, "zombie")
+	s.looksAround()
+	var wall []protocol.BlockChange
+	for x := range 16 {
+		for up := range 4 {
+			wall = append(wall, protocol.BlockChange{Cell: geom.Cell{X: x, Y: y + up, Z: 10}, State: testworld.State("stone")})
+		}
+	}
+	s.apply(protocol.BlocksChanged{Changes: wall})
+	add(74, "item")
+	for range rememberMob + 10 {
+		s.Tick()
+	}
+	if s.Entities.Get(70) == nil || s.Entities.Get(72) != nil || s.Entities.Get(74) != nil {
+		t.Error(s.Entities.Get(70), s.Entities.Get(72), s.Entities.Get(74))
+	}
+	s.Apply(protocol.RemoveEntities{Entities: []int{70}})
+	if s.Entities.Get(70) != nil {
+		t.Error("somebody has taken it")
+	}
+}

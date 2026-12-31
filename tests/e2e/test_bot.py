@@ -1629,8 +1629,9 @@ def test_takes_the_rest_of_an_open_hut_at_night(bot, arena, commander, night):
 def test_gets_out_of_a_hut_that_it_does_not_remember(bot, arena, commander):
     """The program was started again. It knows neither that it has built this nor when."""
     y = FLOOR
-    arena(f"clear {BOT}", f"fill ~-1 {y} -1 ~1 {y + 2} 1 oak_planks", f"fill ~ {y} 0 ~ {y + 1} 0 air")
     arena.sign(0, y, 9, "waypoint", BASE)
+    time.sleep(1)  # it sees the sign, because it does not go to one that it has never seen
+    arena(f"clear {BOT}", f"fill ~-1 {y} -1 ~1 {y + 2} 1 oak_planks", f"fill ~ {y} 0 ~ {y + 1} 0 air")
     time.sleep(1)
     go(arena, commander, 0, y, 9)
 
@@ -1786,7 +1787,8 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
             "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
         wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has made it")
-        wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
+        if not bot.count("my home is at"):  # there they stay
+            wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
         assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
     finally:
         print(bot.log)

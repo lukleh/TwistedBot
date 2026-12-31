@@ -23,8 +23,9 @@ const (
 	stepsAhead    = 3   // blocks
 	closeBlocks   = 20  // where the bot notices at once what a broken block has hidden
 	movedALittle  = 0.3
-	rememberMob   = 100 // ticks after it has gone out of sight
-	nameTagRange  = 64  // blocks, one sees the name of a player through a wall
+	rememberMob   = 100  // ticks after it has gone out of sight
+	rememberItem  = 6000 // it stays where it lies, for as long as it exists
+	nameTagRange  = 64   // blocks, one sees the name of a player through a wall
 	sneakingFlag  = 2
 	mobLookPeriod = 4 // ticks between two looks at the same entity
 )
@@ -251,7 +252,11 @@ const never = math.MinInt / 2
 func (es *Entities) refresh(now int) {
 	es.seen = es.seen[:0:0] // somebody can still go over the old one
 	for _, e := range es.all {
-		if now-e.seenAt <= rememberMob {
+		most := rememberMob
+		if e.Name == "item" {
+			most = rememberItem
+		}
+		if now-e.seenAt <= most {
 			es.seen = append(es.seen, e)
 		}
 	}
