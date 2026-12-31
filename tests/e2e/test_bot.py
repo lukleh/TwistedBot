@@ -1618,8 +1618,8 @@ def test_gets_out_of_a_hut_that_it_does_not_remember(bot, arena, commander):
 def test_takes_shelter_on_an_island_in_a_swamp(bot, arena, commander, night):
     """The walls stand in the water, and nothing comes in under them."""
     y = FLOOR
-    arena(f"clear {BOT}", f"give {BOT} oak_planks 20", f"fill ~-6 {y - 1} -6 ~6 {y - 1} 6 water",
-          f"setblock ~ {y - 1} 0 clay", f"setblock ~1 {y} 0 lily_pad")
+    arena(f"clear {BOT}", f"give {BOT} oak_planks 20", f"setblock ~ {y - 1} 0 clay",
+          f"fill ~-6 {y - 1} -6 ~6 {y - 1} 6 water replace grass_block", f"setblock ~1 {y} 0 lily_pad")
     ask(commander, "debug shelter", timeout=60)
     assert is_closed_in(arena)
     arena("time set noon")

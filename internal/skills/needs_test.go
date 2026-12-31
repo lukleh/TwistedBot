@@ -65,11 +65,11 @@ func TestWhatItEats(t *testing.T) {
 	}
 }
 
-func (y *yard) isHungry(food int) { y.Apply(protocol.SetHealth{Health: 20, Food: food}) }
+func (y *lot) isHungry(food int) { y.Apply(protocol.SetHealth{Health: 20, Food: food}) }
 
 // Bread takes 32 ticks.
 func TestEatsOnce(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_log": 1, "bread": 2})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_log": 1, "bread": 2})
 	y.isHungry(10)
 	y.Jobs.Give(nothing())
 	y.ticks(30)
@@ -83,7 +83,7 @@ func TestEatsOnce(t *testing.T) {
 
 // It does not try all the time, and goes on with what it does.
 func TestServerDoesNotLetItEat(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"bread": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"bread": 1})
 	y.isHungry(10)
 	y.Jobs.Give(nothing())
 	y.ticks(32 + 40 + 190)
@@ -94,7 +94,7 @@ func TestServerDoesNotLetItEat(t *testing.T) {
 }
 
 func TestEatsOnlyWhereItCanStarve(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"bread": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"bread": 1})
 	y.Status.GameMode = bot.Creative
 	y.isHungry(2)
 	y.Jobs.Give(nothing())
@@ -106,7 +106,7 @@ func TestEatsOnlyWhereItCanStarve(t *testing.T) {
 
 // It sat in its hut hurt, with meat in its pockets, and was as weak in the morning.
 func TestEatsInItsHut(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"dirt": 12, "porkchop": 3})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 12, "porkchop": 3})
 	y.setTime(midnight)
 	y.Jobs.Give(alone())
 	y.ticks(800)
@@ -127,7 +127,7 @@ func TestWearsTheBest(t *testing.T) {
 		{"iron_boots", "diamond_boots", "diamond_boots"}, {"golden_boots", "copper_boots", "golden_boots"},
 	} {
 		// every other slot is full, and that does not matter
-		y := inYard(t, testworld.Flat(), origin, map[string]int{"iron_sword": 35, c.has: 1})
+		y := onLot(t, testworld.Flat(), origin, map[string]int{"iron_sword": 35, c.has: 1})
 		if c.worn != "" {
 			y.Inventory.Slots[8] = one(c.worn)
 		}
@@ -136,7 +136,7 @@ func TestWearsTheBest(t *testing.T) {
 		y.wants(c.has, y.Inventory.Slots[8].Name(), c.wears)
 		y.wants("swords", y.held("iron_sword"), 35)
 	}
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"leather_boots": 1, "iron_boots": 1, "golden_helmet": 1,
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"leather_boots": 1, "iron_boots": 1, "golden_helmet": 1,
 		"chainmail_leggings": 1})
 	y.Jobs.Give(nothing())
 	y.ticks(200)
@@ -147,7 +147,7 @@ func TestWearsTheBest(t *testing.T) {
 }
 
 func TestServerDoesNotLetItWear(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"iron_boots": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"iron_boots": 1})
 	y.allows = func() bool { return false }
 	y.Jobs.Give(nothing())
 	y.ticks(100)
@@ -158,7 +158,7 @@ func TestServerDoesNotLetItWear(t *testing.T) {
 
 // ---- light
 
-func (y *yard) commanderAt(position geom.Vec, mode int) {
+func (y *lot) commanderAt(position geom.Vec, mode int) {
 	y.Apply(protocol.PlayerInfoUpdate{Players: []protocol.PlayerInfo{{UUID: wire.UUID{1}, Name: "Boss", GameMode: mode}}})
 	y.Apply(protocol.AddEntity{Entity: 5, UUID: wire.UUID{1}, Type: slices.Index(gamedata.Entities, "player"), Position: position})
 }
@@ -167,17 +167,17 @@ func TestTorchBesideTheCommander(t *testing.T) {
 	boss := geom.Vec{X: 10.5, Y: 1, Z: 0.5}
 	for _, c := range []struct {
 		name   string
-		change func(*yard)
+		change func(*lot)
 		wants  int
 	}{
-		{"evening", func(*yard) {}, 1},
-		{"noon", func(y *yard) { y.setTime(noon) }, 0},
-		{"creative", func(y *yard) { y.commanderAt(boss, int(bot.Creative)) }, 0},
-		{"a lantern", func(y *yard) { testworld.Put(y.Grid, geom.Cell{X: 13, Y: 1, Z: 3}, "lantern") }, 0},
-		{"gone", func(y *yard) { y.Apply(protocol.RemoveEntities{Entities: []int{5}}) }, 0},
-		{"far", func(y *yard) { y.commanderAt(geom.Vec{X: 30.5, Y: 1, Z: 0.5}, 0) }, 0},
+		{"evening", func(*lot) {}, 1},
+		{"noon", func(y *lot) { y.setTime(noon) }, 0},
+		{"creative", func(y *lot) { y.commanderAt(boss, int(bot.Creative)) }, 0},
+		{"a lantern", func(y *lot) { testworld.Put(y.Grid, geom.Cell{X: 13, Y: 1, Z: 3}, "lantern") }, 0},
+		{"gone", func(y *lot) { y.Apply(protocol.RemoveEntities{Entities: []int{5}}) }, 0},
+		{"far", func(y *lot) { y.commanderAt(geom.Vec{X: 30.5, Y: 1, Z: 0.5}, 0) }, 0},
 	} {
-		y := inYard(t, testworld.Flat(), origin, map[string]int{"torch": 3})
+		y := onLot(t, testworld.Flat(), origin, map[string]int{"torch": 3})
 		y.setTime(13000)
 		y.commanderAt(boss, 0)
 		c.change(y)
@@ -188,7 +188,7 @@ func TestTorchBesideTheCommander(t *testing.T) {
 }
 
 func TestNoTrailBehindACommanderWhoWalks(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"torch": 3})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"torch": 3})
 	y.setTime(13000)
 	y.Jobs.Give(nothing())
 	y.commanderAt(geom.Vec{X: 5, Y: 1, Z: 0.5}, 0)
@@ -210,16 +210,16 @@ func TestWhatGivesLight(t *testing.T) {
 
 // ---- sleeping
 
-// bedroom is a yard at night in which the server lets the bot sleep, or says why not. It wakes it after 100 ticks.
+// bedroom is a lot at night in which the server lets the bot sleep, or says why not. It wakes it after 100 ticks.
 type bedroom struct {
-	*yard
+	*lot
 	answer string
 	nights []geom.Cell
 	left   int
 }
 
 func inBedroom(t *testing.T, items map[string]int, beds ...geom.Cell) *bedroom {
-	r := &bedroom{yard: inYard(t, testworld.Flat(), origin, items)}
+	r := &bedroom{lot: onLot(t, testworld.Flat(), origin, items)}
 	r.setTime(midnight)
 	for _, cell := range beds {
 		r.putBed(cell)
@@ -341,13 +341,13 @@ func TestNoBed(t *testing.T) {
 // ---- the chest
 
 func TestKeepsWhatItNeeds(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_log": 40, "birch_log": 10, "cobblestone": 100,
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_log": 40, "birch_log": 10, "cobblestone": 100,
 		"rotten_flesh": 3, "beef": 5, "stone_axe": 1, "wheat_seeds": 2})
 	if more := notNeeded(y.Bot); !maps.Equal(more, map[string]int{"birch_log": 10, "oak_log": 8, "cobblestone": 36, "wheat_seeds": 2}) {
 		t.Error(more)
 	}
 	y.wants("worth the way", len(surplus(y.Bot)) > 0, false)
-	y = inYard(t, testworld.Flat(), origin, map[string]int{"cobblestone": 64*7 + 1})
+	y = onLot(t, testworld.Flat(), origin, map[string]int{"cobblestone": 64*7 + 1})
 	y.wants("worth the way", surplus(y.Bot)["cobblestone"], 64*6+1)
 }
 
@@ -363,7 +363,7 @@ func TestKeepsEnoughToBuild(t *testing.T) {
 // ---- when the home counts
 
 func TestEveningAtHome(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, forHome)
+	y := onLot(t, testworld.Flat(), origin, forHome)
 	y.setTime(1000)
 	y.wantsEnd(BuildHome(), "", "")
 	mine, _ := homeOf(y.Bot)
@@ -387,7 +387,7 @@ func TestEveningAtHome(t *testing.T) {
 }
 
 func TestWhenItIsTooLate(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, nil)
+	y := onLot(t, testworld.Flat(), origin, nil)
 	y.wants("without a clock", isTooLateToBuild(y.Bot), true)
 	for now, wants := range map[int]bool{1000: false, 9500: false, 9600: true, 13000: true, 23900: true} {
 		y.setTime(now)

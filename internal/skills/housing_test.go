@@ -22,9 +22,9 @@ const (
 	noon     = 6000
 )
 
-// yard is a server that places and breaks blocks as the official one does, see ServerPlayerGameMode.useItemOn and
+// lot is a server that places and breaks blocks as the official one does, see ServerPlayerGameMode.useItemOn and
 // BlockItem.place. What a block drops gets to the bot at once, without lying on the ground.
-type yard struct {
+type lot struct {
 	*game
 	isSneaking bool
 	allows     func() bool // whether the next click counts
@@ -38,8 +38,8 @@ type yard struct {
 	clicked    []geom.Cell
 }
 
-func inYard(t *testing.T, world *grid.Grid, cell geom.Cell, items map[string]int) *yard {
-	y := &yard{game: &game{Bot: bot.New("Boss", Basics, Upkeep), t: t}, allows: func() bool { return true }}
+func onLot(t *testing.T, world *grid.Grid, cell geom.Cell, items map[string]int) *lot {
+	y := &lot{game: &game{Bot: bot.New("Boss", Basics, Upkeep), t: t}, allows: func() bool { return true }}
 	y.joins(world, cell)
 	slot := bot.MainSlot
 	for _, name := range slices.Sorted(maps.Keys(items)) {
@@ -53,7 +53,7 @@ func inYard(t *testing.T, world *grid.Grid, cell geom.Cell, items map[string]int
 }
 
 // joins also again, after a lost connection.
-func (y *yard) joins(world *grid.Grid, cell geom.Cell) {
+func (y *lot) joins(world *grid.Grid, cell geom.Cell) {
 	slots := y.Inventory.Slots
 	y.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
 	replaceable := []int{}
@@ -67,17 +67,17 @@ func (y *yard) joins(world *grid.Grid, cell geom.Cell) {
 	y.ticks(25)
 }
 
-func (y *yard) ticks(count int) {
+func (y *lot) ticks(count int) {
 	for range count {
 		y.Tick()
 	}
 }
 
-func (y *yard) setTime(ticks int) {
+func (y *lot) setTime(ticks int) {
 	y.Apply(protocol.SetTime{Clocks: map[string]protocol.Clock{"overworld": {Ticks: int64(ticks)}}})
 }
 
-func (y *yard) hears(name string, body []byte) {
+func (y *lot) hears(name string, body []byte) {
 	r := wire.NewReader(body)
 	switch name {
 	case "player_input":
@@ -124,7 +124,7 @@ func (y *yard) hears(name string, body []byte) {
 	}
 }
 
-func (y *yard) uses(cell geom.Cell, face protocol.Face) {
+func (y *lot) uses(cell geom.Cell, face protocol.Face) {
 	state, held := y.Grid.At(cell), y.Inventory.Held()
 	if state.Property("open") != "" && !y.isSneaking {
 		if state.Property("half") == "upper" {
@@ -174,7 +174,7 @@ func (y *yard) uses(cell geom.Cell, face protocol.Face) {
 	}
 }
 
-func (y *yard) breaks(cell geom.Cell, state *blocks.State) {
+func (y *lot) breaks(cell geom.Cell, state *blocks.State) {
 	y.broken = append(y.broken, state.Name)
 	testworld.Put(y.Grid, cell, "air")
 	if isBed(state.Name) {
@@ -193,7 +193,7 @@ func (y *yard) breaks(cell geom.Cell, state *blocks.State) {
 	}
 }
 
-func (y *yard) gets(name string) {
+func (y *lot) gets(name string) {
 	empty := -1
 	for i := bot.MainSlot; i < bot.OffhandSlot; i++ {
 		stack := &y.Inventory.Slots[i]
@@ -207,7 +207,7 @@ func (y *yard) gets(name string) {
 	y.Inventory.Slots[empty] = protocol.Stack{Item: protocol.ItemNamed(name), Count: 1}
 }
 
-func (y *yard) placed(names ...string) (count int) {
+func (y *lot) placed(names ...string) (count int) {
 	for x := -20; x <= 20; x++ {
 		for z := -20; z <= 20; z++ {
 			for up := -3; up < 8; up++ {
@@ -220,11 +220,11 @@ func (y *yard) placed(names ...string) (count int) {
 	return count
 }
 
-func (y *yard) held(name string) int { return y.Inventory.Counts()[name] }
+func (y *lot) held(name string) int { return y.Inventory.Counts()[name] }
 
 // isSafe is whether nothing as small as a baby zombie or a spider gets from the outside to the bot: a search through all
 // cells without a full block, which does not ask the code that builds.
-func (y *yard) isSafe() bool {
+func (y *lot) isSafe() bool {
 	start := y.Body.Position.Offset(0, 0.01, 0).Cell()
 	seen, waiting := map[geom.Cell]bool{start: true}, []geom.Cell{start}
 	for i := 0; i < len(waiting); i++ {
@@ -242,14 +242,14 @@ func (y *yard) isSafe() bool {
 	return true
 }
 
-func (y *yard) wants(what string, got, want any) {
+func (y *lot) wants(what string, got, want any) {
 	y.t.Helper()
 	if got != want {
 		y.t.Errorf("%s: %v instead of %v", what, got, want)
 	}
 }
 
-func (y *yard) wantsEnd(order bot.Order, reason routine.Reason, detail string) {
+func (y *lot) wantsEnd(order bot.Order, reason routine.Reason, detail string) {
 	y.t.Helper()
 	if outcome := y.ends(order, 6000); outcome.Reason != reason || !strings.Contains(outcome.Detail, detail) {
 		y.t.Fatalf("%s: %q %s instead of %q %s", outcome.Title, outcome.Reason, outcome.Detail, reason, detail)
@@ -276,7 +276,7 @@ func shelterAt(what design) bot.Order {
 
 // Eight blocks around the bot, the roof, and one that holds it.
 func TestHutInTheOpen(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.wants("safe", y.isSafe(), true)
@@ -296,7 +296,7 @@ func TestHutInTheOpen(t *testing.T) {
 func TestHutBesideATree(t *testing.T) {
 	world := testworld.Flat()
 	testworld.Fill(world, geom.Cell{X: 4, Y: 1}, geom.Cell{X: 4, Y: 5}, "oak_log")
-	y := inYard(t, world, origin, map[string]int{"oak_planks": 7})
+	y := onLot(t, world, origin, map[string]int{"oak_planks": 7})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.wants("safe", y.isSafe(), true)
@@ -304,14 +304,14 @@ func TestHutBesideATree(t *testing.T) {
 }
 
 func TestDoesNotBeginAHutThatWouldStayOpen(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 9})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 9})
 	y.wantsEnd(TakeShelter(), routine.Missing, "need 10")
 	y.wants("placed", y.placed("oak_planks"), 0)
 }
 
 // Stone would be lost without a pickaxe, so it comes last.
 func TestTakesStoneLast(t *testing.T) {
-	y := inYard(t, testworld.New(2, "dirt"), origin, map[string]int{"oak_planks": 8, "cobblestone": 20})
+	y := onLot(t, testworld.New(2, "dirt"), origin, map[string]int{"oak_planks": 8, "cobblestone": 20})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.wants("stone in the walls", y.placed("cobblestone"), 2)
@@ -320,7 +320,7 @@ func TestTakesStoneLast(t *testing.T) {
 func TestNoHutOnSlabs(t *testing.T) {
 	world := testworld.New(2, "oak_slab[type=bottom]")
 	testworld.Fill(world, geom.Cell{X: -32, Y: -1, Z: -32}, geom.Cell{X: 31, Y: -1, Z: 31}, "sand")
-	y := inYard(t, world, geom.Cell{}, map[string]int{"oak_planks": 30})
+	y := onLot(t, world, geom.Cell{}, map[string]int{"oak_planks": 30})
 	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.5, Y: 0.5, Z: 0.5}})
 	y.wantsEnd(TakeShelter(), routine.NotFound, "no place")
 	y.wants("placed", y.placed("oak_planks"), 0)
@@ -328,7 +328,7 @@ func TestNoHutOnSlabs(t *testing.T) {
 
 // Also before one for which the bot does not have to walk.
 func TestOpensItsHutBeforeAnOrder(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.wantsEnd(HoldItem("stick"), "", "")
@@ -339,7 +339,7 @@ func TestOpensItsHutBeforeAnOrder(t *testing.T) {
 // What somebody else has placed there stays, also when it is of the same kind.
 func TestTakesOnlyItsOwnBlocks(t *testing.T) {
 	for _, name := range []string{"bricks", "oak_planks"} {
-		y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
+		y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
 		y.setTime(midnight)
 		y.wantsEnd(TakeShelter(), "", "")
 		cell := housingOf(y.Bot).hut.blocks[2].cell
@@ -353,7 +353,7 @@ func TestTakesOnlyItsOwnBlocks(t *testing.T) {
 
 // Earth in a wall becomes grass when it is light. It is still that of the bot, and drops earth.
 func TestGrassGrowsOverItsHut(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	testworld.Put(y.Grid, housingOf(y.Bot).hut.plan.inside[0].Offset(0, 2, 0), "grass_block")
@@ -366,7 +366,7 @@ func TestGrassGrowsOverItsHut(t *testing.T) {
 // Whatever ends the order, nothing is left of a hut that is not closed.
 func TestNothingIsLeftOfHalfAHut(t *testing.T) {
 	for _, ends := range []string{"stop", "order", "refused"} {
-		y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
+		y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "stick": 1})
 		y.setTime(midnight)
 		y.Jobs.Give(TakeShelter())
 		if ends == "refused" {
@@ -392,7 +392,7 @@ func TestNothingIsLeftOfHalfAHut(t *testing.T) {
 
 // After a new connection it still knows its blocks and stays in until the morning.
 func TestStaysInItsHutAfterANewConnection(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	cell := standsOn(y.Bot).cell
@@ -413,7 +413,7 @@ func TestStaysInItsHutAfterANewConnection(t *testing.T) {
 
 // The connection ends right after a click, so the bot has never heard whether the block is there.
 func TestKnowsABlockWhoseAnswerWasLost(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
 	y.setTime(midnight)
 	y.Jobs.Give(TakeShelter())
 	y.isSilent = true
@@ -436,7 +436,7 @@ func TestKnowsABlockWhoseAnswerWasLost(t *testing.T) {
 
 // Something has pushed it out of the open hut at night. It takes its blocks first and does not lie down on the way.
 func TestTakesItsHutBeforeItGoesToBed(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "white_bed": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12, "white_bed": 1})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.useBed = func(geom.Cell) {
@@ -452,7 +452,7 @@ func TestTakesItsHutBeforeItGoesToBed(t *testing.T) {
 
 // The plan was made for what it sees from there.
 func TestStandsInTheMiddle(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, nil)
+	y := onLot(t, testworld.Flat(), origin, nil)
 	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.31, Y: 1, Z: 0.69}})
 	y.wantsEnd(bot.Order{Skill: "stand", Title: "stand", Run: func(j *bot.Job) { standIn(j, origin) }}, "", "")
 	if y.Body.Position.Distance(middle(origin)) > aboutTheMiddle {
@@ -461,7 +461,7 @@ func TestStandsInTheMiddle(t *testing.T) {
 }
 
 func TestLeavesAHutThatIsFarAway(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": 12})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 20.5, Y: 1, Z: 20.5}})
@@ -478,7 +478,7 @@ func TestHutInASwamp(t *testing.T) {
 	testworld.Fill(world, geom.Cell{X: -32, Y: -1, Z: -32}, geom.Cell{X: 31, Y: -1, Z: 31}, "clay")
 	testworld.Put(world, geom.Cell{}, "clay")
 	testworld.Put(world, geom.Cell{X: 1, Y: 1}, "lily_pad")
-	y := inYard(t, world, origin, map[string]int{"oak_planks": 20})
+	y := onLot(t, world, origin, map[string]int{"oak_planks": 20})
 	y.setTime(midnight)
 	y.wantsEnd(TakeShelter(), "", "")
 	y.wants("safe", y.isSafe(), true)
@@ -490,7 +490,7 @@ func TestHutInASwamp(t *testing.T) {
 // ---- a room
 
 func TestRoomInTheOpen(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": blocksForRoom, "white_bed": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": blocksForRoom, "white_bed": 1})
 	y.setTime(duskTicks)
 	y.wantsEnd(shelterAt(roomDesign), "", "")
 	y.wants("safe", y.isSafe(), true)
@@ -509,7 +509,7 @@ func TestRoomInTheOpen(t *testing.T) {
 }
 
 func TestTooFewBlocksForARoom(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"oak_planks": blocksForRoom - 1, "white_bed": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"oak_planks": blocksForRoom - 1, "white_bed": 1})
 	y.wantsEnd(shelterAt(roomDesign), routine.Missing, "need 20")
 	y.wants("placed", y.placed("oak_planks"), 0)
 }
@@ -531,7 +531,7 @@ func TestRoomWhereverItIs(t *testing.T) {
 				testworld.Fill(world, geom.Cell{X: x, Y: 1, Z: z}, geom.Cell{X: x + random.Intn(2), Y: 1 + random.Intn(4), Z: z}, "stone")
 			}
 		}
-		y := inYard(t, world, origin, map[string]int{"oak_planks": 26, "white_bed": 1})
+		y := onLot(t, world, origin, map[string]int{"oak_planks": 26, "white_bed": 1})
 		y.setTime(duskTicks)
 		outcome := y.ends(shelterAt(roomDesign), 6000)
 		if outcome.Reason == routine.NotFound {
@@ -565,7 +565,7 @@ func TestGetsOutOfAHutThatItHasForgotten(t *testing.T) {
 	for _, name := range []string{"oak_planks", "dirt", "stone", "bricks"} {
 		world := testworld.Flat()
 		closedBox(world, name)
-		y := inYard(t, world, origin, nil)
+		y := onLot(t, world, origin, nil)
 		y.setTime(midnight)
 		y.Jobs.Give(alone())
 		y.ticks(300)
@@ -584,7 +584,7 @@ func TestDoesNotDigOutOfAPlayersRoom(t *testing.T) {
 	closedBox(world, "oak_planks")
 	testworld.Fill(world, geom.Cell{X: 1, Y: 1}, geom.Cell{X: 1, Y: 2}, "air")
 	testworld.Fill(world, geom.Cell{X: 2, Y: 1}, geom.Cell{X: 2, Y: 2}, "oak_planks")
-	y := inYard(t, world, origin, nil)
+	y := onLot(t, world, origin, nil)
 	y.setTime(noon)
 	y.Apply(protocol.AddEntity{Entity: 5, UUID: wire.UUID{1}, Type: 0, Position: middle(geom.Cell{X: 1, Y: 1})})
 	y.Entities.Get(5).Name = "player"
@@ -598,7 +598,7 @@ func TestDoesNotDigIntoWater(t *testing.T) {
 	world := testworld.Flat()
 	testworld.Fill(world, geom.Cell{X: -8, Y: 1, Z: -8}, geom.Cell{X: 8, Y: 8, Z: 8}, "water[level=0]")
 	closedBox(world, "dirt")
-	y := inYard(t, world, origin, nil)
+	y := onLot(t, world, origin, nil)
 	y.setTime(noon)
 	y.Jobs.Give(alone())
 	y.ticks(500)
@@ -609,7 +609,7 @@ func TestDoesNotDigIntoWater(t *testing.T) {
 
 // In the evening it builds its room and lies down when it is dark. In the morning it goes with all of it.
 func TestNightInARoom(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"dirt": 24, "white_bed": 1})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 24, "white_bed": 1})
 	y.setTime(duskTicks + 100)
 	y.Jobs.Give(alone())
 	y.ticks(1500)
@@ -627,7 +627,7 @@ func TestNightInARoom(t *testing.T) {
 
 // Without a bed it is closed in, and there it does what somebody has given it to do, but only as long as it is dark.
 func TestDoesSomethingMeanwhile(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
 	did := 0
 	housingOf(y.Bot).meanwhile = func(j *bot.Job) {
 		if did++; !y.isSafe() {
@@ -653,7 +653,7 @@ func TestDoesSomethingMeanwhile(t *testing.T) {
 
 // Something has blown a hole into the wall.
 func TestClosesItsHutAgain(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, map[string]int{"dirt": 14})
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 14})
 	y.setTime(midnight)
 	y.Jobs.Give(alone())
 	y.ticks(1000)
@@ -673,7 +673,7 @@ var forHome = map[string]int{"oak_planks": blocksForHome, "oak_door": 1, "crafti
 	"torch": torchesInHome, "white_bed": 1, "wooden_axe": 1}
 
 func TestBuildsAHome(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, forHome)
+	y := onLot(t, testworld.Flat(), origin, forHome)
 	y.setTime(1000)
 	y.wantsEnd(BuildHome(), "", "")
 	mine, ok := homeOf(y.Bot)
@@ -710,7 +710,7 @@ func TestBuildsAHome(t *testing.T) {
 
 // The order ends in the middle, and the bot goes on with the same house later.
 func TestGoesOnWithItsHome(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, forHome)
+	y := onLot(t, testworld.Flat(), origin, forHome)
 	y.setTime(1000)
 	y.Jobs.Give(BuildHome())
 	for range 3000 {
@@ -731,7 +731,7 @@ func TestGoesOnWithItsHome(t *testing.T) {
 func TestDoesNotBeginAHomeWithoutADoor(t *testing.T) {
 	items := maps.Clone(forHome)
 	delete(items, "oak_door")
-	y := inYard(t, testworld.Flat(), origin, items)
+	y := onLot(t, testworld.Flat(), origin, items)
 	y.wantsEnd(BuildHome(), routine.Missing, "no door")
 	y.wants("placed", y.placed("oak_planks"), 0)
 }
@@ -739,7 +739,7 @@ func TestDoesNotBeginAHomeWithoutADoor(t *testing.T) {
 // ---- the checks of a plan
 
 func TestChecksOfAPlan(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, nil)
+	y := onLot(t, testworld.Flat(), origin, nil)
 	view, rules := y.Grid.Freeze(), rulesFor(y.Bot)
 	of := func(change func(*blueprint)) string {
 		plan := homePlan(home{Dimension: "overworld", Entrance: origin, Inwards: geom.Cell{Z: 1}})
@@ -785,7 +785,7 @@ func TestChecksOfAPlan(t *testing.T) {
 
 // A door and a bed stand as the bot looks when it places them, so from beside them it must not click.
 func TestLooksTheRightWay(t *testing.T) {
-	y := inYard(t, testworld.Flat(), origin, nil)
+	y := onLot(t, testworld.Flat(), origin, nil)
 	replaces, cell := replaceableBlocks(y.Bot), geom.Cell{Y: 1, Z: 2}
 	for _, c := range []struct {
 		from  geom.Cell
