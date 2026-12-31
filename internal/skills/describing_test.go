@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/plan"
@@ -26,6 +28,8 @@ type entry struct {
 	Palette                                                                                 []string
 	Next                                                                                    string
 	Steps, Ways                                                                             []any
+	Decides, What, Aside, Dropped                                                           string
+	Left_out                                                                                []refusedInLog
 	Goal_places                                                                             []struct{ Why, Below string }
 }
 
@@ -250,5 +254,204 @@ func TestTheSameWithAndWithoutALog(t *testing.T) {
 	}
 	if without[399] == without[0] {
 		t.Error("it has not moved")
+	}
+}
+
+type refusedInLog struct {
+	Why, Block string
+}
+
+// refusals of the log as texts.
+func (e entry) refusals() (out []string) {
+	for _, r := range e.Refused {
+		if m, ok := r.(map[string]any); ok {
+			out = append(out, fmt.Sprint(m["why"], ", ", m["block"], " at ", m["at"]))
+		}
+	}
+	return out
+}
+
+// The first live case: why the bot does not dig there. Each rule with the block because of which.
+func TestSaysWhyItMustNotDig(t *testing.T) {
+	step := digStep{cellAt(0, 1, 0), cellAt(1, 0, 0)}
+	for _, c := range []struct {
+		block, want string
+		at          geom.Cell
+	}{
+		{"stone", "", geom.Cell{}},
+		{"water", "this would flow in", cellAt(2, 0, 0)},
+		{"oak_planks", "this is beside it and not from nature", cellAt(2, 0, 0)},
+		{"oak_planks", "the bot does not dig this away, or has no tool for it", cellAt(1, 0, 0)},
+		{"gravel", "the floor could fall", cellAt(1, -1, 0)},
+		{"oak_slab", "this is no whole block to stand on", cellAt(1, -1, 0)},
+		{"snow[layers=5]", "there would be no step back: too high to jump", cellAt(0, 1, 0)},
+	} {
+		world := meadow()
+		if c.want != "" {
+			testworld.Put(world, c.at, c.block)
+		}
+		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+		_, no := soilOf(q.Bot, &world.View, "cobblestone").toDig(step)
+		if no.String() != c.want || no.at != c.at {
+			t.Errorf("%s at %v: %q because of %v", c.block, c.at, no, no.at)
+		}
+	}
+}
+
+func TestLogSaysWhyItDoesNotDig(t *testing.T) {
+	entries := openLog(t)
+	world := meadow()
+	for _, side := range sidesOfCell { // whatever it digs would let that in
+		testworld.Put(world, side.Offset(0, -1, 0), "water")
+		testworld.Put(world, side, "oak_planks")
+	}
+	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+	q.gets("cobblestone", 1, 5000)
+	all := entries()
+	if grounds := ofKind(all, "ground"); len(grounds) == 0 || grounds[0].Decides == "" {
+		t.Errorf("%+v", grounds)
+	}
+	plans := ofKind(all, "dig_plan")
+	if len(plans) == 0 || plans[0].What != "stairs down" || !strings.Contains(fmt.Sprint(plans[0].Steps), "below:") || !slices.ContainsFunc(plans, func(e entry) bool {
+		return slices.ContainsFunc(e.refusals(), func(text string) bool { return strings.Contains(text, "oak_planks at") })
+	}) {
+		t.Errorf("%+v", plans)
+	}
+}
+
+// A block that the bot sees and could dig, but leaves where it is.
+func TestLogSaysWhyItLeavesABlock(t *testing.T) {
+	entries := openLog(t)
+	world := meadow()
+	testworld.Put(world, cellAt(2, 1, 0), "coal_ore")
+	testworld.Put(world, cellAt(2, 1, 1), "crafting_table")
+	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+	q.gets("coal", 1, 20000)
+	for _, e := range ofKind(entries(), "ground") {
+		for _, left := range e.Left_out {
+			if left.Why == "this is beside it and not from nature" && strings.HasPrefix(left.Block, "crafting_table") {
+				return
+			}
+		}
+	}
+	t.Error("no word of the ore beside the table")
+}
+
+func TestLogSaysWhyThereIsNoWayThroughTheWalls(t *testing.T) {
+	entries := openLog(t)
+	world := testworld.Flat()
+	testworld.Fill(world, cellAt(-2, 0, -2), cellAt(2, 4, 2), "obsidian")
+	testworld.Fill(world, cellAt(0, 1, 0), cellAt(0, 2, 0), "air")
+	b := newField(t).Bot
+	if way := wayThroughWalls(t.Context(), &world.View, cellAt(0, 1, 0), diggableWalls(b)); way != nil {
+		t.Error(way)
+	}
+	d := digger{isAlone: true}
+	if way, isCaught := d.wayOut(t.Context(), &world.View, cellAt(0, 1, 0), mostPocket); !isCaught || way != nil {
+		t.Error(way, isCaught)
+	}
+	plans := ofKind(entries(), "dig_plan")
+	if len(plans) != 2 {
+		t.Fatalf("%+v", plans)
+	}
+	for _, p := range plans {
+		if p.Result != "none" || !slices.ContainsFunc(p.refusals(), func(text string) bool {
+			return strings.Contains(text, "obsidian at [1 1 0]") || strings.Contains(text, "obsidian at [1 2 0]")
+		}) {
+			t.Errorf("%+v", p)
+		}
+	}
+}
+
+// Between two fights the log says who is there and why he does not count, or a fight that begins and ends all the time
+// cannot be explained.
+func TestLogSaysWhyItDoesNotFight(t *testing.T) {
+	entries := openLog(t)
+	f := newField(t)
+	testworld.Fill(f.Grid, cellAt(-4, 1, -3), cellAt(-4, 4, 3), "stone")
+	f.mob(21, "zombie", -5.5, 0.5)
+	f.run(50)
+	all := entries()
+	watches := ofKind(all, "watch")
+	if len(ofKind(all, "fight")) != 0 || len(watches) < 2 || len(watches) > 5 { // once a second, not in each tick
+		t.Fatalf("%d of %+v", len(watches), all)
+	}
+	if why, isDanger := watches[0].whyOf(21); isDanger || why != "something stands between it and the bot" {
+		t.Error(why, isDanger)
+	}
+}
+
+func TestLogSaysWhomItHits(t *testing.T) {
+	entries := openLog(t)
+	f := newField(t)
+	f.mob(20, "zombie", 2, 0.5)
+	f.run(40)
+	if blows := ofKind(entries(), "blow"); len(blows) == 0 || blows[0].Name != "zombie" || blows[0].With == "" {
+		t.Errorf("%+v", blows)
+	}
+}
+
+// It runs, and then its way is closed.
+func TestLogSaysWhyItLeavesItsWay(t *testing.T) {
+	view := &testworld.Flat().View
+	from, to := cellAt(0, 1, 0), cellAt(1, 1, 0)
+	r := runner{way: []geom.Cell{from, to, cellAt(2, 1, 0)}, next: 1}
+	body := newField(t).Body
+	if why := r.whyNot(view, &body); !strings.Contains(why, "too far") {
+		t.Error(why)
+	}
+	r.ticks = mostStepTicks
+	if why := r.whyNot(view, &body); !strings.Contains(why, "does not get from <0 1 0> to <1 1 0> in") {
+		t.Error(why)
+	}
+	world := testworld.Flat()
+	testworld.Fill(world, to, to.Offset(0, 1, 0), "stone")
+	if why := r.whyNot(&world.View, &body); why != "no step from <0 1 0> to <1 1 0> any more: no room for the body" {
+		t.Error(why)
+	}
+}
+
+// A click that the server answers has not always done something.
+func TestLogSaysWhatAClickHasDone(t *testing.T) {
+	entries := openLog(t)
+	world := testworld.Flat()
+	from := ground(world, 5, 2)
+	testworld.Fill(world, from.Offset(-40, 0, 3), from.Offset(40, 3, 3), "stone")
+	testworld.Put(world, from.Offset(0, 0, 3), door)
+	testworld.Put(world, from.Offset(0, 1, 3), strings.Replace(door, "lower", "upper", 1))
+	g := start(t, world, from)
+	g.ends(trip(from.Offset(0, 0, 6)), 400)
+	g.ends(bot.Order{Skill: "a", Title: "a", Run: func(j *bot.Job) { click(j, onBlock(from.Offset(0, -1, 7)), false) }}, 100)
+	g.Game = protocol.NewGame(func(string, []byte) {}, func(protocol.Event, error) {}) // it says nothing any more
+	g.ends(bot.Order{Skill: "a", Title: "a", Run: func(j *bot.Job) { click(j, onBlock(from.Offset(0, -1, 7)), false) }}, 300)
+	var results []string
+	for _, e := range ofKind(entries(), "click") {
+		results = append(results, e.Result)
+	}
+	want := []string{"the block has changed", "the block has changed", "nothing has changed at the block", "no answer"}
+	if !slices.Equal(results, want) {
+		t.Error(results)
+	}
+}
+
+// The third live case: it stands at a furnace, and the log says what is in it.
+func TestLogSaysWhatTheFurnaceDoes(t *testing.T) {
+	entries := openLog(t)
+	world := testworld.Flat()
+	g := start(t, world, ground(world, 2, 2))
+	slots := make([]protocol.Stack, 39)
+	slots[inputSlot], slots[fuelSlot], slots[resultSlot] = things("sand", 5), things("coal", 1), things("glass", 1)
+	g.Apply(protocol.OpenScreen{Window: 1, Menu: "furnace"}, protocol.ContainerSetContent{Window: 1, Slots: slots},
+		protocol.ContainerSetData{Window: 1, Index: burning, Value: 900}, protocol.ContainerSetData{Window: 1, Index: cooked, Value: 90},
+		protocol.ContainerSetData{Window: 1, Index: toCook, Value: 200})
+	g.Jobs.Give(bot.Order{Skill: "smelt", Title: "smelt", Run: func(j *bot.Job) {
+		(&window{j, j.Bot.Inventory.Window, "the furnace", true}).smelt("sand", 6, "coal")
+	}})
+	for range 30 {
+		g.Tick()
+	}
+	want := "1 of 6 results from sand at the furnace; in it 5x sand, fuel 1x coal, results 1x glass, it burns, the next one is done to 40%"
+	if !slices.ContainsFunc(ofKind(entries(), "state"), func(e entry) bool { return strings.HasPrefix(e.Waits, want) }) {
+		t.Error("nothing of the furnace")
 	}
 }

@@ -136,7 +136,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		t.detour = mostExtra + extraPerBlock*distanceToNearest(from, t.Goals)
 	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
-	query.Price = priceOfDangers(j.Bot, view)
+	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	goals, detour := t.Goals, t.detour
 	query.For = "to look for a way to " + oneOf(goals)
 	way := routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
@@ -187,7 +187,7 @@ func Search(j *bot.Job, query path.Query) path.Result {
 	defer j.Doing("search a way to %s", oneOf(query.Goals))()
 	view := j.Bot.Grid.Freeze()
 	if query.Price == nil {
-		query.Price = priceOfDangers(j.Bot, view)
+		query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	}
 	if query.For == "" && logbook.IsDebugging() {
 		query.For = j.Activity()

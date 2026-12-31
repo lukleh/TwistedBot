@@ -51,9 +51,10 @@ type Query struct {
 	// Price is what a step costs more than usual, for example near mobs, and math.Inf(1) when the bot must not take it.
 	// It cannot be less than 0. The search calls it from its own goroutine.
 	Price    func(from, to *Place) float64
-	MaxCells int    // to look at, 0 for the usual limit
-	NeedsAll bool   // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
-	For      string // what the way is for, for the debug log
+	Forbids  func(from, to *Place) string // why the price is infinite, for the debug log; nil when it never is
+	MaxCells int                          // to look at, 0 for the usual limit
+	NeedsAll bool                         // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
+	For      string                       // what the way is for, for the debug log
 }
 
 type Outcome int

@@ -3,6 +3,7 @@ package routine
 import (
 	"context"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -201,17 +202,26 @@ func TestSaysWhatItWaitsFor(t *testing.T) {
 		r.Until(func() bool { return isOpen }, 5, Refused, "the %s does not open", "door")
 		r.Wait(1)
 		r.Tick()
+		left := 2
+		func() {
+			defer r.WaitingFor(7, "%v more", Changing(func() string { return strconv.Itoa(left) }))()
+			r.Wait(1)
+			left--
+			r.Until(func() bool { return !isOpen }, 1, Refused, "it does not close")
+		}()
+		r.WaitAfter(9, "it has not worked: %s", "too far")
 	})
 	for _, want := range []struct {
-		what string
-		most int
-	}{{"the door does not open", 5}, {"1 ticks", 1}, {"", 0}} {
+		what         string
+		most, waited int
+	}{{"the end of this: the door does not open", 5, 1}, {"1 ticks", 1, 1}, {"", 0, 0}, {"2 more", 7, 1},
+		{"1 more > the end of this: it does not close", 7, 2}, {"9 ticks, after: it has not worked: too far", 9, 1}} {
 		if ended, failed := r.Step(); ended {
 			t.Fatal(failed)
 		}
-		if what, most := r.WaitsFor(); what != want.what || most != want.most {
-			t.Errorf("%q %d instead of %+v", what, most, want)
+		if what, most, waited := r.WaitsFor(); what != want.what || most != want.most || waited != want.waited {
+			t.Errorf("%q %d %d instead of %+v", what, most, waited, want)
 		}
-		isOpen = true
+		isOpen = !strings.HasPrefix(want.what, "1 more")
 	}
 }

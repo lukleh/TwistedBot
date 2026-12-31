@@ -97,6 +97,7 @@ func bring(j *bot.Job, what string, count int, d *delivery) {
 			routine.Fail(failed.Reason, "%s", strings.Join(append(said, d.problems(w.name)...), ", "))
 		}
 	}
+	defer j.WaitingFor(mostPickUpTicks, "the commander to pick up what I have thrown")()
 	for waited := 0; waited < mostPickUpTicks && d.isOnItsWay(b.Ticks); waited++ {
 		j.Tick()
 	}
@@ -194,7 +195,7 @@ func meet(j *bot.Job, w wanted, meetingPlace geom.Cell) {
 		})
 		if failed != nil {
 			collectingLog.Msg("%s", failed.Detail)
-			j.Wait(pauseAfterFailure)
+			j.WaitAfter(pauseAfterFailure, "%s", failed.Detail)
 		}
 	}
 }
@@ -228,7 +229,7 @@ func goBack(j *bot.Job, place geom.Cell) {
 			}
 		}
 		failures++
-		j.Wait(pauseAfterFailure)
+		j.WaitAfter(pauseAfterFailure, "no way to where %s was, %d times", b.Commander.Name, failures)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -89,23 +91,51 @@ func TestNothingWithoutADebugLog(t *testing.T) {
 	}
 }
 
-// A disk that is too slow costs lines, but no time.
+// A disk that is too slow costs lines, but no time. How many is said where they are missing, not before the older ones
+// that still wait.
 func TestLostLinesAreCounted(t *testing.T) {
-	w := &writer{folder: t.TempDir(), lines: make(chan line, 2)}
+	w := &writer{folder: t.TempDir(), lines: make(chan line, 3)}
 	if err := w.begin(noon); err != nil {
 		t.Fatal(err)
 	}
-	for range 5 { // nobody takes them
-		w.add(line{text: newRecord("a", noon, 1).text})
+	add := func(from, to int) {
+		for i := from; i <= to; i++ {
+			SetTick(i)
+			w.add(line{text: newRecord("a", time.Now(), i).text})
+		}
 	}
-	if err := w.write(<-w.lines); err != nil {
+	take := func() {
+		for len(w.lines) > 0 {
+			if err := w.write(<-w.lines); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add(1, 5) // nobody takes them, so 4 and 5 are lost
+	take()
+	add(6, 9) // the record of the lost ones takes a place too, so 8 and 9 are lost
+	take()
+	if err := errors.Join(w.putLost(), w.putLost(), w.end()); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.end(); err != nil {
-		t.Fatal(err)
+	var got []string
+	last := ""
+	for _, text := range linesOf(t, w.file.Name()) {
+		var r struct {
+			T, Kind                 string
+			Tick, Count, Until_tick int
+		}
+		if err := json.Unmarshal([]byte(text), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.T < last {
+			t.Error("goes back in time:", text)
+		}
+		last = r.T
+		got = append(got, fmt.Sprint(r.Kind, r.Tick, " ", r.Count, " ", r.Until_tick))
 	}
-	if lines := linesOf(t, w.file.Name()); len(lines) != 2 || !strings.Contains(lines[0], `"kind":"lost","count":3}`) {
-		t.Error(lines)
+	if want := "a1 0 0|a2 0 0|a3 0 0|lost4 2 6|a6 0 0|a7 0 0|lost8 2 9"; strings.Join(got, "|") != want {
+		t.Error(strings.Join(got, "|"))
 	}
 }
 

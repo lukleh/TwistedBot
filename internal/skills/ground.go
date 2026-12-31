@@ -288,6 +288,8 @@ type look struct {
 	down            *digSearch // for new stairs, nil when it must not dig any
 	bottom          *geom.Cell // of its stairs, where they have to go on
 	mine            *geom.Cell // to go to before it digs new ones
+
+	notes *groundNotes // nil when there is no debug log
 }
 
 type found struct {
@@ -300,15 +302,21 @@ type found struct {
 }
 
 func (l *look) look(ctx context.Context) (out found) {
+	if logbook.IsDebugging() {
+		l.notes = &groundNotes{}
+		defer func() { l.describe(out) }()
+	}
 	if l.looksEverywhere {
 		l.ore = l.everywhere(ctx)
 		out.ore = l.ore
 	}
 	wanted, isMore := l.candidates()
+	l.notes.sees(wanted)
 	out.seesMore = isMore || len(wanted) > 0
 	near := path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear,
 		For: "where to dig"})
 	reached := standsIn(near)
+	l.notes.gets(near)
 	if out.plan = l.block(wanted, reached); out.plan != nil {
 		return out
 	}
@@ -376,11 +384,16 @@ func (l *look) everywhere(ctx context.Context) (out []geom.Cell) {
 func (l *look) candidates() (out []geom.Cell, isMore bool) {
 	seen := map[geom.Cell]bool{}
 	add := func(cell geom.Cell) {
-		if seen[cell] || !l.soil.has(l.soil.At(cell), isWanted) || !l.soil.isOpen(cell) || !l.soil.mayMine(cell) {
+		if seen[cell] || !l.soil.has(l.soil.At(cell), isWanted) || !l.soil.isOpen(cell) {
 			return
 		}
 		seen[cell] = true
+		if no := l.soil.whyNotMine(cell); !no.isAllowed() {
+			l.notes.leavesOut(l.soil.View, cell, no)
+			return
+		}
 		if l.refused[cell] {
+			l.notes.leavesOut(l.soil.View, cell, noDig{why: "it has not got it before", at: cell})
 			isMore = true
 		} else {
 			out = append(out, cell)
@@ -480,12 +493,18 @@ func (l *look) block(wanted []geom.Cell, reached stands) *groundPlan {
 	eyes := middle(l.start).Offset(0, eyeLevel, 0)
 	for _, block := range wanted {
 		if reached.isAwayFrom(block, nearGround) {
+			l.notes.leavesOut(l.soil.View, block, noDig{why: "it is too far from where the bot gets", at: block})
 			continue
 		}
 		around := reached.around(block)
 		first := slices.IndexFunc(around, func(s stand) bool { return l.isGoodFor(s.place, block) })
 		if first >= 0 {
 			choices = append(choices, choice{block, around, first})
+		} else if len(around) == 0 {
+			l.notes.leavesOut(l.soil.View, block, noDig{why: "no place to stand in is near enough", at: block})
+		} else {
+			l.notes.leavesOut(l.soil.View, block, noDig{why: "from none of the places near it can the bot dig it: something is " +
+				"before it, or it is too low", at: around[0].place.Cell})
 		}
 	}
 	slices.SortStableFunc(choices, func(a, b choice) int {
@@ -493,7 +512,12 @@ func (l *look) block(wanted []geom.Cell, reached stands) *groundPlan {
 			cmp.Compare(distanceToBlock(eyes, a.block), distanceToBlock(eyes, b.block)))
 	})
 	for _, c := range choices {
-		if !l.getsWhatFalls(c.block, reached) || closesAWay(l.soil.View, []geom.Cell{c.block}) {
+		if !l.getsWhatFalls(c.block, reached) {
+			l.notes.leavesOut(l.soil.View, c.block, noDig{why: "it would not get what falls from it", at: c.block})
+			continue
+		}
+		if closesAWay(l.soil.View, []geom.Cell{c.block}) {
+			l.notes.leavesOut(l.soil.View, c.block, noDig{why: wouldClose, at: c.block})
 			continue
 		}
 		out := &groundPlan{block: c.block}
@@ -665,8 +689,15 @@ func (g *groundSource) mayMineNow(s *soil, cell geom.Cell) bool {
 
 func (g *groundSource) isStillGood(step digStep) bool {
 	view := &g.bot.Grid.View
-	blocks, ok := soilOf(g.bot, view, g.item).toDig(step)
-	return ok && !closesAWay(view, blocks)
+	blocks, no := soilOf(g.bot, view, g.item).toDig(step)
+	if no.isAllowed() && closesAWay(view, blocks) {
+		no = noDig{why: wouldClose, at: step.to}
+	}
+	if notes := newDigNotes(); !no.isAllowed() {
+		notes.add(view, step.from, step.to, no)
+		notes.write("the next of the steps", step.from, "not any more", 1, nil)
+	}
+	return no.isAllowed()
 }
 
 // dig the first of the steps.
@@ -700,13 +731,14 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 		routine.Fail(routine.Moved, "not at the end of my stairs")
 	}
 	soil := soilOf(b, &b.Grid.View, g.item)
-	todo, ok := soil.toDig(step)
-	if !ok {
-		routine.Fail(routine.Blocked, "I must not dig from %v to %v any more", step.from, step.to)
+	todo, no := soil.toDig(step)
+	if !no.isAllowed() {
+		routine.Fail(routine.Blocked, "I must not dig from %v to %v any more, because of %s at %v: %v", step.from, step.to,
+			soil.At(no.at).Name, no.at, no)
 	}
 	isGood := func() bool {
-		left, ok := soil.toDig(step)
-		return ok && !slices.ContainsFunc(left, func(c geom.Cell) bool {
+		left, no := soil.toDig(step)
+		return no.isAllowed() && !slices.ContainsFunc(left, func(c geom.Cell) bool {
 			return soil.At(c) != blocks.Unseen && !isDroppedWith(b, soil.At(c)) && !soil.has(soil.At(c), isPlant)
 		})
 	}

@@ -125,10 +125,13 @@ func (s *started) get(j *bot.Job) {
 			goFar(j, s.cell)
 		}
 		until := b.Ticks + mostWaiting
-		for s.ready > b.GameTime && b.Ticks < until && slices.Contains(underWayOf(b).all, s) {
-			j.LookAfterItself()
-			j.Tick()
-		}
+		func() {
+			defer j.WaitingFor(mostWaiting, "%v, ready in %d ticks", s, s.ready-b.GameTime)()
+			for s.ready > b.GameTime && b.Ticks < until && slices.Contains(underWayOf(b).all, s) {
+				j.LookAfterItself()
+				j.Tick()
+			}
+		}()
 		if !slices.Contains(underWayOf(b).all, s) {
 			routine.Fail(routine.NotFound, "%v is gone", s)
 		}

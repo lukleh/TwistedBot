@@ -93,10 +93,9 @@ type Routine struct {
 	result  *Failed
 	doing   []activity
 
-	waitsFor activity
-	most     int              // ticks that it waits for that, 0 when nobody knows
-	calls    [deepest]uintptr // where in the code it waits, only for the debug log
-	depth    int
+	waits []wait           // the whole one first, then the parts of it
+	calls [deepest]uintptr // where in the code it waits, only for the debug log
+	depth int
 }
 
 const deepest = 24 // calls
@@ -163,15 +162,21 @@ func (r *Routine) Tick() {
 
 // Wait waits for so many ticks.
 func (r *Routine) Wait(ticks int) {
-	defer r.waiting(ticks, "%d ticks", ticks)()
+	defer r.waiting(wait{kind: pause, most: ticks})()
 	for range ticks {
 		r.Tick()
 	}
 }
 
+// WaitAfter is Wait, and tells the debug log after what, such as why something has failed.
+func (r *Routine) WaitAfter(ticks int, format string, args ...any) {
+	defer r.waiting(wait{activity{format, args}, after, ticks, 0})()
+	r.Wait(ticks)
+}
+
 // Until waits for the condition, and fails when it has not come in so many ticks.
 func (r *Routine) Until(condition func() bool, limit int, reason Reason, format string, args ...any) {
-	defer r.waiting(limit, format, args...)()
+	defer r.waiting(wait{activity{format, args}, until, limit, 0})()
 	for range limit {
 		if condition() {
 			return
@@ -210,20 +215,66 @@ func (r *Routine) Activity() string {
 	return strings.Join(parts, " > ")
 }
 
-// waiting is what it waits for in the code of this package, until the returned function is called.
-func (r *Routine) waiting(most int, format string, args ...any) (done func()) {
-	before, mostBefore := r.waitsFor, r.most
-	r.waitsFor, r.most = activity{format, args}, most
-	return func() { r.waitsFor, r.most = before, mostBefore }
+// wait is what has to happen until the routine goes on.
+type wait struct {
+	activity
+	kind  waitKind
+	most  int // ticks, 0 when nobody knows
+	since int // Ticks
 }
 
-// WaitsFor is what has to happen until it goes on, in the words that Until would fail with, and for how many ticks it
-// waits at most, 0 when nobody knows. Empty when it only goes from tick to tick.
-func (r *Routine) WaitsFor() (what string, most int) {
-	if r.waitsFor.format == "" {
-		return "", 0
+type waitKind uint8
+
+const (
+	named waitKind = iota
+	until
+	after
+	pause // only ticks
+)
+
+func (r *Routine) waiting(w wait) (done func()) {
+	before := len(r.waits)
+	w.since = r.Ticks
+	r.waits = append(r.waits, w)
+	return func() { r.waits = r.waits[:before] }
+}
+
+// WaitingFor says what a loop of ticks waits for, for how many at most, or 0, until the returned function is called:
+//
+//	defer j.WaitingFor(0, "%s to be ready", thing)()
+//
+// The debug log says it. Without that it only knows the last part, such as "1 ticks", again and again.
+func (r *Routine) WaitingFor(most int, format string, args ...any) (done func()) {
+	return r.waiting(wait{activity{format, args}, named, most, 0})
+}
+
+// Changing is for an argument of WaitingFor or Doing that is asked again each time.
+type Changing func() string
+
+func (c Changing) String() string { return c() }
+
+// WaitsFor is what has to happen until it goes on, the whole of it first, for how many ticks it waits for that at most, 0
+// when nobody knows, and for how many it has waited already. Empty when it only goes from tick to tick.
+func (r *Routine) WaitsFor() (what string, most, waited int) {
+	if len(r.waits) == 0 {
+		return "", 0, 0
 	}
-	return fmt.Sprintf(r.waitsFor.format, r.waitsFor.args...), r.most
+	var parts []string
+	for i, w := range r.waits {
+		text := fmt.Sprintf(w.format, w.args...)
+		switch {
+		case w.kind == pause && i > 0: // a part of the wait before it
+			continue
+		case w.kind == pause:
+			text = fmt.Sprintf("%d ticks", w.most)
+		case w.kind == after:
+			text = fmt.Sprintf("%d ticks, after: %s", w.most, text)
+		case w.kind == until:
+			text = "the end of this: " + text
+		}
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, " > "), r.waits[0].most, r.Ticks - r.waits[0].since
 }
 
 // Place is where in the code it waits: the innermost functions first. Only known when there is a debug log.
@@ -291,7 +342,7 @@ var ResultsAtOnce bool
 
 // Result waits for it, a tick at a time.
 func (c *Computation[T]) Result() T {
-	defer c.routine.waiting(0, "the end of a computation")()
+	defer c.routine.WaitingFor(0, "the end of a computation")()
 	for !c.Ready() {
 		c.routine.Tick()
 	}

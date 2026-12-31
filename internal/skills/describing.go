@@ -1,12 +1,15 @@
 package skills
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/physics"
@@ -29,7 +32,8 @@ type noted struct {
 	step         string // what the bot does and why
 	target       int    // entity, 0 for none
 	chance       chance
-	isAside      bool // it takes a step of its own and not one of the way
+	aside        string // why it takes a step of its own and not one of the way that it has
+	dropped      string // why it has no use for its way any more
 	harm, unease float64
 	wayHarm      float64
 	wayUnease    float64
@@ -51,8 +55,9 @@ func (c *combat) describe(keys physics.Keys) {
 	r.Num("direction_x", keys.Direction.X).Num("direction_z", keys.Direction.Z).Bool("sprint", keys.Sprint).Bool("jump", keys.Jump)
 	r.Num("harm", n.harm).Num("unease", n.unease)
 	if n.hasWay {
-		r.Num("way_harm", n.wayHarm).Num("way_unease", n.wayUnease).Bool("aside", n.isAside)
+		r.Num("way_harm", n.wayHarm).Num("way_unease", n.wayUnease).Known("aside", n.aside)
 	}
+	r.Known("dropped", n.dropped)
 	if c.run != nil {
 		ahead := c.run.way[min(c.run.next, len(c.run.way)):]
 		r.Cells("way", ahead[:min(len(ahead), cellsShown)]).Int("way_left", len(ahead))
@@ -88,8 +93,7 @@ func (c *combat) listMobs(r *logbook.Record) {
 	r.Each("mobs", len(all), func(i int, r *logbook.Record) {
 		m := &all[i]
 		known := c.d.about(m.Entity)
-		r.Int("id", m.ID).Text("name", m.Name).Point("at", m.Position()).Num("distance", m.distance).
-			Bool("seen", sees(&b.Grid.View, b.Body.Eyes(), m.Position(), m.kind)).Bool("danger", m.isDanger).Text("why", m.why)
+		m.describe(b, r)
 		if left := known.harmlessUntil - b.Ticks; left > 0 {
 			r.Int("harmless_for", left)
 		}
@@ -106,6 +110,63 @@ func (c *combat) listMobs(r *logbook.Record) {
 			r.Int("draws", draws)
 		}
 	})
+}
+
+func (m *judged) describe(b *bot.Bot, r *logbook.Record) {
+	r.Int("id", m.ID).Text("name", m.Name).Point("at", m.Position()).Num("distance", m.distance)
+	if health, ok := m.Data["health"].(float64); ok { // the server does not say it as long as it is whole
+		r.Num("health", health)
+	}
+	r.Bool("seen", sees(&b.Grid.View, b.Body.Eyes(), m.Position(), m.kind)).Bool("danger", m.isDanger).Text("why", m.why)
+}
+
+const (
+	watchTicks = 20 // between two records of the watch when nothing has changed
+	watchNear  = 24 // blocks; those farther away are not worth it
+)
+
+// watching is what the last record of the watch was.
+type watching struct {
+	key string
+	at  int // tick
+}
+
+// describeWatch is for the time without a fight: whom the alarm has looked at, and why it was quiet about them.
+func describeWatch(b *bot.Bot) {
+	if !logbook.IsDebugging() {
+		return
+	}
+	var all []judged
+	key := ""
+	for _, e := range b.Entities.All() {
+		if e.Position().Distance(b.Body.Position) > watchNear || len(all) == mostWatched {
+			continue
+		}
+		if f, isDanger, why := judge(b, e, 0, nil); why != "" {
+			all = append(all, judged{f, isDanger, why})
+			key += strconv.Itoa(e.ID) + why
+		}
+	}
+	w := bot.State[watching](b)
+	if len(all) == 0 || key == w.key && b.Ticks-w.at < watchTicks {
+		return
+	}
+	*w = watching{key, b.Ticks}
+	logbook.Debug("watch").Point("at", b.Body.Position).Num("health", healthOf(b)).
+		Each("mobs", len(all), func(i int, r *logbook.Record) { all[i].describe(b, r) }).End()
+}
+
+// describeBlow of the bot. Whether it has done anything is in the health of the mob, and in a record "hurt".
+func describeBlow(b *bot.Bot, e *bot.Entity, kind *mobKind, since int) {
+	if !logbook.IsDebugging() {
+		return
+	}
+	r := logbook.Debug("blow").Int("id", e.ID).Text("name", e.Name).Num("distance", distanceBetween(b.Body.Eyes(), e, kind)).
+		Text("with", b.Inventory.Held().String()).Int("blow_ago", since)
+	if health, ok := e.Data["health"].(float64); ok {
+		r.Num("health", health)
+	}
+	r.End()
 }
 
 // describeEnd of the combat, with the mobs for which it does not go on.
@@ -140,6 +201,30 @@ func describeWork(j *bot.Job, kind string, cell geom.Cell, item string) (done fu
 	}
 }
 
+// describeClick on a block. The returned function is for defer: it also says when the server has not answered, or when the
+// block and the one before it are as they were. A window that opens changes none of them.
+func describeClick(j *bot.Job, on touch, sneaks bool, number int) (done func()) {
+	if !logbook.IsDebugging() {
+		return func() {}
+	}
+	b, began, before := j.Bot, j.Bot.Ticks, on.cell.Add(normals[on.face])
+	was, wasBefore, with := b.Grid.At(on.cell), b.Grid.At(before), b.Inventory.Held().String()
+	return func() {
+		now, nowBefore, result := b.Grid.At(on.cell), b.Grid.At(before), "nothing has changed at the block"
+		switch {
+		case b.Acknowledged < number:
+			result = "no answer"
+		case now != was:
+			result = "the block has changed"
+		case nowBefore != wasBefore:
+			result = "the block before it has changed"
+		}
+		logbook.Debug("click").Cell("cell", on.cell).Text("was", was.String()).Text("now", now.String()).
+			Cell("before", before).Text("before_was", wasBefore.String()).Text("before_now", nowBefore.String()).
+			Text("with", with).Bool("sneaks", sneaks).Text("result", result).Int("began", began).Int("ticks", b.Ticks-began).End()
+	}
+}
+
 // described runs the work and writes how it has ended, also when the job is closed in the middle.
 func described(j *bot.Job, kind string, cell geom.Cell, item string, work func()) {
 	done, failed := describeWork(j, kind, cell, item), &routine.Failed{Reason: routine.Cancelled, Detail: "the job has ended"}
@@ -147,6 +232,157 @@ func described(j *bot.Job, kind string, cell geom.Cell, item string, work func()
 	if failed = routine.Try(work); failed != nil {
 		panic(failed)
 	}
+}
+
+const (
+	mostDigNotes   = 60
+	mostWantedSaid = 30
+	wouldClose     = "a way would be closed"
+)
+
+// digNotes are the steps that a search for something to dig has refused, those near its start first.
+type digNotes struct {
+	refused []refusedDig
+	count   int
+}
+
+type refusedDig struct {
+	from, to geom.Cell
+	no       noDig
+	block    string
+}
+
+func newDigNotes() *digNotes {
+	if !logbook.IsDebugging() {
+		return nil
+	}
+	return &digNotes{}
+}
+
+func (n *digNotes) add(view *grid.View, from, to geom.Cell, no noDig) {
+	if n == nil {
+		return
+	}
+	if n.count++; len(n.refused) < mostDigNotes {
+		n.refused = append(n.refused, refusedDig{from, to, no, view.At(no.at).String()})
+	}
+}
+
+// write them with the result. More adds other fields, or is nil.
+func (n *digNotes) write(what string, start geom.Cell, result string, looked int, more func(r *logbook.Record)) {
+	if n == nil {
+		return
+	}
+	r := logbook.Debug("dig_plan").Text("what", what).Cell("start", start).Text("result", result).Int("looked", looked)
+	if more != nil && r != nil {
+		more(r)
+	}
+	r.Each("refused", len(n.refused), func(i int, r *logbook.Record) {
+		d := &n.refused[i]
+		r.Cell("from", d.from).Cell("to", d.to).Text("why", d.no.String()).Cell("at", d.no.at).Text("block", d.block)
+	}).Int("refused_count", n.count).End()
+}
+
+func (n *digNotes) writeWayOut(what string, start geom.Cell, looked, room int, way []dugStep) {
+	result := "found"
+	if len(way) == 0 {
+		result = "none"
+	}
+	n.write(what, start, result, looked, func(r *logbook.Record) {
+		r.Int("room", room).Each("steps", len(way), func(i int, r *logbook.Record) {
+			r.Cell("to", way[i].to).Cells("dig", way[i].dig)
+		})
+	})
+}
+
+// describe a search for steps to dig.
+func (q digSearch) describe(s *soil, way []digStep, looked int) {
+	if q.notes == nil {
+		return
+	}
+	what, result, start := "stairs down", "none", geom.Cell{}
+	if q.targets != nil {
+		what = "a tunnel"
+	}
+	switch {
+	case q.targets == nil && len(way) > 0 && way[0].from.Y-way[len(way)-1].to.Y < enoughDeeper:
+		result = "they end soon, but there are no better ones"
+	case len(way) > 0:
+		result = "found"
+	case looked >= mostTunnels:
+		result = "none among as many as it looks at"
+	}
+	if len(q.seeds) > 0 {
+		start = q.seeds[0].cell
+	}
+	q.notes.write(what, start, result, looked, func(r *logbook.Record) {
+		r.Int("seeds", len(q.seeds)).Cells("targets", slices.SortedFunc(maps.Keys(q.targets), func(a, b geom.Cell) int {
+			return cmp.Or(cmp.Compare(a.Distance(start), b.Distance(start)), cmp.Compare(a.X, b.X), cmp.Compare(a.Y, b.Y), cmp.Compare(a.Z, b.Z))
+		})).Each("steps", len(way), func(i int, r *logbook.Record) {
+			r.Cell("from", way[i].from).Cell("to", way[i].to).Text("below", s.At(way[i].to.Offset(0, -1, 0)).String())
+		})
+	})
+}
+
+// groundNotes are what a look for something in the ground has found out.
+type groundNotes struct {
+	wanted  []geom.Cell
+	left    []refusedDig
+	count   int
+	reached int
+	isWhole bool
+}
+
+func (n *groundNotes) sees(wanted []geom.Cell) {
+	if n != nil {
+		n.wanted = wanted
+	}
+}
+
+func (n *groundNotes) gets(near *path.Reach) {
+	if n != nil {
+		n.reached, n.isWhole = near.Len(), near.IsWhole
+	}
+}
+
+// leavesOut a block that would have what the bot wants.
+func (n *groundNotes) leavesOut(view *grid.View, cell geom.Cell, no noDig) {
+	if n == nil {
+		return
+	}
+	if n.count++; len(n.left) < mostDigNotes {
+		n.left = append(n.left, refusedDig{to: cell, no: no, block: view.At(no.at).String()})
+	}
+}
+
+// describe what the look has decided, and which blocks it has left out.
+func (l *look) describe(out found) {
+	n, decides := l.notes, "nothing, there is nothing that it could dig"
+	switch p := out.plan; {
+	case p == nil && l.down == nil:
+		decides = "nothing, and it digs no stairs for this, or has dug enough"
+	case p == nil:
+	case p.mine != nil:
+		decides = "go to the old mine at " + p.mine.String()
+	case p.steps != nil && p == l.begun:
+		decides = "go on with the steps to " + p.steps[len(p.steps)-1].to.String()
+	case p.isStairs:
+		decides = "dig stairs from " + p.steps[0].from.String()
+	case p.steps != nil:
+		decides = "dig a tunnel from " + p.steps[0].from.String()
+	default:
+		decides = "dig " + l.soil.At(p.block).Name + " at " + p.block.String()
+	}
+	r := logbook.Debug("ground").Texts("for", l.from).Cell("start", l.start).Text("decides", decides)
+	if out.plan != nil {
+		r.Cells("stands", out.plan.stands)
+	}
+	r.Int("reached", n.reached).Bool("whole", n.isWhole).Int("wanted_count", len(n.wanted)).
+		Cells("wanted", n.wanted[:min(len(n.wanted), mostWantedSaid)]).
+		Each("left_out", len(n.left), func(i int, r *logbook.Record) {
+			d := &n.left[i]
+			r.Cell("cell", d.to).Text("why", d.no.String()).Cell("at", d.no.at).Text("block", d.block)
+		}).Int("left_out_count", n.count).End()
 }
 
 // lookedFor is what wayToLook has found out.

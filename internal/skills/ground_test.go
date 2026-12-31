@@ -284,9 +284,9 @@ func TestDigsNoStepThatItCannotGoBack(t *testing.T) {
 		world := meadow()
 		testworld.Put(world, cellAt(0, 1, 0), block)
 		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
-		_, ok := soilOf(q.Bot, &world.View, "cobblestone").toDig(digStep{cellAt(0, 1, 0), cellAt(1, 0, 0)})
-		if ok != isStep {
-			t.Error(block, ok)
+		_, no := soilOf(q.Bot, &world.View, "cobblestone").toDig(digStep{cellAt(0, 1, 0), cellAt(1, 0, 0)})
+		if no.isAllowed() != isStep {
+			t.Error(block, no)
 		}
 	}
 }

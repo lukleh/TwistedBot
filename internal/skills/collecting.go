@@ -245,7 +245,7 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 				panic(failed)
 			}
 			collectingLog.Msg("%s", failed.Detail)
-			j.Wait(pauseAfterFailure)
+			j.WaitAfter(pauseAfterFailure, "%s", failed.Detail)
 			continue
 		}
 		if hasDone {

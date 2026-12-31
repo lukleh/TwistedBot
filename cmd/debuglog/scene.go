@@ -1,20 +1,26 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"go/format"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
 // scene is what was around the bot. See Bot.Scene.
 type scene struct {
 	*record
+	search  *record // the last one before it that has found no way to the place, nil when there is none
 	file    string
 	here    geom.Cell
 	places  []geom.Cell
@@ -42,7 +48,7 @@ func listScenes(s settings, out io.Writer) error {
 }
 
 func findScene(s settings) (*scene, error) {
-	var found *record
+	var found, search *record
 	number, isFirst := 0, true
 	at := s.at.at
 	err := readAll(s.files, func(r *record) bool {
@@ -50,6 +56,9 @@ func findScene(s settings) (*scene, error) {
 			at = s.at.after(r.time)
 		}
 		isFirst = false
+		if r.kind == "search" && r.text("outcome") != "found" && r.int("goal_count") > 0 {
+			search = r
+		}
 		if !r.isScene() {
 			return true
 		}
@@ -66,7 +75,21 @@ func findScene(s settings) (*scene, error) {
 	if found == nil {
 		return nil, fmt.Errorf("there is no such scene")
 	}
-	return newScene(found, s.files[0])
+	out, err := newScene(found, s.files[0])
+	if err == nil && search != nil && len(out.places) > 0 && found.time.Sub(search.time) < slack &&
+		slices.Contains(search.cells("goals"), out.places[0]) {
+		out.search = search
+	}
+	return out, err
+}
+
+func (r *record) cells(name string) (out []geom.Cell) {
+	var cells [][3]int
+	r.get(name, &cells)
+	for _, c := range cells {
+		out = append(out, geom.Cell{X: c[0], Y: c[1], Z: c[2]})
+	}
+	return out
 }
 
 func newScene(r *record, file string) (*scene, error) {
@@ -74,11 +97,7 @@ func newScene(r *record, file string) (*scene, error) {
 	if here := r.cell("cell"); here != nil {
 		s.here = *here
 	}
-	var places [][3]int
-	r.get("places", &places)
-	for _, p := range places {
-		s.places = append(s.places, geom.Cell{X: p[0], Y: p[1], Z: p[2]})
-	}
+	s.places = r.cells("places")
 	if !r.get("boxes", &s.boxes) || len(s.boxes) == 0 {
 		return nil, fmt.Errorf("the scene has no blocks")
 	}
@@ -225,11 +244,80 @@ func (s *scene) drawBox(out io.Writer, b *box, isReal bool) {
 	}
 }
 
-// writeTest has the scene as a world and asks for the way again. What is right is for who reads it.
+// query of the search that has found no way, or a plain one. Lacks are the parts of it that the log does not have.
+func (s *scene) query() (q path.Query, lacks []string) {
+	q = path.Query{Start: s.here, Goals: s.places}
+	if s.search == nil {
+		return q, nil
+	}
+	q.Start, q.MaxCells = *s.search.cell("start"), s.search.int("limit")
+	for _, kind := range []path.Return{path.Anyhow, path.ByAnyWay, path.ByEachStep} {
+		if kind.String() == s.search.text("return") {
+			q.Return = kind
+		}
+	}
+	var avoid []struct{ From, To [3]int }
+	s.search.get("avoid", &avoid)
+	cell := func(c [3]int) geom.Cell { return geom.Cell{X: c[0], Y: c[1], Z: c[2]} }
+	for _, step := range avoid {
+		q.Avoid = append(q.Avoid, path.Step{From: cell(step.From), To: cell(step.To)})
+	}
+	if s.search.is("priced") {
+		lacks = append(lacks, "the price of the steps")
+	}
+	if s.search.int("among") > 0 {
+		lacks = append(lacks, "that it could use only some cells")
+	}
+	if s.search.int("goal_count") > 1 {
+		lacks = append(lacks, "the other goals")
+	}
+	return q, lacks
+}
+
+// world of the scene, as the test has it.
+func (s *scene) world(isReal bool) *grid.Grid {
+	b := &s.boxes[0]
+	blocks := s.blocks(b, isReal)
+	letters, names, drawn := s.lettersFor(blocks), map[rune]string{}, []string{}
+	for name, letter := range letters {
+		if letter != '.' && letter != '?' {
+			names[letter] = name
+		}
+	}
+	for y := b.Low[1]; y <= b.High[1]; y++ {
+		drawn = append(drawn, strings.Join(layer(b, y, func(c geom.Cell) rune { return letters[blocks[c]] }), "\n"))
+	}
+	return testworld.Scene(b.low(), names, drawn...)
+}
+
+// passes is whether the test finds nothing wrong, so that the reason is not in the blocks.
+func (s *scene) passes(isReal bool) bool {
+	q, _ := s.query()
+	if view := &s.world(isReal).View; len(q.Goals) > 0 {
+		return path.Find(context.Background(), view, q).Outcome == path.Found
+	} else {
+		return path.Flood(context.Background(), view, q).Len() >= 2
+	}
+}
+
+// writeTest has the scene as a world and asks for the way again. What is right is for who reads it. When the test would
+// pass, it says so in the test and as a warning.
 func (s *scene) writeTest(out io.Writer, isReal bool) error {
 	b := &s.boxes[0]
 	blocks := s.blocks(b, isReal)
 	names := s.lettersFor(blocks)
+	query, lacks := s.query()
+	comment := ""
+	if len(lacks) > 0 {
+		comment = "// Not in here: " + strings.Join(lacks, ", ") + ".\n"
+	}
+	if slices.Contains(slices.Collect(maps.Values(names)), '¤') {
+		return fmt.Errorf("the scene has too many kinds of blocks for a test")
+	}
+	if s.passes(isReal) {
+		comment += "// It passes: there is a way here, so the reason is not in the blocks. See what explain says about the time.\n"
+		fmt.Fprintln(os.Stderr, "this test passes: there is a way here, so the reason is not in the blocks; see what explain says about the time")
+	}
 	var text strings.Builder
 	fmt.Fprintf(&text, `package path_test
 
@@ -242,14 +330,12 @@ import (
 )
 
 // From %s, tick %d: %s.
-func TestScene%d(t *testing.T) {
-`, s.file, s.tick, oneLine(s.text("why")+", "+s.text("detail")), s.tick)
+%sfunc TestScene%d(t *testing.T) {
+`, s.file, s.tick, oneLine(s.text("why")+", "+s.text("detail")), comment, s.tick)
 	fmt.Fprintf(&text, "world := testworld.Scene(%s, map[rune]string{\n", source(b.low()))
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		switch letter := names[name]; letter {
 		case '.', '?':
-		case '¤':
-			return fmt.Errorf("the scene has too many kinds of blocks for a test")
 		default:
 			fmt.Fprintf(&text, "%q: %q,\n", letter, name)
 		}
@@ -259,15 +345,15 @@ func TestScene%d(t *testing.T) {
 		rows := layer(b, y, func(c geom.Cell) rune { return names[blocks[c]] })
 		fmt.Fprintf(&text, "// y %d\n`\n%s`,\n", y, strings.Join(rows, "\n"))
 	}
-	fmt.Fprintf(&text, ")\nstart := %s\n", source(s.here))
+	fmt.Fprintf(&text, ")\nstart := %s\n", source(query.Start))
 	if len(s.places) > 0 {
 		fmt.Fprintf(&text, `goals := []geom.Cell{%s}
-	result := path.Find(t.Context(), &world.View, path.Query{Start: start, Goals: goals})
+	result := path.Find(t.Context(), &world.View, path.Query{Start: start, Goals: goals%s})
 	if result.Outcome != path.Found { // or is that right here?
 		t.Errorf("%%v\n%%v", result.Outcome, result.Reached.Explain(goals))
 	}
 }
-`, source(s.places[0]))
+`, source(s.places[0]), rest(query))
 	} else {
 		text.WriteString(`reach := path.Flood(t.Context(), &world.View, path.Query{Start: start})
 	if reach.Len() < 2 { // what should the bot have done here?
@@ -282,6 +368,27 @@ func TestScene%d(t *testing.T) {
 	}
 	_, err = out.Write(formatted)
 	return err
+}
+
+// rest of the query as source.
+func rest(q path.Query) (out string) {
+	switch q.Return {
+	case path.ByAnyWay:
+		out += ", Return: path.ByAnyWay"
+	case path.ByEachStep:
+		out += ", Return: path.ByEachStep"
+	}
+	if q.MaxCells > 0 {
+		out += fmt.Sprintf(", MaxCells: %d", q.MaxCells)
+	}
+	if len(q.Avoid) > 0 {
+		out += ", Avoid: []path.Step{"
+		for _, step := range q.Avoid {
+			out += fmt.Sprintf("{From: %s, To: %s},", source(step.From), source(step.To))
+		}
+		out += "}"
+	}
+	return out
 }
 
 func source(c geom.Cell) string { return fmt.Sprintf("geom.Cell{X: %d, Y: %d, Z: %d}", c.X, c.Y, c.Z) }

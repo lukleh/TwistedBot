@@ -7,6 +7,7 @@ import (
 	"math"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -296,6 +297,7 @@ func (js *Jobs) run(job *Job) (ended bool, failed *routine.Failed) {
 
 // findAlarm is the greatest danger, when it is greater than the one because of which something runs now.
 func (js *Jobs) findAlarm() (*alarm, *Order) {
+	defer js.bot.debugging.ends("alarms")
 	for _, a := range js.bot.alarms {
 		if js.urgent != nil && a.urgency <= js.urgentAlarm.urgency {
 			break
@@ -325,15 +327,13 @@ func (js *Jobs) check(a *alarm) (order *Order) {
 func (js *Jobs) runUrgent() bool {
 	if a, order := js.findAlarm(); order != nil {
 		if js.urgent != nil {
-			logbook.Debug("job").Text("event", "end").Text("type", "alarm").Text("name", js.urgentAlarm.name).
-				Text("title", js.urgent.order.Title).Text("result", "a greater danger: "+a.name).Int("ticks", js.urgent.Ticks).End()
-			js.closeJob(js.urgent)
+			js.closeUrgent("a greater danger: " + a.name)
 		}
 		js.urgent, js.urgentAlarm = js.newJob(newGiven(*order, false)), a
 		js.urgent.isUrgent = true
 		if logbook.IsDebugging() {
-			r := logbook.Debug("job").Text("event", "start").Text("type", "alarm").Text("name", a.name).Text("title", order.Title).
-				Int("urgency", a.urgency)
+			r := logbook.Debug("job").Text("event", "start").Text("type", "alarm").Text("name", a.name).Text("skill", order.Skill).
+				Text("title", order.Title).Int("urgency", a.urgency)
 			if js.job != nil {
 				r.Text("interrupted", js.job.text())
 			}
@@ -410,10 +410,18 @@ func (js *Jobs) closeJob(job *Job) {
 	}
 }
 
+// closeUrgent when it has not come to its end.
+func (js *Jobs) closeUrgent(why string) {
+	job := js.urgent
+	js.closeJob(job)
+	js.urgent = nil
+	logbook.Debug("job").Text("event", "end").Text("type", "alarm").Text("name", js.urgentAlarm.name).Text("skill", job.order.Skill).
+		Text("title", job.order.Title).Text("result", why).Text("detail", "").Int("ticks", job.Ticks).End()
+}
+
 func (js *Jobs) cancel(reason routine.Reason, detail string) {
 	if js.urgent != nil {
-		js.closeJob(js.urgent)
-		js.urgent = nil
+		js.closeUrgent(strings.TrimSuffix(string(reason)+": "+detail, ": "))
 	}
 	if js.job != nil {
 		js.closeJob(js.job)
@@ -454,11 +462,11 @@ func (js *Jobs) record(order *given, failed *routine.Failed, job *Job) {
 	}
 	js.history = append(js.history[max(0, len(js.history)+1-history):], outcome)
 	jobsLog.Msg("%s: %s after %d ticks. %s", result, order.Title, outcome.Ticks, outcome.Detail)
-	kind := order.kind()
-	if job != nil && job.isUrgent {
-		kind = "alarm"
+	kind, name := order.kind(), order.Skill
+	if job != nil && job.isUrgent { // by the name with which it began
+		kind, name = "alarm", js.urgentAlarm.name
 	}
-	logbook.Debug("job").Text("event", "end").Text("type", kind).Text("name", order.Skill).Text("title", order.Title).
+	logbook.Debug("job").Text("event", "end").Text("type", kind).Text("name", name).Text("skill", order.Skill).Text("title", order.Title).
 		Text("result", result).Text("detail", outcome.Detail).Int("ticks", outcome.Ticks).End()
 	if outcome.Reason == routine.Stuck || outcome.Reason == routine.Bug {
 		js.bot.Scene(string(outcome.Reason), order.Title+": "+outcome.Detail)

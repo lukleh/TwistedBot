@@ -73,8 +73,8 @@ func digOut(j *bot.Job) {
 	if !start.found {
 		routine.Fail(routine.Moved, "in the air")
 	}
-	view, mayDig := b.Grid.Freeze(), diggableWalls(b)
-	way := routine.Compute(j.Routine, func(ctx context.Context) []dugStep { return wayThroughWalls(ctx, view, start.cell, mayDig) }).Result()
+	view, whyNotDig := b.Grid.Freeze(), diggableWalls(b)
+	way := routine.Compute(j.Routine, func(ctx context.Context) []dugStep { return wayThroughWalls(ctx, view, start.cell, whyNotDig) }).Result()
 	if way == nil {
 		j.Say("I am shut in by blocks that are not mine")
 		routine.Fail(routine.Blocked, "there are blocks around me that are not mine")
@@ -83,7 +83,7 @@ func digOut(j *bot.Job) {
 	for _, step := range way {
 		for _, cell := range step.dig {
 			if len(b.Grid.At(cell).Collision) > 0 {
-				digFromHere(j, cell, func() bool { return mayDig(&b.Grid.View, cell) })
+				digFromHere(j, cell, func() bool { return whyNotDig(&b.Grid.View, cell).isAllowed() })
 			}
 		}
 		(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
@@ -103,20 +103,26 @@ func digFromHere(j *bot.Job, cell geom.Cell, mayGoOn func() bool) {
 }
 
 // diggableWalls are earth and stone and what the bot builds from, when nothing flows in or falls down behind them.
-func diggableWalls(b *bot.Bot) func(view *grid.View, cell geom.Cell) bool {
-	return func(view *grid.View, cell geom.Cell) bool {
+// The function says why it must not dig one.
+func diggableWalls(b *bot.Bot) func(view *grid.View, cell geom.Cell) noDig {
+	return func(view *grid.View, cell geom.Cell) noDig {
 		name := view.At(cell).Name
 		if !isEarthOrStone(name) && !isBuildingMaterial(name) && view.At(cell) != blocks.Unseen {
-			return false
+			return noDig{why: "this is not from nature, and the bot does not build with it", at: cell}
 		}
 		for _, way := range normals {
-			if state := view.At(cell.Add(way)); state == blocks.Unknown || state.FluidAmount > 0 {
-				return false
+			if state := view.At(cell.Add(way)); state == blocks.Unknown {
+				return noDig{why: "what is beside it has not come from the server", at: cell.Add(way)}
+			} else if state.FluidAmount > 0 {
+				return noDig{why: "this would flow in", at: cell.Add(way)}
 			}
 		}
 		above := view.At(cell.Offset(0, 1, 0)).Name
-		return above != "sand" && above != "red_sand" && above != "gravel" && !strings.HasSuffix(above, "_powder") &&
-			!strings.HasSuffix(above, "anvil")
+		if above == "sand" || above == "red_sand" || above == "gravel" || strings.HasSuffix(above, "_powder") ||
+			strings.HasSuffix(above, "anvil") {
+			return noDig{why: "this would fall down", at: cell.Offset(0, 1, 0)}
+		}
+		return noDig{}
 	}
 }
 
@@ -127,24 +133,25 @@ type dugStep struct {
 }
 
 // wayThroughWalls is the cheapest one to a cell from which the bot gets on without digging. Nil when there is none.
-func wayThroughWalls(ctx context.Context, view *grid.View, start geom.Cell, mayDig func(*grid.View, geom.Cell) bool) []dugStep {
+func wayThroughWalls(ctx context.Context, view *grid.View, start geom.Cell, whyNotDig func(*grid.View, geom.Cell) noDig) (way []dugStep) {
 	type reached struct {
 		cost     int
 		from     geom.Cell
 		by       dugStep
 		isClosed bool
 	}
+	notes, looked := newDigNotes(), 0
 	inner, _ := airAround(view, start, mostShutIn)
+	defer func() { notes.writeWayOut("a way through the walls", start, looked, len(inner), way) }()
 	best := map[geom.Cell]*reached{start: {}}
 	waiting := []geom.Cell{start} // sorted by the cost
-	for looked := 0; len(waiting) > 0 && looked < mostDugCells && ctx.Err() == nil; looked++ {
+	for ; len(waiting) > 0 && looked < mostDugCells && ctx.Err() == nil; looked++ {
 		cell := waiting[0]
 		waiting = waiting[1:]
 		best[cell].isClosed = true
 		if !inner[cell] {
 			air, isAll := airAround(view, cell, mostShutIn)
 			if !isAll {
-				var way []dugStep
 				for at := cell; at != start; at = best[at].from {
 					way = append(way, best[at].by)
 				}
@@ -155,7 +162,7 @@ func wayThroughWalls(ctx context.Context, view *grid.View, start geom.Cell, mayD
 				inner[c] = true
 			}
 		}
-		for _, step := range dugSteps(view, cell, mayDig) {
+		for _, step := range dugSteps(view, cell, whyNotDig, notes) {
 			cost := best[cell].cost + 1 + costOfDigging*len(step.dig)
 			old := best[step.to]
 			if old != nil && (old.isClosed || old.cost <= cost) {
@@ -172,7 +179,7 @@ func wayThroughWalls(ctx context.Context, view *grid.View, start geom.Cell, mayD
 	return nil
 }
 
-func dugSteps(view *grid.View, cell geom.Cell, mayDig func(*grid.View, geom.Cell) bool) (out []dugStep) {
+func dugSteps(view *grid.View, cell geom.Cell, whyNotDig func(*grid.View, geom.Cell) noDig, notes *digNotes) (out []dugStep) {
 	for _, side := range sidesOfCell {
 		for _, up := range []int{0, 1, -1} {
 			to := cell.Add(side).Offset(0, up, 0)
@@ -184,19 +191,25 @@ func dugSteps(view *grid.View, cell geom.Cell, mayDig func(*grid.View, geom.Cell
 				way = append([]geom.Cell{to.Offset(0, 2, 0)}, way...)
 			}
 			floor := view.At(to.Offset(0, -1, 0))
-			step, ok := dugStep{to: to}, floor == blocks.Unseen || floor.IsFull && !floor.IsHarmful
+			step, why := dugStep{to: to}, noDig{}
+			if floor != blocks.Unseen && (!floor.IsFull || floor.IsHarmful) {
+				why = noDig{why: "this is no floor", at: to.Offset(0, -1, 0)}
+			}
 			for _, c := range way {
 				state := view.At(c)
-				switch {
-				case len(state.Collision) == 0 && !state.IsHarmful && state.FluidAmount == 0:
-				case mayDig(view, c):
-					step.dig = append(step.dig, c)
-				default:
-					ok = false
+				if len(state.Collision) == 0 && !state.IsHarmful && state.FluidAmount == 0 {
+					continue
 				}
+				if no := whyNotDig(view, c); !no.isAllowed() {
+					why = no
+					break
+				}
+				step.dig = append(step.dig, c)
 			}
-			if ok {
+			if why.isAllowed() {
 				out = append(out, step)
+			} else {
+				notes.add(view, cell, to, why)
 			}
 		}
 	}

@@ -165,7 +165,7 @@ func reach(j *bot.Job, cell geom.Cell, find finder, keepOut ...geom.Cell) {
 				routine.Fail(routine.NoPath, "cannot get to %v", cell)
 			}
 			usingLog.Msg("%s", failed.Detail)
-			j.Wait(pauseTicks)
+			j.WaitAfter(pauseTicks, "%s", failed.Detail)
 		}
 	}
 	routine.Fail(routine.Stuck, "cannot get to %v", cell)
@@ -209,15 +209,11 @@ func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	}
 	hold()
 	number := b.NextSequence()
+	defer describeClick(j, now, sneaks, number)()
 	b.Game.UseItemOn(now.cell, now.face, now.point.Sub(now.cell.Vec()), number)
 	b.Game.Punch()
 	onSent(number)
-	was := b.Grid.At(now.cell)
 	j.Until(func() bool { return b.Acknowledged >= number }, mostAnswerTicks, routine.Refused, "the server does not answer")
-	if logbook.IsDebugging() {
-		logbook.Debug("click").Cell("cell", now.cell).Text("was", was.String()).Text("now", b.Grid.At(now.cell).String()).
-			Text("with", b.Inventory.Held().String()).Bool("sneaks", sneaks).End()
-	}
 }
 
 // whenSneaking is what it finds with its eyes as low as they are then, asked before it sneaks.
@@ -238,7 +234,7 @@ func again(j *bot.Job, act func()) {
 			panic(failed)
 		}
 		usingLog.Msg("%s", failed.Detail)
-		j.Wait(pauseTicks)
+		j.WaitAfter(pauseTicks, "%s", failed.Detail)
 	}
 }
 

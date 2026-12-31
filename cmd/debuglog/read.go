@@ -74,6 +74,12 @@ func parse(line []byte) (*record, error) {
 	return r, err
 }
 
+// slack is by how much a record can be older than one that is before it in the file: scenes and lost lines come later.
+const slack = 10 * time.Second
+
+// isOver is whether nothing up to the end can come any more.
+func (r *record) isOver(end time.Time) bool { return r.time.After(end.Add(slack)) }
+
 // readAll gives the records of the files to the function until it returns false. A file of a bot that was killed, or that
 // still runs, ends in the middle; it is read up to there.
 func readAll(names []string, each func(*record) bool) error {

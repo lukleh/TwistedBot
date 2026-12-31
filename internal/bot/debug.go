@@ -2,12 +2,15 @@ package bot
 
 import (
 	"fmt"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 )
 
 // What the bot writes to the debug log about itself: how it is, and the blocks around it when something has ended badly.
@@ -20,10 +23,13 @@ const (
 	placesInCode = 6
 
 	sceneRadius   = 8    // blocks
-	sceneTicks    = 100  // between two scenes
-	sameSceneTick = 6000 // between two for the same reason at the same place
+	sceneTicks    = 20   // between two scenes
+	sameSceneTick = 1200 // between two for the same reason at the same place
 	mostScenes    = 500  // that it remembers
 	longStanding  = 400  // ticks, then it is worth a scene
+
+	slowTick = 20 * time.Millisecond // of the 50 that there are
+	lateTick = 50 * time.Millisecond // after the one before should have ended
 )
 
 // debugging is what the last records were.
@@ -31,10 +37,54 @@ type debugging struct {
 	state    state
 	wholeAt  int // the tick of the last record with everything
 	hasBegun bool
-	worst    time.Duration
+	isBroken bool   // there was a bug in what writes the state
 	items    uint64 // the sum of the inventory
+	doingAt  int    // the tick since when it does that
 	scenes   map[scene]int
 	sceneAt  int
+	hurtBy   string // the last time
+
+	worst     time.Duration
+	worstAt   int // tick
+	began     time.Time
+	partBegan time.Time
+	parts     []partOfTick
+}
+
+// partOfTick is how long something took in this tick.
+type partOfTick struct {
+	name string
+	took time.Duration
+}
+
+// begins the tick.
+func (d *debugging) begins(now time.Time) {
+	if late := now.Sub(d.began) - timeStep; !d.began.IsZero() && late > lateTick {
+		logbook.Debug("slow").Num("late_ms", late.Seconds()*1000).End()
+	}
+	d.began, d.partBegan, d.parts = now, now, d.parts[:0]
+}
+
+// ends the part of the tick since the one before.
+func (d *debugging) ends(part string) {
+	if logbook.IsDebugging() {
+		now := time.Now()
+		d.parts, d.partBegan = append(d.parts, partOfTick{part, now.Sub(d.partBegan)}), now
+	}
+}
+
+// writeSlow says what of the tick took so long, and whether the garbage collection has run meanwhile.
+func (d *debugging) writeSlow(took time.Duration) {
+	var memory runtime.MemStats
+	runtime.ReadMemStats(&memory)
+	r := logbook.Debug("slow").Num("ms", took.Seconds()*1000).Each("parts", len(d.parts), func(i int, r *logbook.Record) {
+		r.Text("part", d.parts[i].name).Num("ms", d.parts[i].took.Seconds()*1000)
+	})
+	r.Int("goroutines", runtime.NumGoroutine()).Int("heap_mb", int(memory.HeapAlloc>>20)).Int("collections", int(memory.NumGC))
+	if memory.NumGC > 0 && time.Unix(0, int64(memory.LastGC)).After(d.began) {
+		r.Bool("collected", true)
+	}
+	r.End()
 }
 
 // state is what makes a new record at once when it changes.
@@ -70,10 +120,29 @@ func (b *Bot) whyStill() string {
 	return ""
 }
 
-// describe is at the end of each tick. It is only called when there is a debug log.
+// describe is at the end of each tick. It is only called when there is a debug log. A bug in it must not end the bot.
 func (b *Bot) describe(took time.Duration) {
+	d := &b.debugging
+	if d.isBroken {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			d.isBroken = true
+			jobsLog.Msg("bug in the debug log, no more states: %v\n%s", p, debug.Stack())
+		}
+	}()
+	b.describeState(took)
+}
+
+func (b *Bot) describeState(took time.Duration) {
 	d, js := &b.debugging, b.Jobs
-	d.worst = max(d.worst, took)
+	if took > d.worst {
+		d.worst, d.worstAt = took, b.Ticks
+	}
+	if took > slowTick {
+		d.writeSlow(took)
+	}
 	if sum := b.Inventory.sum(); sum != d.items {
 		d.items = sum
 		logbook.Debug("items").Texts("items", b.itemsText()).End()
@@ -81,10 +150,13 @@ func (b *Bot) describe(took time.Duration) {
 	now := state{cell: b.Body.Position.Cell(), health: b.Status.Health, food: b.Status.Food, held: nameOf(b.Inventory),
 		jump: b.keys.Jump, sneak: b.keys.Sneak, run: b.keys.Sprint, isMoving: b.moves && b.keys.Direction != (geom.Vec2{}),
 		still: b.whyStill()}
-	job, most := js.running(), 0
+	job, most, waited := js.running(), 0, 0
 	if job != nil {
 		now.doing = job.text()
-		now.waits, most = job.WaitsFor()
+		now.waits, most, waited = job.WaitsFor()
+	}
+	if now.doing != d.state.doing {
+		d.doingAt = b.Ticks
 	}
 	isTime := !d.hasBegun || b.Ticks-d.wholeAt >= stateTicks
 	if !isTime && now == d.state {
@@ -94,9 +166,9 @@ func (b *Bot) describe(took time.Duration) {
 	r := logbook.Debug("state").Point("at", b.Body.Position).Point("velocity", b.Body.Velocity).
 		Num("yaw", b.Body.Yaw).Num("pitch", b.Body.Pitch).Bool("ground", b.Body.OnGround).
 		Num("health", now.health).Int("food", now.food).Text("held", now.held).
-		Text("keys", b.keysText()).Known("still", now.still).Text("doing", now.doing)
+		Text("keys", b.keysText()).Known("still", now.still).Text("doing", now.doing).Int("doing_for", b.Ticks-d.doingAt)
 	if now.waits != "" {
-		r.Text("waits", now.waits).Int("waits_most", most)
+		r.Text("waits", now.waits).Int("waited", waited).Int("waits_most", most)
 	}
 	if job != nil {
 		r.Known("code", job.Place(placesInCode))
@@ -109,11 +181,12 @@ func (b *Bot) describe(took time.Duration) {
 	}
 	if isTime { // what changes slowly, or all the time
 		r.Num("saturation", b.Status.Saturation).Int("air", b.Status.Air()).Text("mode", b.Status.GameMode.String()).
-			Text("dimension", b.Dimension.Name).Num("worst_ms", d.worst.Seconds()*1000)
+			Text("dimension", b.Dimension.Name).Num("worst_ms", d.worst.Seconds()*1000).Int("worst_tick", d.worstAt)
 		if ticks, ok := b.Clock.Ticks(); ok {
 			r.Int("day_ticks", ticks)
 		}
-		r.Texts("near", b.near())
+		near, hidden := b.near()
+		r.Texts("near", near).Texts("hidden", hidden)
 		d.worst, d.wholeAt, d.hasBegun = 0, b.Ticks, true
 	}
 	r.End()
@@ -168,15 +241,52 @@ func (b *Bot) itemsText() (out []string) {
 	return out
 }
 
-// near are those around that the bot knows of, such as "zombie 7.3".
-func (b *Bot) near() (out []string) {
-	for _, e := range b.Entities.Near(b.Body.Position, nearBy) {
+// near are those around that the bot knows of, such as "zombie 7.3", and those that only the server knows of.
+func (b *Bot) near() (known, hidden []string) {
+	add := func(out []string, e *Entity) []string {
 		if _, isItem := e.Data["item"]; isItem || e.Name == "experience_orb" || len(out) == mostNear {
-			continue
+			return out
 		}
-		out = append(out, fmt.Sprintf("%s %.1f", e.Name, e.Position().Distance(b.Body.Position)))
+		return append(out, fmt.Sprintf("%s %.1f", e.Name, e.Position().Distance(b.Body.Position)))
 	}
-	return out
+	for _, e := range b.Entities.Near(b.Body.Position, nearBy) {
+		known = add(known, e)
+	}
+	for _, e := range b.Entities.all {
+		if b.Entities.Get(e.ID) == nil && e.Position().Distance(b.Body.Position) <= nearBy {
+			hidden = add(hidden, e)
+		}
+	}
+	return known, hidden
+}
+
+// hurt is for the bot and those near it. It keeps the last time for the scene of a death.
+func (b *Bot) hurt(e protocol.DamageEvent) {
+	if !logbook.IsDebugging() {
+		return
+	}
+	who, by, health := "the bot", "nobody", b.Status.Health
+	if e.Entity != b.ID {
+		entity := b.Entities.get(e.Entity)
+		if entity == nil || entity.Position().Distance(b.Body.Position) > nearBy {
+			return
+		}
+		who = entity.Name
+		health, _ = entity.Data["health"].(float64)
+	}
+	r := logbook.Debug("hurt").Text("who", who).Int("id", e.Entity).Text("how", e.Kind).Num("health", health)
+	switch attacker := b.Entities.get(e.Attacker); {
+	case e.Attacker == b.ID:
+		by = "the bot"
+	case attacker != nil:
+		by = fmt.Sprintf("%s %d at %v", attacker.Name, attacker.ID, attacker.Position())
+		r.Int("by_id", attacker.ID).Num("distance", attacker.Position().Distance(b.Body.Position)).
+			Bool("known", b.Entities.Get(attacker.ID) != nil)
+	}
+	r.Text("by", by).End()
+	if e.Entity == b.ID {
+		b.debugging.hurtBy = fmt.Sprintf("%s by %s in tick %d, health was %.1f", e.Kind, by, b.Ticks, health)
+	}
 }
 
 // Scene writes down what is around the bot and around the places, because something has ended badly there: why in a word
@@ -193,7 +303,16 @@ func (b *Bot) Scene(why, detail string, places ...geom.Cell) {
 	}
 	last, isSame := d.scenes[key]
 	isRare := why == "death" || why == "bug"
-	if isSame && b.Ticks-last < sameSceneTick || !isRare && len(d.scenes) > 0 && b.Ticks-d.sceneAt < sceneTicks {
+	leaveOut := func(because string, tick int) { // so that nobody looks for it
+		logbook.Debug("no_scene").Text("why", why).Text("detail", detail).Cell("cell", here).Cells("places", places).
+			Text("because", because).Int("see_tick", tick).End()
+	}
+	if isSame && b.Ticks-last < sameSceneTick {
+		leaveOut("there is one for the same reason at the same place", last)
+		return
+	}
+	if !isRare && len(d.scenes) > 0 && b.Ticks-d.sceneAt < sceneTicks {
+		leaveOut("there was one just now", d.sceneAt)
 		return
 	}
 	if d.scenes == nil || len(d.scenes) > mostScenes {

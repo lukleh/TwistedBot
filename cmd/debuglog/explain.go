@@ -45,8 +45,8 @@ func explain(s settings, out io.Writer) error {
 			head()
 		}
 		if hasBegun {
-			if r.time.After(at.Add(s.around)) {
-				return false
+			if end := at.Add(s.around); r.time.After(end) {
+				return !r.isOver(end)
 			}
 			t.tell(r)
 			return true
@@ -83,6 +83,7 @@ type teller struct {
 	fight        string
 	first, last  *record
 	count        int
+	watch        string
 }
 
 func (t *teller) line(r *record, format string, args ...any) {
@@ -98,14 +99,15 @@ func (t *teller) tell(r *record) {
 		t.tellFight(r)
 		return
 	}
-	if r.kind != "state" || r.text("doing") != t.doing {
+	if r.kind == "slow" || r.kind == "lost" { // they do not end a fight
+	} else if r.kind != "state" || r.text("doing") != t.doing {
 		t.endFight()
 	}
 	switch r.kind {
 	case "text":
 		t.line(r, "[%s] %s", r.text("from"), r.text("text"))
 	case "state":
-		if r.text("doing") != t.doing || r.text("waits") != t.waits || r.text("still") != "" || r.int("stands") >= 40 && r.tick%20 == 0 {
+		if r.text("doing") != t.doing || r.text("waits") != t.waits || r.text("still") != "" || r.int("stands") >= 40 {
 			t.line(r, "it does")
 			t.tellState(r)
 		}
@@ -128,15 +130,130 @@ func (t *teller) tell(r *record) {
 	case "refuge":
 		t.line(r, "safest place from %v is %v in %d steps, fear %.2f instead of %.2f", r.cell("from"), r.cell("to"), r.int("length"),
 			r.num("fear"), r.num("fear_there"))
-	case "dig", "place", "click":
+	case "ground":
+		t.tellGround(r)
+	case "dig_plan":
+		t.tellDigPlan(r)
+	case "watch":
+		t.tellWatch(r)
+	case "hurt":
+		t.line(r, "%s is hurt: %s by %s, health %g before", r.text("who"), r.text("how"), r.text("by"), r.num("health"))
+	case "blow":
+		t.line(r, "hits %s %d, %.1f blocks away, with %s, %d ticks after the blow before", r.text("name"), r.int("id"), r.num("distance"),
+			r.text("with"), r.int("blow_ago"))
+	case "click":
+		t.line(r, "click at %v, %s, with %s: %s after %d ticks", r.cell("cell"), r.text("was"), r.text("with"), r.text("result"), r.int("ticks"))
+		if now := r.text("now"); now != r.text("was") {
+			t.more("now %s", now)
+		} else if now := r.text("before_now"); now != r.text("before_was") {
+			t.more("now %s at %v", now, r.cell("before"))
+		}
+	case "dig", "place":
 		t.line(r, "%s %s at %v: %s, now %s. %s", r.kind, orThe(r.text("item"), r.text("was")), r.cell("cell"), orThe(r.text("result"), "done"),
 			r.text("now"), r.text("detail"))
 	case "items":
 		t.line(r, "carries %s", strings.Join(r.texts("items"), ", "))
 	case "scene":
 		t.line(r, "scene: %s, %s", r.text("why"), r.text("detail"))
+	case "no_scene":
+		t.line(r, "no scene of: %s, %s; %s, in tick %d", r.text("why"), r.text("detail"), r.text("because"), r.int("see_tick"))
+	case "slow":
+		t.tellSlow(r)
 	case "lost":
-		t.line(r, "%d lines of the log were lost here", r.int("count"))
+		t.line(r, "%d lines of the log are lost from here until %s, tick %d", r.int("count"), strings.TrimPrefix(r.text("until"), r.time.Format("2006-01-02T")),
+			r.int("until_tick"))
+	}
+}
+
+func (t *teller) tellSlow(r *record) {
+	if late := r.num("late_ms"); late > 0 {
+		t.line(r, "the tick came %.0f ms late", late)
+		return
+	}
+	var parts []struct {
+		Part string
+		Ms   float64
+	}
+	r.get("parts", &parts)
+	var texts []string
+	for _, p := range parts {
+		texts = append(texts, fmt.Sprintf("%s %.1f", p.Part, p.Ms))
+	}
+	if r.is("collected") {
+		texts = append(texts, "the garbage collection has run")
+	}
+	t.line(r, "the tick took %.1f ms: %s", r.num("ms"), strings.Join(texts, ", "))
+}
+
+func (t *teller) tellGround(r *record) {
+	t.line(r, "looks from %v for %s in the ground: %s", r.cell("start"), strings.Join(r.texts("for"), " or "), r.text("decides"))
+	t.more("sees %d blocks that would do, gets to %d places", r.int("wanted_count"), r.int("reached"))
+	var left []struct {
+		Cell, At   [3]int
+		Why, Block string
+	}
+	r.get("left_out", &left)
+	for _, l := range left[:min(len(left), mostTold)] {
+		t.more("not %v: %s, %s at %v", l.Cell, l.Why, l.Block, l.At)
+	}
+	t.rest(r.int("left_out_count"), len(left))
+}
+
+const mostTold = 15 // of the steps or blocks that were refused; show has more
+
+func (t *teller) rest(count, listed int) {
+	if told := min(listed, mostTold); count > told {
+		t.more("and %d more", count-told)
+	}
+}
+
+func (t *teller) tellDigPlan(r *record) {
+	t.line(r, "searches what to dig from %v, %s: %s, %d places looked at", r.cell("start"), r.text("what"), r.text("result"), r.int("looked"))
+	if room := r.int("room"); room > 0 {
+		t.more("it is in a place of %d cells", room)
+	}
+	var steps []struct {
+		To    [3]int
+		Below string
+	}
+	r.get("steps", &steps)
+	var way []string
+	for _, s := range steps {
+		text := fmt.Sprint(s.To)
+		if s.Below != "" {
+			text += " on " + s.Below
+		}
+		way = append(way, text)
+	}
+	if len(way) > 0 {
+		t.more("steps to %s", strings.Join(way, ", "))
+	}
+	var refused []struct {
+		From, To, At [3]int
+		Why, Block   string
+	}
+	r.get("refused", &refused)
+	for _, d := range refused[:min(len(refused), mostTold)] {
+		t.more("not from %v to %v: %s, %s at %v", d.From, d.To, d.Why, d.Block, d.At)
+	}
+	t.rest(r.int("refused_count"), len(refused))
+}
+
+// tellWatch once for the same mobs and reasons.
+func (t *teller) tellWatch(r *record) {
+	var mobs []mob
+	r.get("mobs", &mobs)
+	key := ""
+	for _, m := range mobs {
+		key += fmt.Sprint(m.ID, m.Danger, m.Why)
+	}
+	if key == t.watch {
+		return
+	}
+	t.watch = key
+	t.line(r, "watches")
+	for _, m := range mobs {
+		t.more("%s", m)
 	}
 }
 
@@ -159,13 +276,16 @@ func (t *teller) tellState(r *record) {
 	var at [3]float64
 	r.get("at", &at)
 	t.doing, t.waits = r.text("doing"), r.text("waits")
-	t.more("doing: %s", t.doing)
+	t.more("doing: %s, for %.1f s", t.doing, float64(r.int("doing_for"))/20)
 	t.more("at %.2f %.2f %.2f, health %g, food %g, holds %s, keys %q", at[0], at[1], at[2], r.num("health"), r.num("food"),
 		orThe(r.text("held"), "nothing"), r.text("keys"))
 	if most := r.int("waits_most"); t.waits != "" && most > 0 {
-		t.more("waits for: %s, at most %d ticks", t.waits, most)
+		t.more("waits for: %s, for %d ticks already, at most %d", t.waits, r.int("waited"), most)
 	} else if t.waits != "" {
-		t.more("waits for: %s", t.waits)
+		t.more("waits for: %s, for %d ticks already", t.waits, r.int("waited"))
+	}
+	if hidden := r.texts("hidden"); len(hidden) > 0 {
+		t.more("does not know of: %s", strings.Join(hidden, ", "))
 	}
 	if still := r.text("still"); still != "" {
 		t.more("cannot do anything: %s", still)
@@ -194,7 +314,13 @@ func planText(r *record) string {
 	if len(steps) > 6 {
 		texts = append(texts, fmt.Sprintf("%d more", len(steps)-6))
 	}
-	text := fmt.Sprintf("%s; for %s", orThe(strings.Join(texts, ", "), "nothing to do"), strings.Join(r.texts("for"), ", "))
+	text := orThe(strings.Join(texts, ", "), "no steps")
+	if goals := r.texts("for"); len(goals) > 0 {
+		text += "; for " + strings.Join(goals, ", ")
+	}
+	if noWay := r.texts("no_way"); len(noWay) > 0 {
+		text += "; knows no way to " + strings.Join(noWay, ", ")
+	}
 	if next := r.text("next"); next != "" {
 		text = "next " + next + "; " + text
 	}
@@ -256,15 +382,30 @@ type mob struct {
 	ID       int
 	Name     string
 	Distance float64
+	Health   *float64
 	Seen     bool
 	Danger   bool
 	Why      string
 }
 
+func (m mob) String() string {
+	counts, seen, health := "does not count", "", ""
+	if m.Danger {
+		counts = "danger"
+	}
+	if !m.Seen {
+		seen = ", not in sight"
+	}
+	if m.Health != nil {
+		health = fmt.Sprintf(", health %g", *m.Health)
+	}
+	return fmt.Sprintf("%s %d, %.1f blocks%s%s: %s, %s", m.Name, m.ID, m.Distance, seen, health, counts, m.Why)
+}
+
 func (t *teller) tellFight(r *record) {
 	var mobs []mob
 	r.get("mobs", &mobs)
-	key := r.text("step") + fmt.Sprint(r.is("can_win"), r.is("aside"))
+	key := r.text("step") + fmt.Sprint(r.is("can_win"), r.text("aside"), r.text("dropped"))
 	for _, m := range mobs {
 		key += fmt.Sprint(m.ID, m.Danger, m.Seen, m.Why)
 	}
@@ -295,24 +436,22 @@ func (t *teller) endFight() {
 			chance += fmt.Sprintf(", it would cost %.1f of %.1f and %.1f must be left", r.num("loses"), r.num("health"), r.num("reserve"))
 		}
 		t.line(r, "%s, %d ticks: %s; %s", r.text("what"), t.count, r.text("step"), chance)
-		if r.is("aside") {
-			t.more("not along the way: harm %.1f there, %.1f aside", r.num("way_harm"), r.num("harm"))
+		if why := r.text("aside"); why != "" {
+			t.more("not along its way: %s; harm %.1f and unease %.1f there, %.1f and %.1f aside", why, r.num("way_harm"), r.num("way_unease"),
+				r.num("harm"), r.num("unease"))
+		}
+		if why := r.text("dropped"); why != "" {
+			t.more("does not follow its way any more: %s", why)
 		}
 	}
 	var mobs, after []mob
 	r.get("mobs", &mobs)
 	t.last.get("mobs", &after)
 	for _, m := range mobs {
-		counts, seen, moved := "does not count", "", ""
-		if m.Danger {
-			counts = "danger"
-		}
-		if !m.Seen {
-			seen = ", not in sight"
-		}
+		moved := ""
 		if i := slices.IndexFunc(after, func(o mob) bool { return o.ID == m.ID }); i >= 0 && after[i].Distance != m.Distance {
-			moved = fmt.Sprintf(" to %.1f", after[i].Distance)
+			moved = fmt.Sprintf("; at the end %.1f blocks", after[i].Distance)
 		}
-		t.more("%s %d, %.1f%s blocks%s: %s, %s", m.Name, m.ID, m.Distance, moved, seen, counts, m.Why)
+		t.more("%s%s", m, moved)
 	}
 }

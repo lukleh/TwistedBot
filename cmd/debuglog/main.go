@@ -11,18 +11,29 @@
 //
 //	start    the program: arguments, source, which part of the log this is
 //	text     a line of the readable log
-//	state    how the bot is, once in a second and when it changes: what it does (doing), what it waits for (waits), where
-//	         in the code (code), for how many ticks it has got nowhere (stands), why it cannot move at all (still)
+//	state    how the bot is, once in a second and when it changes: what it does (doing, doing_for), what it waits for and
+//	         for how long already and at most (waits, waited, waits_most), where in the code (code), for how many ticks it
+//	         has got nowhere (stands), why it cannot move at all (still), mobs that it knows of (near) and those that only
+//	         the server knows of (hidden), the slowest tick since the last one (worst_ms, worst_tick)
 //	items    what it carries, when that changes
 //	job      start and end of an order, a need, an alarm, with the reason
 //	plan     the steps with their prices, the ways to each goal that were compared, what is put off
-//	search   a search for a way: the question, the answer, and why there is none
+//	search   a search for a way: the question, the answer, and why there is none: the steps that were refused, by which
+//	         rule, with the blocks there
+//	ground   a look for something in the ground: what it has decided, and why the blocks that it leaves out are no good
+//	dig_plan the search for a tunnel, for stairs, for a way out: the steps that it must not dig, by which rule and block
 //	look     where it goes to see more when it knows no way, and why there
 //	refuge   where it runs to
-//	fight    each tick of a fight or a flight: the mobs, who of them counts and why, what the bot does
+//	fight    each tick of a fight or a flight: the mobs, who of them counts and why, what the bot does, why not along its
+//	         way (aside), why it has no way any more (dropped)
+//	watch    the same mobs when there is no fight: why none of them is a danger
+//	hurt     who was hurt, by whom and how, the bot and the mobs near it
+//	blow     a blow of the bot
 //	dig, place, click    work on a block: what was there, what came of it
 //	scene    the blocks, mobs and items around when something has ended badly
-//	lost     so many lines were lost, because the disk was too slow
+//	no_scene the same without the blocks, because there is a scene of it already
+//	slow     a tick that took long, and which part of it; or one that came late
+//	lost     so many lines were lost from then until then, because the disk was too slow
 package main
 
 import (
@@ -143,7 +154,7 @@ func show(s settings, out io.Writer) error {
 			}
 		}
 		if !to.IsZero() && r.time.After(to) {
-			return false
+			return !r.isOver(to)
 		}
 		if r.time.Before(from) || r.tick < first || r.tick > last || len(kinds) > 0 && !slices.Contains(kinds, r.kind) {
 			return true

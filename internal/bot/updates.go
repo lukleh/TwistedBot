@@ -104,7 +104,7 @@ func (b *Bot) change(event protocol.Event) {
 		} else if !b.IsDead {
 			b.IsDead, b.respawnAt = true, b.Ticks+respawnTicks
 			logbook.Log("BOT_ENTITY").Msg("I am dead")
-			b.Scene("death", b.Status.Overlay)
+			b.Scene("death", b.debugging.hurtBy)
 			b.fire(Died{})
 			b.Jobs.onDeath()
 		}
@@ -178,6 +178,7 @@ func (b *Bot) change(event protocol.Event) {
 			entity.Velocity = entity.Velocity.Add(e.Velocity)
 		}
 	case protocol.DamageEvent:
+		b.hurt(e)
 		if e.Entity == b.ID {
 			by, at := "nobody that I see", "?"
 			if entity := b.Entities.get(e.Attacker); entity != nil {

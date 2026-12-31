@@ -60,14 +60,23 @@ var earthNames = func() map[string]bool {
 var fallingEnds = []string{"sand", "gravel", "_powder", "anvil"}
 
 // isEarth is whether the block is as it is in nature, and nothing comes in or falls down when it is gone.
-func isEarth(view *grid.View, cell geom.Cell) bool {
-	if !earthNames[view.At(cell).Name] || endsWithAny(view.At(cell.Offset(0, 1, 0)).Name, fallingEnds) {
-		return false
+func isEarth(view *grid.View, cell geom.Cell) bool { return whyNoEarth(view, cell).isAllowed() }
+
+func whyNoEarth(view *grid.View, cell geom.Cell) noDig {
+	if !earthNames[view.At(cell).Name] {
+		return noDig{why: "the bot does not dig through this", at: cell}
 	}
-	return !slices.ContainsFunc(normals[:], func(side geom.Cell) bool {
-		state := view.At(cell.Add(side))
-		return state == blocks.Unknown || state.FluidAmount > 0
-	})
+	if above := cell.Offset(0, 1, 0); endsWithAny(view.At(above).Name, fallingEnds) {
+		return noDig{why: "this would fall down", at: above}
+	}
+	for _, side := range normals {
+		if state := view.At(cell.Add(side)); state == blocks.Unknown {
+			return noDig{why: "what is beside it has not come from the server", at: cell.Add(side)}
+		} else if state.FluidAmount > 0 {
+			return noDig{why: "this would flow in", at: cell.Add(side)}
+		}
+	}
+	return noDig{}
 }
 
 // digger knows through what the bot may get out, as values for other threads.
@@ -76,6 +85,8 @@ type digger struct {
 	hanging []hanging
 	isAlone bool
 	hurts   int // points of health that a fall may cost
+
+	notes *digNotes // of wayOut, nil when there is no debug log
 }
 
 func newDigger(b *bot.Bot) digger {
@@ -83,18 +94,38 @@ func newDigger(b *bot.Bot) digger {
 }
 
 func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
+	return d.whyNotCut(view, cell).isAllowed()
+}
+
+func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
 	state := view.At(cell)
-	log, isLog := d.logs[cell]
-	return (isGrownLeaf(state) || isLog && log == state.ID || d.isAlone && (isEarth(view, cell) || state == blocks.Unseen)) &&
-		!isHeldBy(view, d.hanging, cell)
+	if log, isLog := d.logs[cell]; !isGrownLeaf(state) && !(isLog && log == state.ID) && !(d.isAlone && state == blocks.Unseen) {
+		if !d.isAlone {
+			return noDig{why: "it cuts only leaves and trees that it knows while it has an order", at: cell}
+		}
+		if no := whyNoEarth(view, cell); !no.isAllowed() {
+			return no
+		}
+	}
+	if isHeldBy(view, d.hanging, cell) {
+		return noDig{why: "something hangs on it", at: cell}
+	}
+	return noDig{}
 }
 
 func (d digger) canPass(view *grid.View, cell geom.Cell) bool {
+	return d.whyNotPass(view, cell).isAllowed()
+}
+
+func (d digger) whyNotPass(view *grid.View, cell geom.Cell) noDig {
 	state := view.At(cell)
 	if len(state.Collision) > 0 {
-		return d.canCut(view, cell)
+		return d.whyNotCut(view, cell)
 	}
-	return !state.IsHarmful && state.FluidAmount == 0
+	if state.IsHarmful || state.FluidAmount > 0 {
+		return noDig{why: "this hurts or flows, or it has not seen it", at: cell}
+	}
+	return noDig{}
 }
 
 // cutStep is a step to the cell, with what has to be cut before it.
@@ -113,22 +144,34 @@ func (d digger) stepsFrom(view *grid.View, cell geom.Cell) (out []cutStep) {
 			if up > 0 { // to jump
 				way = append(way, cell.Offset(0, 2, 0))
 			}
-			if slices.ContainsFunc(way, func(c geom.Cell) bool { return !d.canPass(view, c) }) {
+			no := noDig{}
+			for i := 0; i < len(way) && no.isAllowed(); i++ {
+				no = d.whyNotPass(view, way[i])
+			}
+			if !no.isAllowed() {
+				d.notes.add(view, cell, beside, no)
 				continue
 			}
 			way = slices.DeleteFunc(way, func(c geom.Cell) bool { return len(view.At(c).Collision) == 0 })
 			if landing, ok := d.fall(view, beside, (path.MaxFall+d.hurts)*(1-up)); ok {
 				out = append(out, cutStep{landing, way, hurtOf(cell, landing)})
+			} else {
+				d.notes.add(view, cell, beside, noDig{why: noLanding, at: landing.Offset(0, -1, 0)})
 			}
 		}
 	}
-	if under := cell.Offset(0, -1, 0); d.canCut(view, under) {
-		if landing, ok := d.fall(view, under, path.MaxFall+d.hurts-1); ok {
-			out = append(out, cutStep{landing, []geom.Cell{under}, hurtOf(cell, landing)})
-		}
+	under := cell.Offset(0, -1, 0)
+	if no := d.whyNotCut(view, under); !no.isAllowed() {
+		d.notes.add(view, cell, under, no)
+	} else if landing, ok := d.fall(view, under, path.MaxFall+d.hurts-1); ok {
+		out = append(out, cutStep{landing, []geom.Cell{under}, hurtOf(cell, landing)})
+	} else {
+		d.notes.add(view, cell, under, noDig{why: noLanding, at: landing.Offset(0, -1, 0)})
 	}
 	return out
 }
+
+const noLanding = "nothing below to stand on, or it is too deep"
 
 // hurtOf a fall: one point for each block after the third. [LivingEntity.calculateFallDamage]
 func hurtOf(from, landing geom.Cell) int { return max(0, from.Y-landing.Y-path.MaxFall) }
@@ -185,12 +228,21 @@ func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell, si
 		}
 	}
 	add(pocket)
+	d.notes = newDigNotes()
+	closed := map[geom.Cell]bool{}
+	defer func() {
+		var steps []dugStep
+		for _, step := range way {
+			steps = append(steps, dugStep{step.cell, step.blocks})
+		}
+		d.notes.writeWayOut("a way out of the pit or the tree", start, len(closed), pocket.Len(), steps)
+	}()
 	type arrival struct {
 		from   geom.Cell
 		blocks []geom.Cell
 		cost   float64
 	}
-	known, closed := map[geom.Cell]arrival{start: {}}, map[geom.Cell]bool{}
+	known := map[geom.Cell]arrival{start: {}}
 	waiting := &passages{{cell: start}}
 	for order := 1; waiting.Len() > 0 && len(closed) < max(mostPassed, passedForEach*pocket.Len()) && ctx.Err() == nil; {
 		here := heap.Pop(waiting).(passage)

@@ -22,6 +22,8 @@ type Refusal uint8
 const (
 	Allowed Refusal = iota
 	NoFloor
+	UnseenFloor
+	Unseen
 	Harmful
 	NoRoom
 	TooFar
@@ -41,12 +43,13 @@ const (
 )
 
 func (r Refusal) String() string {
-	return [...]string{"allowed", "nothing to stand on", "something harmful or unseen is there", "no room for the body",
+	return [...]string{"allowed", "nothing to stand on", "it has not seen what is below", "it has not seen what is there",
+		"something harmful is there", "no room for the body",
 		"not a neighbour", "too high to jump", "too deep to fall", "something harmful or unseen beside the diagonal",
 		"a closed door, too far below the hand", "something harmful or unseen where the head gets", "no room to rise",
 		"no room to fall", "no room between the two", "nothing to hold on to above", "not among the cells to use",
 		"the bot has not got through there", "it could not take this step back",
-		"the price forbids it: monsters or no air"}[r]
+		"the price forbids it"}[r]
 }
 
 const (
@@ -80,8 +83,10 @@ type Reached struct {
 
 type RefusedStep struct {
 	Step
-	Why       Refusal
-	IsReached bool // whether the bot can get to where it begins
+	Why               Refusal
+	Detail            string // of the price that forbids it
+	IsReached         bool   // whether the bot can get to where it begins
+	Head, Feet, Below string // the blocks where it ends
 }
 
 func (e Explanation) String() string {
@@ -97,9 +102,16 @@ func (e Explanation) String() string {
 		if !r.IsReached {
 			reached = " (where the bot does not get to)"
 		}
-		fmt.Fprintf(&out, "not from %v%s to %v: %v\n", r.From, reached, r.To, r.Why)
+		fmt.Fprintf(&out, "not from %v%s to %v: %v; head %s, feet %s, below %s\n", r.From, reached, r.To, r.why(), r.Head, r.Feet, r.Below)
 	}
 	return out.String()
+}
+
+func (r RefusedStep) why() string {
+	if r.Detail == "" {
+		return r.Why.String()
+	}
+	return r.Why.String() + ": " + r.Detail
 }
 
 // ReportOf the cell, as the bot sees it.
@@ -153,7 +165,12 @@ func (r *Reach) Explain(goals []geom.Cell) (out Explanation) {
 		step := Step{from.Cell, to.Cell}
 		if why := s.whyNot(from, to); why != Allowed && !known[step] && len(out.Refused) < mostRefused {
 			known[step] = true
-			out.Refused = append(out.Refused, RefusedStep{step, why, r.Has(from.Cell)})
+			at := reportOf(s.space, to.Cell)
+			refused := RefusedStep{Step: step, Why: why, IsReached: r.Has(from.Cell), Head: at.Head, Feet: at.Feet, Below: at.Below}
+			if why == Forbidden && s.query.Forbids != nil {
+				refused.Detail = s.query.Forbids(from, to)
+			}
+			out.Refused = append(out.Refused, refused)
 		}
 	}
 	for _, reached := range out.Nearest[:min(len(out.Nearest), nearestBefore)] { // on from there
@@ -224,11 +241,22 @@ func (s *search) write(result Result, asked int, began time.Time) {
 	r.Text("outcome", outcome).Int("cells", reach.Len()).Bool("whole", reach.IsWhole).Num("ms", took.Seconds()*1000)
 	switch {
 	case result.Outcome == Found:
-		r.Num("price", result.Cost).Int("length", len(result.Way)).Cells("way", result.Way[:min(len(result.Way), mostWritten)])
+		r.Num("price", result.Cost).Num("extra", s.extra(result.Way)).Int("length", len(result.Way)).Cells("way", result.Way[:min(len(result.Way), mostWritten)])
 	case result.Outcome != Cancelled && len(q.Goals) > 0:
 		reach.Explain(q.Goals).write(r)
 	}
 	r.End()
+}
+
+// extra is what the way costs because of the price of the query, such as near mobs.
+func (s *search) extra(way []geom.Cell) (sum float64) {
+	if s.query.Price == nil {
+		return 0
+	}
+	for i := 1; i < len(way); i++ {
+		sum += s.query.Price(s.space.At(way[i-1]), s.space.At(way[i]))
+	}
+	return sum
 }
 
 func (e Explanation) write(r *logbook.Record) {
@@ -242,6 +270,7 @@ func (e Explanation) write(r *logbook.Record) {
 	})
 	r.Each("refused", len(e.Refused), func(i int, r *logbook.Record) {
 		n := e.Refused[i]
-		r.Cell("from", n.From).Cell("to", n.To).Text("why", n.Why.String()).Bool("reached", n.IsReached)
+		r.Cell("from", n.From).Cell("to", n.To).Text("why", n.why()).Bool("reached", n.IsReached).
+			Text("head", n.Head).Text("feet", n.Feet).Text("below", n.Below)
 	})
 }

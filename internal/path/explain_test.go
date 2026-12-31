@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
@@ -14,6 +15,9 @@ import (
 func TestWhyNot(t *testing.T) {
 	put := func(x, y, z int, block string) func(*grid.Grid) {
 		return func(g *grid.Grid) { testworld.Put(g, cell(x, y, z), block) }
+	}
+	hide := func(x, y, z int) func(*grid.Grid) {
+		return func(g *grid.Grid) { g.Change(cell(x, y, z), blocks.UnseenID) }
 	}
 	both := func(all ...func(*grid.Grid)) func(*grid.Grid) {
 		return func(g *grid.Grid) {
@@ -28,6 +32,13 @@ func TestWhyNot(t *testing.T) {
 		to     geom.Cell
 		want   path.Refusal
 	}{
+		"a wall":          {put(1, 1, 0, "stone"), cell(0, 1, 0), cell(1, 1, 0), path.NoRoom},
+		"a fence":         {put(1, 1, 0, "oak_fence"), cell(0, 1, 0), cell(1, 1, 0), path.NoRoom},
+		"lava":            {put(1, 1, 0, "lava"), cell(0, 1, 0), cell(1, 1, 0), path.Harmful},
+		"over lava":       {put(1, 0, 0, "lava"), cell(0, 1, 0), cell(1, 1, 0), path.NoFloor},
+		"not seen":        {hide(1, 1, 0), cell(0, 1, 0), cell(1, 1, 0), path.Unseen},
+		"head not seen":   {hide(1, 2, 0), cell(0, 1, 0), cell(1, 1, 0), path.Unseen},
+		"floor not seen":  {hide(1, 0, 0), cell(0, 1, 0), cell(1, 1, 0), path.UnseenFloor},
 		"free":            {put(5, 1, 5, "stone"), cell(0, 1, 0), cell(1, 1, 0), path.Allowed},
 		"a hole":          {put(1, 0, 0, "air"), cell(0, 1, 0), cell(1, 1, 0), path.NoFloor},
 		"cactus":          {put(1, 1, 0, "cactus"), cell(0, 1, 0), cell(1, 1, 0), path.Harmful},
@@ -58,13 +69,14 @@ func TestExplainsAGoalWithNothingKnownBelow(t *testing.T) {
 		t.Fatal(result.Outcome)
 	}
 	e := result.Reached.Explain([]geom.Cell{goal})
-	if g := e.Goals[0]; g.Why != path.NoFloor || g.Feet != "air" || g.Below != "unseen" {
+	if g := e.Goals[0]; g.Why != path.UnseenFloor || g.Feet != "air" || g.Below != "unseen" {
 		t.Errorf("%+v", g)
 	}
 	if len(e.Nearest) != 1 || e.Nearest[0].Cell != start {
 		t.Error(e.Nearest)
 	}
-	wanted := path.RefusedStep{Step: path.Step{From: start, To: goal}, Why: path.NoFloor, IsReached: true}
+	wanted := path.RefusedStep{Step: path.Step{From: start, To: goal}, Why: path.UnseenFloor, IsReached: true,
+		Head: "air", Feet: "air", Below: "unseen"}
 	found := false
 	for _, r := range e.Refused {
 		found = found || r == wanted

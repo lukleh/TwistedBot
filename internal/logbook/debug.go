@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -18,12 +19,12 @@ import (
 // to know about it is in cmd/debuglog, which reads it.
 //
 // The tick only puts together its lines. Another goroutine zips and writes them, and when that is too slow, lines are
-// lost and counted, but the tick never waits. What is written gets to the file at least once in a second, so a bot that
-// is killed leaves a file that can be read up to there.
+// lost and counted, but the tick never waits. What is written gets to the file at least four times in a second, so a bot
+// that is killed leaves a file that can be read up to there.
 
 const (
 	waitingLines = 1 << 13
-	flushEach    = time.Second
+	flushEach    = time.Second / 4
 	// The name of a file has the time when it was begun, and the comment in it says who has written it. Only files with
 	// both are ever deleted.
 	debugKind    = "bot_debug"
@@ -86,7 +87,9 @@ type line struct {
 type writer struct {
 	folder string
 	lines  chan line
-	lost   atomic.Int64
+	losing sync.Mutex
+	lost   int
+	lostAt []byte // the record of them, as it began with the first one
 	quit   chan struct{}
 	done   chan struct{}
 
@@ -128,12 +131,44 @@ func CloseDebug() {
 	}
 }
 
+// add the line, or lose it. What was lost is said by the next one that finds room, so it stands between those that came
+// before and after.
 func (w *writer) add(l line) {
-	select {
-	case w.lines <- l:
+	w.losing.Lock()
+	defer w.losing.Unlock()
+	hasRoom := func() bool { return len(w.lines) < cap(w.lines) } // it stays so, nobody else adds any now
+	switch {
+	case !hasRoom() && w.lost == 0:
+		w.lost, w.lostAt = 1, newRecord("lost", time.Now(), Tick()).text
+	case !hasRoom():
+		w.lost++
 	default:
-		w.lost.Add(1)
+		if w.lost > 0 {
+			w.lines <- w.whatWasLost()
+			if !hasRoom() {
+				w.lost, w.lostAt = 1, newRecord("lost", time.Now(), Tick()).text
+				return
+			}
+		}
+		w.lines <- l
 	}
+}
+
+// whatWasLost has the time of the first line that is missing, and says until when.
+func (w *writer) whatWasLost() line {
+	r := (&Record{w.lostAt}).Int("count", w.lost).Text("until", time.Now().Format(timeFormat)).Int("until_tick", Tick())
+	w.lost = 0
+	return line{text: r.text}
+}
+
+// putLost is for when no line comes after those that were lost.
+func (w *writer) putLost() error {
+	w.losing.Lock()
+	defer w.losing.Unlock()
+	if w.lost == 0 || len(w.lines) > 0 {
+		return nil
+	}
+	return w.put(&Record{w.whatWasLost().text})
 }
 
 func (w *writer) run() {
@@ -146,12 +181,12 @@ func (w *writer) run() {
 		case l := <-w.lines:
 			err = w.write(l)
 		case <-flush.C:
-			err = w.flush()
+			err = errors.Join(w.putLost(), w.flush())
 		case <-w.quit:
 			for len(w.lines) > 0 && err == nil {
 				err = w.write(<-w.lines)
 			}
-			err = errors.Join(err, w.end())
+			err = errors.Join(err, w.putLost(), w.end())
 			if err != nil {
 				debugLog.Msg("cannot write the end of the debug log: %v", err)
 			}
@@ -164,11 +199,6 @@ func (w *writer) run() {
 }
 
 func (w *writer) write(l line) error {
-	if lost := w.lost.Swap(0); lost > 0 {
-		if err := w.put(newRecord("lost", time.Now(), Tick()).Int("count", int(lost))); err != nil {
-			return err
-		}
-	}
 	r := &Record{l.text}
 	if l.fill != nil && !fills(r, l.fill) {
 		r = &Record{l.text}

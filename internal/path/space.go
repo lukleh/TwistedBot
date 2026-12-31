@@ -272,22 +272,25 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 	if jump == 1 { // honey holds the bot
 		p.maxRise = JumpHeight
 	}
-	hasFloor := false
+	hasFloor, isFilled := false, false
 	if top := heightOf(here, isStart); !math.IsNaN(top) { // a slab, a carpet, soul sand...
-		if top < 1 {
+		if isFilled = top >= 1; !isFilled {
 			p.FloorY, hasFloor = p.FloorY+top, true
 		}
 	} else if top := heightOf(below, isStart); top >= 1 && !math.IsInf(top, 1) { // more than 1 for fences and walls
 		p.FloorY, hasFloor = p.FloorY+top-1, true
 	}
 	if !hasFloor && !p.CanHold {
-		p.Why = NoFloor
+		p.Why = whyNoFloor(here, below, isFilled)
 		if !isStart { // in the air the rest does not matter
 			return p
 		}
 	}
 	if here.IsHarmful || hasFloor && below.IsHarmful || s.isHarmful(c.X, c.Y+1, c.Z) {
 		p.Why = Harmful
+		if here.ID < 0 || s.view.State(c.X, c.Y+1, c.Z).ID < 0 {
+			p.Why = Unseen
+		}
 		return p // so it is not unknown either
 	}
 	p.CanBe = s.isColumnFree(&p, p.FloorY, p.FloorY)
@@ -296,6 +299,21 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 		p.Why = NoRoom
 	}
 	return p
+}
+
+// whyNoFloor says which of the two blocks is the reason. A wall is no hole.
+func whyNoFloor(here, below *blocks.State, isFilled bool) Refusal {
+	switch {
+	case isFilled:
+		return NoRoom
+	case here.ID < 0:
+		return Unseen
+	case here.IsHarmful:
+		return Harmful
+	case below.ID < 0:
+		return UnseenFloor
+	}
+	return NoFloor
 }
 
 func heightOf(state *blocks.State, isOnIt bool) float64 {

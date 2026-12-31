@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -113,5 +114,112 @@ func TestWritesEverythingEachSecondWhileItWalks(t *testing.T) {
 	})
 	if all, whole := count(lines, `"kind":"state"`), count(lines, `"kind":"state"`, `"worst_ms":`, `"near":[`); all < 190 || whole < 9 || whole > 11 {
 		t.Error(all, whole)
+	}
+}
+
+// Whatever begins has an end in the log, under the same name, also when something greater or the end of the bot stops it.
+func TestLogSaysHowAlarmsEnd(t *testing.T) {
+	h := newHarness(t)
+	isDanger, isGreat := false, false
+	h.Alarm("mobs", 1, func(*Bot) *Order {
+		if !isDanger {
+			return nil
+		}
+		order := h.work("defend", 5)
+		return &order
+	})
+	h.Alarm("water", 2, func(*Bot) *Order {
+		if !isGreat {
+			return nil
+		}
+		isGreat = false
+		order := h.work("swim", 5)
+		return &order
+	})
+	lines := debugLines(t, func() {
+		isDanger = true
+		h.steps(1)
+		isDanger = false
+		h.steps(10) // it is done
+		isDanger = true
+		h.steps(2)
+		isGreat = true
+		h.steps(1) // a greater one
+		isDanger = false
+		h.steps(10)
+		isDanger = true
+		h.steps(2)
+		h.Jobs.close("the bot has ended")
+	})
+	starts, ends := count(lines, `"event":"start"`, `"name":"mobs"`), count(lines, `"event":"end"`, `"name":"mobs"`, `"skill":"defend"`)
+	if starts != 3 || ends != 3 || count(lines, `"result":"a greater danger: water"`) != 1 || count(lines, "the bot has ended") == 0 {
+		t.Errorf("%d and %d in\n%s", starts, ends, strings.Join(lines, "\n"))
+	}
+}
+
+// The second live case: it was dead, and nothing said of what.
+func TestLogSaysWhoHurtTheBot(t *testing.T) {
+	h := newHarness(t)
+	h.Grid = testworld.Flat()
+	h.Apply(protocol.PlayerPosition{Position: geom.Vec{X: 0.5, Y: 1, Z: 0.5}})
+	lines := debugLines(t, func() {
+		h.Apply(protocol.AddEntity{Entity: 60, Type: gamedata.EntityIDs["skeleton"], Position: geom.Vec{X: 6.5, Y: 1, Z: 0.5}})
+		h.Apply(protocol.SetHealth{Health: 3, Food: 20})
+		h.Apply(protocol.DamageEvent{Entity: h.ID, Kind: "arrow", Attacker: 60})
+		h.Apply(protocol.SetHealth{Food: 20})
+	})
+	if count(lines, `"kind":"hurt"`, `"who":"the bot"`, `"how":"arrow"`, `"by":"skeleton 60 at`, `"known":true`) != 1 ||
+		count(lines, `"kind":"scene"`, `"why":"death"`, "arrow by skeleton 60") != 1 {
+		t.Error(strings.Join(lines, "\n"))
+	}
+}
+
+func TestLogSaysWhatIsLeftOut(t *testing.T) {
+	h := newHarness(t)
+	lines := debugLines(t, func() {
+		h.Scene("no way", "a wall", geom.Cell{X: 1})
+		h.Scene("no way", "a wall", geom.Cell{X: 1})
+		h.Scene("no way", "a fence", geom.Cell{X: 5})
+	})
+	if count(lines, `"kind":"scene"`) != 1 || count(lines, `"kind":"no_scene"`, "a wall", "at the same place") != 1 ||
+		count(lines, `"kind":"no_scene"`, "a fence", "just now") != 1 {
+		t.Error(strings.Join(lines, "\n"))
+	}
+}
+
+// The third live case again: for how long it already does and waits, what for, and which tick was slow.
+func TestLogSaysForHowLongItWaits(t *testing.T) {
+	h := withServer(t)
+	h.joins(geom.Vec{X: 8.5, Y: float64(height()), Z: 8.5}, func(func(x, y, z int, block string)) {})
+	lines := debugLines(t, func() {
+		h.Jobs.Give(Order{Skill: "a", Title: "look", Run: func(j *Job) {
+			defer j.Doing("look at the sky")()
+			j.WaitAfter(50, "no rain")
+			time.Sleep(2 * slowTick)
+			j.Bot.LookAround(j)
+		}})
+		for range 60 {
+			h.Tick()
+			time.Sleep(time.Millisecond) // the look is on another thread
+		}
+	})
+	if count(lines, `"waits":"50 ticks, after: no rain"`, `"waited":`, `"doing_for":`) == 0 || count(lines, `looks around, the next one`) == 0 ||
+		count(lines, `"kind":"slow"`, `"part":"job"`) == 0 || count(lines, `"worst_tick":`) == 0 {
+		t.Error(strings.Join(lines, "\n"))
+	}
+}
+
+// A bug in what only watches must not end the bot.
+func TestABugInTheLogIsNoEnd(t *testing.T) {
+	h := newHarness(t)
+	h.Grid = testworld.Flat()
+	debugLines(t, func() {
+		jobs := h.Jobs
+		h.Jobs = nil
+		h.describe(time.Millisecond)
+		h.Jobs = jobs
+	})
+	if !h.debugging.isBroken {
+		t.Error("it says nothing of the bug")
 	}
 }

@@ -197,3 +197,89 @@ func TestTimesOfTheClock(t *testing.T) {
 		t.Error("yesterday is no time")
 	}
 }
+
+// written is a log with these lines, each with its second and the rest of the fields.
+func written(t *testing.T, lines ...string) (file string) {
+	t.Helper()
+	file = filepath.Join(t.TempDir(), "log.jsonl")
+	var text strings.Builder
+	for _, line := range lines {
+		second, rest, _ := strings.Cut(line, " ")
+		fmt.Fprintf(&text, `{"t":"2026-12-31T10:00:%s.000","tick":%s,"kind":%s}`+"\n", second, strings.TrimLeft(second, "0"), rest)
+	}
+	if err := os.WriteFile(file, []byte(text.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// Scenes are written on another thread, and lost lines when there is room again. They must not end what is shown.
+func TestReadsOnAfterALaterLine(t *testing.T) {
+	file := written(t, `10 "text","from":"A","text":"one"`, `17 "text","from":"A","text":"too late"`,
+		`11 "lost","count":7,"until":"2026-12-31T10:00:16.500","until_tick":16`, `12 "text","from":"A","text":"two"`, `40 "text","from":"A","text":"far"`)
+	for _, text := range []string{output(t, "show", "-from", "10:00:10", "-to", "10:00:13", file), output(t, "explain", "-at", "10:00:11", "-around", "2s", file)} {
+		wantsIn(t, text, "one", "two", "7")
+		if strings.Contains(text, "too late") || strings.Contains(text, "far") {
+			t.Error(text)
+		}
+	}
+	wantsIn(t, output(t, "explain", "-at", "10:00:11", file), "7 lines of the log are lost from here until 10:00:16.500, tick 16")
+}
+
+func TestExplainsAPlanOfNothing(t *testing.T) {
+	file := written(t, `10 "plan","for":[],"steps":[],"no_way":["get iron_ingot"]`)
+	text := output(t, "explain", "-at", "10:00:10", file)
+	wantsIn(t, text, "plan: no steps; knows no way to get iron_ingot")
+}
+
+// What the log has of the three live cases, in words.
+func TestExplainsWhatIsNew(t *testing.T) {
+	file := written(t,
+		`10 "ground","for":["coal_ore"],"start":[0,1,0],"decides":"dig stairs","wanted_count":2,"reached":9,"left_out":[{"cell":[2,1,0],"why":"this would flow in","at":[3,1,0],"block":"water"}],"left_out_count":2`,
+		`10 "dig_plan","what":"stairs down","start":[0,1,0],"result":"none","looked":4,"steps":[{"from":[0,1,0],"to":[1,1,0],"below":"unseen"}],"refused":[{"from":[0,1,0],"to":[1,0,0],"why":"the floor hurts","at":[1,-1,0],"block":"magma_block"}],"refused_count":1`,
+		`11 "watch","mobs":[{"id":7,"name":"zombie","distance":5.5,"health":12,"seen":false,"danger":false,"why":"a wall"}]`,
+		`11 "hurt","who":"the bot","how":"arrow","by":"skeleton 9","health":3`,
+		`11 "blow","id":7,"name":"zombie","distance":2.1,"with":"1x stick","blow_ago":12`,
+		`12 "fight","what":"defend","step":"run","can_win":false,"chance":"no weapon","aside":"it does not get on along the way","dropped":"no step","mobs":[]`,
+		`12 "slow","ms":31,"parts":[{"part":"job","ms":30.5}],"collected":true`,
+		`12 "click","cell":[1,1,1],"was":"oak_door","now":"oak_door","before":[0,1,1],"before_was":"air","before_now":"air","result":"no answer","ticks":40`,
+		`12 "no_scene","why":"no way","detail":"a wall","because":"there was one just now","see_tick":9`,
+		`13 "state","at":[0.5,1,0.5],"doing":"stand","doing_for":600,"waits":"the morning","waited":590,"waits_most":0,"hidden":["creeper 9.0"]`)
+	wantsIn(t, output(t, "explain", "-at", "10:00:11", file), "looks from <0 1 0> for coal_ore in the ground: dig stairs",
+		"not [2 1 0]: this would flow in, water at [3 1 0]", "and 1 more", "stairs down: none, 4 places looked at", "steps to [1 1 0] on unseen",
+		"not from [0 1 0] to [1 0 0]: the floor hurts, magma_block at [1 -1 0]",
+		"zombie 7, 5.5 blocks, not in sight, health 12: does not count, a wall", "the bot is hurt: arrow by skeleton 9, health 3 before",
+		"hits zombie 7, 2.1 blocks away, with 1x stick", "cannot win, no weapon", "not along its way: it does not get on along the way",
+		"does not follow its way any more: no step", "the tick took 31.0 ms: job 30.5, the garbage collection has run",
+		"no answer after 40 ticks", "no scene of: no way, a wall; there was one just now, in tick 9", "doing: stand, for 30.0 s",
+		"waits for: the morning, for 590 ticks already", "does not know of: creeper 9.0")
+}
+
+// The test asks as the bot did: here a step that it must not take, because it has failed there before.
+func TestSceneKeepsTheQuestion(t *testing.T) {
+	file, err := logbook.OpenDebug(t.TempDir(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logbook.CloseDebug()
+	world := testworld.Flat()
+	testworld.Fill(world, geom.Cell{X: 1, Y: 1, Z: -32}, geom.Cell{X: 1, Y: 3, Z: 31}, "stone")
+	testworld.Fill(world, geom.Cell{X: 1, Y: 1}, geom.Cell{X: 1, Y: 2}, "air") // the only way through
+	b := bot.New("Boss")
+	b.Grid = world
+	b.Body.Position = geom.Vec{X: 0.5, Y: 1, Z: 0.5}
+	start, goal := geom.Cell{Y: 1}, geom.Cell{X: 3, Y: 1}
+	path.Find(t.Context(), &world.View, path.Query{Start: start, Goals: []geom.Cell{goal}, Return: path.ByEachStep,
+		Avoid: []path.Step{{From: start, To: geom.Cell{X: 1, Y: 1}}}, MaxCells: 900})
+	b.Scene("no way", "a gap", goal)
+	b.Ticks += 100
+	b.Scene("stuck", "in the open")
+	logbook.CloseDebug()
+
+	text := output(t, "test", "-number", "1", file)
+	wantsIn(t, text, "Return: path.ByEachStep, MaxCells: 900, Avoid: []path.Step{{From: geom.Cell{X: 0, Y: 1, Z: 0}, To: geom.Cell{X: 1, Y: 1, Z: 0}}}")
+	if strings.Contains(text, "It passes") {
+		t.Error(text)
+	}
+	wantsIn(t, output(t, "test", "-number", "2", file), "// It passes: there is a way here")
+}
