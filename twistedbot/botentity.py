@@ -24,6 +24,7 @@ from .gridspace import SLIPPERY
 from .hazards import Hazards
 from .jobs import Jobs
 from .physics import BotObject, Physics
+from .places import Places
 from .status import Status
 
 log = logbot.getlogger("BOT_ENTITY")
@@ -54,6 +55,7 @@ class BotEntity:
         self.hut = None  # that the bot has built around itself
         self.tree_logs = {}  # of the trees that it has found: {name of the dimension: {coords: state}}
         self.seen = {}  # chunks that the server has shown it, by the name of the dimension
+        self.places = Places()
         self.explored = {}  # places where the bot has looked around, by the name of the dimension
         self.bad_beds = {}  # and until which tick the bot does not try them again
         self.placed_bed = None  # where its own bed stands, until it takes it again
@@ -74,6 +76,7 @@ class BotEntity:
         self.was_sprinting = False
         self.is_loaded = False
         self.bot_object = BotObject()
+        self.places.leave()
         self.jobs.restart()
 
     def new_location(self, position, velocities, yaw, pitch):
@@ -87,6 +90,7 @@ class BotEntity:
         if not self.i_am_dead:
             self.i_am_dead = True
             log.msg("I am dead")
+            self.places.on_death(self.world)
             self.jobs.on_death()
             utils.do_later(RESPAWN_DELAY, self.respawn, self.world.protocol)
 
@@ -106,6 +110,7 @@ class BotEntity:
                 self.world.protocol.send("player_loaded")
             b_obj = self.bot_object
             self.is_holding_position = True  # unless the job moves the bot
+            self.places.look(self.world)
             self.jobs.step()
             if self.is_holding_position:
                 self.hold_position(b_obj)

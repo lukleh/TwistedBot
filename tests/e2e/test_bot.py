@@ -1722,6 +1722,34 @@ def is_closed_in(arena):
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
 
 
+def test_goes_home_over_the_way_it_knows(bot, arena, commander):
+    """Farther than one search, and round a wall."""
+    commander.say("remember home")
+    bot.wait_for("home is at", 10)
+    x, _, z = arena.cell()
+    arena(f"tp {COMMANDER} ~20 {FLOOR} ~")
+    commander.say("follow")
+    wait_until(lambda: arena.cell()[0] > x + 14, 30, "it comes")
+    commander.say("go home")
+    wait_until(lambda: abs(arena.cell()[0] - x) < 4 and abs(arena.cell()[2] - z) < 4, 40, lambda: arena.cell())
+
+
+def test_fetches_its_things_after_it_has_died(arena, commander, morning):
+    bot = join(arena, options=())
+    try:
+        arena(f"give {BOT} iron_sword", f"give {BOT} diamond 3", f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        time.sleep(2)
+        arena(f"tp {BOT} ~9 {FLOOR} ~9")
+        time.sleep(1)
+        arena(f"kill {BOT}")
+        bot.wait_for("I have been at", 60)
+        wait_until(lambda: held(arena, "diamond") == 3 and held(arena, "iron_sword") == 1, 10, "it has its things")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 def test_torch_beside_the_commander_in_the_evening(bot, arena, commander, morning):
     arena(f"give {BOT} torch 4", f"gamemode survival {COMMANDER}", "time set 13000")
     try:

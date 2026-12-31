@@ -22,7 +22,8 @@ A goal gets only what the goals before it do not need.
 - [~] armor: of iron, or better
 - [ ] shield, bucket, shears, bow and arrows
 - [ ] cooked food, a field with wheat, animals to breed
-- [ ] places that it knows, such as home, chest and mine, and the ways between them; chests for what it does not carry
+- [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
+- [ ] a chest at home for what it does not carry, a mine to come back to
 - [ ] a house with light, a door, chests and a furnace, also for the player
 - [ ] diamond tools and armor
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair

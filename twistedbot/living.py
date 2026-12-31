@@ -11,6 +11,7 @@ from .crafting import craft
 from .exploring import explore
 from .hunting import COLOUR, COLOURS, MEAT, SHEARED, is_wild
 from .jobs import LIVE_ALONE, SKILLS, Failed, Reason, is_alone, need, skill
+from .places import DIED, fetch_things
 from .planning import CRAFT_AT_TABLE, HAVE, Step, have, method
 from .shelter import BLOCKS_FOR_ROOM, MATERIAL, material_of, open_hut, stay, take_shelter
 from .sleeping import BEDS, MAX_ANSWER_TICKS, is_dark, is_evening, is_free, own_bed, sleep, sleep_in
@@ -387,6 +388,11 @@ async def live(job):
     later = {}  # steps that did not work: until which tick it does the others
     while True:
         await job.look_after_itself()
+        if job.bot.places.find(job.world, DIED) and not is_dark(job.world.day_clock):
+            try:
+                await fetch_things(job)
+            except Failed as e:
+                log.msg(f"I do not get my things: {e.detail}")
         plan = await planning.make(job, PLANNED, later, together=len(BASICS))
         if not plan.steps:
             await job.wait(REST)
