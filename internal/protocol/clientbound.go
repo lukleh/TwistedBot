@@ -217,14 +217,15 @@ func readPlayerChat(r *reader) Event {
 
 // ---- blocks
 
+// skipBiomes: they come like the blocks, one for each. (Older versions had one for 4x4x4 blocks.)
 func skipBiomes(r *wire.Reader) {
-	const biomes = 4 * 4 * 4 // of a section
+	const biomes = 16 * 16 * 16 // of a section
 	size := int(r.U8())
 	switch {
 	case size == 0:
 		r.VarInt()
 		return
-	case size <= 3: // with more the numbers are those of the registry and no list comes, unlike with blocks
+	case size <= 8:
 		wire.List(r, r.VarInt)
 	case size > 64:
 		r.Fail("biomes with %d bits", size)

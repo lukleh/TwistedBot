@@ -1,9 +1,12 @@
 package protocol
 
 import (
+	"compress/gzip"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"hash/crc32"
+	"io"
 	"math"
 	"os"
 	"reflect"
@@ -179,32 +182,31 @@ func TestChunk(t *testing.T) {
 	}
 }
 
-// By the Minecraft Wiki up to 3 bits are indexes to a list and with more, 7 for the usual biomes, there is no list. That
-// is where more than 8 biomes meet in a section.
-func TestBiomes(t *testing.T) {
-	chunk := func(biomes *wire.Writer) []byte {
-		section := wire.Write().Bytes(0, 0, 0, 0, 0, 1).Bytes(biomes.Done()...).Done() // all of stone
-		return wire.Write().I32(3).I32(-2).Bytes(0).VarInt(2 * len(section)).Bytes(section...).Bytes(section...).
-			Bytes(0).Bytes(make([]byte, 6)...).Done()
+// A chunk of a natural world. In one of its sections 18 biomes meet, made with fillbiome. The checksum of the blocks is
+// that of what the bot in Python has read, which has walked around in such worlds for days.
+func TestNaturalChunk(t *testing.T) {
+	file, err := os.Open("testdata/natural_chunk.gz")
+	if err != nil {
+		t.Fatal(err)
 	}
-	longs := func(w *wire.Writer, count int) *wire.Writer {
-		for range count {
-			w.I64(0x7edcba9876543210)
-		}
-		return w
+	defer file.Close()
+	unpacked, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for what, body := range map[string][]byte{
-		"one":            chunk(wire.Write().Bytes(0, 40)),
-		"2 in the list":  chunk(longs(wire.Write().Bytes(1, 2, 40, 41), 1)),
-		"8 in the list":  chunk(longs(wire.Write().Bytes(3, 8, 1, 2, 3, 4, 5, 6, 7, 8), 4)), // 21 in a long
-		"without a list": chunk(longs(wire.Write().Bytes(7), 8)),                            // 9 in a long
-	} {
-		event, err := decode("level_chunk_with_light", body)
-		if err != nil {
-			t.Error(what, err)
-		} else if chunk := event.(LevelChunk).Chunk; len(chunk.Sections) != 2 || chunk.Get(48, -48, -32) != 1 {
-			t.Error(what, len(chunk.Sections))
+	body, err := io.ReadAll(unpacked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := decoded[LevelChunk](t, "level_chunk_with_light", body).Chunk
+	sum := uint32(0)
+	for _, section := range chunk.Sections {
+		for i := range 4096 {
+			sum = crc32.Update(sum, crc32.IEEETable, binary.BigEndian.AppendUint32(nil, uint32(section.Get(i))))
 		}
+	}
+	if chunk.Column != (grid.Column{X: 1, Z: 1}) || len(chunk.Sections) != 24 || sum != 4154393170 {
+		t.Error(chunk.Column, len(chunk.Sections), sum)
 	}
 }
 
