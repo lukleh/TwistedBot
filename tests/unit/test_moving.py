@@ -601,3 +601,24 @@ def test_goes_from_cell_to_cell_where_something_is_near(change):
         fill(grid, (4, y, 0), (4, y, 0), name)
     space = GridSpace(grid)
     assert not is_open_way(space, walker.body, path[8]) and is_open_way(space, walker.body, path[2])
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_gets_there_over_ground_with_things_in_the_way(seed):
+    """It goes partly straight and partly from cell to cell, and touches no lava (the walker looks after that)."""
+    rng, grid = random.Random(seed), make_grid()
+    for _ in range(60):
+        x, z = rng.randrange(-14, 15), rng.randrange(-14, 15)
+        if max(abs(x), abs(z)) > 1:
+            y, name = rng.choice([(1, "stone"), (1, "oak_fence"), (0, "lava"), (0, "air"), (1, "stone_slab"),
+                                  (0, "ice")])
+            fill(grid, (x, y, z), (x, y, z), name)
+    walker, goals = Walker(grid, (0, 1, 0)), 0
+    for _ in range(12):
+        goal = utils.Vector(rng.randrange(-14, 15), 1, rng.randrange(-14, 15))
+        start = grid.standing_on(walker.body.aabb)
+        if walker.run(find_path(walker.job, start, [goal])) is not None:
+            walker.run(travel(walker.job, goal))
+            assert grid.standing_on(walker.body.aabb) == goal
+            goals += 1
+    assert goals > 3

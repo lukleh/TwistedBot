@@ -26,6 +26,7 @@ MAX_SQUEEZE_TICKS = 40
 LOOKS_AHEAD = 5  # cells
 MAX_STRAIGHT = 10  # blocks, how far ahead it goes in a straight line over open ground
 AROUND = (-0.5, 0, 0.5)  # blocks from the middle of the bot, all that has to be open ground there
+TOUCHED = (-0.3, 0, 0.3)  # what the bot itself takes
 NEAR_CELL = 1.5  # blocks
 MAX_PUSH = 3  # blocks in what is one tick for the job
 
@@ -267,6 +268,8 @@ async def walk_straight(job, path, i, avoid):
     as long as nothing is near. Returns the index of the last cell that it has done with. The one that it goes to is
     left to a step of its own, which knows whether the bot has to stop there."""
     grid, body = job.world.grid, job.body
+    if path[i].offset(0.5, 0, 0.5).distance(body.position) > MAX_PUSH:  # something has driven it off the way
+        return i - 1
     goal, ticks = i, 0
     while True:
         space, before = GridSpace(grid), goal
@@ -278,8 +281,11 @@ async def walk_straight(job, path, i, avoid):
         way = utils.Vector2D(path[goal].x + 0.5 - body.x, path[goal].z + 0.5 - body.z)
         if math.hypot(way.x, way.z) < NEAR_CELL:
             return goal - 1
-        if goal == before and not is_open_way(space, body, path[goal]):
-            raise Failed(Reason.BLOCKED, f"the way from {body.position} to {path[goal]} is not open any more")
+        if goal == before and not is_open_way(space, body, path[goal], TOUCHED):  # it has drifted, or there is a change
+            k = min(range(i, goal + 1), key=lambda k: path[k].offset(0.5, 0, 0.5).distance(body.position))
+            if not is_open_way(space, body, path[k], TOUCHED):
+                raise Failed(Reason.BLOCKED, f"the way from {body.position} to {path[goal]} is not open any more")
+            return k - 1
         if ticks > MAX_STEP_TICKS:
             start = max(i, 1)
             avoid.add((path[start - 1], path[start]))
@@ -296,7 +302,7 @@ async def walk_straight(job, path, i, avoid):
             job.order.walked.add(here)
 
 
-def is_open_way(space, body, coords):
+def is_open_way(space, body, coords, around=AROUND):
     """Whether all cells that the bot comes near on the straight line to this one are level ground without anything."""
     way_x, way_z = coords.x + 0.5 - body.x, coords.z + 0.5 - body.z
     length = math.hypot(way_x, way_z)
@@ -305,7 +311,7 @@ def is_open_way(space, body, coords):
     count, cells = math.ceil(length / 0.25) + 1, set()
     for n in range(count + 1):
         x, z = body.x + way_x * n / count, body.z + way_z * n / count
-        cells.update((utils.grid_shift(x + i), utils.grid_shift(z + j)) for i in AROUND for j in AROUND)
+        cells.update((utils.grid_shift(x + i), utils.grid_shift(z + j)) for i in around for j in around)
     states = (space.get_state(x, coords.y, z) for x, z in cells)
     return all(state.can_stand and not state.can_hold and not state.is_slippery and state.platform_y == body.y
                for state in states)
