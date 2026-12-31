@@ -139,6 +139,27 @@ Cases from runs that this has to solve, and that get no patch of their own:
   in half an hour on a player's server, and it walked 60 seconds to a place where it had given up the same iron before
 - standing at 40 cells beside iron without a way to any, twice in a row, 26 and 37 seconds, and then 24 more
 
+## Mining, and home before dark
+
+After the move to Go. Hours of the bot on a player's server went into one mountain with little iron.
+
+- [ ] rock that it has seen from a tunnel counts as searched. A new mine starts where most of the rock is still unseen
+- [ ] a mine that has ended is used up with all ends of the same tunnels, and stays so. No new stairs run into old ones
+- [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
+- [ ] remembered iron without a known way costs more after each failure
+- [ ] the time to be home, dusk without the way home, is a deadline that each search and each step gets
+- [ ] a night in a hole is time to dig on from there, when home is too far
+- [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
+      pickaxe before it goes down
+- [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
+
+Cases from runs:
+
+- three mines that ended were gone back to, one of them three times, each for minutes and without any iron
+- exploring went 50 to 60 blocks and then led back to the same mountain
+- both good pickaxes wore out on the stairs, and an iron pickaxe was made to dig what a stone one could
+- three nights in a row in a hole, 4 to 9 minutes each, because it left home or searched on just before dark
+
 ## What it has seen and where
 
 The bot knows only what a player would have seen, so what it has seen is worth remembering. A waypoint can carry it:
