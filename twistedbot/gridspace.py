@@ -93,15 +93,18 @@ class GridSpace:
         self.grid = grid
         self.start = start
         self.cache = {}
+        self.columns = {}  # what the bot needs free on its way is the same for most of the neighbours of a cell
 
     def get_state_coords(self, coords):
         return self.get_state(coords.x, coords.y, coords.z)
 
     def get_state(self, x, y, z):
         key = (x, y, z)
-        if key not in self.cache:
-            self.cache[key] = NodeState(self.grid, x, y, z, is_start=key == (self.start and self.start.tuple))
-        return self.cache[key]
+        state = self.cache.get(key)
+        if state is None:
+            state = NodeState(self.grid, x, y, z, is_start=key == (self.start and self.start.tuple))
+            self.cache[key] = state
+        return state
 
     def neighbours_of(self, coords):
         base = self.get_state_coords(coords)
@@ -180,14 +183,20 @@ class GridSpace:
 
     def _is_harmless(self, state, top):
         """Whether there is nothing harmful in the column from the feet up to the height."""
-        return not any(self.grid.get_state(state.x, y, state.z).is_harmful
-                       for y in range(state.y, utils.grid_shift(top - fops.TOLERANCE) + 1))
+        key = state.x, state.y, state.z, top
+        if key not in self.columns:
+            self.columns[key] = not any(self.grid.get_state(state.x, y, state.z).is_harmful
+                                        for y in range(state.y, utils.grid_shift(top - fops.TOLERANCE) + 1))
+        return self.columns[key]
 
     def _is_column_free(self, state, bottom, level):
         """Room to jump up from the bottom to the level, or to fall down from it."""
-        return self.grid.is_free(AABB(
-            state.x + NEAR, bottom, state.z + NEAR,
-            state.x + FAR, level + config.PLAYER_HEIGHT, state.z + FAR))
+        key = state.x, state.z, bottom, level, "free"
+        if key not in self.columns:
+            self.columns[key] = self.grid.is_free(AABB(
+                state.x + NEAR, bottom, state.z + NEAR,
+                state.x + FAR, level + config.PLAYER_HEIGHT, state.z + FAR))
+        return self.columns[key]
 
     def is_danger_behind(self, from_state, to_state):
         """Whether the bot would touch something harmful if it went a little too far."""

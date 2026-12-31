@@ -111,8 +111,13 @@ class Chunk:
         return (y - self.min_y) >> 4, (y & 15) << 8 | (z & 15) << 4 | x & 15
 
     def get(self, x, y, z):
-        section, index = self._locate(x, y, z)
-        return self.sections[section].get(index) if 0 <= section < len(self.sections) else 0
+        number = (y - self.min_y) >> 4
+        if not 0 <= number < len(self.sections):
+            return 0
+        section = self.sections[number]
+        if section.bits == 0 and section.unpacked is None:
+            return section.palette[0]
+        return section.get((y & 15) << 8 | (z & 15) << 4 | x & 15)
 
     def set(self, x, y, z, state_id):
         section, index = self._locate(x, y, z)
