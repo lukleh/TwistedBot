@@ -86,6 +86,7 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] fetching it is a step of its own, worth it when the bot needs it or comes near anyway. Time to wait has a price like all other time, so it waits only when nothing else is worth doing, or for a few seconds
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
+- [ ] a night without a bed is such a wait too: closed in, it can dig for stone and ore from its room, craft and smelt, instead of standing for seven minutes
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
 
 ## The price of digging and building
