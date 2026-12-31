@@ -18,7 +18,8 @@ class Debug(PluginChatBase):
     @property
     def help(self):
         return ("'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', "
-                "'debug get 5 beef', 'debug place item x y z', 'debug use x y z', also break, open and close, "
+                "'debug get 5 beef' or 'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', "
+                "also break, open and close, "
                 "'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', "
                 "'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, "
                 "'debug explore' goes where it has not been, "
