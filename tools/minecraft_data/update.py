@@ -66,12 +66,12 @@ def registry(registries, name):
     return [strip(n) for n in names]
 
 
-def tag(jar, name):
-    """Names of the blocks in a block tag, with nested tags resolved."""
+def tag(jar, name, kind="block"):
+    """Names of the blocks or items in a tag, with nested tags resolved."""
     out = set()
-    for value in json.loads(jar.read(f"data/minecraft/tags/block/{name}.json"))["values"]:
+    for value in json.loads(jar.read(f"data/minecraft/tags/{kind}/{name}.json"))["values"]:
         if value.startswith("#"):
-            out |= tag(jar, strip(value[1:]))
+            out |= tag(jar, strip(value[1:]), kind)
         else:
             out.add(strip(value))
     return out
@@ -184,6 +184,44 @@ def parse_entities(lines, entities):
     return {"particles_with_data": particles, "entity_value_kinds": kinds, "entity_fields": list(fields.values())}
 
 
+def trim(pattern):
+    """Without empty rows and columns at the edges, like the server."""
+    rows = [row.ljust(max(map(len, pattern))) for row in pattern]
+    for _ in range(2):  # the columns are the rows of the pattern on its side
+        used = [i for i, row in enumerate(rows) if row.strip()]
+        rows = ["".join(column) for column in zip(*rows[used[0]:used[-1] + 1], strict=True)]
+    return rows
+
+
+def parse_recipes(jar):
+    """What can be crafted: [item, count, width, places], where each place is empty or an index to `ingredients`, the
+    items that can be there. The width is 0 when it does not matter where they are. Those that change what is put
+    there (colours, repairs, fireworks...) are left out."""
+    ingredients, recipes = Table(), []
+
+    def ingredient(value):
+        values = value if isinstance(value, list) else [value]
+        return ingredients.add(sorted(set().union(*(
+            tag(jar, strip(v[1:]), "item") if v.startswith("#") else {strip(v)} for v in values))))
+
+    for path in sorted(jar.namelist()):
+        if not (path.startswith("data/minecraft/recipe/") and path.endswith(".json")):
+            continue
+        recipe = json.loads(jar.read(path))
+        kind = strip(recipe["type"])
+        if kind not in ("crafting_shaped", "crafting_shapeless") or "components" in recipe["result"]:
+            continue
+        if kind == "crafting_shaped":
+            pattern = trim(recipe["pattern"])
+            width = len(pattern[0])
+            keys = {" ": None} | {key: ingredient(value) for key, value in recipe["key"].items()}
+            places = [keys[key] for row in pattern for key in row]
+        else:
+            width, places = 0, [ingredient(value) for value in recipe["ingredients"]]
+        recipes.append([strip(recipe["result"]["id"]), recipe["result"].get("count", 1), width, places])
+    return {"ingredients": ingredients, "recipes": recipes}
+
+
 def download_server(version):
     manifest = json.loads(fetch(MANIFEST))
     if version == "latest":
@@ -205,6 +243,7 @@ def build(version, work):
         info = json.loads(jar.read("version.json"))
         climbable = sorted(tag(jar, "climbable"))
         signs = sorted(tag(jar, "all_signs"))
+        recipes = parse_recipes(jar)
     lines = {n: (work / f"{n}.txt").read_text().splitlines() for n in ("blocks", "components", "entities")}
     items, entities = registry(reports["registries"], "item"), registry(reports["registries"], "entity_type")
     return {
@@ -223,6 +262,7 @@ def build(version, work):
         "particles": registry(reports["registries"], "particle_type"),
         "climbable": climbable,
         "signs": signs,
+        **recipes,
         **parse_blocks(lines["blocks"], reports["blocks"]),
         **parse_components(lines["components"], items),
         **parse_entities(lines["entities"], entities),

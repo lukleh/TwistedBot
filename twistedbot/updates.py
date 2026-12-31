@@ -290,6 +290,9 @@ class Updates:
     def on_mount_screen_open(self, window_id, columns, eid):
         self.world.inventory.window_opened(window_id)
 
+    def on_container_set_data(self, window_id, index, value):
+        self.world.inventory.set_window_data(window_id, index, value)
+
     def on_container_close(self, window_id):
         self.world.inventory.window_closed()
 
