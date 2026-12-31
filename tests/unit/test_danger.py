@@ -63,6 +63,14 @@ def test_plants_do_not_hide_a_mob(field, name):
     assert names(field) == ["zombie"]
 
 
+def test_mob_can_come_through_the_water(field):
+    """The bot does not like to swim, but a drowned does."""
+    fill(field.grid, (1, -8, -25), (25, 0, 25), "water")
+    mob(field, "drowned", 5.5, y=0)
+    run(field, 15)
+    assert field.bot.bot_object.position.x < 0
+
+
 @pytest.mark.parametrize("item", ["iron_sword", "oak_log"])
 @pytest.mark.parametrize("ground", ["fence", "cliff"])
 def test_goes_on_when_the_mob_cannot_come(field, item, ground):
