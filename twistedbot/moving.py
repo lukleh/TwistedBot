@@ -117,8 +117,9 @@ async def travel_once(job, coords, near, avoid, area, both_ways):
     start = grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
-    area = Area() if area is None else area
-    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area, both_ways)
+    needs_all, area = area is not None, area or Area()
+    path = await find_path(job, start, [coords] if isinstance(coords, utils.Vector) else coords, avoid, area, both_ways,
+                           needs_all=needs_all)
     if path is None:
         avoid.clear()
         if area.is_whole and len(area.cells) < MAX_POCKET:
@@ -175,10 +176,11 @@ def comes_to(grid, body, cell):
     return False
 
 
-async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None):
-    """Both_ways: only over steps that the bot can also go back."""
-    grid = job.world.grid
-    astar = await search(job, AStar(grid, start, goals, avoid, both_ways, among))
+async def find_path(job, start, goals, avoid=(), area=None, both_ways=False, among=None, needs_all=True):
+    """Both_ways: only over steps that the bot can also go back. The area gets all cells that the bot can get to when it
+    needs them, otherwise those that the search has gone through."""
+    astar = AStar(job.world.grid, start, goals, avoid, both_ways, among, needs_all=needs_all and area is not None)
+    await search(job, astar)
     if astar.path is None and area is not None:
         area.cells, area.is_whole = astar.closed, not astar.was_cut_off
     return astar.path

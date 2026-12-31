@@ -2,8 +2,10 @@ import itertools
 
 import pytest
 from builder import fill, make_grid
+from test_moving import rough_terrain
 
 from twistedbot import config
+from twistedbot.gridspace import GridSpace
 from twistedbot.pathfinding import AStar
 from twistedbot.utils import Vector
 
@@ -233,3 +235,45 @@ def test_knows_whether_it_has_seen_all(monkeypatch, name, limit, was_cut_off):
     for _ in astar:
         pass
     assert astar.path is None and astar.was_cut_off == was_cut_off
+
+
+def search(grid, goal, start=(0, 1, 0), **options):
+    astar = AStar(grid, Vector(*start), [Vector(*goal)], **options)
+    for _ in astar:
+        pass
+    return astar
+
+
+def test_soon_knows_that_there_is_no_way_up_to_a_branch():
+    """A log lay on one, three blocks from the bot. It searched for more than a minute, in the dark among monsters."""
+    grid = make_grid([((2, 4, 0), (4, 4, 0), "stone")], radius=6)
+    astar = search(grid, (3, 5, 0))
+    assert astar.path is None and astar.was_cut_off and len(astar.closed) <= 300
+    whole = search(grid, (3, 5, 0), needs_all=True)
+    assert whole.path is None and len(whole.closed) > 10000
+
+
+def test_goal_that_only_a_long_way_leads_to():
+    """The search looks from the goal after a while, and that must not stop it: from a pit with one way in, from the
+    other side of a wall, and up a stair."""
+    wall = make_grid([((3, 1, -40), (3, 3, 40), "stone")], radius=4)
+    assert len(search(wall, (6, 1, 0)).path) > 40
+    pit = make_grid([((20, 1, -5), (30, 4, 5), "stone"), ((21, 1, -4), (29, 4, 4), "air"),
+                     ((30, 1, 0), (30, 2, 0), "air")], radius=4)
+    assert search(pit, (25, 1, 0)).path is not None
+    stair = make_grid([((10 + i, 1, 0), (10 + i, 1 + i, 0), "stone") for i in range(12)], radius=4)
+    assert search(stair, (21, 13, 0)).path is not None
+
+
+def test_leading_to_is_the_way_against():
+    """Over rough ground: what leads to a cell is what has it as a neighbour."""
+    grid = rough_terrain(7)
+    space = GridSpace(grid, start=Vector(0, 1, 0))
+    cells = [Vector(x, y, z) for x in range(-6, 7) for z in range(-6, 7) for y in range(0, 6)]
+    states = [state for state in map(space.get_state_coords, cells) if state.is_reachable]
+    there = {(state.coords, to.coords) for state in states for to in space.neighbours_of(state.coords)}
+    back = {(state.coords, to.coords) for to in states for state in space.leading_to(to)}
+    inside = {state.coords for state in states}
+    there = {pair for pair in there if set(pair) <= inside}
+    back = {pair for pair in back if set(pair) <= inside}
+    assert len(there) > 200 and there == back

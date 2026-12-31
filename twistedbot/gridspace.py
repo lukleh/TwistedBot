@@ -115,6 +115,15 @@ class GridSpace:
             if self.can_go(base, to_state):
                 yield to_state
 
+    def leading_to(self, state):
+        """The cells from which the bot can go to this one."""
+        columns = [(i, j, k) for i, j in utils.adjacency for k in range(-2, MAX_FALL + 1)]
+        for i, j, k in [*columns, (0, 0, 1), (0, 0, -1)]:
+            from_state = self.get_state(state.x + i, state.y + k, state.z + j)
+            is_start = self.start is not None and from_state.coords == self.start
+            if (is_start or from_state.is_reachable) and self.can_go(from_state, state):
+                yield from_state
+
     def can_go(self, from_state, to_state):
         """Whether the bot can get to a neighbouring column, or up and down in the same one."""
         if not to_state.is_reachable:

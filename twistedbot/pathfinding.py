@@ -11,6 +11,8 @@ from .gridspace import GridSpace
 log = logbot.getlogger("ASTAR")
 
 NODES_PER_ITERATION = 50  # how much is done before others get a chance to run
+LOOKS_FROM_GOAL = 300  # cells, after which it checks whether the goal can be got to at all
+MAX_ENCLOSED = 1000  # cells; when so many lead to the goal it is not cut off
 
 
 def heuristics(a, b):
@@ -33,13 +35,16 @@ class AStar:
     """Iterate over it to search, others can run between the steps.
 
     After that `path` holds the coordinates from start to goal, or None. `closed` are the cells it has gone through;
-    when there is no path these are all that the bot can get to, unless the search `was_cut_off` by a limit.
+    when there is no path these are all that the bot can get to, unless the search `was_cut_off` by a limit, or ended
+    because only a few cells lead to the goal, such as on a branch, and the start is not among them.
     """
 
-    def __init__(self, grid, start, goals, avoid=(), both_ways=False, among=None, cost_of_water=config.COST_WATER):
+    def __init__(self, grid, start, goals, avoid=(), both_ways=False, among=None, cost_of_water=config.COST_WATER,
+                 needs_all=False):
         """The path leads to the goal that is the easiest to get to. Avoid has pairs of neighbouring cells between which
         the bot is not to go. Both_ways means only steps that the bot can also go back, not down where it cannot jump
-        up again. For the way of a mob, water costs nothing."""
+        up again. For the way of a mob, water costs nothing. Needs_all is for who wants to know all cells that the bot
+        can get to when there is no path."""
         self.graph = GridSpace(grid, start=start)
         self.start = start
         self.goals = frozenset(goals)
@@ -50,9 +55,10 @@ class AStar:
             max((start - goal).manhatan_size for goal in goals) * 2, config.PATHFIND_LIMIT))
         if among is not None:  # they are few, and the way can be long
             self.max_length = math.inf
+        self.needs_all = needs_all
         self.path = None
         self.closed = set()
-        self.was_cut_off = False
+        self.was_cut_off = self.is_enclosed = False
         self.cost_of_farmland, self.cost_of_water = config.COST_FARMLAND, cost_of_water
         self.has_spoiled = self.has_swum = False  # whether any step of the search costs more than its length for that
 
@@ -62,7 +68,8 @@ class AStar:
     def __iter__(self):
         t_start = time.monotonic()
         yield from self._search()
-        while self.was_cut_off and self.path is None and (self.has_swum or self.has_spoiled):
+        while (self.was_cut_off and not self.is_enclosed and self.path is None
+               and (self.has_swum or self.has_spoiled)):
             if self.has_swum:  # the ways around lakes are too long
                 self.cost_of_water = 0
             else:  # and those around fields
@@ -115,8 +122,29 @@ class AStar:
                 lengths[coords] = length
                 came_from[coords] = current
                 heapq.heappush(heap, (cost + self._estimate(coords), next(order), coords))
+            if len(closed) == LOOKS_FROM_GOAL and not self.needs_all:
+                yield from self._look_from_goal()
+                if self.is_enclosed:
+                    self.was_cut_off = True
+                    break
             if len(closed) % NODES_PER_ITERATION == 0:
                 yield
+
+    def _look_from_goal(self):
+        """Goes against the way of the bot. The search itself goes through all that is around the start before it ends
+        without a path, and that can take minutes."""
+        found, following = set(self.goals), list(self.goals)
+        while following:
+            if self.start in found or len(found) > MAX_ENCLOSED:
+                return
+            here = self.graph.get_state_coords(following.pop())
+            for state in self.graph.leading_to(here):
+                if state.coords not in found and (not self.both_ways or self.graph.can_go(here, state)):
+                    found.add(state.coords)
+                    following.append(state.coords)
+            if len(found) % NODES_PER_ITERATION == 0:
+                yield
+        self.is_enclosed = self.start not in found
 
     def _goals_text(self):
         return next(iter(self.goals)) if len(self.goals) == 1 else f"one of {len(self.goals)} cells"
