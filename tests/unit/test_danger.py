@@ -670,3 +670,13 @@ def test_does_not_run_far_from_zombies_that_it_does_not_see(field):
     run(field, 200)
     here = field.bot.bot_object.position
     assert field.bot.jobs.urgent is None and min(zombie.position.distance(here) for zombie in zombies) < 15
+
+
+def test_does_not_run_from_an_archer_that_its_blow_has_thrown_up(field):
+    """There is no cell in which it stands then. The bot had taken that for no way to it, and ran 60 blocks away."""
+    field.inventory.set_slot(0, 36, stack("iron_sword"))
+    skeleton = mob(field, "skeleton", 4.6, y=1.4)
+    run(field, 10)
+    skeleton.position = Vector(4.6, 1, 0.5)
+    run(field, 20)
+    assert field.bot.bot_object.position.distance(Vector(0.5, 1, 0.5)) < 2 and "attack" in blows(field)
