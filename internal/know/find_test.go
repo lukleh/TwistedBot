@@ -182,32 +182,33 @@ func TestStores(t *testing.T) {
 	}
 }
 
-// One wish at a time, for all things. No plan may take what is not there, which find looks at.
+// One wish at a time, for all things. No plan may take what is not there.
 func TestAllThings(t *testing.T) {
-	t.Parallel()
-	step := 1
-	if testing.Short() {
-		step = 10
-	}
-	can, planned := Obtainable(nil), 0
-	for i := 0; i < len(Things()); i += step {
-		wish := []Need{{Of: []Thing{Thing(i)}, Count: 1}}
-		plan := Quick(nil, wish)
-		if (plan != nil) != can(Thing(i)) {
-			t.Errorf("%s: plan %v, price %v", Thing(i), plan != nil, can(Thing(i)))
-		}
-		if plan != nil {
-			planned++
-			if err := plan.Check(&Now{}, wish); err != nil {
-				t.Errorf("%s: %v", Thing(i), err)
+	const parts = 4
+	for part := range parts {
+		t.Run("", func(t *testing.T) {
+			t.Parallel()
+			can, planned := Obtainable(nil), 0
+			for i := part; i < len(Things()); i += parts {
+				wish := []Need{{Of: []Thing{Thing(i)}, Count: 1}}
+				plan := Quick(nil, wish)
+				if (plan != nil) != can(Thing(i)) {
+					t.Errorf("%s: plan %v, price %v", Thing(i), plan != nil, can(Thing(i)))
+				}
+				if plan != nil {
+					planned++
+					if err := plan.Check(&Now{}, wish); err != nil {
+						t.Errorf("%s: %v", Thing(i), err)
+					}
+				}
 			}
-		}
-	}
-	if planned*step < 1500 {
-		t.Errorf("only %d plans", planned)
-	}
-	if n := broken.Load(); n != 0 {
-		t.Errorf("%d plans did not work on paper", n)
+			if planned*parts < 1500 {
+				t.Errorf("only %d plans", planned)
+			}
+			if n := broken.Load(); n != 0 {
+				t.Errorf("%d plans did not work on paper", n)
+			}
+		})
 	}
 }
 

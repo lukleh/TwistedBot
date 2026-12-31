@@ -19,6 +19,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EntityType;
@@ -34,6 +35,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.ConcretePowderBlock;
+import net.minecraft.world.level.block.DropExperienceBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.SuspiciousEffectHolder;
 import net.minecraft.world.level.block.WeatheringCopper;
@@ -75,6 +77,10 @@ public class Know {
             int light = 0;
             for (BlockState s : block.getStateDefinition().getPossibleStates()) {
                 light = Math.max(light, s.getLightEmission());
+            }
+            if (block instanceof DropExperienceBlock) {
+                IntProvider points = (IntProvider) read(DropExperienceBlock.class, "xpRange", block);
+                w.println("experience " + name(block) + " " + (points.minInclusive() + points.maxInclusive()) / 2.0);
             }
             if (light > 0) {
                 w.println("light " + name(block) + " " + light);

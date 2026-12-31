@@ -282,6 +282,8 @@ def amounts(game, name, modifiers, needs):
             count = clamped
         elif kind in ENCHANTS and name in ("book", "enchanted_book"):
             name, kinds = "enchanted_book", enchantments_of(game, kind, m)
+        elif kind == "set_potion" and name == "arrow":  # it stays a plain one that has the potion
+            continue
         elif kind == "set_potion":
             kinds = {strip(m["id"]): 1}
         elif kind not in KEEPS_THE_ITEM:

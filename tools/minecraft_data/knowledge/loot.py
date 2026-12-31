@@ -99,6 +99,9 @@ def digging(book, game, hands, source, found, blocks):
         kinds.pop("shears", None)
         with_silk = "silk" in kinds
         kinds.pop("silk", None)
+        points = float(dict(game.tables["experience"]).get(blocks[0], 0))
+        if points and not with_silk:
+            gives = gives | {"other:experience": points}
         if tool := hands.digging(blocks[0], with_silk, only):
             book.way("dig", gives, used(names), tool, *extra(kinds.items()), source=source)
 
@@ -115,8 +118,22 @@ def killing(book, hands, source, found, mob):
             book.way("lure", gives, used(name), there(killers(hands.game, killer)), *extra(kinds.items()),
                      ticks=costs.LURE, danger=hands.danger(mob), source=source)
             continue
+        if points := experience(hands.game, mob):
+            gives = gives | {"other:experience": points}
         book.way("kill", gives, used(name), hands.fighting(mob), *extra(kinds.items()), danger=hands.danger(mob),
                  source=source)
+
+
+# Points for who kills it, from the constructors of the classes. Those of Monster give 5 and animals 1 to 3.
+EXPERIENCE = {"blaze": 10, "guardian": 10, "elder_guardian": 10, "breeze": 10, "evoker": 10, "ravager": 20,
+              "piglin_brute": 20, "wither": 50, "ender_dragon": 12000, "vex": 3, "endermite": 3, "creaking": 0,
+              "slime": 2, "magma_cube": 2}
+OF_ANIMALS = {"creature", "water_creature", "water_ambient", "underground_water_creature", "axolotls"}
+
+
+def experience(game, mob):
+    kind = game.category[mob]
+    return EXPERIENCE.get(mob, 5 if kind == "monster" else 2 if kind in OF_ANIMALS else 0)
 
 
 def killers(game, name):

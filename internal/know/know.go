@@ -71,12 +71,29 @@ func (c *Condition) UnmarshalJSON(text []byte) error {
 
 // Facts are what is known about a thing beside the ways: what it is good for. Zero is for what does not apply.
 type Facts struct {
-	Stack      int     `json:"stack,omitempty"`
-	Durability int     `json:"durability,omitempty"` // uses, 0 for what does not wear out
-	Fuel       int     `json:"fuel,omitempty"`       // ticks of burning
-	Compost    float64 `json:"compost,omitempty"`    // chance to fill the composter by a layer
-	Food       int     `json:"food,omitempty"`       // what it fills
-	Saturation float64 `json:"saturation,omitempty"`
+	Stack      int      `json:"stack,omitempty"`
+	Durability int      `json:"durability,omitempty"` // uses, 0 for what does not wear out
+	Fuel       int      `json:"fuel,omitempty"`       // ticks of burning
+	Compost    float64  `json:"compost,omitempty"`    // chance to fill the composter by a layer
+	Food       int      `json:"food,omitempty"`       // what it fills
+	Saturation float64  `json:"saturation,omitempty"`
+	Armour     float64  `json:"armour,omitempty"`
+	Damage     float64  `json:"damage,omitempty"` // of one blow, by who holds it or by the mob
+	Health     float64  `json:"health,omitempty"`
+	Hostile    bool     `json:"hostile,omitempty"`
+	Light      int      `json:"light,omitempty"`
+	Hardness   float64  `json:"hardness,omitempty"` // below 0 nobody can break it
+	Effects    []Effect `json:"effects,omitempty"`  // for who eats, drinks or is hit by it
+	Highest    int      `json:"highest,omitempty"`  // level of an enchantment. Two of the same at an anvil give one more
+	Weight     int      `json:"weight,omitempty"`   // how often the enchantment is drawn, against the others
+	Says       string   `json:"says,omitempty"`     // what an effect or an enchantment does
+}
+
+// Effect that something gives, for so many ticks.
+type Effect struct {
+	Name  string `json:"name"`
+	Level int    `json:"level"`
+	Ticks int    `json:"ticks"`
 }
 
 type use struct {

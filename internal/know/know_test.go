@@ -2,6 +2,7 @@ package know
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -137,9 +138,9 @@ func TestFacts(t *testing.T) {
 		"item:coal":         {Stack: 64, Fuel: 1600},
 		"item:lava_bucket":  {Stack: 1, Fuel: 20000},
 		"item:bread":        {Stack: 64, Food: 5, Saturation: 6, Compost: 0.85},
-		"item:iron_pickaxe": {Stack: 1, Durability: 250},
+		"item:iron_pickaxe": {Stack: 1, Durability: 250, Damage: 4},
 	} {
-		if got := FactsOf(thing(t, name)); got != want {
+		if got := FactsOf(thing(t, name)); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %+v, it is %+v", name, got, want)
 		}
 	}

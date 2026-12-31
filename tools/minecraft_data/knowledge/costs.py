@@ -21,6 +21,15 @@ SHEAR = 30
 DANGER = {"creeper": 6, "skeleton": 6, "stray": 7, "bogged": 6, "parched": 6, "illusioner": 10, "blaze": 12, "ghast": 8,
           "witch": 8, "pillager": 8, "evoker": 20, "shulker": 10, "guardian": 15, "elder_guardian": 40, "wither": 100,
           "ender_dragon": 60, "breeze": 10, "warden": 400}
+BREW = 400  # known
+LOAD_STAND = 60  # to put in the bottles and what goes on top, and take them out
+ENCHANT = 60  # to use the table or the anvil
+TRADE = 40  # each click
+OTHER_VILLAGER = 400  # to give it another job, or to go to the next one
+LEVEL_UP = 6000  # some trades, and until it has its things again
+RESTOCK = 6000  # it sells everything twice or three times a day
+TAKES_JOB = 600
+BOOK_PRICE = 21  # emeralds for a book, from EnchantRandomlyFunction: 2 to 71 by level, and a cheap one is taken
 LURE = 1500  # a mob to a place, or two mobs to each other
 
 # ---- finding. All of these are guesses until the logbook says better.

@@ -168,7 +168,7 @@ func named(name string) (know.Thing, error) {
 	_, id, _ := strings.Cut(name, ":")
 	var like []string
 	for _, other := range know.Things() {
-		if strings.Contains(other, id) {
+		if strings.Contains(other, id) && (strings.Contains(name, "{") || !strings.Contains(other, "{")) {
 			like = append(like, other)
 		}
 	}
