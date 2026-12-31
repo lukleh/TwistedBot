@@ -52,7 +52,7 @@ func TestBreaksNothingWhenTheWorldHasChanged(t *testing.T) {
 		trip, isDone := &Trip{}, false
 		var failed *routine.Failed
 		y.alone(func(j *bot.Job) {
-			hands := func() *path.Hands { return newDigger(j.Bot).hands(ticksToCut(j.Bot)) }
+			hands := func() *path.Hands { return handsOf(j.Bot, tradeOf(j.Bot)) }
 			q := path.Query{Start: standsOn(j.Bot).cell, Out: mostPocket, Hands: hands()}
 			found := path.Find(context.Background(), j.Bot.Grid.Freeze(), q)
 			change(world)
@@ -165,10 +165,11 @@ func TestTicksToCut(t *testing.T) {
 			y.tick()
 			y.tick()
 		}
-		ticks := ticksToCut(y.Bot)
+		trade := tradeOf(y.Bot)
 		for block, isThere := range map[string]bool{"stone": true, "dirt": true, "oak_leaves": true, "oak_log": true, "obsidian": false, "sand": false} {
 			state := blocks.Of(testworld.State(block))
-			got, ok := ticks[state.BlockID]
+			got := trade.ticksToDig(state.BlockID, path.Stance{})
+			ok := !math.IsInf(got, 1)
 			if ok != isThere {
 				t.Error(tool, block, ok)
 			}
@@ -197,5 +198,19 @@ func TestWaterDoesNotRise(t *testing.T) {
 		if isEarth(&world.View, cell) {
 			t.Error("lava at", side)
 		}
+	}
+}
+
+// By the recordings: earth by hand takes 15 ticks on the ground, 75 under water or afloat, 375 with both.
+func TestDigsSlowerInWater(t *testing.T) {
+	d := onLot(t, testworld.Flat(), geom.Cell{Y: 1}, nil)
+	trade, dirt, stone := tradeOf(d.Bot), blocks.Of(testworld.State("dirt")).BlockID, blocks.Of(testworld.State("stone")).BlockID
+	for how, want := range map[path.Stance]float64{{}: 15, {UnderWater: true}: 75, {Afloat: true}: 75, {UnderWater: true, Afloat: true}: 375} {
+		if got := trade.ticksToDig(dirt, how) - ticksAround; got != want {
+			t.Errorf("%+v: %v and not %v", how, got, want)
+		}
+	}
+	if got := trade.ticksToDig(stone, path.Stance{UnderWater: true, Afloat: true}); !math.IsInf(got, 1) {
+		t.Error("not worth it:", got)
 	}
 }

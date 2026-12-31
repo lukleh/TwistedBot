@@ -18,27 +18,33 @@ import (
 )
 
 // digRule is that of the tests: earth, stone and leaves, when nothing falls down or flows in.
-func digRule(view *grid.View, c geom.Cell) float64 {
+func digRule(view *grid.View, c geom.Cell, how path.Stance) float64 {
 	for _, side := range []geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}} {
-		if beside := view.At(c.Add(side)); beside == blocks.Unknown || beside.FluidAmount > 0 {
+		if beside := view.At(c.Add(side)); beside == blocks.Unknown || beside.FluidAmount > 0 && side.Y >= 0 {
 			return math.Inf(1)
 		}
 	}
 	if view.At(c.Offset(0, 1, 0)).Name == "gravel" {
 		return math.Inf(1)
 	}
+	slower := 1.0
+	for _, is := range []bool{how.UnderWater, how.Afloat} {
+		if is {
+			slower *= 5
+		}
+	}
 	switch state := view.At(c); {
 	case state == blocks.Unseen || state.Name == "stone" || state.Name == "dirt":
-		return 20
+		return 20 * slower
 	case strings.HasSuffix(state.Name, "_leaves"):
-		return 14
+		return 14 * slower
 	}
 	return math.Inf(1)
 }
 
 func hands(hurt int) *path.Hands { return &path.Hands{Dig: digRule, Rock: 20, Hurt: hurt} }
 
-func mayNotDig(*grid.View, geom.Cell) float64 { return math.Inf(1) }
+func mayNotDig(*grid.View, geom.Cell, path.Stance) float64 { return math.Inf(1) }
 
 // ---- each way is right
 
@@ -106,8 +112,13 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 		if !slices.IsSortedFunc(w.Dig, func(a, b geom.Cell) int { return b.Y - a.Y }) {
 			return 0, fmt.Sprint("it does not begin at the top: ", w.Dig)
 		}
+		is := path.NewSpaceFrom(&world.View, a).At(a)
+		how := path.Stance{UnderWater: world.At(is.Middle().Offset(0, 1.62, 0).Cell()).IsWater, Afloat: !is.CanStand}
+		if how.Afloat && !is.Block.IsWater && len(w.Dig) > 0 {
+			return 0, fmt.Sprint("it works on a ladder at ", a)
+		}
 		for _, c := range w.Dig {
-			ticks := digRule(&world.View, c)
+			ticks := digRule(&world.View, c, how)
 			if len(world.At(c).Collision) == 0 || math.IsInf(ticks, 1) {
 				return 0, fmt.Sprintf("it digs %s at %v", world.At(c).Name, c)
 			}
@@ -123,7 +134,10 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 			hurt += w.Hurt
 			top := geom.BodyBox(geom.Vec{X: to.Middle().X, Y: from.FloorY, Z: to.Middle().Z}, geom.PlayerHeight, geom.PlayerRadius)
 			top.MinY = to.FloorY
-			if fall := from.FloorY - to.FloorY; int(math.Ceil(fall))-3 != w.Hurt || !to.IsReachable() || !world.IsFree(top) || a.X != b.X && a.Z != b.Z {
+			over := top // over the edge, also at an angle
+			over.MinY, over.MinX, over.MaxX = from.FloorY, min(over.MinX, from.Middle().X-0.2), max(over.MaxX, from.Middle().X+0.2)
+			over.MinZ, over.MaxZ = min(over.MinZ, from.Middle().Z-0.2), max(over.MaxZ, from.Middle().Z+0.2)
+			if fall := from.FloorY - to.FloorY; int(math.Ceil(fall))-3 != w.Hurt || !to.IsReachable() || !world.IsFree(top) || !world.IsFree(over) {
 				return 0, fmt.Sprintf("it falls %v from %v to %v for %d", fall, a, b, w.Hurt)
 			}
 		}
@@ -203,6 +217,22 @@ func TestEachWayIsPossibleBlockByBlock(t *testing.T) {
 	t.Logf("%d ways, %d blocks, %d points of health", found, dug, hurts)
 }
 
+// ---- in water
+
+// Afloat with its head over the water it digs out through the wall, five times slower. The last block it digs from the dry.
+func TestDigsAfloat(t *testing.T) {
+	pool := ground(2, fill(-9, 1, -9, 9, 5, 9, "dirt"), fill(0, 1, 0, 0, 5, 0, "obsidian"), fill(0, 1, 0, 0, 3, 0, "water"),
+		fill(0, 4, 0, 0, 5, 0, "air"))
+	q := path.Query{Start: cell(0, 3, 0), Goals: []geom.Cell{cell(2, 6, 0)}, Hands: hands(0)}
+	result := wants(t, path.Find(context.Background(), pool.Freeze(), q), path.Found)
+	if k := path.Check(&pool.View, q.Hands, result.Way, result.Work, 1, q.Return); k != len(result.Way) {
+		t.Errorf("the check says no to step %d", k)
+	}
+	if _, wrong := walks(pool, q, result); wrong != "" || result.Cost < 2*100/path.TicksPerBlock {
+		t.Error(wrong, "or it is not that quick:", result.Cost, result.Work)
+	}
+}
+
 // ---- against a search that keeps each world apart
 
 // dugCells are the cells of a small world that have been dug, one bit for each.
@@ -255,7 +285,7 @@ func exact(world *grid.View, q path.Query, limit float64, most int) float64 {
 				if view.At(c).IsAir {
 					continue
 				}
-				if math.IsInf(digRule(view.With(then), c), 1) {
+				if math.IsInf(digRule(view.With(then), c, path.Stance{}), 1) {
 					return
 				}
 				then[c], dug, price = blocks.Air, dug.with(c), price+20/path.TicksPerBlock

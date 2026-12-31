@@ -33,6 +33,8 @@ const (
 	mostWaysOut     = 5   // when something is in the way that it did not know
 	ticksAround     = 8   // to turn to a block, to wait for the answer of the server and for the next one
 	caughtAnewTicks = 200 // until it tries again to get out from the same cell
+	fullBreath      = 300 // ticks
+	breathingTicks  = 100 // until it has its breath again
 )
 
 var fallingEnds = []string{"sand", "gravel", "_powder", "anvil"}
@@ -49,7 +51,8 @@ func isEarth(view *grid.View, cell geom.Cell) bool {
 	})
 }
 
-// digger knows through what the bot may get out, as values for other threads.
+// digger knows through what the bot may get out, as values for other threads. The rest of what its hands can do is in
+// trade.
 type digger struct {
 	logs    grid.Places[int] // of trees
 	hanging []hanging
@@ -72,22 +75,64 @@ func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 		!isHeldBy(view, d.hanging, cell)
 }
 
-// hands for a search, with the ticks for each kind of block.
-func (d digger) hands(ticks map[int]float64) *path.Hands {
-	rock := ticks[stone.BlockID]
-	return &path.Hands{Rock: min(rock, mostDigTicks), Hurt: d.hurts, Dig: func(view *grid.View, cell geom.Cell) float64 {
-		if !d.canCut(view, cell) {
-			return math.Inf(1)
-		}
-		state := view.At(cell)
-		if state == blocks.Unseen { // most of what is hidden is stone
-			return rock
-		}
-		if price, ok := ticks[state.BlockID]; ok {
-			return price
-		}
+// trade is what the hands of the bot can do, with what it has. It does not change while the bot gets out of one place.
+type trade struct {
+	ticks     map[int]float64 // to dig each kind of block that it may dig, on dry ground
+	submerged float64         // the part of its speed that is left under water
+}
+
+func tradeOf(b *bot.Bot) *trade {
+	return &trade{ticksToCut(b), b.Body.Attributes.SubmergedMiningSpeed}
+}
+
+// ticksToDig a block of the kind, with looking at it and waiting for the server. Infinite when it is not worth it.
+func (t *trade) ticksToDig(number int, how path.Stance) float64 {
+	ticks, ok := t.ticks[number]
+	if !ok {
 		return math.Inf(1)
-	}}
+	}
+	if how.UnderWater {
+		ticks /= t.submerged
+	}
+	if how.Afloat {
+		ticks *= slowerAfloat
+	}
+	switch {
+	case !(ticks <= mostDigTicks):
+		return math.Inf(1)
+	case ticks <= 1: // the first click is enough
+		return ticksAround
+	}
+	return math.Ceil(ticks) + ticksAround
+}
+
+// handsOf the bot as it is now, for a search or to look again before a block.
+func handsOf(b *bot.Bot, t *trade) *path.Hands { return newDigger(b).hands(b, t) }
+
+func (d digger) hands(b *bot.Bot, t *trade) *path.Hands {
+	d.logs = maps.Clone(d.logs)
+	h := &path.Hands{Rock: min(t.ticksToDig(stone.BlockID, path.Stance{}), mostDigTicks), Hurt: d.hurts, Breath: breathOf(b),
+		Dig: func(view *grid.View, cell geom.Cell, how path.Stance) float64 {
+			if !d.canCut(view, cell) {
+				return math.Inf(1)
+			}
+			state := view.At(cell)
+			if state == blocks.Unseen { // most of what is hidden is stone
+				state = stone
+			}
+			return t.ticksToDig(state.BlockID, how)
+		}}
+	return h
+}
+
+// breathOf the bot, nil when it needs none.
+func breathOf(b *bot.Bot) *path.Breath {
+	for _, effect := range effectsForWater {
+		if _, ok := b.Status.Effects[effect]; ok {
+			return nil
+		}
+	}
+	return &path.Breath{Now: b.Status.Air(), Full: fullBreath}
 }
 
 // ticksToCut each kind of block that a digger can cut, with the tools that the bot has now.
@@ -96,7 +141,7 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 	for number := range gamedata.Blocks {
 		kind := &gamedata.Blocks[number]
 		if strings.HasSuffix(kind.Name, "_leaves") || isEarthOrStone(kind.Name) || b.IsInTag("block", "logs", number) {
-			out[number] = ticksOnGround(b, blocks.Of(kind.FirstState)) + ticksAround
+			out[number] = ticksOnGround(b, blocks.Of(kind.FirstState))
 		}
 	}
 	return out
@@ -115,21 +160,28 @@ func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket) }
 
 // getOutOf a place with fewer cells than that, to where there are at least as many.
 func getOutOf(j *bot.Job, size int) bool {
-	b, start := j.Bot, standsOn(j.Bot)
+	b := j.Bot
 	last := bot.State[caughtAt](b)
+	for waited := 0; !standsOn(b).found && waited < mostLandingTicks; waited++ { // the head of a swimmer goes up and down
+		j.Tick()
+	}
+	start := standsOn(b)
 	if !start.found || last.cell == start.cell && b.Ticks < last.until {
 		return false
 	}
 	defer j.Doing("get out of %v", start.cell)()
-	t, ticks := &Trip{}, ticksToCut(b)
+	t, trade := &Trip{}, tradeOf(b)
+	hands := func() *path.Hands { return handsOf(b, trade) }
 	for range mostWaysOut {
+		for waited := 0; waited < breathingTicks && !isUnderWater(b) && b.Status.Air() < fullBreath; waited++ {
+			j.Tick()
+		}
 		here := standsOn(b)
 		if !here.found {
 			break
 		}
-		d, view := newDigger(b), b.Grid.Freeze()
-		d.logs = maps.Clone(d.logs)
-		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: d.hands(ticks)}
+		view := b.Grid.Freeze()
+		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: hands()}
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
 		if found.Outcome == path.Found && len(found.Way) == 1 { // it is not caught
 			return here != start
@@ -138,20 +190,20 @@ func getOutOf(j *bot.Job, size int) bool {
 			leavesLog.Msg("I cannot get out of here: %v after %d cells", found.Outcome, found.Reached.Len())
 			break
 		}
-		if standsOn(b) != here {
+		if !isAt(b, here.cell) {
+			j.Tick()
 			continue
 		}
-		leavesLog.Msg("get out from %v to %v, through %s", here.cell, found.Way[len(found.Way)-1], whatIsCut(view, found.Work))
-		failed := routine.Try(func() {
-			t.walkAndWork(j, func() *path.Hands { return newDigger(b).hands(ticks) }, found.Way, found.Work)
-		})
+		leavesLog.Msg("get out from %v to %v, through %s", here.cell, found.Way[len(found.Way)-1],
+			whatIsCut(view, found.Work))
+		failed := routine.Try(func() { t.walkAndWork(j, hands, found.Way, found.Work) })
 		if failed == nil {
 			break
 		}
 		leavesLog.Msg("%s", failed.Detail)
 		j.Tick() // whatever is wrong, the world can be another one then
 	}
-	if standsOn(b) == start {
+	if isAt(b, start.cell) {
 		*last = caughtAt{start.cell, b.Ticks + caughtAnewTicks}
 		return false
 	}

@@ -295,6 +295,9 @@ func putOutFlames(j *bot.Job) {
 
 // ---- air
 
+// effectsForWater are those with which the bot needs no air.
+var effectsForWater = []string{"water_breathing", "conduit_power"}
+
 func isUnderWater(b *bot.Bot) bool { return b.Grid.At(b.Body.Eyes().Cell()).IsWater }
 
 // isShortOfAir is whether the bot has to go up now to come there in time. Near the air that is late, so what it does in
@@ -303,7 +306,7 @@ func isShortOfAir(b *bot.Bot) bool {
 	if !isUnderWater(b) {
 		return false
 	}
-	for _, effect := range []string{"water_breathing", "conduit_power"} {
+	for _, effect := range effectsForWater {
 		if _, ok := b.Status.Effects[effect]; ok {
 			return false
 		}

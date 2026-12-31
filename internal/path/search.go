@@ -134,7 +134,7 @@ func Find(ctx context.Context, view *grid.View, q Query) Result {
 	result := Result{Outcome: outcome, Reached: &Reach{s.isWhole, s}}
 	if outcome == Found {
 		result.Way, result.Back, result.Cost = s.wayTo(s.goal), s.back, s.records[s.goal].cost
-		if s.digging != nil {
+		if s.changing != nil {
 			result.Work = s.workOn(s.goal)
 		}
 	}
@@ -208,8 +208,8 @@ type search struct {
 	stepsBack  []*Place
 	usedByBack int
 
-	digging *digging // nil without hands
-	outside *outside // nil when it does not have to get out
+	changing *changing // nil without hands
+	outside  *outside  // nil when it does not have to get out
 }
 
 type box struct{ minX, maxX, minZ, maxZ int }
@@ -229,7 +229,7 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 		}
 	}
 	if s.space.from(q.Start); q.Hands != nil {
-		s.digging = newDigging(view, q.Hands, s.space.start)
+		s.changing = newChanging(view, q.Hands, s.space.start)
 	}
 	if len(q.Avoid) > 0 {
 		s.avoid = map[Step]bool{}
@@ -245,7 +245,7 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 	s.groups = map[[2]int]int{}
 	for _, c := range q.Goals {
 		id := s.idOf(c)
-		if id == 0 && s.digging != nil { // in rock. It gets its number when the bot can come there
+		if id == 0 && s.changing != nil { // in rock. It gets its number when the bot can come there
 			s.goals++
 			s.addBox(c)
 			continue
@@ -258,7 +258,7 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 		s.leading = append(s.leading, id)
 		s.addBox(c)
 	}
-	s.isLeading = s.goals > 0 && s.digging == nil // the look from the goals knows only the world as it is
+	s.isLeading = s.goals > 0 && s.changing == nil // the look from the goals knows only the world as it is
 	return s
 }
 
@@ -282,8 +282,8 @@ func (s *search) idOf(c geom.Cell) int32 {
 	if p := s.space.reachable(c); p != nil {
 		return p.id
 	}
-	if s.digging != nil {
-		return s.digging.inRock[c]
+	if s.changing != nil {
+		return s.changing.inRock[c]
 	}
 	return 0
 }
@@ -306,7 +306,7 @@ func (s *search) run() Outcome {
 		if s.ctx.Err() != nil {
 			return Cancelled
 		}
-		if s.digging != nil {
+		if s.changing != nil {
 			s.outside = newOutside(s.ctx, s.space.view, &s.query, pocket)
 			if s.query.MaxCells <= 0 { // the way out can begin at every side of it
 				s.limit += pocket.Len()
@@ -357,7 +357,7 @@ func (s *search) run() Outcome {
 			return s.end()
 		}
 	}
-	s.isWhole = s.digging == nil
+	s.isWhole = s.changing == nil
 	return s.end()
 }
 
@@ -366,7 +366,7 @@ func (s *search) hasGoals() bool { return s.goals > 0 || s.outside != nil && !s.
 
 // goOnFrom the place, by all steps that the bot can take there.
 func (s *search) goOnFrom(id int32) {
-	if s.digging != nil {
+	if s.changing != nil {
 		s.goOnWithHands(id)
 		return
 	}
@@ -407,7 +407,7 @@ func (s *search) end() Outcome {
 	if s.outside != nil && s.ctx.Err() != nil { // then it has left out what it could not look at
 		return Cancelled
 	}
-	if s.isUnsure || s.digging != nil {
+	if s.isUnsure || s.changing != nil {
 		return GaveUp
 	}
 	return NoWay

@@ -34,13 +34,13 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		t.walk(j, way[at:w.At]) // to the middle of the cell before it
 		at = w.At
 		from, to := way[at-1], way[at]
-		standStill(j)
-		if here := standsOn(b); !here.found || here.cell != from {
+		settle(j, from)
+		if !isAt(b, from) {
 			routine.Fail(routine.Moved, "I am not at %v any more", from)
 		}
 		check(at)
 		for _, cell := range w.Dig {
-			if failed := routine.Try(func() { digAway(j, hands, cell) }); failed != nil {
+			if failed := routine.Try(func() { digAway(j, hands, from, cell) }); failed != nil {
 				t.stuck(from, to, "%s", failed.Detail)
 			}
 		}
@@ -48,14 +48,15 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		if !isDown {
 			check(at)
 		}
-		if w.Hurt > 0 {
+		switch {
+		case w.Hurt > 0:
 			jumpDown(j, to)
-		} else if here := standsOn(b); !isDown || here.found && here.cell == from {
+		case !isDown || isAt(b, from):
 			t.step(j, stride{from: from, to: to, ahead: to})
 		}
 		land(j)
-		if here := standsOn(b); here.cell != to {
-			t.stuck(from, to, "I have come to %v and not to %v", here.cell, to)
+		if !isAt(b, to) {
+			t.stuck(from, to, "I have come to %v and not to %v", standsOn(b).cell, to)
 		}
 	}
 	t.walk(j, way[at:])
@@ -79,13 +80,18 @@ func jumpDown(j *bot.Job, cell geom.Cell) {
 	}
 }
 
-// digAway the block, with what is before it. It is all right when it has gone already.
-func digAway(j *bot.Job, hands func() *path.Hands, cell geom.Cell) {
+// digAway the block, with what is before it, from the cell. It is all right when it has gone already.
+func digAway(j *bot.Job, hands func() *path.Hands, from, cell geom.Cell) {
 	b := j.Bot
 	view := &b.Grid.View
-	mayDig := func(cell geom.Cell) bool { return !math.IsInf(hands().Dig(view, cell), 1) }
+	how, _ := path.NewSpaceFrom(view, from).At(from).Stance(view)
+	mayDig := func(cell geom.Cell) bool { return !math.IsInf(hands().Dig(view, cell, how), 1) }
+	var stay func() physics.Keys
+	if view.At(from).IsWater {
+		stay = func() physics.Keys { return keysToStay(b, from) }
+	}
 	for range mostCuts {
-		standStill(j)
+		settle(j, from)
 		if state := view.At(cell); len(state.Passage) == 0 && !state.IsHarmful {
 			return
 		}
@@ -96,7 +102,17 @@ func digAway(j *bot.Job, hands func() *path.Hands, cell geom.Cell) {
 		if !ok {
 			routine.Fail(routine.Blocked, "I cannot dig the block at %v", cell)
 		}
-		failed := routine.Try(func() { dig(j, hit.Cell, point, func() bool { return mayDig(hit.Cell) }) })
+		if tool := bestTool(b, hit.State); stay != nil && tool != "" && b.Inventory.Held().Name() != tool {
+			hold(j, tool) // it does not keep its place in the water meanwhile
+			continue
+		}
+		failed := routine.Try(func() {
+			if may := func() bool { return mayDig(hit.Cell) }; stay == nil {
+				dig(j, hit.Cell, point, may)
+			} else {
+				digFrom(j, hit.Cell, point, may, stay)
+			}
+		})
 		switch {
 		case failed == nil:
 			if hit.Cell == cell {
