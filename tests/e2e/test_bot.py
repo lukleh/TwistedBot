@@ -733,6 +733,20 @@ def test_runs_until_a_creeper_forgets_it(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_gets_far_from_zombies(bot, arena, commander, night):
+    """They follow from 35 blocks. It stopped 8 blocks away, and each time they were there again soon."""
+    arena(f"clear {BOT}")
+    for z in (-2.5, 0.5, 3.5):
+        summon(arena, "zombie", 7.5, z)
+    end = time.monotonic() + 45
+    while time.monotonic() < end:
+        assert arena.health() == 20
+        time.sleep(0.5)
+    assert mobs_of(arena) == 3
+    assert 1 <= bot.count("start: defend myself") + bot.count("else: defend myself") <= 2
+
+
+@pytest.mark.alone
 def test_sprints_away_from_a_creeper(bot, arena, commander, night):
     """The server lets it, and does not send it back."""
     arena(f"clear {BOT}")

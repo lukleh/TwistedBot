@@ -240,7 +240,10 @@ class Updates:
 
     def on_damage_event(self, eid, kind, attacker, direct, position):
         if eid == self.world.bot.eid:
-            self.world.bot.dangers.on_hit(self.world.entities.get_entity(attacker), self.world.game_ticks)
+            entity = self.world.entities.get_entity(attacker)
+            log.msg(f"hit by {entity.name if entity else 'nobody that I see'} at {entity.position if entity else '?'}, "
+                    f"I am at {self.world.bot.bot_object.position}, my health was {self.world.bot.status.health}")
+            self.world.bot.dangers.on_hit(entity, self.world.game_ticks)
 
     def on_set_entity_data(self, eid, data):
         entity = self.world.entities.get_entity(eid)
