@@ -124,14 +124,11 @@ def shorten(path, near):
     return path
 
 
-async def walk(job, path, avoid, is_wrong=None, sprints=False):
-    """Until something, asked before each step with the cells that are left, says that the way is wrong now."""
+async def walk(job, path, avoid):
     # The first step only gets the bot to the middle of the block it stands on.
-    for i, (start, target, following) in enumerate(zip(path[:1] + path, path, [*path[1:], None], strict=False)):
-        if is_wrong is not None and is_wrong(path[i:]):
-            return
+    for start, target, following in zip(path[:1] + path, path, [*path[1:], None], strict=False):
         try:
-            await walk_step(job, Step(job.world, start, target, following, sprints))
+            await walk_step(job, Step(job.world, start, target, following))
         except Failed as e:
             if e.reason is Reason.STUCK:
                 avoid.add((start, target))
@@ -271,4 +268,6 @@ class Step:
         elif self.is_on_ice:  # do not slide to the side
             direction = self.bot.physics.keys_to_stop_at(b_obj, x + self.step[0], z + self.step[1])
         b_obj.direction = direction
-        b_obj.is_sprinting = self.sprints and not self.has_to_brake
+        # not down a step: it would jump over what is narrow there, or into what is behind it
+        b_obj.is_sprinting = (self.sprints and not self.has_to_brake
+                              and self.target_state.platform_y >= self.start_state.platform_y)
