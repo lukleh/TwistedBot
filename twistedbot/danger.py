@@ -56,9 +56,10 @@ class Mob:
     can_fight: bool = True
     from_afar: float = 2  # what cannot come nearer than this to the bot is harmless
     is_neutral: bool = False  # until somebody hits it, or in the light
+    follows_far: bool = False  # the bot has to go on when it is further away than it would notice it
 
 
-ZOMBIE = Mob(3)
+ZOMBIE = Mob(3, safe=40, follows_far=True)  # it follows from 35
 SPIDER = Mob(2, health=16, height=0.9, width=1.4, is_neutral=True)
 ARCHER = Mob(4, height=1.99, notice=15, safe=20, from_afar=15)
 MOBS = {
@@ -104,7 +105,8 @@ class Dangers:
 
 def threats(world, extra=0, followers=()):
     """The mobs that are dangerous now with their kind, the nearest first. The followers are those from which the bot
-    runs away already and that it cannot fight: they come after it also when it does not see them."""
+    runs away already: they come after it further than it notices them, the worst ones also when it does not see
+    them."""
     body, now, found = world.bot.bot_object, world.game_ticks, []
     for entity in world.entities.entities.values():
         has_hit = world.bot.dangers.has_hit(entity, now)
@@ -115,7 +117,9 @@ def threats(world, extra=0, followers=()):
         if mob is None or entity.data.get("health", 1) <= 0:
             continue
         distance = entity.position.distance(body.position)
-        if entity in followers and distance <= mob.safe:
+        if entity in followers and distance <= mob.safe and (not mob.can_fight or (
+                not world.bot.dangers.is_harmless(entity, now)
+                and sees(world.grid, body.position_eyelevel, entity, mob))):
             found.append((distance, entity, mob))
             continue
         if distance > max(mob.notice, 16 * has_hit) + extra or mob.is_neutral and not is_angry:
@@ -200,7 +204,7 @@ async def defend(job):
         if can_win(job.world, enemies):
             await fight(job, *enemies[0], enemies)
         else:
-            followers.update(entity for entity, mob in enemies if not mob.can_fight)
+            followers.update(entity for entity, mob in enemies if not mob.can_fight or mob.follows_far)
             before = job.world.game_ticks
             await get_away(job, enemies, followers)
             if job.world.game_ticks != before:  # no stop between two parts of the way
