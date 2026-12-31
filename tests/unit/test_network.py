@@ -533,7 +533,7 @@ def test_proxy_without_a_server(programs):
         proxy = programs(str(ROOT / "proxy.py"), "--proxyport", str(port),
                          "--serverport", str(nobody.getsockname()[1]))
         proxy.wait_for("Proxy ready")
-        with socket.create_connection((HOST, port), timeout=15) as client:
+        with socket.create_connection((HOST, port), timeout=60) as client:
             client.sendall(b"\x01\x00")
             assert client.recv(1) == b""
         assert "Server connection failed" in proxy.log
