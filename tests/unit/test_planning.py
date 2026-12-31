@@ -284,12 +284,13 @@ def test_a_sword_before_a_stock(field):  # noqa: F811
     assert next_steps(field) == ["get more logs 5", "craft oak_planks 20"]  # quicker than 20 of earth
     give(field, {**DONE, "beef": 10, "white_bed": 1, "crafting_table": 1, "dirt": 20})
     steps = next_steps(field)
-    assert "craft at my table stone_pickaxe 1" in steps and not any("torch" in step or "log" in step for step in steps)
+    assert "craft at my table stone_pickaxe 1" in steps and not any("torch" in step or "iron" in step for step in steps)
 
 
 def test_goes_on_with_the_next_goal_when_there_is_no_way_to_a_basic_one(field):  # noqa: F811
     give(field, {**DONE, "beef": 10, "dirt": 20})
-    later = {step.key: 10 ** 6 for step in make(field, ["bed"]).steps}
+    later = {step.key: 10 ** 6 for step in make(field, ["bed"]).steps if "wool" in str(step) or "explore" in str(step)}
+    assert later
     steps = next_steps(field, later)
     assert steps and not any("bed" in step or "wool" in step for step in steps)
 
