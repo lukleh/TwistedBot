@@ -309,8 +309,9 @@ def result_of(world, step):
 @need
 def night_alone(world):
     """Whatever it is doing."""
-    is_time = is_evening(world.day_clock) if can_build_room(world) else is_dark(world.day_clock)
-    return spend_night if is_alone(world) and world.dimension.name == "overworld" and is_time else None
+    if not is_evening(world.day_clock) or world.dimension.name != "overworld" or not is_alone(world):
+        return None
+    return spend_night if is_dark(world.day_clock) or can_build_room(world) else None
 
 
 def can_build_room(world):

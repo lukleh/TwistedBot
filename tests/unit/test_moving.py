@@ -27,6 +27,7 @@ class FakeWorld:
     def __init__(self, grid):
         self.grid = grid
         self.game_ticks = 0
+        self.commander = SimpleNamespace(entity=None, game_mode="survival")
         self.bot = BotEntity(self, "bot")
         self.dimension, self.day_clock = SimpleNamespace(name="overworld"), DayClock()
 
