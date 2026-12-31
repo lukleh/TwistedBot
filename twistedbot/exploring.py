@@ -4,10 +4,10 @@ import heapq
 import itertools
 import math
 
-from . import logbot
+from . import config, logbot
 from .gridspace import GridSpace
 from .jobs import Failed, Reason, skill
-from .moving import walk
+from .moving import get_free, walk
 from .pathfinding import edge_cost
 
 log = logbot.getlogger("EXPLORING")
@@ -46,6 +46,7 @@ async def explore(job):
 
 
 async def way_to_new_place(job, places):
+    await get_free(job)
     start = job.world.grid.standing_on(job.body.aabb)
     if start is None:
         raise Failed(Reason.MOVED, "in the air")
@@ -71,7 +72,7 @@ async def way_to_farthest(job, start, places, comes_back=True):
         if here.can_stand and not here.block.is_water and gain >= MIN_GAIN and gain > most:
             best, most = current, gain
         for state in space.neighbours_of(current):
-            total = cost + edge_cost(current, state.coords)
+            total = cost + edge_cost(current, state.coords) + config.COST_WATER * state.block.is_water
             if total < costs.get(state.coords, math.inf) and (not comes_back or space.can_go(state, here)):
                 costs[state.coords], came_from[state.coords] = total, current
                 heapq.heappush(heap, (total, next(order), state.coords))

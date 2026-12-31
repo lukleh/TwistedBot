@@ -5,10 +5,11 @@ from builder import fill
 from fakes import stack
 from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
-from test_hunting import animal, run
+from test_hunting import animal
 
 from twistedbot import living
-from twistedbot.jobs import Failed, Reason
+from twistedbot.jobs import Failed, Reason, skill
+from twistedbot.utils import Vector
 
 NIGHT, NOON = 14000, 6000
 
@@ -126,12 +127,22 @@ def test_rotten_flesh_is_no_food(field):  # noqa: F811
     assert living.food_of(field) == 6
 
 
-def test_takes_its_bed_with_it(field, monkeypatch):  # noqa: F811
-    """Also when a mob has driven it away from there. Without that it would look for sheep again."""
-    fill(field.grid, (9, 1, 0), (9, 1, 0), "red_bed", part="foot", facing="east")
-    field.bot.placed_bed = Vector(9, 1, 0)
+@skill("get a bed for the test")
+async def get_bed(job):
+    await living.get_bed(job)
 
-    async def test(job):
-        await living.get_bed(job)
-    run(field, test)
+
+def test_takes_its_bed_with_it(field):  # noqa: F811
+    """Also when a mob has driven it away from there. Without that it would look for sheep again."""
+    fill(field.grid, (9, 1, 0), (9, 1, 0), "red_bed", part="foot", facing="east", occupied="false")
+    field.bot.placed_bed = Vector(9, 1, 0)
+    field.bot.jobs.order("get a bed for the test")
+    play(field, DiggingServer(field), 400)
     assert field.grid.get_state(9, 1, 0).is_air and field.bot.placed_bed is None
+
+
+def test_forgets_a_bed_that_is_gone(field):  # noqa: F811
+    field.bot.placed_bed = Vector(900, 1, 0)
+    field.bot.jobs.order("get a bed for the test")
+    play(field, DiggingServer(field), 100)
+    assert field.bot.placed_bed is None and "too few sheep" in field.bot.jobs.history[-1].detail
