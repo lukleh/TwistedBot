@@ -76,6 +76,19 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
 - [x] "there is no way" is an answer of the graph, for everything that is loaded
 - [x] when a block changes, its section is forgotten, and divided again only when a search comes there
 - [ ] the ways that the bot has walked stay in the graph when the chunks are gone
+- [ ] in Go: a mesh in pieces, one for each 16x16x16 blocks. A piece has the places where the bot can stand, joined to
+      areas in which it can get from each place to each other, and the ways out to the neighbours with their price.
+      One-way steps, such as a fall of three blocks, are one-way links
+- [ ] a piece is made on another thread when the bot has seen its blocks, and made again only when a block in it or at its
+      border changes, or more of it is seen. Then its links to the neighbours are made again too
+- [ ] when the chunk is unloaded, the piece stays, marked as "as it was then". So a way can lead through land that is not
+      loaded. It is checked when the chunk comes back. How many to keep is a limit; saving to a file only if it pays
+- [ ] a search goes over the areas first and then finds the exact steps, a piece at a time while the bot walks. The exact
+      search stays the judge, with its prices for doors, danger and the way back; the mesh only says where to look
+- [ ] "no way" comes from the mesh without a search. For ore, trees and animals too: only those in an area that the bot can get to
+- [ ] an area with an edge to unseen blocks is a place to explore
+- [ ] measured with the recorded searches and the natural rounds: the same ways, or at most a few percent longer, and less
+      time for the long and the failing ones. Without that gain it does not go in
 
 ## While something is under way
 
