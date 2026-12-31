@@ -1605,7 +1605,7 @@ def test_lives_alone(bot, arena, commander, morning):
     commander.say("live")
     wait_until(lambda: held(arena, "wooden_sword") and held(arena, "wooden_axe"), 150, "the bot has its tools")
     wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
-    assert held(arena, "crafting_table") == 1
+    wait_until(lambda: held(arena, "crafting_table") == 1, 20, "it has taken its table with it")
     arena("time set 13500")
     wait_until(lambda: is_closed_in(arena), 90, "it is in its hut")
     commander.say("stop")
