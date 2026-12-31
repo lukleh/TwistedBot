@@ -1582,6 +1582,21 @@ def test_goes_for_logs_only_where_it_can_get_back(bot, arena, commander, depth, 
         wait_until(lambda: arena.distance(9, 4) < 4, 30, "the bot follows down")
 
 
+def test_comes_down_from_a_ledge_for_a_log_on_the_ground(bot, arena, commander):
+    """It cannot get back up, but from the ground it can get to the log and to the commander."""
+    y = FLOOR
+    bot.teleports += 2
+    arena(f"clear {COMMANDER}", f"tp {BOT} ~0.5 {y} -5.5")  # so that nothing is built where it stands
+    time.sleep(0.5)
+    arena(f"fill ~-1 {y} -1 ~1 {y + 2} 1 stone")
+    time.sleep(0.5)  # until the bot has the blocks that it is to stand on
+    arena(f"tp {BOT} ~0.5 {y + 3} 0.5")
+    arena(f"summon item ~6.5 {y} 0.5 {{Item:{{id:oak_log}},PickupDelay:10}}")
+    time.sleep(0.5)
+    answer(commander, commander.say("bring 1 logs"), "bring 1 logs finished", 40)
+    wait_until(lambda: logs_of(arena, COMMANDER) == 1, 10)
+
+
 def test_log_that_was_replaced_on_the_way(bot, arena, commander):
     y = FLOOR
     arena(f"clear {COMMANDER}", f"fill ~11 {y + 3} 4 ~13 {y + 5} 6 oak_leaves[distance=1]",

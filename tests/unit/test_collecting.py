@@ -1303,6 +1303,55 @@ def test_says_that_the_logs_have_fallen_where_it_does_not_go(world, server):
     assert world.bot.bot_object.position.y == 3
 
 
+def lying_logs(world):
+    return sum(e.data["item"].count for e in world.entities.entities.values() if e.name == "item" and "item" in e.data)
+
+
+def tall_trees_below_an_edge(world, commander, places=(0, 5)):
+    step_down(world, 6, 2)
+    for z in places:
+        tree(world.grid, 7, z, height=7)
+    world.bot.bot_object.set_xyz(0.5, 3, 0.5)
+    world.commander.entity.position = Vector(*commander)
+
+
+@pytest.mark.parametrize("commander", [-3.5, -12.5])
+def test_comes_down_from_a_ledge_for_logs_on_the_ground(world, server, commander):
+    """There are no trees. From the farther commander it does not see the log any more."""
+    fill(world.grid, (-1, 1, -1), (1, 3, 1), "stone")
+    server.drop("oak_log", Vector(6.5, 1, 0.5))
+    world.bot.bot_object.set_xyz(0.5, 4, 0.5)
+    world.commander.entity.position = Vector(commander, 1, 0.5)
+    assert bring(world, server, 1).reason is None
+
+
+def test_many_logs_that_have_fallen_where_it_does_not_go_are_not_gone(world, server):
+    tall_trees_below_an_edge(world, (-3.5, 3, 0.5))
+    outcome = bring(world, server, 3)
+    lying = lying_logs(world)
+    assert lying == len(logs_broken(server)) == collecting.MAX_MISSING + 1  # it does not cut more and more of them
+    assert f"{lying} logs lie where I cannot get to, or not back" in outcome.detail and "gone" not in outcome.detail
+    assert world.bot.bot_object.position.y == 3
+
+
+def test_says_how_many_are_gone_and_how_many_lie_there(world, server):
+    drop, number = server.drop, itertools.count()
+    server.drop = lambda *args: next(number) % 3 and drop(*args)
+    tall_trees_below_an_edge(world, (-3.5, 3, 0.5))
+    outcome = bring(world, server, 3)
+    assert lying_logs(world) == 6 and "of the 9 logs that I have cut 3 are gone" in outcome.detail
+    assert "6 logs lie where I cannot get to, or not back" in outcome.detail
+
+
+@pytest.mark.parametrize("commander,held", [(12.5, 0), (28.5, 0), (28.5, 1)])
+def test_comes_down_for_many_logs_that_it_has_cut_from_a_ledge(world, server, commander, held):
+    """With a stack to put them on it cuts many before it tries to pick them up. It goes back for all of them."""
+    if held:
+        world.inventory.set_slot(0, 20, stack("oak_log", held))
+    tall_trees_below_an_edge(world, (commander, 1, 0.5), (0, 17, 20))
+    assert bring(world, server, 21 + held, ticks=12000).reason is None
+
+
 def test_goes_a_long_way_back(world, server):
     """Longer than what the search looks at. The bot has come so far from one tree to the next."""
     for x, start, end in ((4, -32, 25), (10, -25, 31), (16, -32, 25)):

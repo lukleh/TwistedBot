@@ -288,7 +288,8 @@ async def collect(job, wanted, count, meeting_place):
 
 async def collect_from(job, wanted, count, blocks, meeting_place):
     lost = set()  # drops that the bot cannot pick up
-    out_of_reach = []  # those of them that lie where it cannot get to
+    out_of_reach = set()  # those of them that lie where it cannot get to
+    known = {}  # all that it is not to forget when they are far
     has_come = False
     failures = lost_in_a_row = gained = 0
     held = wanted.held()
@@ -300,31 +301,33 @@ async def collect_from(job, wanted, count, blocks, meeting_place):
         gained += max(0, held - before)
         if not wanted.has_room():
             raise Failed(Reason.REFUSED, f"I have {held} and no room for more {wanted.name}")
-        drops = [e for e in job.world.entities.near(job.body.position, DROPS_DISTANCE)
-                 if e.eid not in lost and e.name == "item" and e.data.get("item") and wanted.is_item(e.data["item"])
-                 and wanted.has_room_for(kind_of(e.data["item"]), Counter())]
+        near = {e.eid: e for e in job.world.entities.near(job.body.position, DROPS_DISTANCE)}
+        there = [e for e in (near | known).values() if job.world.entities.get_entity(e.eid) is e
+                 and e.name == "item" and e.data.get("item") and wanted.is_item(e.data["item"])]
+        drops = [e for e in there if e.eid not in lost and wanted.has_room_for(kind_of(e.data["item"]), Counter())]
         blocks.lying = Counter()
         for e in drops:
             blocks.lying[kind_of(e.data["item"])] += e.data["item"].count
         missing = blocks.cut - gained - blocks.lying.total()
-        if missing > max(MAX_MISSING, gained):
-            raise Failed(Reason.REFUSED, f"I have {held}, and of the {blocks.cut} {wanted.name} that I have cut "
-                                         f"{missing} are gone")
-        is_enough = held + sum(e.data["item"].count for e in drops) >= count
+        left = sum(e.data["item"].count for e in there if e.eid in out_of_reach)
+        those = f". {left} {wanted.name} lie where I cannot get to, or not back" if left else ""
+        is_too_much = missing > max(MAX_MISSING, gained)  # it would only cut more for nothing
+        is_enough = held + blocks.lying.total() >= count
         try:
             # what lies here would be too far from another tree
-            if not is_enough:
+            if not is_enough and not is_too_much:
                 nearest = await blocks.remaining()
                 if not (drops and blocks.are_far(nearest)) and await blocks.dig_next(nearest):
                     failures = 0
                     continue
-            if drops:
+            if drops and not is_too_much:
                 try:
                     await pick_up(job, drops[0])
                 except Failed as e:
                     lost.add(drops[0].eid)
+                    known[drops[0].eid] = drops[0]
                     if e.reason is Reason.NO_PATH:  # that says nothing about the others
-                        out_of_reach.append(drops[0])
+                        out_of_reach.add(drops[0].eid)
                         log.msg(e.detail)
                         continue
                     lost_in_a_row += 1
@@ -338,17 +341,22 @@ async def collect_from(job, wanted, count, blocks, meeting_place):
             log.msg(e.detail)
             await job.wait(PAUSE)
             continue
-        left = sum(e.data["item"].count for e in out_of_reach if job.world.entities.get_entity(e.eid) is e)
-        those = f". {left} {wanted.name} lie where I cannot get to, or not back" if left else ""
+        if (left or blocks.unreachable and not is_too_much) and not has_come and await come_down(job, meeting_place):
+            has_come = True
+            known.update((e.eid, e) for e in there)
+            failures = lost_in_a_row = 0
+            lost.clear()
+            out_of_reach.clear()
+            blocks.forget_area()
+            continue
+        if is_too_much:
+            gone = blocks.cut - gained - sum(e.data["item"].count for e in there)
+            what = f"{gone} are gone" if gone > 0 else f"I did not get {missing}"
+            raise Failed(Reason.REFUSED, f"I have {held}, and of the {blocks.cut} {wanted.name} that I have cut "
+                                         f"{what}{those}")
         if blocks.trees.keys() - blocks.unreachable:
-            raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
+            raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see{those}")
         if blocks.unreachable:
-            if not has_come and await come_down(job, meeting_place):
-                has_come = True
-                lost.clear()
-                out_of_reach.clear()
-                blocks.forget_area()
-                continue
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see, "
                                          f"or not back{those}")
         raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}{those}")
