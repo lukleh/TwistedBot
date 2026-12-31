@@ -10,7 +10,8 @@ PROXY_PORT = 25600 + WORKER
 
 
 def start_proxy(*args, serverport=PORT):
-    proxy = Process([sys.executable, "proxy.py"], "--serverport", str(serverport), "--proxyport", str(PROXY_PORT), *args)
+    program = [sys.executable, "proxy.py"]
+    proxy = Process(program, "--serverport", str(serverport), "--proxyport", str(PROXY_PORT), *args)
     proxy.wait_for("Proxy ready")
     return proxy
 
