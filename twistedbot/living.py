@@ -1,0 +1,239 @@
+"""Living alone, without an order for every step: a fixed list of what the bot wants to have, always the first that it
+does not have yet. It looks for a place with trees or animals when it sees none. At night it sleeps or stays in a hut.
+
+This is a routine and not a plan. What it needs is written here, and it does not learn.
+"""
+
+from collections import Counter
+from dataclasses import dataclass
+
+from . import gamedata, logbot
+from .collecting import collect, pick_up, source_of
+from .crafting import craft
+from .exploring import explore
+from .hunting import COLOURS, MEAT, is_wild
+from .jobs import Failed, Reason, need, skill
+from .shelter import stay
+from .sleeping import BEDS, is_dark, own_bed, place_for_bed, sleep
+from .using import break_block, place
+
+log = logbot.getlogger("LIVING")
+
+NAME = "live alone"
+TABLE = "crafting_table"
+WOODS = [name.removesuffix("_planks") for name in gamedata.ITEM_IDS if name.endswith("_planks")]
+LOGS = {name: f"{wood}_planks" for wood in WOODS for name in (f"{wood}_log", f"{wood}_stem")
+        if name in gamedata.ITEM_IDS}
+PLANKS = 4  # from a log
+FOR_HUT = 10  # planks
+FOR_TOOLS = 12  # planks: the table 4, sticks 2, the sword 2, the axe 3, and one that is left
+LOGS_AT_ONCE = 6
+STICKS = 4
+WOOL = 3  # for a bed, of one colour
+ENOUGH_FOOD = 24  # what it fills, of the 20 that a player has
+MEAT_AT_ONCE = 3
+SEARCHES = 3  # legs of a way to another place, before it looks at the rest of the list
+LATER = 1200  # ticks until it tries again what did not work
+REST = 100  # ticks, when it has everything
+WAIT_FOR_DROPS = 15
+DROPS_NEAR = 5  # blocks
+
+
+@dataclass(frozen=True)
+class Goal:
+    name: str
+    is_met: object  # from the world
+    reach: object  # an async function that gets the job
+
+
+# ---- what it has
+
+def counts_of(world):
+    counts = Counter()
+    for _, item in world.inventory.occupied_slots():
+        counts[item.name] += item.count
+    return counts
+
+
+def planks_of(counts):
+    """Also those that are still logs."""
+    return sum(PLANKS * counts[name] + counts[planks] * name.endswith(("_log", "_stem")) for name, planks in LOGS.items())
+
+
+def food_of(world):
+    return sum(item.count * item.get("food")[0] for _, item in world.inventory.occupied_slots()
+               if item.get("food") and item.name != "rotten_flesh")
+
+
+def has_tools(world):
+    counts = counts_of(world)
+    return all(any(name.endswith(kind) for name in counts) for kind in ("_sword", "_axe"))
+
+
+def has_wood(world):
+    return planks_of(counts_of(world)) >= FOR_HUT + FOR_TOOLS * (not has_tools(world))
+
+
+# ---- how it gets that
+
+async def get(job, what, more):
+    wanted, source = source_of(job.world, what)
+    await collect(job, wanted, wanted.held() + more, source)
+
+
+async def get_wood(job):
+    await get(job, "logs", LOGS_AT_ONCE)
+
+
+async def get_food(job):
+    await get(job, MEAT, MEAT_AT_ONCE)
+
+
+async def make_planks(job, count):
+    """So many in all. Of the logs, whatever trees they are from."""
+    for name, planks in LOGS.items():
+        counts = counts_of(job.world)
+        missing = count - sum(counts[planks] for planks in set(LOGS.values()))
+        if missing <= 0:
+            return
+        if counts[name]:
+            await craft(job, planks, min(missing, PLANKS * counts[name]))
+
+
+async def make_tools(job):
+    await make_planks(job, FOR_TOOLS)
+    if counts_of(job.world)["stick"] < STICKS:
+        await craft(job, "stick", STICKS)
+
+    async def make(coords):
+        for kind in ("wooden_sword", "wooden_axe"):
+            if not counts_of(job.world)[kind]:
+                await craft(job, kind, 1, coords)
+    await at_table(job, make)
+
+
+async def at_table(job, make):
+    """Places a crafting table, makes something there and takes the table with it again."""
+    if not counts_of(job.world)[TABLE]:
+        await make_planks(job, PLANKS)
+        await craft(job, TABLE, 1)
+    coords = place_for_bed(job.world)
+    if coords is None:
+        raise Failed(Reason.NOT_FOUND, "there is no room for my crafting table")
+    await place(job, TABLE, coords)
+    try:
+        await make(coords)
+    finally:
+        await take(job, coords, {TABLE})
+
+
+async def take(job, coords, names):
+    """What the bot has placed itself."""
+    if job.world.grid.get_state(*coords.tuple).name not in names:
+        return
+    await break_block(job, coords)
+    await job.wait(WAIT_FOR_DROPS)
+    for entity in job.world.entities.near(coords, DROPS_NEAR):
+        if entity.name == "item" and entity.data.get("item") and entity.data["item"].name in names:
+            await pick_up(job, entity)
+
+
+def wool_to_get(world):
+    """The colour of which the bot has the most, or that of the sheep it sees. None without any."""
+    held = counts_of(world)
+    in_sight = Counter(COLOURS[entity.data.get("wool", 0) & 15] for entity in world.entities.entities.values()
+                       if entity.name == "sheep" and is_wild(entity) and not entity.data.get("wool", 0) & 16)
+    enough = [colour for colour in COLOURS if held[f"{colour}_wool"] + in_sight[colour] >= WOOL]
+    return max(enough, key=lambda colour: held[f"{colour}_wool"], default=None)
+
+
+async def get_bed(job):
+    colour = wool_to_get(job.world)
+    if colour is None:
+        raise Failed(Reason.NOT_FOUND, "I see too few sheep of one colour for a bed")
+    wool = f"{colour}_wool"
+    missing = WOOL - counts_of(job.world)[wool]
+    if missing > 0:
+        await get(job, wool, missing)
+    await make_planks(job, WOOL)
+    await at_table(job, lambda coords: craft(job, f"{colour}_bed", 1, coords))
+
+
+GOALS = [
+    Goal("wood", has_wood, get_wood),
+    Goal("tools", has_tools, make_tools),
+    Goal("food", lambda world: food_of(world) >= ENOUGH_FOOD, get_food),
+    Goal("a bed", own_bed, get_bed),
+]
+
+
+# ---- the night
+
+@need
+def night_alone(world):
+    """Whatever it is doing."""
+    command = world.bot.jobs.command
+    is_alone = command is not None and command.skill.name == NAME
+    return spend_night if is_alone and world.dimension.name == "overworld" and is_dark(world.day_clock) else None
+
+
+async def spend_night(job):
+    if own_bed(job.world) is not None:
+        try:
+            return await sleep_in_own_bed(job)
+        except Failed as e:
+            log.msg(e.detail)
+    if is_dark(job.world.day_clock):
+        await make_planks(job, FOR_HUT)
+        await stay(job)
+
+
+async def sleep_in_own_bed(job):
+    name = own_bed(job.world)
+    try:
+        await sleep(job)
+    finally:
+        await take_bed(job, name)
+
+
+async def take_bed(job, name):
+    """The one that it has placed. It is not in the inventory then."""
+    if own_bed(job.world) is not None:
+        return
+    here = job.world.grid.standing_on(job.body.aabb)
+    cells = [here.offset(dx, dy, dz) for dx in range(-3, 4) for dz in range(-3, 4) for dy in (0, -1, 1)] if here else []
+    coords = next((cell for cell in cells if job.world.grid.get_state(*cell.tuple).name == name), None)
+    if coords is not None:
+        await take(job, coords, BEDS)
+
+
+# ---- the day
+
+@skill(NAME, title=lambda world: "live on my own")
+async def live(job):
+    later = {}  # goals that did not work: until which tick it does the others
+    while True:
+        await job.look_after_itself()
+        now = job.world.game_ticks
+        goal = next((goal for goal in GOALS if later.get(goal, 0) <= now and not goal.is_met(job.world)), None)
+        if goal is None:
+            await job.wait(REST)
+            continue
+        log.msg(f"next: {goal.name}")
+        try:
+            await look_for(job, goal)
+        except Failed as e:
+            log.msg(f"{goal.name}: {e.detail}")
+            later[goal] = job.world.game_ticks + LATER
+
+
+async def look_for(job, goal):
+    """Here, or some way from here."""
+    for search in range(SEARCHES + 1):
+        try:
+            return await goal.reach(job)
+        except Failed as e:
+            if search == SEARCHES or e.reason not in (Reason.NOT_FOUND, Reason.NO_PATH):
+                raise
+            log.msg(e.detail)
+        await explore(job)
