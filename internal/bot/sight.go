@@ -101,6 +101,12 @@ func (b *Bot) blocksChanged(changes []protocol.BlockChange) {
 	for _, change := range changes {
 		b.sent.Change(change.Cell, change.State)
 	}
+	if b.Grid != b.known {
+		for _, change := range changes {
+			b.Grid.Change(change.Cell, change.State)
+		}
+		return
+	}
 	b.changed = true
 	eyes := b.Body.Eyes()
 	for _, change := range changes {
