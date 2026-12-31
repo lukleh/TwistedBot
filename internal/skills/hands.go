@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"math"
+	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -41,21 +42,35 @@ type touch struct {
 // asked again right before the click, and also on other threads.
 type finder func(view *grid.View, eyes geom.Vec) (touch, bool)
 
-// onBlock is to use the block.
+// onBlock is to use the block, or to dig it.
 func onBlock(cell geom.Cell) finder {
 	return func(view *grid.View, eyes geom.Vec) (touch, bool) {
-		if distanceToBlock(eyes, cell) > reachDistance {
-			return touch{}, false
-		}
-		for _, aim := range aims {
-			point := cell.Vec().Add(aim)
-			way := point.Sub(eyes)
-			if hit, ok := view.Ray(eyes, way, min(1, reachDistance/way.Size()), false); ok && hit.Cell == cell {
-				return touch{cell, faceOf(eyes, cell), point}, true
-			}
-		}
-		return touch{}, false
+		hit, point, ok := aimAt(view, eyes, cell, nil)
+		return touch{hit.Cell, faceOf(eyes, cell), point}, ok
 	}
+}
+
+// aimAt is where to look to hit the block, or what the bot may break before it: the block that is hit and the point.
+// False when it is too far, or something else is in the way.
+func aimAt(view *grid.View, eyes geom.Vec, cell geom.Cell, mayBreak func(grid.Block) bool) (hit grid.Block, point geom.Vec, ok bool) {
+	if distanceToBlock(eyes, cell) > reachDistance {
+		return hit, point, false
+	}
+	for _, aim := range aims {
+		at := cell.Vec().Add(aim)
+		way := at.Sub(eyes)
+		block, isHit := view.Ray(eyes, way, min(1, reachDistance/way.Size()), false)
+		if !isHit {
+			continue
+		}
+		if block.Cell == cell {
+			return block, at, true
+		}
+		if !ok && mayBreak != nil && mayBreak(block) {
+			hit, point, ok = block, at, true
+		}
+	}
+	return hit, point, ok
 }
 
 func distanceToBlock(point geom.Vec, cell geom.Cell) float64 {
@@ -112,14 +127,15 @@ func standStill(j *bot.Job) {
 	}
 }
 
-// reach goes where the finder finds something.
-func reach(j *bot.Job, cell geom.Cell, find finder) {
+// reach goes where the finder finds something. Not to the cells to keep out of, neither with the head.
+func reach(j *bot.Job, cell geom.Cell, find finder, keepOut ...geom.Cell) {
 	defer j.Doing("get to where I reach %v", cell)()
 	b := j.Bot
 	trip, useless := &Trip{}, map[geom.Cell]bool{}
 	for range mostAttempts {
 		standStill(j)
-		if _, ok := find(&b.Grid.View, b.Body.Eyes()); ok {
+		isInTheWay := func(cell geom.Cell) bool { return b.Body.Box().Collides(geom.CellBox(cell)) }
+		if _, ok := find(&b.Grid.View, b.Body.Eyes()); ok && !slices.ContainsFunc(keepOut, isInTheWay) {
 			return
 		}
 		if here := standsOn(b); here.found {
@@ -136,7 +152,7 @@ func reach(j *bot.Job, cell geom.Cell, find finder) {
 		}).Result()
 		trip.Goals = nil
 		for _, c := range cells {
-			if !useless[c] {
+			if !useless[c] && !slices.Contains(keepOut, c) && !slices.Contains(keepOut, c.Offset(0, 1, 0)) {
 				trip.Goals = append(trip.Goals, c)
 			}
 		}

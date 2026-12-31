@@ -23,7 +23,7 @@ import (
 )
 
 // What the bot can do.
-var plugins = []bot.Plugin{skills.Basics}
+var plugins = []bot.Plugin{skills.Basics, skills.Debug}
 
 const (
 	longestLine  = 16384

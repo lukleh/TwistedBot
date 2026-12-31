@@ -40,7 +40,7 @@ type Trip struct {
 
 // Go returns when the bot is there.
 func (t *Trip) Go(j *bot.Job) {
-	defer j.Doing("go to %s", place(t.Goals))()
+	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	for {
 		interruptions, start := j.Interruptions, standsOn(j.Bot)
@@ -58,7 +58,7 @@ func (t *Trip) Go(j *bot.Job) {
 	}
 }
 
-func place(goals []geom.Cell) string {
+func oneOf(goals []geom.Cell) string {
 	if len(goals) == 1 {
 		return goals[0].String()
 	}
@@ -85,7 +85,7 @@ func (t *Trip) once(j *bot.Job) {
 	result := Search(j, path.Query{Start: start.cell, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
 	if result.Outcome != path.Found {
 		t.avoid = nil
-		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start.cell, place(t.Goals), result.Outcome,
+		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start.cell, oneOf(t.Goals), result.Outcome,
 			result.Reached.Len())
 	}
 	if start != standsOn(j.Bot) {
@@ -101,7 +101,7 @@ func (t *Trip) once(j *bot.Job) {
 
 // Search for a way, on another thread, in the world as it is now.
 func Search(j *bot.Job, query path.Query) path.Result {
-	defer j.Doing("search a way to %s", place(query.Goals))()
+	defer j.Doing("search a way to %s", oneOf(query.Goals))()
 	view := j.Bot.Grid.Freeze()
 	return routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
 }

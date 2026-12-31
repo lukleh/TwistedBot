@@ -283,3 +283,29 @@ func (v *Inventory) Hold(slot int) {
 	}
 	v.bot.Game.Hold(v.ActiveSlot)
 }
+
+// ---- an opened window
+
+// Unwanted: if a window opens in the next ticks, it is closed at once. 0 when the bot wants it.
+func (v *Inventory) Unwanted(ticks int) { v.unwantedUntil = v.bot.Ticks + ticks }
+
+// CountShared is how many of the item there are in the slots that every window shows.
+func (v *Inventory) CountShared(name string) (count int) {
+	for _, stack := range v.Slots[MainSlot:OffhandSlot] {
+		if !stack.IsEmpty() && stack.Name() == name {
+			count += stack.Count
+		}
+	}
+	return count
+}
+
+// Content are all slots of the opened window, by the numbers that ClickWindow needs. The shared ones are from first to
+// before end. Nil until the server has sent them.
+func (v *Inventory) Content() (all []protocol.Stack, first, end int) {
+	w := v.Window
+	if w == nil || w.Slots == nil {
+		return nil, 0, 0
+	}
+	all = append(append(slices.Clone(w.Slots[:w.firstShared]), v.Slots[MainSlot:OffhandSlot]...), w.Slots[w.firstShared:]...)
+	return all, w.firstShared, w.firstShared + sharedSlots
+}
