@@ -78,6 +78,7 @@ type Place struct {
 	CanStand   bool
 	CanHold    bool // in water or on something to climb
 	IsSlippery bool
+	Why        Refusal // it cannot be there; Allowed for a place where it can
 	maxRise    float64
 	id         int32 // in its Space, from 1; 0 when the bot cannot get there
 }
@@ -279,14 +280,21 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 	} else if top := heightOf(below, isStart); top >= 1 && !math.IsInf(top, 1) { // more than 1 for fences and walls
 		p.FloorY, hasFloor = p.FloorY+top-1, true
 	}
-	if !hasFloor && !p.CanHold && !isStart { // in the air it does not matter
-		return p
+	if !hasFloor && !p.CanHold {
+		p.Why = NoFloor
+		if !isStart { // in the air the rest does not matter
+			return p
+		}
 	}
 	if here.IsHarmful || hasFloor && below.IsHarmful || s.isHarmful(c.X, c.Y+1, c.Z) {
+		p.Why = Harmful
 		return p // so it is not unknown either
 	}
 	p.CanBe = s.isColumnFree(&p, p.FloorY, p.FloorY)
 	p.CanStand = p.CanBe && hasFloor
+	if !p.CanBe {
+		p.Why = NoRoom
+	}
 	return p
 }
 
@@ -344,32 +352,38 @@ func (s *Space) appendBefore(out []*Place, to *Place) []*Place {
 }
 
 // CanGo is whether the bot can get to a neighbouring column, or up and down in the same one.
-func (s *Space) CanGo(from, to *Place) bool {
+func (s *Space) CanGo(from, to *Place) bool { return s.WhyNot(from, to) == Allowed }
+
+// WhyNot is the first rule by which the bot cannot do the step, Allowed when it can.
+func (s *Space) WhyNot(from, to *Place) Refusal {
 	if !to.IsReachable() {
-		return false
+		return to.Why
 	}
 	dx, dz := to.Cell.X-from.Cell.X, to.Cell.Z-from.Cell.Z
 	if dx > 1 || dx < -1 || dz > 1 || dz < -1 {
-		return false
+		return TooFar
 	}
 	if dx == 0 && dz == 0 {
-		return s.canGoVertically(from, to)
+		return s.whyNotVertically(from, to)
 	}
 	start, end, isDiagonal := from.FloorY, to.FloorY, dx != 0 && dz != 0
 	rise := end - start
 	if from.CanHold && !from.CanStand {
 		// In water or on a ladder the bot is anywhere within the cell and can get up to the next one.
 		if rise > 1 || rise > 0 && isDiagonal {
-			return false
+			return TooHigh
 		}
 	} else if geom.Gt(rise, from.maxRise) {
-		return false
+		return TooHigh
 	}
-	if -rise > MaxFall || isDiagonal && !s.isCornerHarmless(from, to) {
-		return false
+	if -rise > MaxFall {
+		return TooDeep
+	}
+	if isDiagonal && !s.isCornerHarmless(from, to) {
+		return HarmfulCorner
 	}
 	if to.Block.IsClosedDoor && geom.Gt(-rise, 1) { // no hand reaches the door from above
-		return false
+		return DoorFromAbove
 	}
 	level := max(start, end)
 	highest := level + geom.PlayerHeight // what the head can touch on the way
@@ -378,25 +392,48 @@ func (s *Space) CanGo(from, to *Place) bool {
 	}
 	x, z := float64(min(from.Cell.X, to.Cell.X)), float64(min(from.Cell.Z, to.Cell.Z))
 	wayX, wayZ := float64(dx*dx), float64(dz*dz)
-	return s.isHarmless(from, highest) && s.isHarmless(to, highest) &&
-		(level == start || s.isColumnFree(from, start, level)) && (level == end || s.isColumnFree(to, end, level)) &&
-		s.isFree(geom.Box{MinX: x + near, MinY: level, MinZ: z + near,
-			MaxX: x + wayX + far, MaxY: level + geom.PlayerHeight, MaxZ: z + wayZ + far})
+	switch {
+	case !s.isHarmless(from, highest) || !s.isHarmless(to, highest):
+		return HarmfulAbove
+	case level != start && !s.isColumnFree(from, start, level):
+		return NoRoomToRise
+	case level != end && !s.isColumnFree(to, end, level):
+		return NoRoomToFall
+	case !s.isFree(geom.Box{MinX: x + near, MinY: level, MinZ: z + near,
+		MaxX: x + wayX + far, MaxY: level + geom.PlayerHeight, MaxZ: z + wayZ + far}):
+		return NoRoomBetween
+	}
+	return Allowed
 }
 
-func (s *Space) canGoVertically(from, to *Place) bool {
+func (s *Space) whyNotVertically(from, to *Place) Refusal {
 	switch to.Cell.Y - from.Cell.Y {
 	case 1:
 		if from.CanHold {
-			return from.CanBe
+			if from.CanBe {
+				return Allowed
+			}
+			return NoRoom
 		}
-		// a jump to the end of a ladder
-		return from.CanStand && to.CanHold && geom.Lte(to.FloorY-from.FloorY, from.maxRise) &&
-			s.isHarmless(to, to.FloorY+geom.PlayerHeight)
+		switch { // a jump to the end of a ladder
+		case !from.CanStand || !to.CanHold:
+			return NothingToHold
+		case !geom.Lte(to.FloorY-from.FloorY, from.maxRise):
+			return TooHigh
+		case !s.isHarmless(to, to.FloorY+geom.PlayerHeight):
+			return HarmfulAbove
+		}
+		return Allowed
 	case -1:
-		return s.isHarmless(to, from.FloorY+geom.PlayerHeight) && s.isColumnFree(to, to.FloorY, from.FloorY)
+		switch {
+		case !s.isHarmless(to, from.FloorY+geom.PlayerHeight):
+			return HarmfulAbove
+		case !s.isColumnFree(to, to.FloorY, from.FloorY):
+			return NoRoomToFall
+		}
+		return Allowed
 	}
-	return false
+	return TooFar
 }
 
 // isHarmless is whether nothing harmful is in the column from the feet up to the height.

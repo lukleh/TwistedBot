@@ -5,9 +5,11 @@ import (
 	"iter"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 )
 
 // The costs are in blocks of level ground.
@@ -49,8 +51,9 @@ type Query struct {
 	// Price is what a step costs more than usual, for example near mobs, and math.Inf(1) when the bot must not take it.
 	// It cannot be less than 0. The search calls it from its own goroutine.
 	Price    func(from, to *Place) float64
-	MaxCells int  // to look at, 0 for the usual limit
-	NeedsAll bool // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
+	MaxCells int    // to look at, 0 for the usual limit
+	NeedsAll bool   // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
+	For      string // what the way is for, for the debug log
 }
 
 type Outcome int
@@ -122,11 +125,15 @@ func (r *Reach) WayTo(c geom.Cell) []geom.Cell {
 // bot, a cell for each cell. So it soon knows that there is no way out of a small place, and none into one, such as a
 // cave without an entrance.
 func Find(ctx context.Context, view *grid.View, q Query) Result {
+	asked, began := logbook.Tick(), time.Now()
 	s := newSearch(ctx, view, q)
 	outcome := s.run()
 	result := Result{Outcome: outcome, Reached: &Reach{s.isWhole, s}}
 	if outcome == Found {
 		result.Way, result.Back, result.Cost = s.wayTo(s.goal), s.back, s.records[s.goal].cost
+	}
+	if logbook.IsDebugging() {
+		s.write(result, asked, began)
 	}
 	return result
 }
@@ -158,7 +165,7 @@ func wayBack(ctx context.Context, view *grid.View, way []geom.Cell, avoid []Step
 		isSame = space.CanGo(space.At(back[i-1]), space.At(back[i])) && !slices.Contains(avoid, Step{back[i-1], back[i]})
 	}
 	if !isSame {
-		return Find(ctx, view, Query{Start: start, Goals: []geom.Cell{goal}, Avoid: avoid, MaxCells: maxCells})
+		return Find(ctx, view, Query{Start: start, Goals: []geom.Cell{goal}, Avoid: avoid, MaxCells: maxCells, For: "the way back"})
 	}
 	return Result{Outcome: Found, Way: back}
 }

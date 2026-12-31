@@ -134,7 +134,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 	query.Price = priceOfDangers(j.Bot, view)
 	goals := t.Goals
 	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
-		if !path.CouldHide(ctx, view, goals) {
+		if _, could := path.CouldHide(ctx, view, goals); !could {
 			return nil
 		}
 		if t.Return != path.Anyhow { // it wants to come back from there too
