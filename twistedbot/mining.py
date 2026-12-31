@@ -1,18 +1,23 @@
 """Stone, ore and earth: digging what the bot sees, and stairs down when there is nothing.
 
 One rule is for every block that the bot takes away: it is in the ground by nature, and so is everything that touches
-it; nothing flows or falls when it is gone; the bot has not walked on it; and the tool gets what it drops. Another one
-is for every place where the bot goes: there is a way back from it. So the stairs go one block down with each step.
+it; nothing flows or falls when it is gone; the bot does not need it for a way back; and the tool gets what it drops.
+Another one is for every place where the bot goes: there is a way back from it, by the same rules as every other way.
+So the stairs go one block down with each step.
 """
 
 import functools
 import itertools
+import math
 
-from . import blocks, logbot
+from . import blocks, config, logbot
 from .attached import SIDES
-from .collecting import SPECIAL, Blocks, Wanted, collect, pick_up
+from .collecting import SPECIAL, Blocks, Wanted, collect, is_plain_log, pick_up
 from .digging import aim_at, dig, stand_still, tool_rules
+from .grid import Grid
+from .gridspace import GridSpace
 from .jobs import Failed, Reason, skill
+from .leaves import is_grown_leaf
 from .moving import find_path, travel
 from .pathfinding import AStar
 from .utils import Vector
@@ -43,7 +48,7 @@ NATURE = FALLING | IN_THE_GROUND | {
     "moss_carpet", "azalea", "flowering_azalea", "hanging_roots", "big_dripleaf", "big_dripleaf_stem",
     "small_dripleaf", "spore_blossom", "cave_vines", "cave_vines_plant", "sugar_cane", "cactus", "infested_stone",
     "infested_deepslate"}
-NATURE_TAGS = "logs", "leaves", "flowers", "replaceable"
+NATURE_TAGS = "flowers", "replaceable"
 DIRECTIONS = (1, 0), (0, 1), (-1, 0), (0, -1)
 NEAR = 6  # blocks, in which the bot looks for what is everywhere
 MAX_STEPS = 60
@@ -82,12 +87,24 @@ def has_tool_for(world, state):
     return any(tool_rules(world, state, item)[1] for item in items)
 
 
+class Dug(Grid):
+    """The same blocks without some of them."""
+
+    def __init__(self, grid, gone):
+        super().__init__()
+        self.chunks = grid.chunks
+        self.gone = set(gone)
+
+    def get_state(self, x, y, z):
+        return blocks.AIR if Vector(x, y, z) in self.gone else super().get_state(x, y, z)
+
+
 class Ground(Blocks):
     """What there is to dig in the ground."""
 
     def __init__(self, job, wanted):
         super().__init__(job, wanted)
-        self.floors = set()  # under the cells where the bot has walked, it goes back over them
+        self.way_back = job.world.dimension.way_back
         self.steps = 0
         self.direction = DIRECTIONS[0]
         self.failed = set()  # steps that did not work
@@ -96,25 +113,25 @@ class Ground(Blocks):
     # ---- what it takes away
 
     def is_nature(self, state):
+        """Stripped logs, bark on all sides and leaves that do not wither are only made by players."""
+        if state.name.endswith("_leaves"):
+            return is_grown_leaf(state)
         return state.block_id is not None and (
-            not state.collision and not state.outline or state.name in NATURE
+            not state.collision and not state.outline or state.name in NATURE or is_plain_log(state.name)
             or any(self.job.world.is_in_tag("block", state.block_id, tag) for tag in NATURE_TAGS))
 
     def is_safe(self, coords):
-        """Whether nothing flows or falls when the block is gone."""
+        """Whether nothing flows or falls when the block is gone. It can also hold water itself."""
         grid = self.job.world.grid
-        around = [grid.get_state(*coords.offset(*side).tuple) for side in SIDES]
-        return (all(state.block_id is not None and state.fluid_amount == 0 for state in around)
+        states = [grid.get_state(*coords.offset(*side).tuple) for side in ((0, 0, 0), *SIDES)]
+        return (all(state.block_id is not None and state.fluid_amount == 0 for state in states)
                 and grid.get_state(*coords.offset(dy=1).tuple).name not in FALLING)
 
     def holds_something(self, coords):
-        """Also when somebody has built beside it."""
+        """Also when somebody has built beside it, or when the bot needs it to come back."""
         grid = self.job.world.grid
-        return (super().holds_something(coords) or not self.is_safe(coords)
+        return (coords in self.way_back or super().holds_something(coords) or not self.is_safe(coords)
                 or not all(self.is_nature(grid.get_state(*coords.offset(*side).tuple)) for side in SIDES))
-
-    def may_break(self, block):
-        return block.coords not in self.floors and super().may_break(block)
 
     def may_dig(self, coords):
         state = self.job.world.grid.get_state(*coords.tuple)
@@ -124,7 +141,7 @@ class Ground(Blocks):
         """The same for a block that is only in the way of the stairs."""
         state = self.job.world.grid.get_state(*coords.tuple)
         is_plant = not state.collision and self.job.world.is_in_tag("block", state.block_id, "replaceable")
-        return (coords not in self.floors and not self.holds_something(coords)
+        return (not self.holds_something(coords)
                 and (is_plant or state.name == SNOW or state.name in IN_THE_GROUND and self.gets(state)))
 
     def gets(self, state):
@@ -151,7 +168,7 @@ class Ground(Blocks):
                 if number % 200 == 199:
                     await self.job.pause()
                 state = grid.get_state(*coords.tuple)
-                if (self.wanted.is_block(state) and coords not in self.floors and self.is_open(coords)
+                if (self.wanted.is_block(state) and coords not in self.way_back and self.is_open(coords)
                         and self.gets(state)):
                     found[coords] = state
         return [found]
@@ -188,19 +205,23 @@ class Ground(Blocks):
             path = await find_path(self.job, start, cells, self.avoid, area) if cells else None
             if path is None:
                 break
-            if await self.is_way(path[-1], start):
-                self.floors |= {cell.offset(dy=-1) for cell in path}
+            if back := await self.find_way_back(path[-1], start):
+                self.keep(path + back)
                 return {path[-1]}
             cells.discard(path[-1])
         return set()
 
-    async def is_way(self, start, goal):
+    def keep(self, cells):
+        """What the bot stands on in them. A low block, such as mud, is in the cell itself."""
+        self.way_back.update(cells, (cell.offset(dy=-1) for cell in cells))
+
+    async def find_way_back(self, start, goal):
         way = AStar(self.job.world.grid, start, [goal])
         for _ in way:
             if len(way.closed) >= MAX_WAY_BACK:
                 break
             await self.job.pause()
-        return way.path is not None
+        return way.path
 
     async def go_to(self, cells, area):
         goals = await self.with_way_back(cells, area)
@@ -227,11 +248,11 @@ class Ground(Blocks):
         else:
             return False
         self.direction = way
-        to = cell.offset(way[0], -1, way[1])
+        to = self.end_of_step(cell, way)
         try:
-            for coords in cells_of_step(cell, way):
+            for coords in cells_of_step(to):
                 await self.clear(coords, functools.partial(self.is_good_step, cell, way))
-            self.floors |= {cell.offset(dy=-1), to.offset(dy=-1)}
+            self.keep([cell, to])
             await travel(self.job, to)
         except Failed:
             self.failed.add((cell, way))
@@ -240,20 +261,27 @@ class Ground(Blocks):
         self.unreachable = {coords for coords in self.unreachable if coords.distance(to) > 2 * NEAR}
         return True
 
+    def end_of_step(self, cell, way):
+        """The lowest cell from which the bot can jump up again. One block down, but not from mud and such."""
+        platform_y = GridSpace(self.job.world.grid).get_state_coords(cell).platform_y
+        return Vector(cell.x + way[0], math.ceil(platform_y - config.MAX_JUMP_HEIGHT), cell.z + way[1])
+
     def is_good_step(self, cell, way):
-        """The two cells before the bot and the one under them."""
-        grid = self.job.world.grid
-        floor = cell.offset(way[0], -2, way[1])
+        """The floor, what has to be dug for it, and the way there and back when that is gone."""
+        grid, to = self.job.world.grid, self.end_of_step(cell, way)
+        floor = to.offset(dy=-1)
         state, min_y = grid.get_state(*floor.tuple), self.job.world.dimension.min_y
         if not state.is_full or state.name in FALLING or state.is_harmful or floor.y < min_y + MIN_ABOVE_GROUND:
             return False
-        for coords in cells_of_step(cell, way):
+        for coords in cells_of_step(to):
             state = grid.get_state(*coords.tuple)
-            if not self.is_safe(coords) or state.fluid_amount or state.is_harmful:
+            if not self.is_safe(coords) or state.is_harmful:
                 return False
             if (state.collision or state.outline) and not self.may_clear(coords):
                 return False
-        return True
+        space = GridSpace(Dug(grid, cells_of_step(to)))
+        here, there = space.get_state_coords(cell), space.get_state_coords(to)
+        return space.can_go(here, there) and space.can_go(there, here)
 
     async def clear(self, coords, is_good):
         grid = self.job.world.grid
@@ -268,8 +296,9 @@ class Ground(Blocks):
         self.cut += is_wanted
 
 
-def cells_of_step(cell, way):
-    return [cell.offset(way[0], dy, way[1]) for dy in (1, 0, -1)]
+def cells_of_step(to):
+    """From the top, also the room to jump up again."""
+    return [to.offset(dy=dy) for dy in (2, 1, 0)]
 
 
 SPECIAL.update({name: lambda world, what: (Mined(world, what), Ground) for name in SOURCES})

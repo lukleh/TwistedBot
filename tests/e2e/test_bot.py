@@ -1296,6 +1296,57 @@ def test_does_not_climb_after_ore_into_a_shaft(bot, arena, commander, hill):
     wait_until(lambda: arena.cell()[1] == y, 60, "the bot has come up again")
 
 
+def ends_and_comes_up(arena, commander, line, y):
+    before = commander.say(line)
+    ends = "finished", "I have"
+    wait_until(lambda: any(name == BOT and any(e in m for e in ends) for name, m in commander.chat[before:]), 180)
+    commander.say("follow")
+    wait_until(lambda: arena.cell()[1] >= y, 60, "the bot has come up again")
+
+
+@pytest.mark.alone
+def test_comes_up_after_it_starts_on_mud(bot, arena, commander, hill):
+    """Mud is lower than a block, so the first step must not be as deep as the others."""
+    y = hill
+    arena(f"setblock ~0 {y - 1} 0 mud", f"setblock ~1 {y - 2} 0 stone", f"tp {COMMANDER} ~0.5 {y} -4.5 0 0")
+    ends_and_comes_up(arena, commander, "debug get 1 cobblestone", y)
+    assert held(arena, "cobblestone") >= 1
+
+
+@pytest.mark.alone
+def test_comes_up_after_two_orders(bot, arena, commander, hill):
+    """The first one ends under the ground, where only its own stairs are left to dig."""
+    y = hill
+    arena(*(f"setblock ~{x} {y - 3} {z} bedrock" for x, z in ((4, 0), (3, 1), (3, -1))),
+          f"tp {COMMANDER} ~0.5 {y} -4.5 0 0")
+    before = commander.say("debug get 1 coal")
+    answer(commander, before, "I have", 180)
+    assert arena.cell()[1] < y
+    ends_and_comes_up(arena, commander, "debug get 1 coal", y)
+
+
+@pytest.mark.alone
+def test_leaves_the_leaves_that_hold_water(bot, arena, commander):
+    """They are between the bot and the ore. Water would run down from them."""
+    y = FLOOR
+    arena(f"setblock ~3 {y} 0 coal_ore", f"setblock ~1 {y + 1} 1 oak_log",
+          f"setblock ~1 {y + 1} 0 oak_leaves[persistent=false,distance=1,waterlogged=true]",
+          f"give {BOT} wooden_pickaxe")
+    ask(commander, "debug get 1 coal", timeout=60)
+    assert "Test passed" in arena(f"execute if block ~1 {y + 1} 0 oak_leaves[waterlogged=true]")
+    assert "Test passed" in arena(f"execute if block ~1 {y} 0 air")
+
+
+@pytest.mark.alone
+def test_leaves_the_stone_under_a_stripped_log(bot, arena, commander):
+    y = FLOOR
+    arena(f"setblock ~3 {y} 0 stone", f"setblock ~3 {y + 1} 0 stripped_oak_log", f"setblock ~0 {y} 6 stone",
+          f"give {BOT} wooden_pickaxe")
+    ask(commander, "debug get 1 cobblestone", timeout=60)
+    assert "Test passed" in arena(f"execute if block ~3 {y} 0 stone")
+    assert "Test passed" in arena(f"execute if block ~0 {y} 6 air")
+
+
 @pytest.mark.alone
 def test_gets_coal_from_a_wall(bot, arena, commander):
     y = FLOOR

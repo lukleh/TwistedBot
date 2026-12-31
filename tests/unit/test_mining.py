@@ -13,6 +13,7 @@ from twistedbot.jobs import Reason, skill
 from twistedbot.moving import travel
 from twistedbot.utils import Vector
 
+START = Vector(0, 1, 0)
 DROPS = {source: item for item, sources in mining.SOURCES.items() for source in sources}
 
 
@@ -27,7 +28,9 @@ class MiningServer(DiggingServer):
             "deepslate", "coal_ore", "andesite", "stone_bricks", "diamond_ore")}
         block_tags["minecraft:mineable/shovel"] = frozenset(ids[n] for n in ("dirt", "grass_block", "gravel", "sand"))
         block_tags["minecraft:replaceable"] = {
-            ids[n] for n in ("air", "cave_air", "water", "lava", "short_grass", "fern")}
+            ids[n] for n in ("air", "cave_air", "water", "lava", "short_grass", "fern", "seagrass")}
+        block_tags["minecraft:leaves"] = {i for n, i in ids.items() if n.endswith("_leaves")}
+        block_tags["minecraft:flowers"] = {ids[n] for n in ("poppy", "flowering_azalea_leaves")}
         block_tags["minecraft:incorrect_for_wooden_tool"] |= {ids["diamond_ore"]}
 
     def break_block(self, coords, state):
@@ -65,15 +68,15 @@ def held(world, name):
     return sum(item.count for _, item in world.inventory.occupied_slots() if item.name == name)
 
 
-@skill("way up", title=lambda world: "way up")
-async def way_up(job):
-    await travel(job, Vector(0, 1, 0))
+@skill("way up", title=lambda world, to: "way up")
+async def way_up(job, to):
+    await travel(job, to)
 
 
-def comes_up(world, server):
+def comes_up(world, server, to=START):
     """Without digging, over the way that there is."""
     broken = len(server.broken)
-    world.bot.jobs.order("way up")
+    world.bot.jobs.order("way up", to=to)
     play(world, server, 2000)
     return world.bot.jobs.history[-1].reason is None and len(server.broken) == broken
 
@@ -171,7 +174,7 @@ def test_does_not_break_its_stairs(world, ground):
     block = SimpleNamespace(coords=Vector(1, -4, 0), state=world.grid.get_state(1, -4, 0))
     mined.trees[block.coords] = block.state  # it is one of those that it wants
     assert mined.may_break(block)
-    mined.floors.add(block.coords)
+    mined.way_back.add(block.coords)
     assert not mined.may_break(block)
 
 
@@ -186,6 +189,114 @@ def test_turns_without_breaking_its_stairs(world, ground):
         put_on(world, coords, "bedrock")
     get(world, ground, "coal", 1)
     assert len(ground.broken) == 6 and comes_up(world, ground)
+
+
+def test_a_second_order_does_not_break_the_stairs_of_the_first(world, ground):
+    """The first one ends under the ground, where only the way back is left."""
+    for coords in ((4, -2, 0), (3, -2, 1), (3, -2, -1)):
+        put_on(world, coords, "bedrock")
+    assert get(world, ground, "coal", 1).reason is Reason.NOT_FOUND
+    assert world.bot.bot_object.y == -2
+    get(world, ground, "coal", 1)
+    assert comes_up(world, ground)
+
+
+def test_remembers_the_way_back_when_the_connection_is_lost(world, ground):
+    mined, _ = step(world)
+    mined.keep([Vector(0, 1, 0)])
+    assert mined.holds_something(Vector(0, 0, 0))
+    grid = world.grid
+    world.dimension.forget()
+    world.dimension.grid = grid  # the server sends the same again
+    assert step(world)[0].holds_something(Vector(0, 0, 0))
+    world.dimension = world.get_dimension("the_nether")
+    world.dimension.grid = grid  # another place with the same coordinates
+    assert not step(world)[0].holds_something(Vector(0, 0, 0))
+
+
+def test_keeps_also_the_way_back_that_is_another_one(world, ground):
+    """The bot falls three blocks to the east, and can come back only over the steps in the west."""
+    fill(world.grid, (0, 1, 0), (0, 3, 0), "stone")
+    fill(world.grid, (-1, 1, 0), (-1, 2, 0), "stone")
+    put_on(world, (-2, 1, 0), "stone")
+    world.bot.bot_object.set_xyz(0.5, 4, 0.5)
+
+    async def pause():
+        pass
+    mined = mining.Ground(SimpleNamespace(world=world, body=world.bot.bot_object, pause=pause),
+                          mining.Mined(world, "cobblestone"))
+    with pytest.raises(StopIteration) as end:
+        mined.with_way_back({Vector(3, 1, 0)}).send(None)
+    assert end.value.value == {Vector(3, 1, 0)}
+    assert all(mined.holds_something(Vector(*coords)) for coords in ((0, 3, 0), (-1, 2, 0), (-2, 1, 0)))
+    assert not mined.holds_something(Vector(0, 0, 6))
+
+
+@pytest.mark.parametrize("name,properties", [
+    ("mud", {}), ("snow", {"layers": "2"}), ("snow", {"layers": "5"}), ("snow", {"layers": "8"})])
+def test_comes_up_when_it_starts_on_a_low_block(world, ground, name, properties):
+    """From such a block two blocks down are too much to jump up again."""
+    top = {"mud": 0.875, "2": 0.125, "5": 0.5, "8": 0.875}[properties.get("layers", name)]
+    put_on(world, (0, 0, 0), name, **properties)
+    world.bot.bot_object.set_xyz(0.5, top, 0.5)
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert comes_up(world, ground, Vector(0, 0, 0))
+
+
+@pytest.mark.parametrize("name,is_good", [
+    ("mud", True), ("soul_sand", False), ("farmland", False), ("dirt_path", False), ("oak_slab", False)])
+def test_no_step_beside_a_low_block_that_somebody_has_made(world, ground, name, is_good):
+    mined, _ = step(world)
+    put_on(world, (0, 0, 0), name)
+    assert mined.is_good_step(Vector(0, 0, 0), (1, 0)) is is_good
+
+
+def test_no_step_that_no_path_leads_back_from(world, ground):
+    """The bot would jump into the dripstone on its way up, so it does not go there."""
+    for x, z in mining.DIRECTIONS:
+        fill(world.grid, (x, 3, z), (x, 3, z), "pointed_dripstone", vertical_direction="down")
+        fill(world.grid, (x, 4, z), (x, 4, z), "stone")
+    get(world, ground, "clay_ball", 1)
+    assert comes_up(world, ground)
+
+
+def test_does_not_break_the_low_block_that_it_has_walked_on(world, ground):
+    mined, _ = step(world)
+    put_on(world, (5, 0, 0), "mud")
+    assert mined.may_clear(Vector(5, 0, 0))
+    mined.keep([Vector(5, 0, 0)])
+    assert not mined.may_clear(Vector(5, 0, 0))
+
+
+def test_leaves_the_leaves_that_hold_water(world, ground):
+    """They are before the ore, and the water would run out of them."""
+    put_on(world, (3, 1, 0), "coal_ore")
+    put_on(world, (1, 2, 1), "oak_log", axis="y")
+    put_on(world, (1, 2, 0), "oak_leaves", persistent="false", waterlogged="true")
+    assert get(world, ground, "coal", 1).reason is None
+    assert [name for name, _ in ground.broken] == ["coal_ore"]
+
+
+@pytest.mark.parametrize("name,properties,is_dry", [
+    ("oak_leaves", {"persistent": "false", "waterlogged": "true"}, False),
+    ("oak_leaves", {"persistent": "false"}, True), ("seagrass", {}, False), ("short_grass", {}, True)])
+def test_breaks_nothing_that_holds_water(world, ground, name, properties, is_dry):
+    mined, _ = step(world)
+    put_on(world, (3, 1, 0), name, **properties)
+    assert mined.is_safe(Vector(3, 1, 0)) is is_dry
+
+
+@pytest.mark.parametrize("name,properties,is_natural", [
+    ("stripped_oak_log", {}, False), ("oak_wood", {}, False), ("stripped_oak_wood", {}, False),
+    ("oak_leaves", {"persistent": "true"}, False), ("flowering_azalea_leaves", {"persistent": "true"}, False),
+    ("oak_log", {}, True), ("oak_leaves", {"persistent": "false"}, True),
+    ("flowering_azalea_leaves", {"persistent": "false"}, True), ("poppy", {}, True)])
+def test_leaves_the_stone_under_what_only_players_make(world, ground, name, properties, is_natural):
+    put_on(world, (3, 1, 0), "stone")
+    put_on(world, (3, 2, 0), name, **properties)
+    put_on(world, (0, 1, 6), "stone")
+    assert get(world, ground, "cobblestone", 1).reason is None
+    assert [coords for _, coords in ground.broken] == [(3, 1, 0) if is_natural else (0, 1, 6)]
 
 
 def test_does_not_climb_after_ore_into_a_shaft(world, ground):

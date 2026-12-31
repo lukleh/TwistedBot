@@ -19,6 +19,7 @@ class Dimension:
     def __init__(self, name):
         self.name = name
         self.min_y = 0
+        self.way_back = set()  # what the bot needs to come up from where it has dug, also after it was not connected
         self.forget()
 
     def forget(self):
