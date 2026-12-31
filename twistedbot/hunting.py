@@ -4,11 +4,16 @@ A herd is for the bot what trees are when it needs logs, see collecting. It leav
 those with a name, on a lead, in a boat or a minecart, and those that cannot get far, because there is a fence around.
 """
 
-from . import gamedata
+from weakref import WeakKeyDictionary
+
+from . import gamedata, logbot
 from .collecting import SPECIAL, Blocks, Wanted, pick_up
 from .danger import Mob, cell_of, sees, strike, take_steps
 from .gridspace import GridSpace
-from .moving import can_come_back, find_path, path_there_and_back
+from .moving import can_come_back, path_there_and_back, search
+from .pathfinding import AStar
+
+log = logbot.getlogger("HUNTING")
 
 LARGEST = Mob(0, height=2.5, width=1.4)  # for those whose size the bot does not know
 COW = Mob(0, health=10, height=1.4, width=0.9)
@@ -31,6 +36,8 @@ SEEN_FROM = 64  # blocks
 NEAR = 8  # what lies around is picked up before the bot goes to an animal that is farther
 PEN = 200  # cells; who cannot get to so many is kept by somebody
 MAX_HUNT = 900  # ticks for one animal
+MAX_CELLS = 3000  # of a search for the way to one, which are enough for a detour of its own length
+UNREACHABLE_TICKS = 2400  # until it tries again; the animal walks around
 MAX_WAIT = 100  # ticks until it has landed
 # A blow with a sword also hits who is so near to the animal, to the sides and up, and to the bot. By
 # Player.doSweepAttack it is 1, 0.25 and 3 blocks. The rest is for those who walk before the server gets the blow.
@@ -38,6 +45,9 @@ SWEEP = 1.5, 0.75
 SWEEP_REACH = 4
 ALIVE = {name for name, fields in zip(gamedata.ENTITIES, gamedata.ENTITY_FIELDS, strict=True)
          if "health" in fields}
+
+
+unreachable = WeakKeyDictionary()  # animal: until which tick the bot does not try to get to it
 
 
 class Caught(Wanted):
@@ -63,6 +73,8 @@ class Herd(Blocks):
     """The animals that the bot sees, the nearest first."""
 
     async def remaining(self):
+        now = self.job.world.game_ticks
+        self.unreachable |= {animal for animal in self.wild_ones() if unreachable.get(animal, 0) > now}
         return [animal for animal in self.wild_ones() if self.may_hunt(animal) and animal not in self.unreachable]
 
     def wild_ones(self):
@@ -86,7 +98,9 @@ class Herd(Blocks):
         for animal in nearest:
             if not await self.is_penned(animal) and await self.hunt(animal, ANIMALS[animal.name]):
                 return True
+            log.msg(f"cannot get to the {animal.name} at {animal.position.grid_shift()}")
             self.unreachable.add(animal)
+            unreachable[animal] = self.job.world.game_ticks + UNREACHABLE_TICKS
         return False
 
     async def is_penned(self, animal):
@@ -133,7 +147,7 @@ class Herd(Blocks):
         if start is None or goal is None or start == goal:
             await job.tick()
             return True
-        path = await find_path(job, start, [goal], ())
+        path = (await search(job, AStar(job.world.grid, start, [goal]), MAX_CELLS)).path
         if path is None:
             return False
         path = path[:max(4, len(path) // 2)]

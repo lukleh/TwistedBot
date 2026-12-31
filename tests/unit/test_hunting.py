@@ -122,6 +122,30 @@ def test_leaves_one_in_a_pen(field, server):  # noqa: F811
     assert outcome.reason is Reason.NO_PATH and not server.killed
 
 
+def test_does_not_search_long_for_one_that_it_cannot_reach(field, server, monkeypatch):  # noqa: F811
+    """It stands on a rock, and there is much open ground around it. The next order does not search again at once."""
+    searched = []
+    search = hunting.search
+
+    async def count(job, astar, max_cells):
+        await search(job, astar, max_cells)
+        searched.append(len(astar.closed))
+        return astar
+    monkeypatch.setattr(hunting, "search", count)
+    monkeypatch.setattr(hunting, "MAX_CELLS", 100)
+    fill(field.grid, (9, 1, 0), (10, 4, 1), "stone")
+    cow = animal(field, "cow", 10.0, z=1.0, y=5.0)
+    monkeypatch.setattr(hunting, "PEN", 2)
+    assert get(field, server, "beef", 1).reason is Reason.NO_PATH
+    assert searched == [100]
+    assert get(field, server, "beef", 1).reason is Reason.NO_PATH
+    assert searched == [100]
+    field.game_ticks += hunting.UNREACHABLE_TICKS
+    fill(field.grid, (9, 1, 0), (10, 4, 1), "air")
+    cow.position = Vector(10.0, 1.0, 1.0)
+    assert get(field, server, "beef", 1).reason is None
+
+
 def test_wool_of_one_colour(field, server):  # noqa: F811
     animal(field, "sheep", 3.5, wool=14)  # red
     animal(field, "sheep", 5.5, eid=31, wool=16)  # white, but sheared
