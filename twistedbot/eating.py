@@ -46,7 +46,7 @@ def choose_food(status, items):
     return min(safe, key=lambda item: item.get("food")[:2]) if is_urgent or status.health < FULL else None
 
 
-@need
+@need(stays=True)
 def hunger(world):
     if world.bot.status.game_mode not in ("survival", "adventure"):
         return None

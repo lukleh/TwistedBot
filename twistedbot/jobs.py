@@ -66,6 +66,7 @@ class Skill:
 LIVE_ALONE = "live alone"  # the skill without a commander, in which the bot may also change the ground
 SKILLS = {}
 NEEDS = []
+STAYS = set()  # the needs for which the bot does not walk
 ALARMS = []
 QUIET = 600  # ticks
 PATIENCE = 200  # ticks after a need that could not be met
@@ -86,10 +87,15 @@ def skill(name, title, needs_commander=False, patience=None, goes_on=False):
     return register
 
 
-def need(check):
+def need(check=None, *, stays=False):
     """Registers what the bot looks after itself for, whatever it is doing: before every way and while it has nothing to
-    do. The function gets the world and returns what to do now, an async function that gets the job, or None."""
+    do. The function gets the world and returns what to do now, an async function that gets the job, or None. One that
+    stays does not move the bot, so it is also done in the middle of another need, such as a night in a hut."""
+    if check is None:
+        return functools.partial(need, stays=stays)
     NEEDS.append(check)
+    if stays:
+        STAYS.add(check)
     return check
 
 
@@ -169,9 +175,10 @@ class Job:
 
     async def look_after_itself(self):
         """What cannot be done now is tried again later. It does not end the job."""
-        if self.is_busy_with_itself:  # the bot walks somewhere because of a need
-            return
+        is_busy = self.is_busy_with_itself  # because of another need, and that can make the bot walk somewhere
         for check in NEEDS:
+            if is_busy and check not in STAYS:
+                continue
             if self.bot.unmet.get(check, 0) <= self.world.game_ticks and (act := check(self.world)) is not None:
                 self.is_busy_with_itself = True
                 try:
@@ -180,7 +187,7 @@ class Job:
                     log.msg(e.detail)
                     self.bot.unmet[check] = self.world.game_ticks + PATIENCE
                 finally:
-                    self.is_busy_with_itself = False
+                    self.is_busy_with_itself = is_busy
 
     async def wait(self, ticks):
         for _ in range(ticks):

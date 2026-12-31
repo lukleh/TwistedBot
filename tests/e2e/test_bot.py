@@ -1611,6 +1611,33 @@ def test_lives_alone(bot, arena, commander, morning):
     assert is_closed_in(arena)
 
 
+@pytest.mark.alone
+def test_plans_only_what_is_missing(bot, arena, commander, morning):
+    """It has a better sword than one of wood, and some sticks. So it makes an axe, and no second sword."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with stone_sword",
+          f"item replace entity {BOT} inventory.6 with stick 2")
+    grow(arena, (8, 6), (-7, 7), (2, 13), kind="birch")
+    commander.say("live")
+    wait_until(lambda: held(arena, "wooden_axe"), 200, "the bot has its axe")
+    wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
+    assert (held(arena, "wooden_sword"), held(arena, "stone_sword"), held(arena, "wooden_axe")) == (0, 1, 1)
+
+
+@pytest.mark.alone
+def test_gets_food_and_a_bed_of_one_colour(bot, arena, commander, morning):
+    """It has the tools and the wood for its hut, so none of that may go into the bed. Of the white sheep there are too
+    few."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with stone_sword",
+          f"item replace entity {BOT} inventory.6 with stone_axe",
+          f"item replace entity {BOT} inventory.7 with oak_planks 13",
+          f"item replace entity {BOT} inventory.8 with crafting_table")
+    for i, colour in enumerate((0, 14, 0, 14, 14)):
+        arena(f"summon sheep ~{4 + 2 * i} {FLOOR} {6 - 3 * i} {{Color:{colour}b}}")
+    commander.say("live")
+    wait_until(lambda: held(arena, "red_bed"), 200, "the bot has its bed")
+    assert held(arena, "oak_planks") == 10 and held(arena, "mutton") >= 3
+
+
 def is_closed_in(arena):
     """On all sides and above."""
     x, y, z = arena.cell()
