@@ -513,3 +513,33 @@ def test_digs_new_stairs_when_the_old_ones_are_gone(world, ground, monkeypatch):
     fill(world.grid, (-12, -12, -12), (12, 0, 12), "stone")
     assert get(world, ground, "cobblestone", 9).reason is None
     assert mine not in world.bot.places.mines["overworld"]
+
+
+@pytest.mark.parametrize("has_other", [False, True])
+def test_does_not_come_back_to_a_dead_end(world, ground, monkeypatch, has_other):
+    """On a player's server it went to the same end of its stairs again and again and got no iron. It goes on in another
+    of its mines, or digs new stairs from where it is the next time."""
+    monkeypatch.setattr(mining, "is_alone", lambda world: True)
+    assert get(world, ground, "cobblestone", 3).reason is None
+    mine, = world.bot.places.mines["overworld"]
+    comes_up(world, ground)
+    away = Vector(20, 1, 12)
+    comes_up(world, ground, to=away)
+    if has_other:
+        monkeypatch.setattr(mining, "is_alone", lambda world: False)
+        assert get(world, ground, "cobblestone", 6).reason is None
+        monkeypatch.setattr(mining, "is_alone", lambda world: True)
+        comes_up(world, ground, to=away)
+        comes_up(world, ground)
+    good_step = mining.Ground.is_good_step
+    monkeypatch.setattr(mining.Ground, "is_good_step", lambda self, cell, way: (
+        cell.distance(mine) > 6 and good_step(self, cell, way)))
+    monkeypatch.setattr(mining.Ground, "is_open", lambda self, coords: False)  # only the stairs give stone
+    wanted = held(world, "cobblestone") + 3
+    first = get(world, ground, "cobblestone", wanted)
+    assert mine not in world.bot.places.mines["overworld"]
+    assert (first.reason is None) == has_other
+    if not has_other:
+        comes_up(world, ground, to=away)
+        assert get(world, ground, "cobblestone", wanted).reason is None
+    assert len(world.bot.places.mines["overworld"]) == 1

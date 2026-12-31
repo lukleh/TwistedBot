@@ -259,7 +259,7 @@ class Ground(Blocks):
                     and not closes_a_way(grid, cells_of_step(self.end_of_step(cell, way)))):
                 break
         else:
-            return False
+            return self.steps < MAX_STEPS and await self.leaves_dead_end(cell)
         self.direction = way
         to = self.end_of_step(cell, way)
         try:
@@ -294,6 +294,19 @@ class Ground(Blocks):
             return False
         self.forget_area()
         return True
+
+    async def leaves_dead_end(self, cell):
+        """It cannot dig on from here. So it does not come back, and goes to another of its mines when it has one."""
+        world, places = self.job.world, self.job.bot.places
+        is_forgotten = False
+        while (mine := places.mine_near(world, NEAR)) is not None:
+            log.msg(f"my mine at {mine} is a dead end")
+            places.forget_mine(world, mine)
+            is_forgotten = True
+        if not is_forgotten:
+            return False
+        self.steps, self.has_gone_to_mine = 0, False
+        return await self.goes_to_mine(cell)
 
     def end_of_step(self, cell, way):
         """The lowest cell from which the bot can jump up again. One block down, but not from mud and such."""
