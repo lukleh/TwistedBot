@@ -929,6 +929,7 @@ func TestGetsWellAgainBeforeItGoesOn(t *testing.T) {
 		if hasHome {
 			y.wantsEnd(BuildHome(), "", "")
 			mine, _ := homeOf(y.Bot)
+			comesBackTo(y.Bot, mine.bed()) // or it would go in for that
 			y.wantsEnd(trip(mine.at(3, -6)), "", "")
 			isSafe = func() bool { return slices.Contains(homePlan(mine).inside, standsOn(y.Bot).cell) }
 		}

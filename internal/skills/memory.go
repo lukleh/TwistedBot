@@ -303,6 +303,7 @@ type remembered struct {
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
 	Home    *homeInFile              `json:"home"`
+	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 }
 
@@ -340,7 +341,8 @@ type furnaceInFile struct {
 
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
-		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home)}
+		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
+		Respawn: (*placeInFile)(p.respawn)}
 	for _, t := range p.all() {
 		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen}
 		if s := t.store; s != nil {
@@ -456,5 +458,6 @@ func (p *places) fromJSON(text []byte) error {
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
+	p.respawn = (*knownPlace)(in.Respawn)
 	return nil
 }

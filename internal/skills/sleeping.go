@@ -176,11 +176,15 @@ func sleepIn(j *bot.Job, cell geom.Cell) {
 		"the server does not let me sleep in the bed at %v", cell)
 	if !lies() {
 		why := strings.TrimPrefix(b.Status.Overlay, bedMessage)
+		if why == noTime || why == notSafe {
+			comesBackTo(b, cell)
+		}
 		if text, ok := bedRefusals[why]; ok {
 			why = text
 		}
 		routine.Fail(routine.Refused, "cannot sleep, %s", why)
 	}
+	comesBackTo(b, cell)
 	sleepingLog.Msg("sleep in the bed at %v", cell)
 	defer j.WaitingFor(0, "the morning, or that somebody wakes it")()
 	for lies() {

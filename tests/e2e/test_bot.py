@@ -1832,6 +1832,30 @@ def test_goes_back_and_repairs_its_home(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_comes_back_to_its_home_after_a_death(arena, commander, morning):
+    """It has never slept in its new home. It clicks on the bed there by day, so a death does not take it far away."""
+    bot = join(arena, options=())
+    try:
+        arena(f"spawnpoint {BOT} ~-14 {FLOOR} ~14", *(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
+        bot.wait_for("my home is at", 100)
+        bot.wait_for("after a death I come back to", 60)
+        assert "server: block.minecraft.set_spawn" in bot.log
+        x, y, z = map(int, re.search(home, bot.log).groups())
+        count = bot.count("received location")
+        arena(f"kill {BOT}")
+        wait_until(lambda: bot.count("received location") > count, 30, "it comes back")
+        at = [float(n) for n in re.findall(r"received location <(\S+) (\S+) (\S+)>", bot.log)[-1]]
+        assert max(abs(at[0] - x), abs(at[2] - z)) < 6 and abs(at[1] - y) < 3, (at, x, y, z)
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_room_in_a_full_chest(arena, commander, morning):
     """The chest is full of stone. What is worth more goes in, and the stone that is too much ends outside."""
     bot = join(arena, options=())
