@@ -24,6 +24,10 @@ MAX_POCKET = 300  # cells; who can get to more is not caught
 MAX_STEP_TICKS = 100  # after that the bot is stuck
 MAX_SQUEEZE_TICKS = 40
 LOOKS_AHEAD = 5  # cells
+MAX_STRAIGHT = 10  # blocks, how far ahead it goes in a straight line over open ground
+AROUND = (-0.5, 0, 0.5)  # blocks from the middle of the bot, all that has to be open ground there
+NEAR_CELL = 1.5  # blocks
+MAX_PUSH = 3  # blocks in what is one tick for the job
 
 
 @dataclass
@@ -240,8 +244,13 @@ async def walk(job, path, avoid):
     if len(walked) > MAX_WALKED:
         walked.clear()
     walked.update(path[:1])
+    done = -1
     # The first step only gets the bot to the middle of the block it stands on.
     for i, (start, target, following) in enumerate(zip(path[:1] + path, path, [*path[1:], None], strict=False)):
+        if i <= done:
+            continue
+        if not avoid and (done := await walk_straight(job, path, i, avoid)) >= i:
+            continue
         try:
             await walk_step(job, Step(job.world, start, target, following, ahead=ahead(path, i)))
             walked.add(target)
@@ -249,6 +258,55 @@ async def walk(job, path, avoid):
             if e.reason is Reason.STUCK:
                 avoid.add((start, target))
             raise
+
+
+async def walk_straight(job, path, i, avoid):
+    """Over open ground it goes straight at a cell further along instead of from the middle of one to that of the next,
+    as long as nothing is near. Returns the index of the last cell that it has done with. The one that it goes to is
+    left to a step of its own, which knows whether the bot has to stop there."""
+    grid, body = job.world.grid, job.body
+    goal, ticks = i, 0
+    while True:
+        space, before = GridSpace(grid), goal
+        while goal + 1 < len(path) and is_open_way(space, body, path[goal + 1]):
+            goal += 1
+        if goal == before == i:  # nothing to gain
+            return i - 1
+        ticks = ticks + 1 if goal == before else 0
+        way = utils.Vector2D(path[goal].x + 0.5 - body.x, path[goal].z + 0.5 - body.z)
+        if math.hypot(way.x, way.z) < NEAR_CELL:
+            return goal - 1
+        if goal == before and not is_open_way(space, body, path[goal]):
+            raise Failed(Reason.BLOCKED, f"the way from {body.position} to {path[goal]} is not open any more")
+        if ticks > MAX_STEP_TICKS:
+            start = max(i, 1)
+            avoid.add((path[start - 1], path[start]))
+            raise Failed(Reason.STUCK, f"stuck on the way to {path[goal]} at {body.position}")
+        way.normalize()
+        job.bot.is_holding_position = False
+        body.direction = way
+        job.bot.look_towards(body, ahead(path, goal - LOOKS_AHEAD).offset(0.5, config.PLAYER_EYELEVEL, 0.5))
+        place = body.position
+        await job.tick()
+        if body.position.distance(place) > MAX_PUSH:  # what goes before the job has run meanwhile
+            raise Failed(Reason.STUCK, f"driven from {place} to {body.position} on the way to {path[goal]}")
+        if (here := grid.standing_on(body.aabb)) is not None:
+            job.order.walked.add(here)
+
+
+def is_open_way(space, body, coords):
+    """Whether all cells that the bot comes near on the straight line to this one are level ground without anything."""
+    way_x, way_z = coords.x + 0.5 - body.x, coords.z + 0.5 - body.z
+    length = math.hypot(way_x, way_z)
+    if length > MAX_STRAIGHT:
+        return False
+    count, cells = math.ceil(length / 0.25) + 1, set()
+    for n in range(count + 1):
+        x, z = body.x + way_x * n / count, body.z + way_z * n / count
+        cells.update((utils.grid_shift(x + i), utils.grid_shift(z + j)) for i in AROUND for j in AROUND)
+    states = (space.get_state(x, coords.y, z) for x, z in cells)
+    return all(state.can_stand and not state.can_hold and not state.is_slippery and state.platform_y == body.y
+               for state in states)
 
 
 def ahead(path, i):
