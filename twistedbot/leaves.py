@@ -183,11 +183,20 @@ async def cut(job, coords):
         return can_cut(job.world, block.coords)
     for _ in range(MAX_CUTS):
         await stand_still(job)
+        if not job.world.grid.get_state(*coords.tuple).collision:
+            return
         aim = aim_at(job.world.grid, job.body.position_eyelevel, coords, may_cut)
         if aim is None:
             raise Failed(Reason.BLOCKED, f"I cannot cut the block at {coords}")
         hit, point = aim
-        await dig(job, hit.coords, point)
+        try:
+            await dig(job, hit.coords, point)
+        except Failed as e:
+            if e.reason is not Reason.MOVED:
+                raise
+            log.msg(e.detail)  # leaves also go away on their own
+            await job.tick()
+            continue
         if hit.coords == coords:
             return
 

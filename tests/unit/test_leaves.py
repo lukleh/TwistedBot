@@ -6,7 +6,7 @@ from fakes import LEAVES
 from test_collecting import play, server  # noqa: F401, a fixture
 
 from twistedbot import leaves, moving
-from twistedbot.jobs import Reason, skill
+from twistedbot.jobs import Failed, Reason, skill
 from twistedbot.utils import Vector
 
 GROWN, PLACED = LEAVES, {**LEAVES, "persistent": "true"}
@@ -51,6 +51,22 @@ def test_gets_out_of_a_crown(world, server):  # noqa: F811
     before = count(world)
     assert walk(world, server, (7, 1, 0)) is None and place(world) == (7, 1, 0)
     assert before - count(world) == 3  # it gets out over the top, because under the leaves there is only one block free
+
+
+@pytest.mark.parametrize("comes_back", [False, True])
+def test_goes_on_when_leaves_have_gone_away_on_their_own(world, server, monkeypatch, comes_back):  # noqa: F811
+    crown(world)
+    real, gone = leaves.dig, []
+
+    async def dig(job, coords, point):
+        if not gone:
+            gone.append(coords)
+            if not comes_back:
+                fill(world.grid, coords.tuple, coords.tuple, "air")
+            raise Failed(Reason.MOVED, "I do not see it any more")
+        await real(job, coords, point)
+    monkeypatch.setattr(leaves, "dig", dig)
+    assert walk(world, server, (7, 1, 0)) is None and place(world) == (7, 1, 0) and gone
 
 
 def test_does_not_cut_what_somebody_has_placed(world, server):  # noqa: F811
