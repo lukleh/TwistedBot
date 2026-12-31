@@ -64,7 +64,7 @@ def effects(book, game):
             book.way(action, gives, used(item(form, potion)), ticks=costs.EAT if action == "drink" else costs.USE,
                      source=f"Potions, {potion}")
     if water := game.components["potion"].get("use_remainder"):
-        for potion in set(game.registries["potion"]) - set(of_potion):
+        for potion in [p for p in game.registries["potion"] if p not in of_potion]:
             book.way("drink", item(strip(water["id"])), used(item("potion", potion)), ticks=costs.EAT,
                      source=f"Potions, {potion}")
     for name, components in game.components.items():

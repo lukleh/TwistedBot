@@ -167,3 +167,24 @@ func TestBreeding(t *testing.T) {
 		t.Errorf("from one cow: %v", plan)
 	}
 }
+
+// Time to wait has a price: who has the means does not stand there.
+func TestDoesNotWaitForNothing(t *testing.T) {
+	for _, c := range []struct {
+		wish string
+		has  []string
+		not  string
+	}{
+		{"block:water_cauldron", []string{"block:cauldron", "item:water_bucket", "block:pointed_dripstone", "block:water"}, "wait"},
+		{"block:wheat{age=7}", []string{"block:wheat", "item:bone_meal"}, "wait"},
+	} {
+		now := &Now{Has: map[Thing]float64{}}
+		for _, name := range c.has {
+			now.Has[thing(t, name)] = 20
+		}
+		plan, cannot := Find(context.Background(), now, []Need{{Of: []Thing{thing(t, c.wish)}, Count: 1}})
+		if len(cannot) > 0 || len(plan.Steps) != 1 || plan.Steps[0].Way.Action.String() == c.not {
+			t.Errorf("%s: %v\n%v", c.wish, cannot, plan)
+		}
+	}
+}
