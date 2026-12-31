@@ -2,6 +2,7 @@ package skills
 
 import (
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -832,5 +833,41 @@ func TestKeepsCreepersFromTheCommander(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Without a weapon it runs away, but a zombie that stands beside it and hits it every second is hit back, whatever the
+// place looks like and whether or not there is a way out past the zombie. A bot stood in a tree until it was dead.
+func TestHitsBackWhereItDoesNotGetAway(t *testing.T) {
+	random, beside, silent := rand.New(rand.NewPCG(7, 7)), 0, 0
+	for world := range 300 {
+		f := newField(t)
+		testworld.Fill(f.Grid, geom.Cell{X: -4, Y: 1, Z: -4}, geom.Cell{X: 4, Y: 4, Z: 4}, "stone")
+		for range 28 {
+			at := geom.Cell{X: random.IntN(9) - 4, Y: 1 + random.IntN(2), Z: random.IntN(9) - 4}
+			testworld.Fill(f.Grid, at, at.Offset(0, 1, 0), "air")
+		}
+		testworld.Fill(f.Grid, geom.Cell{Y: 1}, geom.Cell{Y: 2}, "air")
+		testworld.Fill(f.Grid, geom.Cell{Y: 1, Z: -1}, geom.Cell{Y: 2, Z: -1}, "air")
+		f.Body.Position = geom.Vec{X: 0.3 + 0.4*random.Float64(), Y: 1, Z: 0.7}
+		e, before := f.mob(20, "zombie", 0.3+0.4*random.Float64(), -0.45), len(f.attacks)
+		near := 0
+		for range 60 {
+			f.run(1)
+			if f.Body.Position.Distance(e.Position()) < 2 {
+				near++
+			}
+		}
+		if near < 60 {
+			continue
+		}
+		if beside++; len(f.attacks) == before {
+			if silent++; silent < 4 {
+				t.Log("nothing in world", world, "at", f.Body.Position)
+			}
+		}
+	}
+	if beside < 20 || silent > 0 {
+		t.Errorf("beside the zombie in %d worlds, and did nothing in %d of them", beside, silent)
 	}
 }

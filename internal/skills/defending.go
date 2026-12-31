@@ -91,6 +91,8 @@ type combat struct {
 	place     geom.Cell
 	lookAgain int // tick
 	hits      int
+
+	isUnderWay bool // whether the last step was one of the way, and not one aside
 }
 
 func newCombat(j *bot.Job) *combat {
@@ -311,15 +313,33 @@ func (c *combat) flee(foes []foe) {
 		c.openDoor()
 	}
 	keys := c.footwork(foes, -1, 0, true)
-	if nearest := foes[0]; c.run != nil && c.run.isAtEnd() &&
-		distanceBetween(b.Body.Eyes(), nearest.Entity, nearest.kind) <= swordReach { // nowhere to go
-		strike(c.j, nearest.Entity, nearest.kind, nil, nil)
+	if c.hitsBack(foes[0], keys) {
 		return
 	}
 	if c.run != nil && !c.run.isAtEnd() {
 		lookAhead(b, ahead(c.run.way, c.run.next))
 	}
 	c.tick(keys)
+}
+
+// hitsBack who is beside the bot when it does not get away from them: it has nowhere to go, its way leads past them, or
+// they have hit it already. It steps aside meanwhile.
+func (c *combat) hitsBack(f foe, keys physics.Keys) bool {
+	b := c.j.Bot
+	if c.isUnderWay && c.d.of(f.Entity).hasHitUntil <= b.Ticks || !isInReach(b, f.Entity, f.kind) {
+		return false
+	}
+	arm := takeWeapon(c.j, nil)
+	isReady := b.Ticks-c.d.lastBlow >= max(arm.ticks, mobCooldown)
+	if !isReady && c.isUnderWay {
+		return false
+	}
+	b.LookAt(chestOf(b, f.Entity, f.kind))
+	c.tick(keys) // the server has to know where the bot looks
+	if isReady {
+		blow(b, f.Entity, f.kind)
+	}
+	return true
 }
 
 // planFlight looks for the best place again and again, because the mobs move. The next way begins some cells further on
@@ -426,6 +446,7 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 		}
 		o.foes = append(o.foes, g)
 	}
+	c.isUnderWay = false
 	free, harm, unease := o.bestStep(b.Body, sprints)
 	if c.run == nil {
 		return free(&b.Body)
@@ -444,6 +465,7 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 	if wayHarm > harm+worthLeaving || c.run.isAtEnd() && wayHarm+wayUnease > harm+unease {
 		return free(&b.Body)
 	}
+	c.isUnderWay = !c.run.isAtEnd()
 	keys, _ := c.run.keys(o.view, &b.Body)
 	return keys
 }
