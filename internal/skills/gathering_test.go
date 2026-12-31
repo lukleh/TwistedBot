@@ -233,6 +233,20 @@ func TestDoesNotDigWhatItStandsOn(t *testing.T) {
 	}
 }
 
+func TestDoesNotAimAtWhatItStandsOn(t *testing.T) {
+	world := testworld.Flat()
+	box(world, 0, 1, 0, 0, 3, 0, "oak_log[axis=y]")
+	s, stands := saw{logs: map[geom.Cell]bool{{Y: 3}: true, {Y: 2}: true}}, geom.Cell{Y: 4}
+	for _, log := range []geom.Cell{{Y: 3}, {Y: 2}} {
+		if _, _, ok := s.aim(&world.View, at(0.5, 4+eyeLevel, 0.5), stands, log); ok {
+			t.Error("it would fall:", log)
+		}
+	}
+	if _, _, ok := s.aim(&world.View, at(1.5, 4+eyeLevel, 0.5), geom.Cell{X: 1, Y: 4}, geom.Cell{Y: 3}); !ok {
+		t.Error("beside the trunk it can cut it")
+	}
+}
+
 // Leaves go away when the trunk is cut, and the bot would fall deep.
 func TestDoesNotCutFromHighLeaves(t *testing.T) {
 	for _, c := range []struct {

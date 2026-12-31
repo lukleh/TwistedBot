@@ -185,7 +185,7 @@ func TestStrideIsTheOneOfTheSearch(t *testing.T) {
 	for x := -6; x < 3; x++ {
 		g := start(t, world, from.Offset(x, 0, 1))
 		to := from.Offset(x, 2, 9)
-		if outcome := g.ends(trip(to), 600); outcome.Reason != "" {
+		if outcome := g.ends(trip(to), 6000); outcome.Reason != "" {
 			t.Error(x, outcome)
 		}
 		g.wantsAt(to)

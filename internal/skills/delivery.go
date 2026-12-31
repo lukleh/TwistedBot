@@ -43,7 +43,6 @@ type delivery struct {
 	unconfirmed int // of them, not yet by the server
 	arrived     int // the commander has them
 	takenBack   int // by the bot
-	byOthers    int
 	hands       func() []geom.Vec // from where the bot throws, only while it does
 	lying       []thrownStack
 	gone        []lostStack
@@ -71,7 +70,11 @@ func watchDeliveries(b *bot.Bot) {
 	bot.On(b, func(e protocol.TakeItemEntity) {
 		if entity := b.Entities.Get(e.Entity); current.now != nil && entity != nil {
 			commander := b.Commander.Entity()
-			current.now.taken(entity, e.Taker == b.ID, commander != nil && e.Taker == commander.ID)
+			// It can have grown and be taken in the same tick of the server, which only says how many were taken then.
+			if stack, ok := entity.Item(); ok && entity.Name == "item" {
+				current.now.sized(entity, max(e.Count, stack.Count, current.now.sizes[entity]), b.Ticks)
+			}
+			current.now.taken(entity, e.Taker, e.Taker == b.ID, commander != nil && e.Taker == commander.ID)
 		}
 	})
 	bot.On(b, func(e protocol.RemoveEntities) {
@@ -108,7 +111,7 @@ func (d *delivery) added(entity *bot.Entity) {
 	}
 }
 
-func (d *delivery) taken(entity *bot.Entity, isBot, isCommander bool) {
+func (d *delivery) taken(entity *bot.Entity, taker int, isBot, isCommander bool) {
 	if stack, ok := entity.Item(); ok {
 		d.sizes[entity] = stack.Count
 	}
@@ -122,7 +125,7 @@ func (d *delivery) taken(entity *bot.Entity, isBot, isCommander bool) {
 	case isCommander:
 		d.arrived += count
 	default:
-		d.byOthers += count
+		collectingLog.Msg("%d for the commander were taken by %d", count, taker)
 	}
 	d.lying = slices.Delete(d.lying, i, i+1)
 }
@@ -186,7 +189,13 @@ func (d *delivery) join(entity *bot.Entity, count int) {
 }
 
 func (d *delivery) forgetGone(now int) {
-	d.gone = slices.DeleteFunc(d.gone, func(g lostStack) bool { return now-g.at > mostGap })
+	d.gone = slices.DeleteFunc(d.gone, func(g lostStack) bool {
+		isOver := now-g.at > mostGap
+		if isOver {
+			collectingLog.Msg("%d for the commander have gone away at %v, and nobody has taken them", g.count, g.entity.Position())
+		}
+		return isOver
+	})
 }
 
 // isOnItsWay is whether the commander can still get some.

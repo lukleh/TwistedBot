@@ -80,6 +80,13 @@ func TestDeliveryKnowsWhereThingsAre(t *testing.T) {
 			t.Errorf("%q does not say %q", said, want)
 		}
 	}
+	// They come together and are taken in the same tick: the server does not say that the stack has grown.
+	y, d, things = setup(3)
+	y.Apply(protocol.RemoveEntities{Entities: []int{things[0].id, things[1].id}},
+		protocol.TakeItemEntity{Entity: things[2].id, Taker: bossID, Count: 3}, protocol.RemoveEntities{Entities: []int{things[2].id}})
+	if d.arrived != 3 || len(d.problems("logs")) > 0 {
+		t.Errorf("joined and taken at once: %+v", d)
+	}
 	// A stack of somebody else, far away, that grows at the same time.
 	y, d, things = setup(1)
 	other := y.dropLog("oak_log", at(20.5, 1, 0.5))

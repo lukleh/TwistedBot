@@ -218,7 +218,7 @@ func TestRoom(t *testing.T) {
 	}
 	named := protocol.Stack{Item: item("oak_log").With("custom_name", []byte{8, 0, 1, 'x'}), Count: 1}
 	set(named)
-	if w := logsWanted(y.Bot, "logs"); w.hasRoom(y.Bot) || has("oak_log", nil) || !hasRoomFor(y.Bot, named.Item, nil) {
+	if w := logsWanted(y.Bot, "logs"); w.hasRoom(y.Bot) || has("oak_log", nil) || !hasRoomFor(y.Bot, named.Item, map[string]int{"oak_log": 64}) {
 		t.Error("what has a name is a stack of its own")
 	}
 }
