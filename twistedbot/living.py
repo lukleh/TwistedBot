@@ -14,7 +14,7 @@ from .exploring import explore
 from .hunting import COLOURS, MEAT, is_wild
 from .jobs import Failed, Reason, need, skill
 from .shelter import stay
-from .sleeping import BEDS, is_dark, own_bed, place_for_bed, sleep
+from .sleeping import BEDS, is_dark, is_free, own_bed, sleep
 from .using import break_block, place
 
 log = logbot.getlogger("LIVING")
@@ -117,7 +117,7 @@ async def at_table(job, make):
     if not counts_of(job.world)[TABLE]:
         await make_planks(job, PLANKS)
         await craft(job, TABLE, 1)
-    coords = place_for_bed(job.world)
+    coords = place_for_table(job.world)
     if coords is None:
         raise Failed(Reason.NOT_FOUND, "there is no room for my crafting table")
     await place(job, TABLE, coords)
@@ -125,6 +125,16 @@ async def at_table(job, make):
         await make(coords)
     finally:
         await take(job, coords, {TABLE})
+
+
+def place_for_table(world):
+    """A free cell on the ground near the bot, but not where it stands."""
+    here = world.grid.standing_on(world.bot.bot_object.aabb)
+    if here is None:
+        return None
+    around = [here.offset(dx, dy, dz) for dx in range(-3, 4) for dz in range(-3, 4) for dy in (0, 1, -1)
+              if max(abs(dx), abs(dz)) > 1]
+    return min((cell for cell in around if is_free(world, cell)), key=lambda cell: cell.distance(here), default=None)
 
 
 async def take(job, coords, names):
