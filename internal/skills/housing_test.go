@@ -120,6 +120,9 @@ func (y *lot) hears(name string, body []byte) {
 		if to := bot.FirstRowSlot + button; mode == bot.Swap && y.allows() {
 			slots[slot], slots[to] = slots[to], slots[slot]
 		}
+		if mode == bot.Throw && button == 1 {
+			slots[slot] = protocol.Stack{}
+		}
 		y.Apply(protocol.ContainerSetContent{Slots: slots[:]})
 	}
 }

@@ -1783,6 +1783,33 @@ def test_uses_a_chest_at_home(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_room_in_its_bag_without_a_home(arena, commander, morning):
+    """No slot is free for the table that it needs to build one. What it needs the least goes, and nothing precious."""
+    bot = join(arena, options=())
+    try:
+        bag = ["oak_planks 64", "white_bed 1", "furnace 1", "oak_log 32", "torch 20", "cobblestone 64",
+               "cooked_beef 20", "iron_pickaxe 1", "iron_sword 1", "iron_axe 1", "dirt 24", "oak_door 1",
+               "stick 4", "diamond 1", "granite 7", "andesite 8", "diorite 19", "tuff 3", "gunpowder 2",
+               "redstone 5", "wheat_seeds 1", "string 2", "feather 1", "bone 3", "arrow 4", "egg 1",
+               "leather 1", "flint 2", "raw_copper 9", "lapis_lazuli 3", "white_banner 1", "sand 5", "gravel 6",
+               "clay_ball 4", "ink_sac 1", "sugar 2"]
+        slots = [f"hotbar.{n}" for n in range(9)] + [f"inventory.{n}" for n in range(27)]
+        assert len(bag) == len(slots)
+        arena(*(f"item replace entity {BOT} {slot} with {item}" for slot, item in zip(slots, bag, strict=True)))
+        bot.wait_for("to have room", 60)
+        bot.wait_for("my home is at", 150)
+        assert held(arena, "diamond") == 1
+        thrown = re.search(r"thrown away \{(.*)\} to have room", bot.log)[1]
+        assert "diamond" not in thrown and thrown.count(":") == 3, thrown
+        for name in re.findall(r"(\w+):", thrown):  # it has not walked over them
+            assert held(arena, name) == 0, (name, thrown)
+        assert "I have no room for crafting_table" not in bot.log.split("to have room", 1)[1]
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_room_in_a_full_chest(arena, commander, morning):
     """The chest is full of stone. What is worth more goes in, and the stone that is too much ends outside."""
     bot = join(arena, options=())

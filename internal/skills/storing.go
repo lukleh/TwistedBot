@@ -274,24 +274,30 @@ func throwAway(j *bot.Job) map[string]int {
 	}
 	(&Trip{Goals: places, Return: path.ByAnyWay, StopsAtDanger: true}).Go(j)
 	standStill(j)
-	eyes, farthest, side := b.Body.Eyes(), 0.0, mine.Entrance
-	for _, right := range []int{-1, 1} {
-		at := mine.at(right, 0).Sub(mine.Entrance)
+	throwTo(j, []geom.Cell{mine.at(-1, 0).Sub(mine.Entrance), mine.at(1, 0).Sub(mine.Entrance)}, stacks(), thrown)
+	storingLog.Msg("thrown away {%s}", listOf(thrown))
+	return thrown
+}
+
+// throwTo the side where it flies the farthest, whole slots, and count them.
+func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) {
+	b := j.Bot
+	eyes, farthest, side, lies := b.Body.Eyes(), -1.0, sides[0], geom.Vec{}
+	for _, at := range sides {
 		speed, rise := thrownAt(0)
 		lands := landing(&b.Grid.View, handOf(eyes), geom.Vec{X: float64(at.X) * speed, Y: rise, Z: float64(at.Z) * speed})
 		if way := lands.Distance(b.Body.Position); way > farthest {
-			farthest, side = way, at
+			farthest, side, lies = way, at, lands
 		}
 	}
 	b.LookAt(eyes.Offset(float64(side.X), 0, float64(side.Z)))
 	j.Tick() // the server has to know where the bot looks
-	for _, slot := range stacks() {
+	litterOf(b).add(b, lies)
+	for _, slot := range slots {
 		thrown[b.Inventory.Slots[slot].Name()] += b.Inventory.Slots[slot].Count
 		b.Inventory.Drop(slot)
 		j.Tick()
 	}
-	storingLog.Msg("thrown away {%s}", listOf(thrown))
-	return thrown
 }
 
 // takeOut of the chest at home.
