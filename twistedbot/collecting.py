@@ -34,6 +34,7 @@ LANDS_NEAR = 1.3  # from the middle of the commander, to each side
 MAX_FLIGHT_TICKS = 60
 # Up to 0.02 to a side and 0.1 up or down, see LivingEntity.createItemStackToDrop. The ends are rare.
 PUSHES = [(0, 0, 0), *itertools.product((-0.014, 0.014), (-0.07, 0.07), (-0.014, 0.014))]
+SPECIAL = {}  # by the name of an item that is not from a tree: what makes the wanted thing and the class for its source
 TOO_NEAR = 2  # the bot would pick up again what it throws
 THROWN_AT_ONCE = 8  # before the bot looks again whether the commander is there
 MAX_ANSWER_TICKS = 100
@@ -63,6 +64,7 @@ class Wanted:
 
     world: object
     name: str
+    where = "trees"
 
     @property
     def is_tag(self):
@@ -112,12 +114,12 @@ class Wanted:
 @skill("bring", title=lambda world, what, count: f"bring {count} {what.replace('_', ' ')}", needs_commander=True,
        patience=WAIT_FOR_COMMANDER)
 async def bring(job, what, count):
-    wanted = Wanted(job.world, what)
+    wanted, source = source_of(job.world, what)
     count -= job.order.given
     if count > 0:
         meeting_place = cell_below(job.world.grid, place_of(job.world.grid, commander_entity(job))[0])
         try:
-            await collect(job, wanted, count)
+            await collect(job, wanted, count, source)
             await hand_over(job, wanted, count, meeting_place)
         except Failed as e:
             confirmed = job.order.given - job.order.unconfirmed
@@ -306,9 +308,19 @@ def is_trunk(blocks):
 
 # ---- collecting
 
-async def collect(job, wanted, count):
+def source_of(world, what):
+    return SPECIAL[what](world, what) if what in SPECIAL else (Wanted(world, what), Blocks)
+
+
+@skill("get", title=lambda world, what, count: f"get {count} {what.replace('_', ' ')}")
+async def get(job, what, count):
+    wanted, source = source_of(job.world, what)
+    await collect(job, wanted, count, source)
+
+
+async def collect(job, wanted, count, source):
     """Until the bot has so many of them, with those it had before."""
-    blocks = Blocks(job, wanted)
+    blocks = source(job, wanted)
     with job.world.grid.watching() as watched:
         watched.append(blocks.trees)
         await collect_from(job, wanted, count, blocks)
@@ -346,7 +358,7 @@ async def collect_from(job, wanted, count, blocks):
                     continue
             if drops:
                 try:
-                    await pick_up(job, drops[0])
+                    await blocks.pick_up(drops[0])
                 except Failed as e:
                     lost.add(drops[0].eid)
                     if e.reason is Reason.NO_PATH:  # that says nothing about the others
@@ -367,7 +379,7 @@ async def collect_from(job, wanted, count, blocks):
             raise Failed(Reason.REFUSED, f"I have {held} and no room for the other {wanted.name} that I see")
         if blocks.unreachable:
             raise Failed(Reason.NO_PATH, f"I have {held} and cannot get to the other {wanted.name} that I see")
-        raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more trees with {wanted.name}")
+        raise Failed(Reason.NOT_FOUND, f"I have {held} and see no more {wanted.where} with {wanted.name}")
 
 
 class Blocks:
@@ -422,6 +434,9 @@ class Blocks:
 
     def are_far(self, nearest):
         return not nearest or distance_to_block(self.job.body.position_eyelevel, nearest[0]) > FAR
+
+    async def pick_up(self, entity):
+        await pick_up(self.job, entity)
 
     async def dig_next(self, nearest):
         """Returns False when there is nothing more to dig, not even after another look around."""
@@ -515,9 +530,9 @@ class Blocks:
         return None if aim is None or cell is None or aim[0].coords == cell.offset(dy=-1) else aim
 
 
-async def pick_up(job, entity):
+async def pick_up(job, entity, choose=None):
     """Goes near enough, and again when it turns out that the thing is elsewhere. Done when it is not there any more,
-    whoever has it.
+    whoever has it. Choose can leave out some of the cells to go to.
 
     The server says only about once a second where something flies, so the last known place can be far from it.
     """
@@ -529,13 +544,14 @@ async def pick_up(job, entity):
             place, waited = entity.position, 0
         if (now := cells_to_pick_up_from(grid, entity.position)) != cells:
             cells, has_path, is_there = now, True, False
-        can_wait_there = cells and has_path
+            goals = cells if choose is None else await choose(cells)
+        can_wait_there = goals and has_path
         if world.game_ticks > ends:
             raise Failed(Reason.REFUSED, f"{entity.data['item']} does not stop moving")
-        if can_wait_there and not (is_there and grid.standing_on(job.body.aabb) in cells):
+        if can_wait_there and not (is_there and grid.standing_on(job.body.aabb) in goals):
             is_there = True  # in the middle of the cell, beside it can be too far
             try:
-                await travel(job, cells)
+                await travel(job, goals)
             except Failed as e:
                 if e.reason is not Reason.NO_PATH:
                     raise

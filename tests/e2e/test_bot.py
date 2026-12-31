@@ -1234,6 +1234,54 @@ def test_leaves_its_hut_for_an_order(bot, arena, commander, night):
     ask(commander, "debug inventoryselect stick", timeout=60)
     assert held(arena, "oak_planks") == 11
     assert "Test passed" in arena.rcon(f"execute if block {x + 1} {y} {z} dirt")
+# ---- animals
+
+def animal(arena, name, x, z, data=""):
+    arena(f"summon {name} ~{x} {FLOOR} {z} {{Tags:[\"mob\"]{data}}}")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name,item,sword", [
+    ("cow", "beef", True), ("cow", "beef", False), ("pig", "porkchop", False), ("sheep", "mutton", True),
+    ("chicken", "chicken", False)])
+def test_hunts(bot, arena, commander, name, item, sword):
+    """They run away from it. It takes the food to the commander."""
+    if sword:
+        arena(f"give {BOT} stone_sword")
+    for x, z in ((6.5, 6.5), (-7.5, 7.5)):
+        animal(arena, name, x, z)
+    arena(f"clear {COMMANDER}")
+    before = commander.say(f"bring 2 {item}")
+    answer(commander, before, f"bring 2 {item} finished", 120)
+    count = int(re.search(r"Found (\d+)", arena(f"clear {COMMANDER} {item} 0"))[1])
+    assert count == 2
+
+
+@pytest.mark.alone
+def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
+    y = FLOOR
+    arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
+    animal(arena, "cow", 6.5, 6.5)
+    animal(arena, "cow", -3.5, 7.5, ',CustomName:"Berta"')
+    animal(arena, "cow", 2.5, 8.5, ",Age:-20000")
+    animal(arena, "cow", -5.5, 5.5, f",leash:[I;{arena.cell()[0] - 6},{y},6]")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "cannot get to the other beef", 60)
+    assert mobs_of(arena) == 4
+
+
+@pytest.mark.alone
+def test_does_not_hit_who_stands_beside(bot, arena, commander):
+    """A blow with a sword would hit both."""
+    arena(f"give {BOT} diamond_sword")
+    animal(arena, "cow", 5.5, 5.5, ",NoAI:1b")
+    animal(arena, "cow", 5.5, 6.5, ',NoAI:1b,CustomName:"Berta"')
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    answer(commander, before, "cannot get to the other beef", 60)
+    healths = arena("execute as @e[tag=mob] run data get entity @s Health")
+    assert mobs_of(arena) == 2 and healths.count("10.0f") == 2, healths
 
 
 # ---- life and death
@@ -1867,4 +1915,4 @@ def test_says_when_there_are_not_enough_trees(bot, arena, commander, kind, heigh
         last = json.loads(attempts.readlines()[-1])
     assert (last["skill"], last["args"], last["result"]) == ("bring", {"what": f"{kind}_log", "count": 60}, result)
     assert last["ticks"] > 100
-    answer(commander, commander.say("bring 5 diamonds"), "I can only bring logs so far")
+    answer(commander, commander.say("bring 5 saddles"), "I can only bring logs so far")

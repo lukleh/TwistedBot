@@ -3,6 +3,7 @@ from . import (  # noqa: F401, they register what the bot can do
     crafting,
     eating,
     exploring,
+    hunting,
     logbot,
     packets,
     shelter,

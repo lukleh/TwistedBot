@@ -205,8 +205,9 @@ async def fight(job, entity, mob, enemies):
             await get_away(job, enemies)
 
 
-async def strike(job, entity, mob):
-    """Returns whether the mob is near enough. It hits only when the blow has its full strength."""
+async def strike(job, entity, mob, may_hit=lambda: True):
+    """Returns whether the mob is near enough. It hits only when the blow has its full strength, and asks right before
+    it whether it may."""
     world, body = job.world, job.body
     name, _, ticks = weapon([item for _, item in world.inventory.occupied_slots()])
     held = world.inventory.held_item
@@ -218,7 +219,7 @@ async def strike(job, entity, mob):
         return False
     if world.game_ticks - job.bot.dangers.last_blow >= max(ticks, MOB_COOLDOWN):
         await job.tick()  # the server has to know where the bot looks
-        if world.entities.get_entity(entity.eid) is entity:
+        if world.entities.get_entity(entity.eid) is entity and may_hit():
             job.world.protocol.send("attack", packets.attack(entity.eid))
             job.world.protocol.send("punch")  # after it: a blow starts from nothing again
             job.bot.dangers.last_blow = world.game_ticks
