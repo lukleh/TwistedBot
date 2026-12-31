@@ -26,7 +26,8 @@ CELLS_AT_ONCE = 20  # before others get a chance to run
 async def explore(job):
     """One leg, to where the bot sees the most that it has not seen yet, and there to the place that is the farthest
     from all where it has been. From there the bot can come back, unless
-    it has been everywhere else: then it also jumps down from a ledge or a treetop."""
+    it has been everywhere else: then it also jumps down from a ledge or a treetop. When there is only water left, it
+    swims, one leg after another until it comes to land."""
     await job.look_after_itself()
     grid = job.world.grid
     places = job.bot.explored.setdefault(job.world.dimension.name, [])
@@ -57,7 +58,7 @@ async def explore(job):
         else:
             if is_land(GridSpace(grid).get_state_coords(path[-1])):
                 return
-            log.msg("the place is not on land any more")
+            log.msg("on from here, I am in the water")
         finally:  # also when it did not get there, so that it goes to another side next time
             places += [*path[::SEEN_EVERY], path[-1]]
     raise Failed(Reason.STUCK, "too much has changed on the way")
@@ -118,20 +119,25 @@ class View:
 async def way_to_new_place(job, start, places, view):
     """When it has been everywhere, it goes where it was the longest ago."""
     for known in (places, []):
-        for comes_back in (True, False):
-            if path := await way_to_farthest(job, start, known, view, comes_back):
+        for comes_back, swims in (True, False), (False, False), (True, True):
+            if path := await way_to_farthest(job, start, known, view, comes_back, swims):
                 return path
         places.clear()
         view.forget()
     return None
 
 
-async def way_to_farthest(job, start, places, view, comes_back=True):
-    """The path to the cell on land, or None. To come back it has only steps that the bot can take back, so it does not
-    get into a pit."""
+def is_deep(space, state):
+    """With more water above it."""
+    return state.block.is_water and space.get_state(state.x, state.y + 1, state.z).block.is_water
+
+
+async def way_to_farthest(job, start, places, view, comes_back=True, swims=False):
+    """The path to the cell on land, or None. When it swims, the cell can also be on the water. To come back it has
+    only steps that the bot can take back, so it does not get into a pit."""
     space, order = GridSpace(job.world.grid, start), itertools.count()
     costs, came_from, heap, closed = {start: 0}, {start: None}, [(0, next(order), start)], set()
-    best, most, known = None, (0, -math.inf, 0), [start, *places]
+    best, most, known = None, (False, 0, -math.inf, 0), [start, *places]
     middle_x, middle_z = (sum(axis) / len(known) for axis in zip(*((p.x, p.z) for p in known), strict=True))
     while heap and len(closed) < MAX_CELLS:
         cost, _, current = heapq.heappop(heap)
@@ -142,10 +148,14 @@ async def way_to_farthest(job, start, places, view, comes_back=True):
         gain = min(math.hypot(current.x - place.x, current.z - place.z) for place in known)
         # On open ground many places are equally far. It goes on outwards then: it sees farther than one leg, so in a
         # circle it would see the same again.
-        worth = *view.new_from(current), gain + math.hypot(current.x - middle_x, current.z - middle_z)
-        if is_land(here) and gain >= MIN_GAIN and worth > most:
+        on_land = is_land(here)
+        worth = on_land, *view.new_from(current), gain + math.hypot(current.x - middle_x, current.z - middle_z)
+        if (on_land or swims and here.block.is_water) and gain >= MIN_GAIN and worth > most:
             best, most = current, worth
+        is_under_water = is_deep(space, here)
         for state in space.neighbours_of(current):
+            if not is_under_water and is_deep(space, state):
+                continue  # there is nothing to see, and the sea has thousands of cells
             total = cost + edge_cost(current, state.coords) + config.COST_WATER * state.block.is_water
             if total < costs.get(state.coords, math.inf) and (not comes_back or space.can_go(state, here)):
                 costs[state.coords], came_from[state.coords] = total, current
