@@ -192,3 +192,26 @@ func BenchmarkTick(b *testing.B) {
 		r.Step()
 	}
 }
+
+// The debug log asks a routine from outside what it waits for. Tests of the skills show that it also knows where in the
+// code; here it leaves out this package.
+func TestSaysWhatItWaitsFor(t *testing.T) {
+	isOpen := false
+	r := New(func(r *Routine) {
+		r.Until(func() bool { return isOpen }, 5, Refused, "the %s does not open", "door")
+		r.Wait(1)
+		r.Tick()
+	})
+	for _, want := range []struct {
+		what string
+		most int
+	}{{"the door does not open", 5}, {"1 ticks", 1}, {"", 0}} {
+		if ended, failed := r.Step(); ended {
+			t.Fatal(failed)
+		}
+		if what, most := r.WaitsFor(); what != want.what || most != want.most {
+			t.Errorf("%q %d instead of %+v", what, most, want)
+		}
+		isOpen = true
+	}
+}

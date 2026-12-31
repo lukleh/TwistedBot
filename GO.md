@@ -62,7 +62,7 @@ The bot knows what a player would know: what was in view from where it has been.
 | `geom`, `gamedata`, `blocks`, `wire`, `grid` | points, facts of the version, states, primitive types, the blocks around |
 | `protocol` | packets, components, the connection |
 | `physics` | the body, one tick at a time |
-| `routine`, `logbook` | a skill as a coroutine, the log |
+| `logbook`, `routine` | the log to read and the one for debugging, a skill as a coroutine |
 | `sight` | what can be seen from a point |
 | `path` | steps between cells and the search for a way |
 | `bot` | the world, the tick, jobs, needs, alarms, the chat, plugins |

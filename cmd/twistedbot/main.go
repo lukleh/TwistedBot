@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
@@ -54,7 +55,8 @@ func parse(args []string) (s settings, err error) {
 	flags.StringVar(&s.commander, "commandername", "lukleh", "your `username` that you use in Minecraft")
 	flags.BoolVar(&s.idle, "idle", false, "wait for your orders, otherwise the bot lives on its own until you give one")
 	flags.BoolVar(&s.whisper, "whisper", false, "answer only to you, not in the public chat")
-	flags.BoolVar(&s.logToFile, "log2file", false, "save log data to file")
+	flags.BoolVar(&s.logToFile, "log2file", false, "write bot_log.<time>.txt, which is to be read, and "+
+		"bot_debug.<time>.jsonl.gz with all that is needed to find out why the bot did something, see cmd/debuglog")
 	flags.StringVar(&s.attempts, "attempts", filepath.Join(home, ".local/state/twistedbot/attempts.jsonl"),
 		"`file` where to add the result of every command")
 	flags.StringVar(&s.memory, "memory", filepath.Join(home, ".local/state/twistedbot/memory"),
@@ -116,12 +118,20 @@ func run(args []string) int {
 	}
 	mainLog.Msg("Start logging")
 	if s.logToFile {
-		name, err := logbook.AddFile(".", "bot_log")
+		now := time.Now()
+		name, err := logbook.AddFile(".", "bot_log", now)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "cannot open the log file:", err)
 			return 1
 		}
 		mainLog.Msg("logging to %s", name)
+		if name, err = logbook.OpenDebug(".", now); err != nil {
+			fmt.Fprintln(os.Stderr, "cannot open the debug log:", err)
+			return 1
+		}
+		defer logbook.CloseDebug()
+		mainLog.Msg("everything for debugging is in %s; the oldest such files go when all of them have more than %s", name,
+			logbook.MostDebugFiles())
 	}
 	if err := os.MkdirAll(filepath.Dir(s.attempts), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)

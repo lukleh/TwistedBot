@@ -12,8 +12,12 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
+
+	"github.com/lukleh/TwistedBot/internal/logbook"
 )
 
 // Reason says why something has not been done. What decides about the next step reads this and not the text.
@@ -88,7 +92,14 @@ type Routine struct {
 	ended   bool
 	result  *Failed
 	doing   []activity
+
+	waitsFor activity
+	most     int              // ticks that it waits for that, 0 when nobody knows
+	calls    [deepest]uintptr // where in the code it waits, only for the debug log
+	depth    int
 }
+
+const deepest = 24 // calls
 
 // New makes a routine that begins with its first Step.
 func New(run func(*Routine)) *Routine {
@@ -142,6 +153,9 @@ func (r *Routine) Close() *Failed {
 
 // Tick waits for the next tick. The keys pressed before it have moved the bot.
 func (r *Routine) Tick() {
+	if logbook.IsDebugging() {
+		r.depth = runtime.Callers(2, r.calls[:])
+	}
 	if r.closing || !r.yield(struct{}{}) {
 		panic(closed{})
 	}
@@ -149,6 +163,7 @@ func (r *Routine) Tick() {
 
 // Wait waits for so many ticks.
 func (r *Routine) Wait(ticks int) {
+	defer r.waiting(ticks, "%d ticks", ticks)()
 	for range ticks {
 		r.Tick()
 	}
@@ -156,6 +171,7 @@ func (r *Routine) Wait(ticks int) {
 
 // Until waits for the condition, and fails when it has not come in so many ticks.
 func (r *Routine) Until(condition func() bool, limit int, reason Reason, format string, args ...any) {
+	defer r.waiting(limit, format, args...)()
 	for range limit {
 		if condition() {
 			return
@@ -192,6 +208,40 @@ func (r *Routine) Activity() string {
 		parts[i] = fmt.Sprintf(a.format, a.args...)
 	}
 	return strings.Join(parts, " > ")
+}
+
+// waiting is what it waits for in the code of this package, until the returned function is called.
+func (r *Routine) waiting(most int, format string, args ...any) (done func()) {
+	before, mostBefore := r.waitsFor, r.most
+	r.waitsFor, r.most = activity{format, args}, most
+	return func() { r.waitsFor, r.most = before, mostBefore }
+}
+
+// WaitsFor is what has to happen until it goes on, in the words that Until would fail with, and for how many ticks it
+// waits at most, 0 when nobody knows. Empty when it only goes from tick to tick.
+func (r *Routine) WaitsFor() (what string, most int) {
+	if r.waitsFor.format == "" {
+		return "", 0
+	}
+	return fmt.Sprintf(r.waitsFor.format, r.waitsFor.args...), r.most
+}
+
+// Place is where in the code it waits: the innermost functions first. Only known when there is a debug log.
+func (r *Routine) Place(most int) string {
+	if r.depth == 0 {
+		return ""
+	}
+	var parts []string
+	for frames, more := runtime.CallersFrames(r.calls[:r.depth]), true; more && len(parts) < most; {
+		var frame runtime.Frame
+		frame, more = frames.Next()
+		in, name, _ := strings.Cut(filepath.Base(frame.Function), ".")
+		if in == "routine" || in == "iter" || in == "runtime" || name == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %s:%d", name, filepath.Base(frame.File), frame.Line))
+	}
+	return strings.Join(parts, " < ")
 }
 
 // ---- long computations
@@ -241,6 +291,7 @@ var ResultsAtOnce bool
 
 // Result waits for it, a tick at a time.
 func (c *Computation[T]) Result() T {
+	defer c.routine.waiting(0, "the end of a computation")()
 	for !c.Ready() {
 		c.routine.Tick()
 	}
