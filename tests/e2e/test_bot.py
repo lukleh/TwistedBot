@@ -1636,7 +1636,7 @@ def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
     try:
         arena(f"give {BOT} white_bed", f"give {BOT} dirt 24", "time set 11600")
         bot.wait_for("closed in at", 60)
-        assert not bot.count("sleep in the bed") and held(arena, "white_bed") == 1
+        assert not bot.count("sleep in the bed")
         if has_zombies:
             arena("difficulty normal")
             for x in (-6.5, 6.5):
@@ -1648,6 +1648,9 @@ def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
         else:
             arena("time set 12600")
         bot.wait_for("sleep in the bed", 40)
+        assert is_closed_in(arena)
+        time.sleep(1)
+        arena("time set 0")  # the commander is awake, so the night would go on
         wait_until(lambda: held(arena, "white_bed") == 1, 30, "it has taken its bed")
         wait_until(lambda: held(arena, "dirt") >= 22, 90, lambda: held(arena, "dirt"))
         assert "Traceback" not in bot.log

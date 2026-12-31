@@ -164,7 +164,7 @@ async def places_for_hut(job, length=1):
     return [cells for _, _, cells in sorted(found)]
 
 
-@skill("take shelter", title=lambda world: "take shelter")
+@skill("take shelter", title=lambda world, length=1: "take shelter")
 async def take_shelter(job, length=1):
     """Closed in when it is done, in the first of the cells when there are more, and returns them. When a danger
     has come meanwhile, it looks for a place again where it is then."""
@@ -216,10 +216,18 @@ async def build(job, cells):
             await stand_in(job, place.offset(dy=-2))
             await put(job, hut, place)
         elif place != roof:
+            name = next(iter(material_of(world)), None)
+            if name and len(cells) > 1 and click_to_place(world, job.body.position_eyelevel, place, name) is None:
+                # something hides it, such as a rock beside the room
+                await stand_in(job, min(cells, key=lambda cell: cell.offset(dy=place.y - cell.y).distance(place)))
             await put(job, hut, place)
         elif needs_support(world, cell):
+            if len(cells) > 1:
+                await stand_in(job, cell)
             await put(job, hut, support_for(world, roof), is_jumping=True)
         else:
+            if len(cells) > 1:
+                await stand_in(job, cell)
             await put(job, hut, roof)
     if len(cells) > 1:
         await stand_in(job, cell)

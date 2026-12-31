@@ -1,5 +1,7 @@
 """The hut for the night. The server places and breaks blocks as the official one does."""
 
+import random
+
 import pytest
 from builder import fill, find_state
 from fakes import said, stack
@@ -7,7 +9,7 @@ from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 from test_using import UsingServer
 
-from twistedbot import shelter, wire
+from twistedbot import living, shelter, wire
 from twistedbot.digging import tool_rules
 from twistedbot.jobs import Failed, Reason
 from twistedbot.utils import Vector
@@ -512,3 +514,56 @@ def test_builds_where_a_danger_has_driven_it(field, server, monkeypatch):  # noq
     monkeypatch.setattr(shelter, "travel", driven_away)
     assert order(field, server, "take shelter").reason is None and is_closed(field)
     assert field.bot.bot_object.position.x > 8 * shelter.MAX_ATTEMPTS - 5
+
+
+# ---- a room for the bed
+
+def way_out(world):
+    """Whether something as small as a baby zombie or a spider gets from the bot to the outside: a search through all
+    cells without a full block, which does not ask the code that builds the room."""
+    start = cell(world)
+    seen, waiting = {start}, [start]
+    for here in waiting:
+        if here.distance(start) > 8:
+            return True
+        for way in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+            there = here.offset(*way)
+            if there not in seen and not world.grid.get_state(*there.tuple).is_full:
+                seen.add(there)
+                waiting.append(there)
+    return False
+
+
+def test_room_in_the_open(field, server):  # noqa: F811
+    field.inventory.set_slot(0, 36, stack("oak_planks", 20))
+    assert way_out(field)
+    assert order(field, server, "take shelter", length=living.ROOM).reason is None
+    assert not way_out(field) and count(field) == shelter.BLOCKS_FOR_ROOM and field.bot.hut.is_closed(field)
+    assert field.bot.hut.cells[0] == cell(field) and len(field.bot.hut.cells) == 3
+    x, y, z = (field.bot.hut.cells[2] + Vector(0, 2, 0)).tuple
+    field.grid.change_block(x, y, z, find_state("air"))
+    assert way_out(field) and not field.bot.hut.is_closed(field)
+
+
+def test_too_few_blocks_for_a_room(field, server):  # noqa: F811
+    field.inventory.set_slot(0, 36, stack("oak_planks", 19))
+    assert order(field, server, "take shelter", length=living.ROOM).reason is Reason.MISSING and count(field) == 0
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_room_wherever_it_is(field, server, seed):  # noqa: F811
+    """Among trees, stones and steps."""
+    rand = random.Random(seed)
+    for _ in range(25):
+        x, z = rand.randint(-9, 9), rand.randint(-9, 9)
+        if abs(x) + abs(z) > 1:
+            fill(field.grid, (x, 1, z), (x + rand.randint(0, 1), rand.randint(1, 4), z), "stone")
+    field.inventory.set_slot(0, 36, stack("oak_planks", 20))
+    outcome = order(field, server, "take shelter", length=living.ROOM)
+    if outcome.reason is None:
+        assert not way_out(field)
+        field.day_clock.set(NOON, 0, 0)
+        idle(field, server, 3000)
+        assert count(field) == 0 and field.bot.hut is None and held(field) == 20
+    else:
+        assert outcome.reason is Reason.NOT_FOUND and count(field) == 0
