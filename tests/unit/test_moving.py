@@ -458,3 +458,16 @@ def test_gets_out_past_a_corner():
     walker.body.set_xyz(0.1, 1, 0.95)
     walker.run(travel(walker.job, utils.Vector(0, 1, 1)))
     assert grid.standing_on(walker.body.aabb).tuple == (0, 1, 1)
+
+
+def test_does_not_step_on_magma_while_it_gets_out():
+    """The only cells to stand on are behind it."""
+    walker = cocoa_over_a_vine()
+    grid = walker.world.grid
+    fill(grid, (0, 1, 1), (0, 1, 1), "air")
+    for x, z in ((-1, 0), (0, 1), (0, -1)):
+        fill(grid, (x, 0, z), (x, 0, z), "magma_block")
+    x = walker.body.x
+    with pytest.raises(Failed) as failed:
+        walker.run(travel(walker.job, utils.Vector(-5, 1, 4)))
+    assert failed.value.reason is Reason.NO_PATH and walker.body.x == pytest.approx(x)

@@ -150,7 +150,7 @@ def comes_to(grid, body, cell):
             return True
         body.direction = physics.keys_to_stop_at(body, cell.center_x, cell.center_z)
         physics.tick(body)
-        if any(block.state.is_harmful for block in grid.blocks_in_aabb(body.aabb)):
+        if any(block.state.is_harmful for block in grid.blocks_in_aabb(body.aabb.extend_to(dy=-0.01))):  # also under it
             return False
     return False
 
