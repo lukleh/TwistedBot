@@ -55,6 +55,9 @@ class UsingServer:
             self.used.append(coords)
             is_open = "false" if state.properties["open"] == "true" else "true"
             self.put(coords, state.name, **state.properties | {"open": is_open})
+            if state.name.endswith("_door"):  # its other half too
+                dy, half = (1, "upper") if state.properties["half"] == "lower" else (-1, "lower")
+                self.put(coords.offset(dy=dy), state.name, **state.properties | {"open": is_open, "half": half})
         elif held is not None and held.name in using.BLOCK_NAMES and self.allows:
             is_instead = state.name == "short_grass" or state.properties.get("layers") == "1"
             cell = coords if is_instead else coords + Vector(*NORMALS[face])

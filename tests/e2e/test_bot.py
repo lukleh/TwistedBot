@@ -1750,6 +1750,25 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
         bot.stop()
 
 
+@pytest.mark.parametrize("facing", ["north", "west"])
+def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
+    """There and back, in a wall round the bot."""
+    x, z = (0, -3) if facing == "north" else (-3, 0)
+    y = FLOOR
+    arena(f"fill ~-3 {y} -3 ~3 {y + 2} 3 stone hollow", f"fill ~-2 {y} -2 ~2 {y + 2} 2 air",
+          f"setblock ~{x} {y} {z} oak_door[facing={facing},half=lower]",
+          f"setblock ~{x} {y + 1} {z} oak_door[facing={facing},half=upper]")
+
+    def is_closed():
+        return "Test passed" in arena(f"execute if block ~{x} {y} {z} oak_door[open=false]")
+    for far in (3, 0):
+        arena(f"tp {COMMANDER} ~{x * far} {y} {z * far}")
+        commander.say("follow")
+        wait_until(lambda far=far: math.dist(arena.position()[::2], arena.position(COMMANDER)[::2]) < 3.5, 20,
+                   "it comes")
+        wait_until(is_closed, 5, "it closes the door")
+
+
 def test_torch_beside_the_commander_in_the_evening(bot, arena, commander, morning):
     arena(f"give {BOT} torch 4", f"gamemode survival {COMMANDER}", "time set 13000")
     try:
