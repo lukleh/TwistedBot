@@ -136,6 +136,7 @@ class Places:
         self.named = {}  # {name: (name of the dimension, coords)}
         self.trails = {}  # by the name of the dimension
         self.home = None  # the house that it has built, see home.py
+        self.chest = None  # how many of each it has put into the chest there, or None without one
         self.mines = {}  # the ends of the stairs that it has dug, by the name of the dimension
         self.had_things_at = None  # tick
 

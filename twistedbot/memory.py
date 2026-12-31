@@ -4,6 +4,7 @@ server and bot."""
 import json
 import os
 import re
+from collections import Counter
 
 from . import logbot
 from .home import Home
@@ -40,12 +41,15 @@ class Memory:
         except UnicodeDecodeError:
             text = ""
         try:
-            named, trails, home, mines = from_json(json.loads(text))
+            data = json.loads(text)
+            named, trails, home, mines = from_json(data)
+            chest = None if data.get("chest") is None else Counter(data["chest"])
         except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
             log.err(e, f"{self.path} is damaged")
             os.replace(self.path, self.path.with_suffix(".damaged"))
             return
         places.named, places.trails, places.home, places.mines = named, trails, home, mines
+        places.chest = chest
         self.written = text
         log.msg(f"I remember {len(named)} places, {sum(len(t.links) for t in trails.values())} points of ways"
                 f"{f' and my home at {home.entrance}' if home else ''}")
@@ -83,7 +87,7 @@ def to_json(places):
     return {"version": VERSION, "trails": trails,
             "named": {name: [dimension, coords.tuple] for name, (dimension, coords) in places.named.items()},
             "mines": {dimension: [mine.tuple for mine in mines] for dimension, mines in places.mines.items()},
-            "home": home and [home.dimension, home.entrance.tuple, home.inwards]}
+            "chest": places.chest, "home": home and [home.dimension, home.entrance.tuple, home.inwards]}
 
 
 def from_json(data):

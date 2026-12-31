@@ -67,6 +67,11 @@ class Home:
         return self.at(1, 2)
 
     @property
+    def chest(self):
+        """Beside the furnace. It comes later, so it does not belong to what makes the home whole."""
+        return self.at(1, 1)
+
+    @property
     def lights(self):
         return [self.at(1, 0), self.at(-1, -2), self.at(1, -2)]
 
@@ -117,6 +122,8 @@ async def build_home(job):
             named = job.bot.places.named.get("home")
             if named is None or old is not None and named == (old.dimension, old.entrance):  # not by a player
                 job.bot.places.remember(job.world, "home", site.entrance)
+            if site != old:
+                job.bot.places.chest = None
             job.bot.places.home = site
             log.msg(f"my home is at {site.entrance}")
             return
