@@ -6,8 +6,9 @@ from builder import fill
 from test_collecting import DiggingServer, play
 from test_danger import field  # noqa: F401, a fixture
 
-from twistedbot import exploring
+from twistedbot import exploring, jobs
 from twistedbot.jobs import Failed, Reason
+from twistedbot.utils import Vector
 
 
 def explore(world, ticks=1500):
@@ -73,20 +74,84 @@ def test_does_not_stay_in_water(field):  # noqa: F811
     assert explore(field).reason is None and place(field).y == 1
 
 
+def corridor(world, start, end):
+    fill(world.grid, (start - 1, 1, -1), (end + 1, 2, 1), "stone")
+    fill(world.grid, (start, 1, 0), (end, 2, 0), "air")
+
+
 def test_another_side_when_it_did_not_get_there(field, monkeypatch):  # noqa: F811
+    """Not only another place on the same side."""
+    corridor(field, -9, 30)
     goals = []
 
-    async def travel(job, goal):
-        goals.append(goal)
+    async def walk(job, path, avoid):
+        goals.append(path[-1])
         raise Failed(Reason.STUCK, "stuck")
-    monkeypatch.setattr(exploring, "travel", travel)
+    monkeypatch.setattr(exploring, "walk", walk)
     assert explore(field).reason is explore(field).reason is Reason.STUCK
-    assert distance(*goals) > 20
+    assert [goal.x for goal in goals] == [30, -9]
+
+
+def test_another_side_when_it_has_come_back(field):  # noqa: F811
+    corridor(field, -10, 13)
+    assert explore(field).reason is None and place(field).x == 13
+    field.bot.bot_object.set_xyz(0.5, 1, 0.5)
+    assert explore(field).reason is None and place(field).x == -10
+
+
+def test_takes_the_stairs(field):  # noqa: F811
+    """A jump down would be shorter, but the bot could not come back that way."""
+    fill(field.grid, (-48, -1, -48), (47, 0, 47), "air")
+    fill(field.grid, (3, -2, -3), (17, -2, 3), "stone")
+    fill(field.grid, (-2, 0, -3), (2, 0, 3), "stone")
+    fill(field.grid, (3, -1, 3), (3, -1, 3), "stone")
+    field.bot.jobs.order("explore")
+    seen, server = set(), DiggingServer(field)
+    for _ in range(600):
+        play(field, server, 1)
+        seen.add(place(field))
+    assert place(field).y == -1 and Vector(3, 0, 3) in seen
+
+
+def test_does_not_end_on_a_ladder(field):  # noqa: F811
+    """There is nothing under it."""
+    fill(field.grid, (-48, -8, -48), (47, 0, 47), "air")
+    fill(field.grid, (0, 0, 0), (7, 0, 0), "stone")
+    fill(field.grid, (9, 0, 0), (9, 9, 0), "stone")
+    fill(field.grid, (8, 1, 0), (8, 4, 0), "ladder", facing="west")
+    assert explore(field).reason is Reason.NO_PATH and place(field).x == 0
+
+
+def test_goes_on_after_a_danger(field, monkeypatch):  # noqa: F811
+    """Which has moved the bot."""
+    walk, walks = exploring.walk, []
+
+    async def interrupted(job, path, avoid):
+        walks.append(path)
+        if len(walks) == 1:
+            field.bot.bot_object.set_xyz(5.5, 1, 5.5)
+            job.interruptions += 1
+        await walk(job, path, avoid)
+    monkeypatch.setattr(exploring, "walk", interrupted)
+    assert explore(field).reason is None and len(walks) == 2
+    assert distance(place(field), Vector(0, 1, 0)) > 20
 
 
 def test_another_dimension_is_new(field):  # noqa: F811
-    field.dimension.name = "overworld"
-    explore(field)
-    field.dimension.name = "the_nether"
-    explore(field)
-    assert [len(places) for places in field.bot.explored.values()] == [1, 1]
+    corridor(field, -10, 13)
+    ends = []
+    for name in "overworld", "the_nether":
+        field.dimension.name = name
+        field.bot.bot_object.set_xyz(0.5, 1, 0.5)
+        explore(field)
+        ends.append(place(field).x)
+    assert ends == [13, 13]
+
+
+def test_eats_before_it_goes(field, monkeypatch):  # noqa: F811
+    eaten = []
+
+    async def eat(job):
+        eaten.append(place(field))
+    monkeypatch.setattr(jobs, "NEEDS", [lambda world: eat if not eaten else None])
+    assert explore(field).reason is None and eaten == [Vector(0, 1, 0)]
