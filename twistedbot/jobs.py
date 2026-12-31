@@ -21,6 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from . import logbot
+from .standing import Standing
 from .thrown import Thrown
 
 log = logbot.getlogger("JOBS")
@@ -227,6 +228,7 @@ class Jobs:
         self.sleep_until = 0
         self.is_death_counted = False  # the server says again after every connection that the bot is dead
         self.history = deque(maxlen=HISTORY)
+        self.standing = Standing()
 
     # ---- from outside, at any time; it takes effect in the next tick
 
@@ -312,6 +314,8 @@ class Jobs:
             if waits_for is not TICK:
                 raise TypeError(f"{self.job.title} waits for {waits_for!r} and not for a tick")
             self.job.ticks += 1
+            if self.job.order.is_command:
+                self.standing.look(self.world, self.job)
 
     def find_alarm(self):
         """The skill for the greatest danger, when it is greater than the one because of which something runs now."""
@@ -346,6 +350,7 @@ class Jobs:
             self.record(job.order, getattr(e, "reason", None), str(e), job.ticks, job.place)
         else:
             job.ticks += 1
+            self.standing.look(self.world, job)
         return True
 
     def choose(self):
