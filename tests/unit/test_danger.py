@@ -1,6 +1,7 @@
 """Mobs that attack the bot. The numbers and the order of the packets are those of the official server."""
 
 import math
+from types import SimpleNamespace
 
 import pytest
 from builder import fill, make_grid
@@ -314,9 +315,10 @@ def test_first_step_away_does_not_lead_into_a_dead_end(field):
     fill(field.grid, (-4, 1, -1), (0, 3, 1), "stone")
     fill(field.grid, (-3, 1, 0), (0, 3, 0), "air")
     enemies = [(mob(field, "creeper", 2.5), danger.MOBS["creeper"])]
-    assert danger.first_step(field.grid, Vector(0, 1, 0), enemies) is None
+    job = SimpleNamespace(world=field, body=field.bot.bot_object)
+    assert danger.first_step(job, Vector(0, 1, 0), enemies) is None
     fill(field.grid, (-4, 1, -1), (0, 3, 1), "air")
-    assert danger.first_step(field.grid, Vector(0, 1, 0), enemies)[1].x == -1
+    assert danger.first_step(job, Vector(0, 1, 0), enemies)[1].x == -1
 
 
 @pytest.fixture
@@ -333,6 +335,28 @@ def west(monkeypatch):
         return await way_out(job, start, enemies)
     monkeypatch.setattr(danger, "way_out", way)
     return before
+
+
+def test_first_step_away_does_not_lead_to_another_mob(field):
+    """The bot chose it, saw that it leads to the second one, and stood there for ever."""
+    mobs = [mob(field, "creeper", 2.5), mob(field, "creeper", -2.5, -0.5, eid=21)]
+    run(field, 40)
+    assert min(field.bot.bot_object.position.distance(entity.position) for entity in mobs) > 6
+
+
+def test_does_not_sprint_in_a_jump(field):
+    """Also not on the way up. It pushes the bot on, and the plan does not know that."""
+    fill(field.grid, (-60, 0, -60), (60, 0, 60), "air")
+    fill(field.grid, (-6, 0, 0), (3, 0, 0), "stone")
+    fill(field.grid, (4, 1, 0), (4, 1, 5), "stone")
+    body, highest = field.bot.bot_object, 0
+    mob(field, "creeper", -3)
+    for _ in range(40):
+        run(field, 1)
+        if body.y > 1 and not body.on_ground:
+            highest = max(highest, body.y)
+            assert not field.bot.was_sprinting
+    assert highest > 2
 
 
 def test_plans_again_after_a_blow_on_the_way(field, west):

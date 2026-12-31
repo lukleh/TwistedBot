@@ -259,11 +259,15 @@ async def go_nearer(job, entity, mob):
     path = goal and await find_path(job, start, [goal], ())
     if not path:
         return False
+    await take_steps(job, path[:3])
+    return True
+
+
+async def take_steps(job, path):
     try:
-        await walk(job, path[:3], set())
+        await walk(job, path, set())
     except Failed as e:
         log.msg(e.detail)
-    return True
 
 
 async def get_away(job, enemies, followers):
@@ -272,7 +276,7 @@ async def get_away(job, enemies, followers):
     start = job.world.grid.standing_on(job.body.aabb)
     if start is None:  # in the air, for example after a blow
         return
-    path = first_step(job.world.grid, start, enemies) or await way_out(job, start, enemies)
+    path = first_step(job, start, enemies) or await way_out(job, start, enemies)
     if job.world.grid.standing_on(job.body.aabb) != start:  # a blow has thrown it away meanwhile
         return
     if len(path) < 2:  # nowhere to go
@@ -284,17 +288,18 @@ async def get_away(job, enemies, followers):
         log.msg(e.detail)
 
 
-def first_step(grid, start, enemies):
+def first_step(job, start, enemies):
     """Straight away from a mob that is near, on open ground: there it can look for the way while it runs. None when
     there is not much room, because it could be a dead end."""
     def distance(cell):
         return min(entity.position.distance(cell.offset(0.5, 0, 0.5)) for entity, _ in enemies)
 
     def open_around(cell):
-        return [beside for x, z in AROUND if is_open(grid, cell, beside := cell.offset(x, 0, z))]
+        return [beside for x, z in AROUND if is_open(job.world.grid, cell, beside := cell.offset(x, 0, z))]
     if distance(start) > IN_A_HURRY:
         return None
-    cells = [cell for cell in open_around(start) if distance(cell) > distance(start) and len(open_around(cell)) >= ROOM]
+    cells = [cell for cell in open_around(start) if distance(cell) > distance(start)
+             and not comes_near(job.body, enemies, [cell]) and len(open_around(cell)) >= ROOM]
     return [start, max(cells, key=distance)] if cells else None
 
 

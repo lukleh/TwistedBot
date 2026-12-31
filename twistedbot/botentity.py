@@ -102,9 +102,10 @@ class BotEntity:
         self.world.protocol.send("client_tick_end")
 
     def can_sprint(self, b_obj):
-        """The server does not check it. Not in water, where it would swim, and not to jump, which pushes it on."""
+        """The server does not check it. Not in water, where it would swim, and not in a jump, which it makes longer."""
         food = self.status.food
         return (food is not None and food > TOO_HUNGRY_TO_SPRINT and not b_obj.is_jumping and not b_obj.is_sneaking
+                and (b_obj.on_ground or self.was_sprinting)
                 and not self.is_in_water(b_obj))
 
     def hold_position(self, b_obj):
