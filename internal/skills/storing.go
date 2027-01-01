@@ -23,7 +23,7 @@ const (
 	fewFree    = 8 // slots; with fewer it puts things away
 	manyStacks = 6 // that the way would free, which are always worth it
 
-	enoughRubble = 256 // of one kind in the chest: more than the bot ever takes for its stock
+	enoughRubble = 256 // of one kind in the chest, or of all stones: more than the bot ever takes for its stock
 	uselessStone = 64  // of all kinds together that it never takes out again; there are more kinds than room in a chest
 	outside      = 3   // blocks before the entrance, from where on it throws the rest away
 )
@@ -37,7 +37,7 @@ var kept = func() []keptItems {
 		}
 	}
 	isLog := func(name string) bool { return ends("_log", "_stem")(name) && !strings.HasPrefix(name, "stripped_") }
-	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {[]string{"cobblestone"}, 64}, {[]string{"dirt"}, 32},
+	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {stones, 64}, {[]string{"dirt"}, 32},
 		{[]string{"torch"}, 32}, {[]string{"coal", "charcoal"}, 32}, {[]string{"stick"}, 8}, {[]string{"raw_iron"}, 32},
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
@@ -213,11 +213,16 @@ func isRubble(name string) bool {
 // roomForRubble is how much more of the rubble the bot wants in the chest, where that is there already. Below zero it is
 // too much.
 func roomForRubble(there map[string]int, name string) int {
-	isUsed := func(name string) bool {
-		return slices.ContainsFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
+	groupOf := func(name string) int {
+		return slices.IndexFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
 	}
+	isUsed := func(name string) bool { return groupOf(name) >= 0 }
 	if isUsed(name) {
-		return enoughRubble - there[name]
+		room := enoughRubble
+		for _, same := range kept[groupOf(name)].names {
+			room -= there[same]
+		}
+		return room
 	}
 	room := uselessStone
 	for other, count := range there {

@@ -666,6 +666,27 @@ func TestIsNeverIdle(t *testing.T) {
 }
 
 // It has its first stock of all but the coal, and there is no coal. So it gets a second stock of the rest.
+// It was short of 8 cobblestone with a stack of cobbled deepslate in its bag.
+func TestBothKindsOfStoneAreOneStock(t *testing.T) {
+	for _, c := range []struct {
+		stones itemCounts
+		more   string
+	}{
+		{itemCounts{"cobblestone": 56, "cobbled_deepslate": 8}, ""},
+		{itemCounts{"cobbled_deepslate": 64}, ""},
+		{itemCounts{"cobblestone": 30, "cobbled_deepslate": 30}, "get more cobblestone 4"},
+	} {
+		l := newLife(t, withItems(settled, itemCounts{"oak_log": 32, "beef": 30, "stone_pickaxe": 1}, c.stones))
+		if got := nextOf(l.plan("stock")); got != c.more {
+			t.Errorf("%v: %q instead of %q", c.stones, got, c.more)
+		}
+	}
+	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "stick": 9, "cobblestone": 4, "cobbled_deepslate": 7}))
+	if got := textsOf(l.plan("stone tools")); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "get more") }) {
+		t.Errorf("it has enough stones of both kinds: %q", got)
+	}
+}
+
 func TestGetsMoreOfTheRest(t *testing.T) {
 	l := newLife(t, itemCounts{"oak_log": 32, "cobblestone": 64, "raw_iron": 16})
 	l.refused["get more coal"] = true
