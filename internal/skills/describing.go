@@ -420,6 +420,9 @@ func describeFinds(all []find, from geom.Cell, took time.Duration) {
 			if f.plan != nil {
 				r.Cell("block", f.plan.block).Num("way", f.plan.way)
 			}
+			if f.isInDark && f.danger > 0 {
+				r.Int("danger", f.priceOf(f.danger))
+			}
 			r.Known("why_not", f.why)
 		}).End()
 }
@@ -471,6 +474,9 @@ func describePlan(made *plan.Plan, question plan.Question, took time.Duration) {
 		r.Text("step", steps[i].String()).Int("ticks", steps[i].Ticks)
 		if steps[i].Wait > 0 {
 			r.Int("wait", steps[i].Wait)
+		}
+		if steps[i].Danger > 0 {
+			r.Int("danger", steps[i].Danger)
 		}
 		if question.Dark > 0 {
 			r.Bool("inside", steps[i].Inside)

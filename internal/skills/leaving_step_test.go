@@ -1,11 +1,13 @@
 package skills
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -306,5 +308,124 @@ func TestLeavesItsStepWhileItRunsDown(t *testing.T) {
 	}
 	if fights != 1 || begun != 2 || left < float64(top.Y-9) {
 		t.Errorf("%d fights, begun %d times, left it at %.1f, from %d to %d", fights, begun, left, top.Y, bottom.Y)
+	}
+}
+
+// In the hole of the ore it is nowhere, and the floor of the tunnel is gone. It comes out first, with a block under its feet.
+func TestDoesNotLeaveAStepInTheHoleOfTheOre(t *testing.T) {
+	q := inRockAt(t, minesAt, func(world *grid.Grid) {
+		fill(world, -1, minesAt, -1, 1, minesAt+1, 1, "stone")
+		fill(world, 0, minesAt, -4, 0, minesAt+1, 4, "air")
+		fill(world, 0, minesAt-2, 2, 0, minesAt-1, 2, "iron_ore")
+	}, "stone_pickaxe")
+	q.hideAll(cellAt(-20, minesAt-14, -20), cellAt(20, minesAt+8, 20))
+	q.has("cobblestone", 20)
+	q.Status.GameMode, q.Status.IsKnown, q.Status.Health, q.Status.Food = bot.Survival, true, fullHealth, healsFrom-1
+	q.EachTick(func() {
+		if len(q.broken) > 0 {
+			q.Status.Health = 9 // and it has nothing to eat
+		}
+	})
+	why, hasLeft := "", false
+	outcome := q.ends(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) {
+		why, hasLeft = routine.Leaving(func() {
+			livingOf(q.Bot).step = newUnderway(j)
+			getMore("raw_iron", 9).Run(j)
+		})
+	}}, 1500)
+	if !hasLeft || q.held("raw_iron") == 0 || feetOf(q.Bot).Y != minesAt {
+		t.Errorf("left %v, %q, with %d, at %v: %v", hasLeft, why, q.held("raw_iron"), q.Body.Position, outcome)
+	}
+	q.comesUp(cellAt(0, minesAt, 4))
+	q.comesUp(cellAt(0, minesAt, -4))
+}
+
+// In a tunnel the table stands in the way, so it is taken along also when an alarm has come before the bot has used it.
+func TestDoesNotLeaveItsTableInTheWay(t *testing.T) {
+	world := testworld.New(2, "bedrock")
+	fill(world, -12, 1, -12, 12, 6, 12, "bedrock")
+	fill(world, 0, 1, -12, 0, 2, 12, "air")
+	s := atBench(t, world, map[string]int{aTable: 1, "cobblestone": 9, "stone_axe": 1})
+	fled := false
+	s.Alarm("danger", 1, func(*bot.Bot) *bot.Order {
+		if fled || s.placed(aTable) == 0 {
+			return nil
+		}
+		fled = true
+		return &bot.Order{Skill: "run", Title: "run", Run: func(j *bot.Job) {
+			away := cellAt(0, 1, 9)
+			if slices.ContainsFunc([]int{1, 2, 3, 4}, func(z int) bool { return s.Grid.At(cellAt(0, 1, z)).Name == aTable }) {
+				away.Z = -away.Z
+			}
+			s.Body.Position = middle(away)
+			j.Tick()
+		}}
+	})
+	hasLeft := false
+	outcome := s.ends(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) {
+		_, hasLeft = routine.Leaving(func() {
+			livingOf(s.Bot).step = newUnderway(j)
+			craftAtTable(aFurnace, 1).Run(j)
+		})
+	}}, 1500)
+	if !fled || hasLeft || s.placed(aTable) != 0 || s.held(aTable) != 1 || s.held(aFurnace) != 1 {
+		t.Errorf("fled %v, left %v, %d tables stand there, it has %v: %v", fled, hasLeft, s.placed(aTable), s.Inventory.Counts(), outcome)
+	}
+}
+
+// The alarm comes when it has dug up a step for its stair. That one is whole again before it leaves.
+func TestDoesNotLeaveAHoleInItsSteps(t *testing.T) {
+	t.Parallel()
+	for _, runs := range []bool{false, true} {
+		const steps = 15
+		q, top, bottom := onItsStairs(t, steps)
+		q.livesNear(steps)
+		q.has(stairBlock, 30)
+		start, fled, why, hasLeft := q.Body.Position, 0, "", false
+		holes := func() (count int) {
+			for n := 1; n <= steps; n++ {
+				if isNothing(q.Grid.At(top.Offset(n-1, -n, 0))) {
+					count++
+				}
+			}
+			return count
+		}
+		wins(q.Bot, func() bool { return fled == 0 && holes() > 0 }, func() {
+			if fled++; runs {
+				q.Body.Position = start
+			}
+		})
+		outcome := q.ends(onItsOwn(func(j *bot.Job) {
+			why, hasLeft = routine.Leaving(func() {
+				livingOf(q.Bot).step = newUnderway(j)
+				goFar(j, bottom)
+			})
+		}), 3000)
+		if fled != 1 || !hasLeft || holes() > 0 {
+			t.Errorf("runs %v: fled %d times, left %v, %q, %d holes, at %v: %v", runs, fled, hasLeft, why, holes(), q.Body.Position, outcome)
+		}
+	}
+}
+
+// In the night a step is a part of a need, and so an alarm in the middle of it looks the same. It is hurt, but it has to get
+// out of the danger first.
+func TestLeavesNoStepWithinAnAlarm(t *testing.T) {
+	t.Parallel()
+	for _, isOther := range []bool{false, true} {
+		q, why := openQuarry(t, meadow(), cellAt(0, 1, 0)), ""
+		q.Status.GameMode, q.Status.IsKnown, q.Status.Health, q.Status.Food = bot.Survival, true, fullHealth, fullFood
+		q.wants(q.ends(onItsOwn(func(j *bot.Job) {
+			defer j.OnlyStaying()()
+			step := newUnderway(j)
+			if isOther {
+				step.job = &bot.Job{}
+			}
+			livingOf(q.Bot).step = step
+			q.Status.Health, q.Status.Food = 9, healsFrom-1
+			why, _ = whyLeave(j)
+		}), 100), "")
+		if (why == "") != isOther {
+			t.Errorf("in an alarm %v: %q", isOther, why)
+		}
 	}
 }

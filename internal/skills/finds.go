@@ -23,7 +23,8 @@ import (
 
 // Finds are what the bot has seen and could use, whether or not a goal wants it now: ore, each vein with the way there and
 // what it is worth. Only from its own view of the world, so nothing that only the server knows gets in here. It goes for one
-// when that is quicker now than it usually is later: once it walked on to some logs with diamonds 3 blocks beside it.
+// when that is quicker now than it usually is later: once it walked on to some logs with diamonds 3 blocks beside it. In the
+// dark the danger counts as time, so a weak bot leaves what a strong one takes.
 
 const (
 	nextFinds     = 100 // ticks between two looks when nothing new has come into sight
@@ -84,10 +85,28 @@ type find struct {
 	why   string      // it does not get it, empty when it does
 	plan  *groundPlan // for the block with the shortest way, nil when it does not get there
 	ticks int         // there, the digging, and back
+
+	isInDark bool // where it stands for it, so the danger counts
+	isOnWay  bool // the step that the bot did in the last look leads there too
+	danger   int  // of the bot then, see condition
 }
 
 // gain is what it saves to get it now, in ticks.
-func (f *find) gain() float64 { return f.worth - float64(f.ticks) }
+func (f *find) gain() float64 { return f.gainWith(f.danger) }
+
+func (f *find) gainWith(danger int) float64 { return f.worth - float64(f.ticks+f.priceOf(danger)) }
+
+// priceOf the danger, in ticks: the same as for a step of a plan that leads there. When the bot is on such a way anyway, only
+// the time that it stays longer counts.
+func (f *find) priceOf(danger int) int {
+	switch {
+	case !f.isInDark:
+		return 0
+	case f.isOnWay:
+		return danger * min(f.ticks, usualWay) / usualWay
+	}
+	return danger
+}
 
 func (f *find) isWorthIt() bool { return f.plan != nil && f.gain() > 0 }
 
@@ -165,7 +184,7 @@ func (f *finds) begin(j *bot.Job) bool {
 	}
 	view := b.Grid.Freeze()
 	_, ground := newGround(b, usuals[0].item)
-	l := lookForOre{soil: ground.(*groundSource).soilToDig(view), perils: perilsOf(b, view), start: here.cell, unread: slices.Collect(maps.Keys(f.unread)),
+	l := lookForOre{soil: ground.(*groundSource).soilToDig(view), perils: perilsOf(b, view), danger: dangerFor(b), start: here.cell, unread: slices.Collect(maps.Keys(f.unread)),
 		seen: map[geom.Cell]int{}, refused: map[geom.Cell]bool{}, ticks: map[int]float64{}}
 	for cell, tick := range f.ore {
 		if tick < 0 {
@@ -193,6 +212,9 @@ func (f *finds) begin(j *bot.Job) bool {
 		}
 		l.kinds = append(l.kinds, k)
 		maps.Copy(l.refused, from.(*groundSource).refused())
+	}
+	if step := livingOf(b).step; step != nil {
+		l.isOnWay = step.leadsToDanger
 	}
 	l.price, l.forbids = priceOfDangers(b, l.soil.View)
 	f.by, f.reading, f.isNew, f.lookedAt = j, l.unread, false, b.Ticks
@@ -244,8 +266,9 @@ func (f *finds) bestFor(b *bot.Bot, gives []plan.Amount) (best *find) {
 }
 
 // mayTake is false when something else goes first: hunger that is due, and the night with what the bot still has to get for it.
+// It can be weaker than in the last look, too.
 func mayTake(b *bot.Bot, now facts, v *find) bool {
-	return !now.isShortOfFood() && !now.isShutIn && !now.hasLid && (now.isInMine || v.ticks < ticksUntilNight(b)-ticksForHut(b, now))
+	return v.gainWith(now.danger) > 0 && !now.isShortOfFood() && !now.isShutIn && !now.hasLid && (now.isInMine || v.ticks < ticksUntilNight(b)-ticksForHut(b, now))
 }
 
 // ticksForHut is the time for the blocks that are missing for a night without a home. Twice, as some are not right here.
@@ -385,6 +408,8 @@ type lookForOre struct {
 	price   func(from, to *path.Place) float64
 	forbids func(from, to *path.Place) string
 	perils  perils
+	danger  int
+	isOnWay bool
 	near    *path.Reach // nil until it needs to know the ways
 	reached stands
 }
@@ -462,7 +487,7 @@ func (l *lookForOre) veins() (out [][]geom.Cell) {
 }
 
 func (l *lookForOre) judge(ctx context.Context, vein []geom.Cell) find {
-	f := find{item: oreAt(l.soil.View, vein[0]), cells: vein, seen: math.MaxInt}
+	f := find{item: oreAt(l.soil.View, vein[0]), cells: vein, seen: math.MaxInt, danger: l.danger, isOnWay: l.isOnWay}
 	kind := l.kinds[slices.IndexFunc(l.kinds, func(k kindNow) bool { return k.item == f.item })]
 	good, open := []geom.Cell(nil), []geom.Cell(nil)
 	digging, nearest := 0.0, math.Inf(1)
@@ -511,6 +536,10 @@ func (l *lookForOre) judge(ctx context.Context, vein []geom.Cell) find {
 	}
 	f.why = ""
 	f.ticks = ticksThereAndBack(f.plan.way) + int(digging+f.plan.inHole*ticksForBlock)
+	f.isInDark = isUnderGround(l.soil.View, f.plan.stands[0])
+	if f.gain() <= 0 && f.worth > float64(f.ticks) {
+		f.why = "it is too dangerous now for so few"
+	}
 	if l.soil.isNight && slices.ContainsFunc(l.near.WayTo(f.plan.stands[0]), func(c geom.Cell) bool { return !isUnderGround(l.soil.View, c) }) {
 		f.plan, f.why = nil, "it is night, and the way leads over the open ground"
 	}

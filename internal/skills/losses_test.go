@@ -51,6 +51,30 @@ func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
 	}
 }
 
+// It was 11 blocks from the other things, and went to explore first.
+func TestGetsAllItsThingsBeforeItDoesSomethingElse(t *testing.T) {
+	q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
+	for _, cell := range []geom.Cell{cellAt(20, 1, -12), cellAt(20, 1, 12)} {
+		diesWith(q, "diamond", cell)
+		q.drop("diamond", middle(cell))
+	}
+	for i, item := range []string{"stone_sword", "mutton"} {
+		q.Inventory.Slots[21+i] = protocol.Stack{Item: protocol.ItemNamed(item), Count: 1}
+	}
+	q.Jobs.Give(Live())
+	for range 400 {
+		q.tick()
+		got := q.Inventory.Counts()["diamond"]
+		if got == 2 {
+			return
+		}
+		if livingOf(q.Bot).step != nil {
+			t.Fatalf("it begins with something else when it has %d of 2", got)
+		}
+	}
+	t.Error("it does not get them")
+}
+
 // For a string and rotten flesh it ran back to lava, and gave up the place with its iron pickaxe.
 func TestWorthlessThingsDoNotReplaceGoodOnes(t *testing.T) {
 	for item, isWorth := range map[string]bool{"iron_pickaxe": true, "raw_iron": true, "iron_boots": true,

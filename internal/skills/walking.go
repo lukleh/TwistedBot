@@ -38,6 +38,7 @@ const (
 	mostExtra       = 40 // blocks, and this many times the distance to the goal
 	extraPerBlock   = 3
 	mostFall        = 3
+	mostTurnTicks   = 40   // for two steps
 	mostUpTicks     = 20   // to walk up one block, also when the bot stands still before
 	mostWorked      = 8    // times in one trip
 	cellsToWorkIn   = 3000 // to look at for a way with digging, which is slow. Those of a day needed up to 800
@@ -56,6 +57,7 @@ type Trip struct {
 	CanLeave      bool        // the way to the work of a step, with nothing open behind the bot, see mayLeave
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
+	IsOver        func() bool // asked at each step: what it goes for is gone, so the trip ends where it is. Nil when it never is
 
 	avoid  []path.Step
 	looked []geom.Cell        // where it went to see more
@@ -172,6 +174,13 @@ func standsOn(b *bot.Bot) spot {
 	return spot{cell, ok}
 }
 
+// isMostlyIn is whether the bot stands with its middle in the cell, also when a higher block beside it carries it, such as the
+// lower half of a stair: it is in the cell all the same, and reaches the same blocks from there.
+func isMostlyIn(b *bot.Bot, cell geom.Cell) bool {
+	here := standsOn(b)
+	return here.found && (here.cell == cell || feetOf(b) == cell)
+}
+
 // lands is the cell that carries the bot, if need be after a jump or a fall.
 func lands(j *bot.Job) geom.Cell {
 	var here spot
@@ -180,6 +189,9 @@ func lands(j *bot.Job) geom.Cell {
 }
 
 func (t *Trip) once(j *bot.Job) {
+	if t.isOver() {
+		return
+	}
 	lands(j)
 	getFree(j)
 	start := lands(j)
@@ -378,15 +390,21 @@ func isIn(view *grid.View, body *physics.Body, place *path.Place) bool {
 	return ok && cell == place.Cell && place.IsUnderAllOf(body.Box())
 }
 
-// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it.
+// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it. What it touches
+// already does not count: from the tip of a dripstone it would never get down.
 func comesTo(view *grid.View, body physics.Body, place *path.Place) bool {
+	touched := func() []grid.Block { return view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) } // also under it
+	before := map[geom.Cell]bool{}
+	for _, block := range touched() {
+		before[block.Cell] = true
+	}
 	for range mostSqueezeTicks {
 		if isIn(view, &body, place) {
 			return true
 		}
 		body.Tick(view, physics.Keys{Direction: body.SteerTo(view, place.Middle().X, place.Middle().Z, false)})
-		for _, block := range view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) { // also under it
-			if block.State.IsHarmful {
+		for _, block := range touched() {
+			if block.State.IsHarmful && !before[block.Cell] {
 				return false
 			}
 		}
@@ -424,6 +442,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 	}
 	chores := t.choresOn(j.Bot, way)
 	for i := 0; ; {
+		if len(t.opened) == 0 && t.isOver() { // first it shuts the door
+			return
+		}
 		for len(chores) > 0 && chores[0].at < i {
 			if c := chores[0]; c.at < i-1 || !t.does(j, way, c) { // or it is somewhere else
 				chores = nil
@@ -522,6 +543,9 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	for {
 		if b.Body.OnGround {
 			floorY, leaps = b.Body.Position.Y, false
+			if t.isOver() {
+				return len(way)
+			}
 		}
 		space, before := path.NewSpace(&b.Grid.View), goal
 		for goal+1 < len(way) && isOpen(space, goal+1, path.Around) &&
@@ -605,6 +629,8 @@ func leapTo(view *grid.View, body physics.Body, target geom.Vec) (landing geom.V
 	return landing, false
 }
 
+func (t *Trip) isOver() bool { return t.IsOver != nil && t.IsOver() }
+
 // step is false when the door there has closed before the bot.
 func (t *Trip) step(j *bot.Job, s stride) bool {
 	b := j.Bot
@@ -642,6 +668,7 @@ type stride struct {
 	after    *geom.Cell // the next one, nil at the end
 	ahead    geom.Cell  // where the bot looks
 	sprints  bool
+	isTrial  bool // with a copy of the body, to see where its speed carries it
 }
 
 // mostTicks it may take. In water the bot sinks slowly.
@@ -696,7 +723,7 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 	if max(math.Abs(away.X), math.Abs(away.Z)) > mostPush {
 		return keys, false, false
 	}
-	stops := s.hasToStop(space, from, to)
+	stops := s.hasToStop(space, view, body, from, to)
 	if to.IsUnderAllOf(body.Box()) && to.Carries(body.Position.Y) &&
 		(!stops || away.Size() < 0.1 && math.Hypot(body.Velocity.X, body.Velocity.Z) < slow) {
 		return keys, true, true
@@ -789,7 +816,7 @@ func (s stride) direction(space *path.Space, view *grid.View, body *physics.Body
 }
 
 // hasToStop is whether the bot could miss the next cell when it arrives with speed.
-func (s stride) hasToStop(space *path.Space, from, to *path.Place) bool {
+func (s stride) hasToStop(space *path.Space, view *grid.View, body *physics.Body, from, to *path.Place) bool {
 	if to.CanHold {
 		return false
 	}
@@ -805,7 +832,33 @@ func (s stride) hasToStop(space *path.Space, from, to *path.Place) bool {
 	if (rises || turn != s.turn()) && space.IsDangerBehind(to, after) {
 		return true
 	}
-	return turn.X != 0 && turn.Z != 0 && rises
+	return turn.X != 0 && turn.Z != 0 && rises || turn != s.turn() && s.isCarriedIntoHarm(view, *body)
+}
+
+// isCarriedIntoHarm is whether the body touches something harmful, or falls deep, when it takes this step and the next one with
+// all its speed. It tries that with a copy: around a corner the speed carries it on as before, and in a jump it cannot hold.
+func (s stride) isCarriedIntoHarm(view *grid.View, body physics.Body) bool {
+	isHurt := func() bool { return harmAt(view, body.Box(), true) > 0 || harmOf(body.Ground(view), true) > 0 }
+	if s.isTrial || isHurt() { // or it would take its time in the fire
+		return false
+	}
+	lowest := body.Position.Y - mostFall - 1
+	s.isTrial = true
+	for range mostTurnTicks {
+		keys, isThere, ok := s.keys(view, &body)
+		switch {
+		case !ok || isThere && s.after == nil:
+			return false
+		case isThere:
+			s.from, s.to, s.after = s.to, *s.after, nil
+			continue
+		}
+		keys.Sprint = keys.Sprint && body.CanSprint(view, keys, healsFrom)
+		if body.Tick(view, keys); isHurt() || body.Position.Y < lowest {
+			return true
+		}
+	}
+	return false
 }
 
 // walksUp is whether the body gets there without a jump, by steps that are low enough each, as over stairs. It tries that

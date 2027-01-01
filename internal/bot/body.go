@@ -77,7 +77,7 @@ func (b *Bot) Tick() {
 // walk, or whatever the pressed keys do with the body.
 func (b *Bot) walk() {
 	if !b.moves {
-		b.keys = b.Body.Hold(b.world())
+		b.keys = b.Body.Settle(b.world())
 	}
 	if b.keys.Sprint && !b.Body.CanSprint(b.world(), b.keys, b.Status.Food) {
 		b.keys.Sprint = false
