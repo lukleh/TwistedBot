@@ -443,6 +443,43 @@ func TestGoesHomeBeforeItIsTooFarAway(t *testing.T) {
 	}
 }
 
+// It has a house with two chests 440 blocks away, and began another one: it looked for wool for the bed, and made a door.
+func TestGoesBackToItsHomeFromFarAway(t *testing.T) {
+	for _, c := range []struct {
+		wayBack int
+		refuse  bool
+		home    string
+		hasBed  bool
+	}{{mostTicksHome + 100, false, "go home", true}, {mostTicksHome + 100, true, "build my home", false}, {0, false, "build my home", false}} {
+		l := newLife(t, withItems(hasEverything, itemCounts{"oak_planks": 64, "oak_door": 1, "crafting_table": 1, "furnace": 1, "torch": 30}))
+		delete(l.has, "white_bed")
+		l.wayBack, l.refused["go home"], l.sheep["white_wool"] = c.wayBack, c.refuse, 3
+		l.canBuild, l.forHome = true, []string{"oak_planks", "cobblestone"}
+		if steps := l.plan("bed").Steps(); (len(steps) == 0) != c.hasBed {
+			t.Errorf("%v: for the bed %v", c, steps)
+		}
+		steps := l.plan("home").Steps()
+		if len(steps) == 0 || steps[len(steps)-1].Key != c.home {
+			t.Errorf("%v: %v", c, steps)
+		}
+	}
+}
+
+func TestKnowsTheWayBackHome(t *testing.T) {
+	t.Parallel()
+	y := newYard(t, testworld.Flat(), home0, boss0)
+	for blocks, want := range map[int]int{100: 0, 420: 0, 440: 3080, 1100: 7700, 1200: 0} {
+		placesOf(y.Bot).home = &home{Dimension: y.Dimension.Name, Entrance: feetOf(y.Bot).Offset(blocks, 0, 0), Inwards: geom.Cell{Z: 1}}
+		if got := wayBackHome(y.Bot); got < want-10 || got > want+10 {
+			t.Errorf("%d blocks: %d", blocks, got)
+		}
+	}
+	placesOf(y.Bot).home = &home{Dimension: "the_nether", Entrance: feetOf(y.Bot).Offset(440, 0, 0), Inwards: geom.Cell{Z: 1}}
+	if got := wayBackHome(y.Bot); got != 0 {
+		t.Error("in another dimension", got)
+	}
+}
+
 // On a server it went past the iron beside its home to look for meat, as it wanted 23 of it at once.
 func TestTakesTheOreThatIsHereBeforeItLooks(t *testing.T) {
 	l := newLife(t, withItems(hasEverything, itemCounts{"oak_log": 300, "cobblestone": 64, "coal": 300, "raw_iron": 92, "torch": 300}))
