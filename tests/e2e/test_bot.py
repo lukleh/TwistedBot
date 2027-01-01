@@ -3141,6 +3141,7 @@ def test_plants_trees_from_those_that_it_cuts(arena, commander, morning):
     trees = [(x, z) for x in (-15, 15) for z in (-8, 0, 8)]
     arena(*(f"place feature minecraft:birch ~{x} {FLOOR} {z}" for x, z in trees))
     bot = farmer(arena)
+    wait_until(lambda: BOT in arena.players(), 20, "it is there again")
     arena(f"clear {BOT} oak_log")
     def is_at(cell, block):
         return "Test passed" in arena(f"execute if block ~{cell[0] - MIDDLE} {cell[1]} {cell[2]} {block}")
@@ -3161,7 +3162,7 @@ def test_plants_trees_from_those_that_it_cuts(arena, commander, morning):
         wait_until(lambda: any(not is_at(c, "birch_log") for c in grown), 120, "it cuts one that it has planted")
         wait_until(lambda: held(arena, "birch_log") > 0, 30, "it has the logs")
         wait_until(lambda: bot.count("trees near my home: ") > 1, 120, "it plants again")
-        assert "Traceback" not in bot.log and "panic" not in bot.log
+        assert "goroutine " not in bot.log and "panic" not in bot.log
     finally:
         arena("gamerule random_tick_speed 3")
         print(bot.log)
