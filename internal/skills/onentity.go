@@ -14,8 +14,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// Using what the bot holds on an entity. What a thing does to whom is not here, see husbandry.go, only how to click and how to
-// see what has come of it.
+// Using what the bot holds on an entity. What a thing does to whom is not here, see husbandry.go, only how to click and
+// how to see what has come of it.
 //
 // The server gives no answer to such a click, also when it refuses it. So the bot asks for one right after it, see
 // bot.Bot.Mark: all that the click has done comes before. What the entity does by itself comes later, such as a calf.
@@ -48,8 +48,8 @@ func lookOver(e *bot.Entity) seenOn {
 	return seenOn{maps.Clone(e.Data), maps.Clone(e.Equipment), e.Holder}
 }
 
-// isAnything is whether something has come of it at all. Only what it says of itself does not count: a villager that shakes its
-// head says so too.
+// isAnything is whether something has come of it at all. Only what it says of itself does not count: a villager that
+// shakes its head says so too.
 func (o *EntityOutcome) isAnything() bool {
 	return o.isUsed() || len(o.Came) > 0 || o.Window != nil || len(o.Events) > 0 || o.IsGone || o.Rides ||
 		o.Was.Holder != o.Is.Holder || !reflect.DeepEqual(o.Was.Equipment, o.Is.Equipment)
@@ -91,8 +91,8 @@ func bodyOf(e *bot.Entity) *mobKind {
 	return &mobKind{width: size.Width, height: size.Height}
 }
 
-// touches is whether a player with the eyes there can click on a body with its feet there. The server would let the bot do it
-// through a wall and from farther away.
+// touches is whether a player with the eyes there can click on a body with its feet there. The server would let the bot
+// do it through a wall and from farther away.
 func touches(view *grid.View, eyes, feet geom.Vec, body *mobKind, most float64) bool {
 	return distanceToBody(eyes, feet, body) <= most && sees(view, eyes, feet, body)
 }
@@ -153,8 +153,8 @@ func comeTo(j *bot.Job, e *bot.Entity) {
 	routine.Fail(routine.Stuck, "the %s does not let me come near", e.Name)
 }
 
-// cellsToTouchFrom are those to stand in, near enough that it can take a step. When there are none, such as for a fish, they can be
-// as far away as the bot reaches.
+// cellsToTouchFrom are those to stand in, near enough that it can take a step. When there are none, such as for a fish,
+// they can be as far away as the bot reaches.
 func cellsToTouchFrom(ctx context.Context, view *grid.View, at geom.Vec, body *mobKind) (cells []geom.Cell) {
 	places := placesAround(ctx, view, at.Cell())
 	for _, most := range []float64{touchFrom, touchReach} {

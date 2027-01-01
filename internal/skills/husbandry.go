@@ -16,9 +16,9 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// Keeping animals, and what else a player does to them with an item: shear, milk, feed, breed, tame, lead, name, dye, heal. All of it
-// is a use on an entity, see onentity.go. What each kind eats and what it gives stands in package know, from the data of the game.
-// When to do it is not here.
+// Keeping animals, and what else a player does to them with an item: shear, milk, feed, breed, tame, lead, name, dye,
+// heal. All of it is a use on an entity, see onentity.go. What each kind eats and what it gives stands in package know,
+// from the data of the game. When to do it is not here.
 
 var animalsLog = logbook.Log("ANIMALS")
 
@@ -45,8 +45,8 @@ type Stage struct {
 	IsYoung  bool
 	Wool     string // that it has now, such as "white_wool"
 	IsInLove bool   // it has hearts
-	// CanBreed is whether it takes food to have young ones. The server does not say when one has had a young one not long
-	// ago: the bot only knows it when it was there.
+	// CanBreed is whether it takes food to have young ones. The server does not say when one has had a young one not
+	// long ago: the bot only knows it when it was there.
 	CanBreed bool
 }
 
@@ -68,8 +68,8 @@ func animalsOf(b *bot.Bot) *animals { return bot.State[animals](b) }
 
 func (a *animals) about(e *bot.Entity) animal { return a.known[e.ID] }
 
-// watchAnimals remembers who has hearts and who has had a young one. One with hearts gets them a second time only then, and its
-// mate beside it gets none. [Animal.finalizeSpawnChildFromBreeding]
+// watchAnimals remembers who has hearts and who has had a young one. One with hearts gets them a second time only then,
+// and its mate beside it gets none. [Animal.finalizeSpawnChildFromBreeding]
 func watchAnimals(b *bot.Bot) {
 	a := animalsOf(b)
 	bot.On(b, func(bot.NewSurroundings) { a.known = nil })
@@ -165,8 +165,8 @@ var treats = sync.OnceValue(func() map[string][]string {
 	return all
 })
 
-// notOnLand are those that live where the bot does not get to them with its food: in the water, and in the Nether, where a hoglin
-// also goes for the bot. A grown sulfur cube takes no food at all. [SulfurCube.mobInteract]
+// notOnLand are those that live where the bot does not get to them with its food: in the water, and in the Nether,
+// where a hoglin also goes for the bot. A grown sulfur cube takes no food at all. [SulfurCube.mobInteract]
 var notOnLand = []string{"axolotl", "nautilus", "strider", "hoglin", "sulfur_cube"}
 
 // isBred is whether the bot can have young ones of two of them.
@@ -319,7 +319,8 @@ func breedNear(j *bot.Job, kind string) {
 	routine.Fail(routine.NotFound, "I see no two %s near each other that could have a young one", kind)
 }
 
-// pairOf the kind that can have a young one: the nearest to the bot, and the nearest to that one. Nil when there is none.
+// pairOf the kind that can have a young one: the nearest to the bot, and the nearest to that one. Nil when there is
+// none.
 func pairOf(b *bot.Bot, kind string, without map[*bot.Entity]bool) (one, other *bot.Entity) {
 	can := seenMobs(b, func(e *bot.Entity) bool {
 		stage := StageOf(b, e)
@@ -439,8 +440,8 @@ func healGolem(j *bot.Job, e *bot.Entity) {
 	}
 }
 
-// cure a zombie villager that is weak. That it is weak nobody says: without it the apple is not used. It is a villager some
-// minutes later.
+// cure a zombie villager that is weak. That it is weak nobody says: without it the apple is not used. It is a villager
+// some minutes later.
 func cure(j *bot.Job, e *bot.Entity) {
 	onEntity{item: itemNamed("golden_apple"), entity: e, is: func(e *bot.Entity) bool { return e.Data["converting"] != true },
 		worked: says("converting", true)}.do(j)

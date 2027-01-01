@@ -187,9 +187,9 @@ func (b *Bot) NextSequence() int {
 	return b.sequence
 }
 
-// Mark asks the server for an answer that comes when everything before it is done, because it gives none to a click on an
-// entity. It stops digging a block that is too far away to be dug, so nothing else comes of it. The number is the one to
-// wait for. [ServerGamePacketListenerImpl.handlePlayerAction, ServerPlayerGameMode.handleBlockBreakAction]
+// Mark asks the server for an answer that comes when everything before it is done, because it gives none to a click on
+// an entity. It stops digging a block that is too far away to be dug, so nothing else comes of it. The number is the
+// one to wait for. [ServerGamePacketListenerImpl.handlePlayerAction, ServerPlayerGameMode.handleBlockBreakAction]
 func (b *Bot) Mark() (number int) {
 	number = b.NextSequence()
 	b.Game.Dig(protocol.DigAbort, b.Body.Position.Cell().Offset(0, outOfReach, 0), protocol.Up, number)

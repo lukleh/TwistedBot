@@ -155,8 +155,8 @@ func (h *herd) isOutOfSight(animal *bot.Entity) bool {
 	return h.bot.Ticks-tick > outOfSightTicks
 }
 
-// isSpared is whether it is one of the last two grown ones of its kind that the bot sees. Whoever orders meat wants more of it
-// later. When it lives alone, its plans still reckon with all of them, such as three sheep for a bed.
+// isSpared is whether it is one of the last two grown ones of its kind that the bot sees. Whoever orders meat wants
+// more of it later. When it lives alone, its plans still reckon with all of them, such as three sheep for a bed.
 func (h *herd) isSpared(animal *bot.Entity) bool {
 	return h.spares && len(seenMobs(h.bot, func(e *bot.Entity) bool {
 		return e.Type == animal.Type && e.Data["baby"] != true

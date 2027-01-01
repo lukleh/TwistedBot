@@ -209,7 +209,8 @@ func TestGoesAfterOneThatWalks(t *testing.T) {
 	}
 }
 
-// It jumps out of reach whenever the bot has turned to it, and gets no click there. Nor does one that is not what was wanted.
+// It jumps out of reach whenever the bot has turned to it, and gets no click there. Nor does one that is not what was
+// wanted.
 func TestLooksAgainBeforeTheClick(t *testing.T) {
 	f := onFarm(t, some(1, "bucket"))
 	e := f.animal(30, "cow", 2.5, 0.5)

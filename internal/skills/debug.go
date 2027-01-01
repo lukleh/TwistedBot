@@ -163,8 +163,8 @@ func makeOrder(b *bot.Bot, what string, args []string) (order bot.Order, problem
 	return order, "I do not know how to make " + name + " with what I have"
 }
 
-// animalOrder is such as "feed cow", "dye sheep blue", "breed cow", "let go cow" or "use wheat seeds on chicken". It is for the
-// nearest one.
+// animalOrder is such as "feed cow", "dye sheep blue", "breed cow", "let go cow" or "use wheat seeds on chicken". It is
+// for the nearest one.
 func animalOrder(b *bot.Bot, args []string) (order bot.Order, problem string) {
 	text, with := strings.Join(args, " "), ""
 	if item, kind, ok := strings.Cut(strings.TrimPrefix(text, "use "), " on "); ok {
