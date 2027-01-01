@@ -34,6 +34,7 @@ const (
 	mostExtra       = 40 // blocks, and this many times the distance to the goal
 	extraPerBlock   = 3
 	mostFall        = 3
+	mostUpTicks     = 20 // to walk up one block, also when the bot stands still before
 
 	mostDrivenOff   = 3 // times off the same way by a danger, without getting nearer to the goal
 	mostForAnyOrder = 8 // the same for an order of the player
@@ -567,7 +568,7 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 			}
 			keys.Sneak = true
 		}
-	case body.OnGround && geom.Gt(rise, 0) && !canStepUp(view, body, to, rise) && (isUnder(from) || isUnder(to) || body.HitsWall):
+	case body.OnGround && geom.Gt(rise, 0) && (isUnder(from) || isUnder(to) || body.HitsWall) && !canStepUp(view, body, to, rise):
 		keys.Jump = true
 	}
 	keys.Direction = s.direction(space, view, body, from, to, stops)
@@ -615,10 +616,29 @@ func (s stride) hasToStop(space *path.Space, from, to *path.Place) bool {
 	return turn.X != 0 && turn.Z != 0 && rises
 }
 
-// canStepUp is whether it is enough to walk: the step is low and there is floor all the way to it.
+// walksUp is whether the body gets there without a jump, by steps that are low enough each, as over stairs. It tries that
+// with a copy, for what is in the way depends on the shapes of the blocks and on the side from which it comes.
+func walksUp(view *grid.View, body physics.Body, to *path.Place) bool {
+	for range mostUpTicks {
+		away := geom.Vec2{X: to.Middle().X - body.Position.X, Z: to.Middle().Z - body.Position.Z}
+		body.Tick(view, physics.Keys{Direction: away.Normalized()})
+		switch {
+		case geom.Gte(body.Position.Y, to.FloorY):
+			return true
+		case body.HitsWall || !body.OnGround:
+			return false
+		}
+	}
+	return false
+}
+
+// canStepUp is whether it is enough to walk: each step is low and there is floor all the way.
 func canStepUp(view *grid.View, body *physics.Body, to *path.Place, rise float64) bool {
-	if rise > path.StepHeight || !to.CanStand {
+	if !to.CanStand {
 		return false
+	}
+	if rise > path.StepHeight {
+		return rise <= 2*path.StepHeight && walksUp(view, *body, to)
 	}
 	x, z := to.Middle().X-body.Position.X, to.Middle().Z-body.Position.Z
 	count := max(1, math.Ceil(math.Hypot(x, z)/0.05))
