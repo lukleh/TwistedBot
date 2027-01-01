@@ -53,7 +53,7 @@ An example is a tree below a ledge. "Can I get back from there?" is a question t
 
 ## One geometry, one search
 
-The world is geometry: a block is its shape and its effects. There is one search for a way, and all that the body can do is a step in it: to walk, jump, fall, climb and swim, and also to dig what is in the way. Placing blocks comes next. So a treetop, a pit and a closed cave are one question and have no code of their own.
+The world is geometry: a block is its shape and its effects. There is one search for a way, and all that the body can do is a step in it: to walk, jump, fall, climb and swim, and also to dig what is in the way and to place a block where one is missing. So a treetop, a pit and a closed cave are one question and have no code of their own.
 
 What the bot may change is a rule beside the search, because no shape tells who has made a block. The search returns the cells and what to dig before which step. Before each block the body looks whether the rest of the way is still possible, and when it is not, it searches again. The parts that are still to come are in PLANNER.md.
 

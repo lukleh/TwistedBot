@@ -2552,6 +2552,23 @@ def is_closed_in(arena):
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
 
 
+@pytest.mark.alone
+def test_builds_its_way_out_of_a_well(bot, arena, commander, morning):
+    """Three deep in water, and the rim is five above that. It places earth under its feet until it is out."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} dirt 20", f"fill ~-4 {y} -4 ~5 {y + 7} 5 obsidian",
+          f"fill ~0 {y} 0 ~1 {y + 7} 1 air", f"fill ~0 {y} 0 ~1 {y + 2} 1 water", f"tp {BOT} ~0.5 {y + 2} 0.5")
+    bot.teleports += 1
+    commander.say("live")
+    wait_until(lambda: arena.cell()[1] == y + 8, 60, "the bot is out")
+    assert arena.health() == 20 and 14 <= held(arena, "dirt") <= 16
+    # In water its feet are hardly over the new block. When the answer comes late, it has sunk and the server lifts it.
+    moved = bot.count("received location") - bot.teleports
+    assert moved <= 1
+    bot.teleports += moved
+    assert is_whole(arena, "obsidian", (-4, y, -4), (5, y + 7, -1))
+
+
 def test_goes_home_over_the_way_it_knows(bot, arena, commander):
     """Farther than one search, and round a wall."""
     commander.say("remember home")

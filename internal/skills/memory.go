@@ -300,6 +300,7 @@ type remembered struct {
 	Trails  map[string]*trailsInFile `json:"trails"`
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
+	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
@@ -380,11 +381,13 @@ func (p *places) toJSON() ([]byte, error) {
 		out.Named[name] = placeInFile(at)
 	}
 	for dimension, mines := range p.mines {
-		cells := []cellInFile{}
-		for _, mine := range mines {
-			cells = append(cells, cellInFile(mine))
+		out.Mines[dimension] = toFile(mines)
+	}
+	if len(p.laid) > 0 {
+		out.Laid = map[string][]cellInFile{}
+		for dimension, laid := range p.laid {
+			out.Laid[dimension] = toFile(laid)
 		}
-		out.Mines[dimension] = cells
 	}
 	for dimension, cell := range p.open {
 		if out.Open == nil {
@@ -405,8 +408,16 @@ func (p *places) toJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// fromJSON changes nothing when there is an error. Mines, the chest, the furnaces and the losses came later than the
-// rest, so they can be missing.
+func toFile(cells []geom.Cell) []cellInFile {
+	out := []cellInFile{}
+	for _, cell := range cells {
+		out = append(out, cellInFile(cell))
+	}
+	return out
+}
+
+// fromJSON changes nothing when there is an error. Mines, the blocks on its ways, the chest, the furnaces and the losses came
+// later than the rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -441,6 +452,15 @@ func (p *places) fromJSON(text []byte) error {
 	for dimension, cells := range in.Mines {
 		for _, cell := range cells {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
+		}
+	}
+	var laid map[string][]geom.Cell
+	for dimension, cells := range in.Laid {
+		if laid == nil {
+			laid = map[string][]geom.Cell{}
+		}
+		for _, cell := range cells {
+			laid[dimension] = append(laid[dimension], geom.Cell(cell))
 		}
 	}
 	open := map[string]geom.Cell{}
@@ -485,6 +505,7 @@ func (p *places) fromJSON(text []byte) error {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
+	p.laid = laid
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
 	p.respawn, p.open = (*knownPlace)(in.Respawn), open
 	return nil

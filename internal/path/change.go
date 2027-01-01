@@ -2,6 +2,7 @@ package path
 
 import (
 	"context"
+	"maps"
 	"math"
 	"slices"
 
@@ -10,8 +11,11 @@ import (
 	"github.com/lukleh/TwistedBot/internal/grid"
 )
 
-// Steps for which the bot digs first. They are steps of the same search: what is in the way is taken out of the world,
-// and then the usual rules say whether the bot can go there.
+// Steps for which the bot digs or places a block first. They are steps of the same search: what is in the way is taken
+// out of the world, a floor that is missing is put into it, and then the usual rules say whether the bot can go there.
+//
+// A block goes under the feet, from the ground or from water, or it is the floor of a cell beside: a bridge, or a step
+// up. For those the bot has to stand at the edge, so it does that only on dry ground.
 //
 // The world after a way is another one for each way, so there is no end of them. The search keeps one record for each
 // cell, with what its own way has changed. A dearer way to the same cell with other changes is dropped. So what the
@@ -33,6 +37,12 @@ const (
 	outsideBits  = 3    // places outside in the same 8 x 8 x 8 blocks are close together
 	overestimate = 1.05 // of the way through rock. So it finishes one way and does not try all that are as good
 
+	ticksASwim  = 10 // for a block
+	TicksToSink = 40 // one block
+	ticksAStep  = 5
+	airBack     = 4  // ticks of breath in a tick with the eyes out of the water
+	airReserve  = 40 // that has to be left; with less the bot stops what it does and comes up
+
 	eyeHeight  = 1.62
 	reach      = 4.5 // blocks, of the hand
 	mostBefore = 8   // things before a block that go before it
@@ -45,29 +55,49 @@ const (
 // calls them from its own goroutine.
 type Hands struct {
 	// Dig is how many ticks the block takes, with looking at it and waiting for the server, and math.Inf(1) when the bot
-	// must not dig it. What is dug before it is gone in the view. It is also asked for blocks.Unseen.
-	Dig  func(view *grid.View, cell geom.Cell) float64
+	// must not dig it. What is changed before it is so in the view. It is also asked for blocks.Unseen.
+	Dig  func(view *grid.View, cell geom.Cell, how Stance) float64
 	Rock float64 // ticks for the usual block of the ground, to guess how far it is through it
 	Hurt int     // points of health that all falls of a way together may cost
+
+	Put    *blocks.State // that the bot places: a whole block that does not fall. Nil when it has none
+	MayPut func(view *grid.View, cell geom.Cell) bool
+	PutFor float64 // ticks for one, with those to get it again
+	Blocks int     // that it has
+
+	Breath *Breath // nil when it does not need any
 }
+
+// Stance is how the bot is while it digs. Each of them makes it slower.
+type Stance struct {
+	UnderWater bool // with its eyes
+	Afloat     bool
+}
+
+// Breath in ticks.
+type Breath struct{ Now, Full int }
 
 // Work belongs to the step from Way[At-1] to Way[At]. A step that has none is one that the bot can just walk.
 type Work struct {
 	At   int
 	Dig  []geom.Cell // before the step, in this order
+	Put  []geom.Cell // after that, at most one: under the feet, or the floor of the cell to which it goes
 	Hurt int         // points of health that the bot loses when it goes there
 }
 
+// IsRise is whether the block goes under the feet of the bot, which comes to stand on it.
+func IsRise(from, to geom.Cell) bool { return from.X == to.X && from.Z == to.Z && to.Y > from.Y }
+
 // ---- the world as it is after some work
 
-// site is a view in which the bot has dug. What it has not seen counts as stone.
+// site is a view in which the bot has dug and placed. What it has not seen counts as stone.
 type site struct {
-	hands *Hands
-	start geom.Cell // where the bot is, whatever it stands on
-	dug   map[geom.Cell]*blocks.State
-	taken []geom.Cell // in this order, by clear
-	view  *grid.View  // with that
-	space *Space      // of the view
+	hands   *Hands
+	start   geom.Cell // where the bot is, whatever it stands on
+	changed map[geom.Cell]*blocks.State
+	try     []change   // for the step that it looks at, in this order. State is what was there before by this way, or nil
+	view    *grid.View // with that
+	space   *Space     // of the view
 }
 
 var stone, water = first("stone"), first("water")
@@ -81,8 +111,8 @@ func first(name string) *blocks.State {
 }
 
 func newSite(view *grid.View, hands *Hands, start geom.Cell) *site {
-	s := &site{hands: hands, start: start, dug: map[geom.Cell]*blocks.State{}}
-	s.view = view.Over(s.dug)
+	s := &site{hands: hands, start: start, changed: map[geom.Cell]*blocks.State{}}
+	s.view = view.Over(s.changed)
 	s.space = &Space{view: s.view, unseen: stone, depth: MaxFall + hands.Hurt}
 	return s
 }
@@ -91,32 +121,56 @@ func (s *site) look(c geom.Cell) Place { return s.space.look(c, c == s.start) }
 
 func isInTheWay(state *blocks.State) bool { return len(state.Passage) > 0 || state.IsHarmful }
 
-func (s *site) mayDig(block grid.Block) bool { return !math.IsInf(s.hands.Dig(s.view, block.Cell), 1) }
+// change the cell for the step that it looks at.
+func (s *site) change(c geom.Cell, state *blocks.State) {
+	s.try = append(s.try, change{cell: c, state: s.changed[c]})
+	s.changed[c] = state
+}
 
-// clear takes the block away for somebody who stands at the cell from, and first what the hand would hit before it. Not
+// forget what was changed for a step.
+func (s *site) forget() {
+	for _, was := range slices.Backward(s.try) {
+		if was.state == nil {
+			delete(s.changed, was.cell)
+		} else {
+			s.changed[was.cell] = was.state
+		}
+	}
+	s.try = s.try[:0]
+}
+
+// priceOf the block for the hand. What the way itself has placed stays.
+func (s *site) priceOf(c geom.Cell, how Stance) float64 {
+	if s.hands.Put != nil && s.changed[c] == s.hands.Put {
+		return math.Inf(1)
+	}
+	return s.hands.Dig(s.view, c, how)
+}
+
+// clear takes the block away for somebody who works at the cell from, and first what the hand would hit before it. Not
 // ok when it stays and nobody fits in beside it. Where it is something low, such as a slab, the step decides.
-func (s *site) clear(from, c geom.Cell) (ticks float64, ok bool) {
+func (s *site) clear(from, c geom.Cell, how Stance) (ticks float64, ok bool) {
 	for range mostBefore {
 		state := s.view.At(c)
 		if !isInTheWay(state) {
 			return ticks, true
 		}
 		isLow := !state.IsFull && !state.IsHarmful
-		price := s.hands.Dig(s.view, c)
+		price := s.priceOf(c, how)
 		if math.IsInf(price, 1) {
 			return ticks, isLow
 		}
 		place := s.look(from)
-		hit, _, ok := s.view.Aim(place.Middle().Offset(0, eyeHeight, 0), c, reach, s.mayDig)
+		hit, _, ok := s.view.Aim(place.Middle().Offset(0, eyeHeight, 0), c, reach,
+			func(block grid.Block) bool { return !math.IsInf(s.priceOf(block.Cell, how), 1) })
 		if !ok {
 			return ticks, isLow
 		}
 		if hit.Cell != c {
-			price = s.hands.Dig(s.view, hit.Cell)
+			price = s.priceOf(hit.Cell, how)
 		}
 		ticks += price
-		s.dug[hit.Cell] = s.remains(hit.Cell)
-		s.taken = append(s.taken, hit.Cell)
+		s.change(hit.Cell, s.remains(hit.Cell))
 	}
 	return ticks, false
 }
@@ -140,6 +194,74 @@ func groundOf(p *Place) geom.Cell {
 	return geom.Cell{X: p.Cell.X, Y: int(math.Ceil(p.FloorY-geom.Tolerance)) - 1, Z: p.Cell.Z}
 }
 
+// put a block there. Not ok when the bot must not, or when there is no side of another one to click on.
+func (s *site) put(c geom.Cell) (ok bool) {
+	state := s.view.At(c)
+	if s.hands.Put == nil || !state.IsKnown() || len(state.Collision) > 0 || !s.hasSide(c) || !s.hands.MayPut(s.view, c) {
+		return false
+	}
+	s.change(c, s.hands.Put)
+	return true
+}
+
+// hasSide is whether a whole block is beside the cell or below it. The one above does not count, the bot goes there.
+func (s *site) hasSide(c geom.Cell) bool {
+	if s.view.At(c.Offset(0, -1, 0)).IsFull {
+		return true
+	}
+	return slices.ContainsFunc(sides[:4], func(side [2]int) bool { return s.view.At(c.Offset(side[0], 0, side[1])).IsFull })
+}
+
+// feet is the cell for a block under the feet: the one in which they are, or the next one when something low is in it.
+func feet(p *Place) geom.Cell {
+	if geom.Gt(p.FloorY, float64(p.Cell.Y)) {
+		return p.Cell.Offset(0, 1, 0)
+	}
+	return p.Cell
+}
+
+// canRise is whether the bot gets above the cell in which its feet are, by a jump or because it swims.
+func (s *site) canRise(from *Place, to geom.Cell) bool {
+	rise := float64(to.Y) - from.FloorY
+	return from.CanBe && !geom.Gt(rise, from.maxRise) && (from.CanStand || !geom.Gt(rise, 1)) &&
+		s.space.isHarmless(from, float64(to.Y)+geom.PlayerHeight) && s.space.isColumnFree(from, from.FloorY, float64(to.Y))
+}
+
+// Stance of the bot at the place, and whether it can work there at all: not where it only holds on, or where its feet are
+// in the dry and water at its head lifts it.
+func (p *Place) Stance(view *grid.View) (how Stance, ok bool) {
+	eyes := p.Cell
+	eyes.Y = geom.Floor(p.FloorY + eyeHeight)
+	return Stance{UnderWater: view.At(eyes).IsWater, Afloat: !p.CanStand},
+		p.Block.IsWater || p.CanStand && !view.At(p.Cell.Offset(0, 1, 0)).IsWater
+}
+
+// breathe for so many ticks there. Not ok when the bot would have to come up before.
+func (s *site) breathe(p *Place, air int, ticks float64) (left int, ok bool) {
+	breath := s.hands.Breath
+	if breath == nil {
+		return air, true
+	}
+	if how, _ := p.Stance(s.view); !how.UnderWater {
+		return min(breath.Full, air+airBack*int(ticks)), true
+	}
+	left = air - int(math.Ceil(ticks))
+	return left, left >= airReserve
+}
+
+// goes is how much breath is left after a step.
+func (s *site) goes(from, to *Place, air int) (left int, ok bool) {
+	way, each := to.Cell.Sub(from.Cell), ticksAStep
+	if to.Block.IsWater {
+		each = ticksASwim
+	}
+	ticks := float64(each) * geom.Vec{X: float64(way.X), Y: float64(way.Y), Z: float64(way.Z)}.Size()
+	if to.Block.IsWater {
+		ticks = max(ticks, float64(-TicksToSink*way.Y))
+	}
+	return s.breathe(to, air, ticks)
+}
+
 // fall is what the bot loses on a step: one point for each block after the third. [LivingEntity.calculateFallDamage] A
 // part of a block counts as one and water as ground, so that each step without a point is one that the bot can just walk.
 // Not ok when it has not seen the ground on which it would come down, and could not look at it before. That is so when the
@@ -158,9 +280,23 @@ func (s *site) canGo(from, to *Place, how Return) (hurt int, ok bool) {
 	return s.fall(from, to)
 }
 
-// leadsBack is whether the bot can still take a step back after it has dug these.
-func (s *site) leadsBack(from, to geom.Cell, dug []geom.Cell) bool {
-	if !slices.ContainsFunc(dug, func(c geom.Cell) bool { return isNear(to, c, MaxFall) }) {
+// spent is what a way has used up.
+type spent struct {
+	hurt, blocks, air int
+}
+
+func (h *Hands) isEnough(used spent) bool { return used.hurt <= h.Hurt && used.blocks <= h.Blocks }
+
+func (h *Hands) nothingSpent() (out spent) {
+	if h.Breath != nil {
+		out.air = h.Breath.Now
+	}
+	return out
+}
+
+// leadsBack is whether the bot can still take a step back after it has done what it tries.
+func (s *site) leadsBack(from, to geom.Cell) bool {
+	if !slices.ContainsFunc(s.try, func(c change) bool { return isNear(to, c.cell, MaxFall) }) {
 		return true
 	}
 	here, there := s.look(from), s.look(to)
@@ -180,25 +316,18 @@ func Check(view *grid.View, hands *Hands, way []geom.Cell, work []Work, from int
 	if from >= len(way) {
 		return len(way)
 	}
-	s, hurt := newSite(view, hands, way[from-1]), 0
+	s, used := newSite(view, hands, way[from-1]), hands.nothingSpent()
 	for i := from; i < len(way); i++ {
-		var dug []geom.Cell
+		var w Work
+		s.try = s.try[:0]
 		if n := slices.IndexFunc(work, func(w Work) bool { return w.At == i }); n >= 0 {
-			dug = work[n].Dig
+			w = work[n]
 		}
-		s.taken = s.taken[:0]
-		for _, c := range dug {
-			if s.clear(way[i-1], c); isInTheWay(s.view.At(c)) {
-				return i
-			}
-		}
-		here, there := s.look(way[i-1]), s.look(way[i])
-		lost, ok := s.canGo(&here, &there, how)
-		if hurt += lost; !ok || hurt > hands.Hurt {
+		if !s.isPossible(way[i-1], way[i], w, how, &used) || !hands.isEnough(used) {
 			return i
 		}
 		for k := 1; k < i && how != Anyhow; k++ {
-			if !s.leadsBack(way[k-1], way[k], s.taken) {
+			if !s.leadsBack(way[k-1], way[k]) {
 				return i
 			}
 		}
@@ -206,12 +335,55 @@ func Check(view *grid.View, hands *Hands, way []geom.Cell, work []Work, from int
 	return len(way)
 }
 
+// isPossible does the work of one step in this world, and is whether the bot can go then.
+func (s *site) isPossible(a, b geom.Cell, w Work, how Return, used *spent) (ok bool) {
+	here := s.look(a)
+	stance, _ := here.Stance(s.view)
+	for _, c := range w.Dig {
+		ticks, _ := s.clear(a, c, stance)
+		if isInTheWay(s.view.At(c)) {
+			return false
+		}
+		if used.air, ok = s.breathe(&here, used.air, ticks); !ok {
+			return false
+		}
+	}
+	here = s.look(a)
+	isRise := len(w.Put) > 0 && IsRise(a, b)
+	if isRise && !s.canRise(&here, b) {
+		return false
+	}
+	for _, c := range w.Put {
+		if !isRise && s.view.At(c).IsFull { // somebody was there first
+			continue
+		}
+		if used.air, ok = s.breathe(&here, used.air, s.hands.PutFor); !ok || !s.put(c) {
+			return false
+		}
+		used.blocks++
+	}
+	there := s.look(b)
+	if isRise {
+		if how != Anyhow || !there.CanStand {
+			return false
+		}
+	} else {
+		here = s.look(a)
+		lost, isOpen := s.canGo(&here, &there, how)
+		if used.hurt += lost; !isOpen {
+			return false
+		}
+	}
+	used.air, ok = s.goes(&here, &there, used.air)
+	return ok
+}
+
 // ---- in the search
 
-// change is a block that one way has dug, and the one before it on that way, 0 for the first.
+// change is a block that one way has dug or placed, and the one before it on that way, 0 for the first.
 type change struct {
 	cell   geom.Cell
-	state  *blocks.State // what is there now
+	state  *blocks.State
 	before int32
 }
 
@@ -219,24 +391,24 @@ type change struct {
 type arrival struct {
 	place Place
 	made  int32 // the last change of its way
-	hurt  int
+	spent
 }
 
-// digging is what a search knows besides when the bot has hands.
-type digging struct {
+// changing is what a search knows besides when the bot has hands.
+type changing struct {
 	*site
 	changes  []change // of all ways; they only get more, so the ways can share them
 	arrivals []arrival
-	inRock   map[geom.Cell]int32 // the numbers of places that are there only when the bot has dug
+	inRock   map[geom.Cell]int32 // the numbers of places that are there only when the bot has changed something
 }
 
-func newDigging(view *grid.View, hands *Hands, start *Place) *digging {
-	d := &digging{site: newSite(view, hands, start.Cell), changes: make([]change, 1), inRock: map[geom.Cell]int32{}}
-	d.at(start.id).place = *start
+func newChanging(view *grid.View, hands *Hands, start *Place) *changing {
+	d := &changing{site: newSite(view, hands, start.Cell), changes: make([]change, 1), inRock: map[geom.Cell]int32{}}
+	*d.at(start.id) = arrival{place: *start, spent: hands.nothingSpent()}
 	return d
 }
 
-func (d *digging) at(id int32) *arrival {
+func (d *changing) at(id int32) *arrival {
 	for int(id) >= len(d.arrivals) {
 		d.arrivals = append(d.arrivals, make([]arrival, max(partSize, len(d.arrivals)))...)
 	}
@@ -244,12 +416,15 @@ func (d *digging) at(id int32) *arrival {
 }
 
 // enter the world of one way. It returns whether something has changed near the cell.
-func (d *digging) enter(c geom.Cell, made int32) (isChanged bool) {
-	clear(d.dug)
+func (d *changing) enter(c geom.Cell, made int32) (isChanged bool) {
+	clear(d.changed)
+	d.try = d.try[:0]
 	for ; made > 0; made = d.changes[made].before {
-		block := d.changes[made].cell
-		d.dug[block] = d.changes[made].state
-		isChanged = isChanged || isNear(c, block, d.space.depth)
+		change := &d.changes[made]
+		if _, isLater := d.changed[change.cell]; !isLater { // it can dig a block and place another one there
+			d.changed[change.cell] = change.state
+		}
+		isChanged = isChanged || isNear(c, change.cell, d.space.depth)
 	}
 	return isChanged
 }
@@ -260,32 +435,36 @@ func (s *search) numberOf(p *Place) int32 {
 		return id
 	}
 	id := s.space.keep(*p).id
-	s.digging.inRock[p.Cell] = id
+	s.changing.inRock[p.Cell] = id
 	s.at(id).isGoal, s.at(id).isAmong = slices.Contains(s.query.Goals, p.Cell), slices.Contains(s.query.Among, p.Cell)
 	return id
 }
 
-// takeStep when the bot may, and when it is the best way there so far. The price is that of the digging.
-func (s *search) takeStep(id int32, space *Space, here *arrival, to *Place, price float64, made int32) bool {
+// takeStep when the bot may, and when it is the best way there so far. The price is that of the work, and used what the way
+// has used up with it.
+func (s *search) takeStep(id int32, space *Space, here *Place, to *Place, price float64, made int32, used spent) bool {
 	to.id = s.numberOf(to)
 	if s.at(to.id).isClosed {
 		return false
 	}
-	hurt, ok := s.digging.fall(&here.place, to)
-	if hurt += here.hurt; !ok || hurt > s.query.Hands.Hurt {
+	hurt, ok := s.changing.fall(here, to)
+	if used.hurt += hurt; !ok || !s.query.Hands.isEnough(used) {
 		return false
 	}
-	price += s.price(space, &here.place, to) + float64(CostHurt*(hurt-here.hurt))
+	if used.air, ok = s.changing.goes(here, to, used.air); !ok {
+		return false
+	}
+	price += s.price(space, here, to) + float64(CostHurt*hurt)
 	if !s.comeTo(to, id, price) {
 		return false
 	}
-	*s.digging.at(to.id) = arrival{*to, made, hurt}
+	*s.changing.at(to.id) = arrival{*to, made, used}
 	return true
 }
 
 // goOnWithHands from the place, by all steps in the world that the way there has left.
 func (s *search) goOnWithHands(id int32) {
-	d := s.digging
+	d := s.changing
 	here := *d.at(id) // a copy, because new places can move the others
 	c, space := here.place.Cell, s.space
 	if d.enter(c, here.made) {
@@ -293,117 +472,179 @@ func (s *search) goOnWithHands(id int32) {
 	}
 	s.steps = space.appendNext(s.steps[:0], &here.place)
 	for _, to := range s.steps {
-		s.takeStep(id, space, &here, to, 0, here.made)
+		s.takeStep(id, space, &here.place, to, 0, here.made, here.spent)
 	}
-	// The bot digs only where it stands firmly, and not where water lifts it.
-	if !here.place.CanStand || here.place.Block.IsWater || d.view.At(c.Offset(0, 1, 0)).IsWater {
+	how, ok := here.place.Stance(d.view)
+	if !ok {
 		return
 	}
+	w := worker{search: s, id: id, here: &here, how: how}
 	ground := groundOf(&here.place)
 	for _, side := range sides[:4] {
 		for low := 2; low >= 0; low-- { // up, level and down
-			s.digAside(id, &here, ground.Offset(side[0], low, side[1]))
+			w.goAside(ground.Offset(side[0], low, side[1]), false)
+			if low > 0 && here.place.CanStand && !here.place.CanHold {
+				w.goAside(ground.Offset(side[0], low, side[1]), true)
+			}
 		}
 	}
-	s.digDown(id, &here, ground)
+	if here.place.CanStand {
+		w.digDown(ground)
+	}
+	w.rise()
 }
 
-// digAside is the step to the column beside, in which all has to be free from the lowest cell on. How high the bot
-// comes out follows from what is under that: it can be lower than a block. When nothing is there, the bot falls.
-func (s *search) digAside(id int32, here *arrival, lowest geom.Cell) {
-	d, p := s.digging, &here.place
-	defer d.forget()
+// worker tries steps with work from one place.
+type worker struct {
+	*search
+	id    int32
+	here  *arrival
+	how   Stance
+	price float64
+	used  spent
+}
+
+// begin a step in the world that the way has left.
+func (w *worker) begin() {
+	w.changing.forget()
+	w.price, w.used = 0, w.here.spent
+}
+
+// takes so many ticks there. Not ok when the breath does not last.
+func (w *worker) takes(ticks float64) (ok bool) {
+	w.price += ticks / TicksPerBlock
+	w.used.air, ok = w.changing.breathe(&w.here.place, w.used.air, ticks)
+	return ok
+}
+
+func (w *worker) dig(c geom.Cell) bool {
+	ticks, ok := w.changing.clear(w.here.place.Cell, c, w.how)
+	return ok && w.takes(ticks)
+}
+
+// digColumn from the top to the bottom, in the column of the cell.
+func (w *worker) digColumn(c geom.Cell, top, bottom int) bool {
+	for c.Y = top; c.Y >= bottom; c.Y-- {
+		if !w.dig(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *worker) canPut(c geom.Cell) bool {
+	d := w.changing
+	return d.hands.Put != nil && w.here.blocks < d.hands.Blocks && len(d.view.At(c).Collision) == 0
+}
+
+func (w *worker) put(c geom.Cell) bool {
+	w.used.blocks++
+	return w.changing.put(c) && w.takes(w.changing.hands.PutFor)
+}
+
+// topOf the head, as a cell.
+func topOf(floorY float64) int { return geom.Floor(floorY + geom.PlayerHeight - geom.Tolerance) }
+
+// goAside is the step to the column beside, in which all has to be free from the lowest cell on. How high the bot comes
+// out follows from what is under that: it can be lower than a block. When nothing is there, the bot falls, or it places
+// the floor.
+func (w *worker) goAside(lowest geom.Cell, puts bool) {
+	d, p, floor := w.changing, &w.here.place, lowest.Offset(0, -1, 0)
+	if puts && !w.canPut(floor) {
+		return // the most usual cases first
+	}
 	to, level := lowest, p.FloorY
-	height := heightOf(d.space.state(lowest.X, lowest.Y-1, lowest.Z), false)
-	falls := math.IsNaN(height)
-	if falls {
+	height, falls := heightOf(d.space.state(floor.X, floor.Y, floor.Z), false), false
+	if puts {
+		height = 1
+	}
+	if falls = math.IsNaN(height); falls {
 		if lowest.Y > groundOf(p).Y+1 { // to come down again it does not have to go up
 			return
 		}
 	} else {
-		floorY := float64(lowest.Y-1) + height
+		floorY := float64(floor.Y) + height
 		if height < 1 {
-			to.Y--
+			to = floor
 		}
 		if geom.Gt(floorY-p.FloorY, p.maxRise) {
 			return
 		}
 		level = max(level, floorY)
 	}
-	if known := s.idOf(to); known > 0 && s.at(known).isClosed {
+	if known := w.idOf(to); known > 0 && w.at(known).isClosed {
 		return
 	}
-	head := func(floorY float64) int { return geom.Floor(floorY + geom.PlayerHeight - geom.Tolerance) }
-	price := 0.0
-	clearDown := func(c geom.Cell, top, bottom int) bool {
-		for c.Y = top; c.Y >= bottom; c.Y-- {
-			ticks, ok := d.clear(p.Cell, c)
-			if price += ticks / TicksPerBlock; !ok {
-				return false
-			}
-		}
-		return true
-	}
-	if clearDown(p.Cell, head(level), head(p.FloorY)+1) && clearDown(lowest, head(level), lowest.Y) {
-		s.comeAfterWork(id, here, to, price, falls)
+	w.begin()
+	if w.digColumn(p.Cell, topOf(level), topOf(p.FloorY)+1) && w.digColumn(lowest, topOf(level), lowest.Y) && (!puts || w.put(floor)) {
+		w.comesOut(to, falls)
 	}
 }
 
 // digDown is the step to where the bot comes down when what is under its feet has gone.
-func (s *search) digDown(id int32, here *arrival, ground geom.Cell) {
-	d, to, price := s.digging, here.place.Cell, 0.0
-	defer d.forget()
-	for ; ground.Y >= to.Y-1; ground.Y-- { // under something low there is another floor
-		ticks, ok := d.clear(to, ground)
-		if price += ticks / TicksPerBlock; !ok {
-			return
-		}
-		if now := d.look(to); !now.CanStand {
-			s.comeAfterWork(id, here, to.Offset(0, -1, 0), price, true)
+func (w *worker) digDown(ground geom.Cell) {
+	w.begin()
+	for to := w.here.place.Cell; ground.Y >= to.Y-1 && w.dig(ground); ground.Y-- { // under something low there is another floor
+		if now := w.changing.look(to); !now.CanStand {
+			w.comesOut(to.Offset(0, -1, 0), true)
 			return
 		}
 	}
 }
 
-// forget what was dug for a step.
-func (d *digging) forget() {
-	for _, c := range d.taken {
-		delete(d.dug, c)
-	}
-	d.taken = d.taken[:0]
-}
-
-// comeAfterWork to the cell, or to the floor under it when the bot falls.
-func (s *search) comeAfterWork(id int32, here *arrival, to geom.Cell, price float64, falls bool) {
-	d := s.digging
-	if len(d.taken) == 0 { // the usual steps have it
+// rise on a block under the feet, from the ground or from water.
+func (w *worker) rise() {
+	under := feet(&w.here.place)
+	to := under.Offset(0, 1, 0)
+	if known := w.idOf(to); known > 0 && w.at(known).isClosed || !w.canPut(under) {
 		return
 	}
-	now, there := *here, d.look(to)
-	now.place = d.look(here.place.Cell)
+	w.begin()
+	if !w.dig(under.Offset(0, 2, 0)) {
+		return
+	}
+	if now := w.changing.look(w.here.place.Cell); w.changing.canRise(&now, to) && w.put(under) {
+		w.comesOut(to, false)
+	}
+}
+
+// comesOut at the cell after the work, or to the floor under it when the bot falls.
+func (w *worker) comesOut(to geom.Cell, falls bool) {
+	d := w.changing
+	if len(d.try) == 0 { // the usual steps have it
+		return
+	}
+	now, there := d.look(w.here.place.Cell), d.look(to)
 	for fallen := 0; falls && !there.IsReachable() && fallen < d.space.depth; fallen++ {
 		to.Y--
 		there = d.look(to)
 	}
-	isDown := to.X == here.place.Cell.X && to.Z == here.place.Cell.Z
-	if !isDown && !now.place.CanStand || !d.space.CanGo(&now.place, &there) || s.query.Return != Anyhow && !s.leadsBack(id) {
+	switch isSame := to.X == now.Cell.X && to.Z == now.Cell.Z; {
+	case isSame && to.Y > now.Cell.Y:
+		if !there.CanStand {
+			return
+		}
+	case !isSame && w.here.place.CanStand && !now.CanStand || !d.space.CanGo(&now, &there): // it has lost its own ground
 		return
 	}
-	before, made := len(d.changes), here.made
-	for _, c := range d.taken {
-		d.changes = append(d.changes, change{c, d.dug[c], made})
+	if w.query.Return != Anyhow && !w.leadsBack(w.id) {
+		return
+	}
+	before, made := len(d.changes), w.here.made
+	for _, c := range d.try {
+		d.changes = append(d.changes, change{c.cell, d.changed[c.cell], made})
 		made = int32(len(d.changes) - 1)
 	}
-	if !s.takeStep(id, d.space, &now, &there, price, made) {
+	if !w.takeStep(w.id, d.space, &now, &there, w.price, made, w.used) {
 		d.changes = d.changes[:before]
 	}
 }
 
-// leadsBack is whether the bot can still go back all the way from the place after it has dug what it tries.
+// leadsBack is whether the bot can still go back all the way from the place after it has changed what it tries.
 func (s *search) leadsBack(id int32) bool {
 	for s.records[id].from > 0 {
 		from := s.records[id].from
-		if !s.digging.leadsBack(s.digging.at(from).place.Cell, s.digging.at(id).place.Cell, s.digging.taken) {
+		if !s.changing.leadsBack(s.changing.at(from).place.Cell, s.changing.at(id).place.Cell) {
 			return false
 		}
 		id = from
@@ -413,15 +654,19 @@ func (s *search) leadsBack(id int32) bool {
 
 // workOn the way to the place.
 func (s *search) workOn(id int32) (work []Work) {
-	d := s.digging
+	d := s.changing
 	steps := 0
 	for ; s.records[id].from > 0; id = s.records[id].from {
 		here, before := d.at(id), d.at(s.records[id].from)
 		w := Work{At: steps, Hurt: here.hurt - before.hurt}
 		for made := here.made; made != before.made; made = d.changes[made].before {
-			w.Dig = append(w.Dig, d.changes[made].cell)
+			if change := d.changes[made]; change.state == d.hands.Put && d.hands.Put != nil {
+				w.Put = append(w.Put, change.cell)
+			} else {
+				w.Dig = append(w.Dig, change.cell)
+			}
 		}
-		if slices.Reverse(w.Dig); len(w.Dig) > 0 || w.Hurt > 0 {
+		if slices.Reverse(w.Dig); len(w.Dig) > 0 || len(w.Put) > 0 || w.Hurt > 0 {
 			work = append(work, w)
 		}
 		steps++
@@ -446,14 +691,16 @@ type outside struct {
 	start     geom.Cell
 	view      *grid.View
 	pocket    *Reach
+	inPocket  map[geom.Cell]bool
 	space     *Space             // of the view, without hands
 	small     map[geom.Cell]bool // places from which it does not get far
 	hasLooked bool               // for the places around; before that it does not know any
 	near      map[geom.Cell]bool // the parts in which it has looked
 	higher    []geom.Cell        // the lowest ones above them
 	areas     map[geom.Cell]*area
+	price     func(from, to *Place) float64
 	order     []*area // the same, always in the same order
-	rock      float64 // blocks of a way, for one block to dig
+	level, up float64 // what a block of the way costs through rock or over a gap, aside and up or down
 }
 
 // area has the other places in 8 x 8 x 8 blocks.
@@ -465,11 +712,18 @@ type area struct {
 
 func newOutside(ctx context.Context, view *grid.View, q *Query, pocket *Reach) *outside {
 	o := &outside{ctx: ctx, start: q.Start, size: q.Out, view: view, pocket: pocket, space: NewSpace(view),
-		small: map[geom.Cell]bool{}, near: map[geom.Cell]bool{}, areas: map[geom.Cell]*area{}, rock: q.Hands.Rock / TicksPerBlock}
+		small: map[geom.Cell]bool{}, near: map[geom.Cell]bool{}, areas: map[geom.Cell]*area{}, price: q.WalkPrice}
 	if chunk := view.Chunk(grid.ColumnOf(q.Start.X, q.Start.Z)); chunk != nil {
 		o.top = chunk.MinY + 16*len(chunk.Sections)
 	}
+	rock := q.Hands.Rock / TicksPerBlock // a level step digs two blocks and one of a stair three
+	o.level, o.up = 1+2*rock, rock+0.5
+	if q.Hands.Put != nil && q.Hands.Blocks > 0 {
+		put := q.Hands.PutFor / TicksPerBlock
+		o.level, o.up = min(o.level, 1+put), min(o.up, put+0.5)
+	}
 	o.leaveOut(pocket)
+	o.inPocket = maps.Clone(o.small) // the first that it knows
 	return o
 }
 
@@ -548,7 +802,7 @@ func (o *outside) lookIn(part geom.Cell) {
 				if here.IsFull || here.IsHarmful || floor.IsAir && here.IsAir { // most of them
 					continue
 				}
-				if c := (geom.Cell{X: x, Y: y, Z: z}); !o.small[c] && o.space.reachable(c) != nil {
+				if c := (geom.Cell{X: x, Y: y, Z: z}); !o.small[c] && o.canStay(c) {
 					a.places = append(a.places, c)
 				}
 			}
@@ -590,7 +844,7 @@ func (o *outside) leaveOut(reach *Reach) {
 
 // getsFar is whether the bot is out when it is there. When not, it does not want to get there any more.
 func (o *outside) getsFar(c geom.Cell) bool {
-	reach := Flood(o.ctx, o.view, Query{Start: c, MaxCells: o.size, For: "whether it is a large place"})
+	reach := Flood(o.ctx, o.view, Query{Start: c, MaxCells: o.size, Price: o.price, For: "whether it is a large place"})
 	if reach.Len() < o.size {
 		o.leaveOut(reach)
 		return false
@@ -603,24 +857,37 @@ func (o *outside) getsFar(c geom.Cell) bool {
 	return true
 }
 
+// canStay is whether the bot can be there for long. With its head in water it has to come up again, where it has come from or
+// somewhere else. Only there it is right to ask how far it gets.
+func (o *outside) canStay(c geom.Cell) bool {
+	return o.space.reachable(c) != nil && !o.view.At(c.Offset(0, 1, 0)).IsWater
+}
+
 // has is whether the bot is out at the cell. IsAnother says that it has just learned of another small place.
 func (o *outside) has(c geom.Cell) (isOut, isAnother bool) {
-	if o.isUp && !o.small[c] { // also where there is air above ground that it has not seen, such as under the open sky
+	if o.small[c] {
+		return false, false
+	}
+	if o.isUp && !o.view.At(c.Offset(0, 1, 0)).IsWater { // also where there is air above ground that it has not seen, such as under the open sky
 		if state := o.view.At(c); c.Y >= o.start.Y+upAtOnce || state.IsKnown() && !isInTheWay(state) {
 			return true, false
 		}
 	}
-	if o.small[c] || o.space.reachable(c) == nil {
+	if !o.canStay(c) {
 		return false, false
 	}
 	isOut = o.getsFar(c)
 	return isOut, !isOut
 }
 
-// estimate is about what the way through rock to the nearest place outside costs. A level step digs two blocks and one
-// of a stair three. It can be too much, when there is a way around. Other caves are no place to go to, so it looks
+// estimate is about what the way through rock or over a gap to the nearest place outside costs. It can be too much, when
+// there is a way around. In the pocket it is nothing: there the bot can walk to where the work is least, and to count
+// every block to there as work would make it build a ramp all the way. Other caves are no place to go to, so it looks
 // whether the nearest place is a large one before it counts on it.
 func (o *outside) estimate(c geom.Cell) float64 {
+	if o.inPocket[c] {
+		return 0
+	}
 	for o.knowsAny() {
 		var best *area
 		nearest := math.Inf(1)
@@ -641,7 +908,7 @@ func (o *outside) estimate(c geom.Cell) float64 {
 	return 0
 }
 
-// through rock, so far aside and up or down.
+// through rock or over a gap, so far aside and up or down.
 func (o *outside) through(aside, up int) float64 {
-	return float64(float64(max(aside, up))*(1+2*o.rock)) + float64(float64(up)*(o.rock+0.5))
+	return float64(float64(max(aside, up))*o.level) + float64(float64(up)*o.up)
 }
