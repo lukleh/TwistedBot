@@ -56,7 +56,7 @@ type facts struct {
 	chest     map[string]int
 	hasChest  bool
 	isTooFull bool           // there is something to put away
-	throws    bool           // and the chest does not want all of it
+	throws    bool           // and the chest here does not want all of it
 	bed       string         // that the bot has placed somewhere, empty for none
 	toBed     int            // ticks
 	sheep     map[string]int // that it sees, by the wool
@@ -67,6 +67,7 @@ type facts struct {
 	underWay  []arriving
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
+	repair    plan.Way // of the home that it has had, empty for none
 }
 
 // arriving is something under way as the planner sees it.
@@ -209,6 +210,9 @@ func addGoals(p *plan.Planner[facts]) {
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
 		if f.hasHome || !f.canBuild {
 			return isReached
+		}
+		if len(f.repair) > 0 && !f.refused["repair my home"] {
+			return []plan.Way{f.repair}
 		}
 		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doorStuff.items, Count: 1},
 			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1}, plan.Tool(beds...),
@@ -513,12 +517,18 @@ func factsOf(b *bot.Bot) facts {
 		distance := home.Entrance.Vec().Distance(b.Body.Position)
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning = isInUse(b, home.furnace())
-		if _, ok := chestAtHome(b); ok {
-			f.hasChest, f.chest, f.isTooFull = true, maps.Clone(placesOf(b).chest), len(surplus(b)) > 0
+		if atHome, ok := chestAtHome(b); ok {
+			f.hasChest, f.chest, f.isTooFull = true, inChests(b), len(surplus(b)) > 0
+			into, _ := chestToFill(b)
+			if f.isInHome && isTimeToGoIn(b) { // it does not go out to the others
+				f.chest, f.throws = maps.Clone(atHome.store.content), into != atHome
+			}
 			for name, count := range notNeeded(b) {
-				f.throws = f.throws || isRubble(name) && count > roomForRubble(f.chest, name)
+				f.throws = f.throws || isRubble(name) && count > roomForRubble(into.store.content, name)
 			}
 		}
+	} else {
+		f.repair = toRepair(b)
 	}
 	f.underWay = arrivals(b)
 	return f

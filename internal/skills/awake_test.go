@@ -388,3 +388,19 @@ func TestStaysInItsHomeInTheDark(t *testing.T) {
 	a.wants("in its home", isInHome(a.Bot), true)
 	a.wants("ticks outside", a.outside, 0)
 }
+
+// At night the bot has what is in the chest at home, and by day also what is in another one. It goes to none outside.
+func TestCountsAtNightOnlyOnTheChestAtHome(t *testing.T) {
+	for now, isNight := range map[int]bool{6000: false, 14000: true} {
+		a := livesAtHome(t)
+		mine, _ := homeOf(a.Bot)
+		a.goesTo(mine.at(0, 1))
+		a.hasChest(mine.chest(), 0, map[string]int{"raw_iron": 2})
+		a.hasChest(mine.Entrance.Offset(-9, 0, -9), 9, map[string]int{"raw_iron": 5})
+		a.until(now, now+1)
+		f := factsOf(a.Bot)
+		a.wants("in the house", f.isInHome, true)
+		a.wants("iron", f.chest["raw_iron"], map[bool]int{false: 7, true: 2}[isNight])
+		a.wants("has to go out to put things away", f.throws, isNight)
+	}
+}

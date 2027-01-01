@@ -112,3 +112,8 @@ func (h home) bed() geom.Cell     { return h.at(-1, 2) } // its foot
 func (h home) table() geom.Cell   { return h.at(1, 3) }
 func (h home) furnace() geom.Cell { return h.at(1, 2) }
 func (h home) chest() geom.Cell   { return h.at(1, 1) }
+
+// furniture that is of use to the bot, for the bed where its head is. The chest comes later.
+func (h home) furniture() []geom.Cell {
+	return []geom.Cell{h.table(), h.furnace(), h.bed().Add(h.Inwards)}
+}

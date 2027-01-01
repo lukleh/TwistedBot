@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"context"
 	"maps"
 	"math/rand"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -30,8 +32,9 @@ type lot struct {
 	allows     func() bool // whether the next click counts
 	useBed     func(cell geom.Cell)
 	getUp      func()
-	bites      int // begun
-	changes    int // clicks on slots
+	inChest    []protocol.Stack // what its window shows, with that of the bot
+	bites      int              // begun
+	changes    int              // clicks on slots
 	gotUp      int
 	isSilent   bool // does what it is told, but the answer gets lost
 	broken     []string
@@ -120,6 +123,9 @@ func (y *lot) hears(name string, body []byte) {
 		if to := bot.FirstRowSlot + button; mode == bot.Swap && y.allows() {
 			slots[slot], slots[to] = slots[to], slots[slot]
 		}
+		if mode == bot.Throw && button == 1 {
+			slots[slot] = protocol.Stack{}
+		}
 		y.Apply(protocol.ContainerSetContent{Slots: slots[:]})
 	}
 }
@@ -133,6 +139,12 @@ func (y *lot) uses(cell geom.Cell, face protocol.Face) {
 		for up, half := range []string{"lower", "upper"} {
 			testworld.Put(y.Grid, cell.Offset(0, up, 0), state.Name+"[facing="+state.Property("facing")+",half="+half+
 				",open="+choice(state.Property("open") == "true", "false", "true")+"]")
+		}
+		return
+	}
+	if state.Name == "chest" && !y.isSneaking {
+		if y.inChest != nil {
+			y.Apply(protocol.OpenScreen{Window: 4, Menu: "generic_9x3"}, protocol.ContainerSetContent{Window: 4, Slots: y.inChest})
 		}
 		return
 	}
@@ -708,6 +720,60 @@ func TestBuildsAHome(t *testing.T) {
 	}
 }
 
+// A creeper has broken its home, and the bot plans from where it has run to. Only what is missing is needed.
+func TestRepairsItsHomeFromAfar(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		change func(y *lot, mine home)
+		steps  string
+		failed routine.Reason
+	}{
+		{"some parts are missing", func(y *lot, mine home) {
+			testworld.Put(y.Grid, mine.table(), "air")
+			testworld.Put(y.Grid, mine.Entrance.Sub(mine.Inwards), "air")
+			testworld.Put(y.Grid, mine.Entrance.Sub(mine.Inwards).Offset(0, 1, 0), "air")
+		}, "repair my home", ""},
+		{"most of it is gone", func(y *lot, mine home) {
+			testworld.Fill(y.Grid, mine.Entrance.Offset(-6, 0, -6), mine.Entrance.Offset(6, 4, 6), "air")
+		}, "build my home", ""},
+		{"there is no way", func(y *lot, mine home) {
+			testworld.Put(y.Grid, mine.table(), "air")
+			for far := -10; far <= 10; far++ {
+				for _, side := range []geom.Cell{{X: far, Z: -10}, {X: far, Z: 10}, {X: -10, Z: far}, {X: 10, Z: far}} {
+					testworld.Fill(y.Grid, mine.Entrance.Add(side), mine.Entrance.Add(side).Offset(0, 5, 0), "bedrock")
+				}
+			}
+		}, "repair my home", routine.NoPath},
+	} {
+		y := onLot(t, testworld.New(5, "stone"), origin, forHome)
+		y.setTime(1000)
+		y.wantsEnd(BuildHome(), "", "")
+		mine, _ := homeOf(y.Bot)
+		y.wantsEnd(trip(mine.at(0, -40)), "", "")
+		c.change(y, mine)
+		for name, count := range forHome {
+			for range count {
+				y.gets(name)
+			}
+		}
+		made := newPlanner().Make(context.Background(), factsOf(y.Bot), plan.Question{Has: y.Inventory.Counts(), Goals: []string{"home"}})
+		if got := textsOf(made); !slices.Equal(got, []string{c.steps}) {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		if c.steps == "build my home" {
+			continue
+		}
+		made = newPlanner().Make(context.Background(), factsOf(y.Bot), plan.Question{Has: itemCounts{"oak_planks": 9}, Goals: []string{"home"}})
+		if got := textsOf(made); !slices.Contains(got, "craft crafting_table 1") || strings.Contains(strings.Join(got, ","), "bed") {
+			t.Errorf("%s, with some planks: %q", c.what, got)
+		}
+		y.wantsEnd(bot.Order{Skill: "repair my home", Title: "repair my home", Run: repairHome}, c.failed, "")
+		if now, ok := homeOf(y.Bot); now != mine || ok != (c.failed == "") {
+			t.Error(c.what, now, mine, ok)
+		}
+	}
+}
+
 // The order ends in the middle, and the bot goes on with the same house later.
 func TestGoesOnWithItsHome(t *testing.T) {
 	y := onLot(t, testworld.Flat(), origin, forHome)
@@ -863,6 +929,7 @@ func TestGetsWellAgainBeforeItGoesOn(t *testing.T) {
 		if hasHome {
 			y.wantsEnd(BuildHome(), "", "")
 			mine, _ := homeOf(y.Bot)
+			comesBackTo(y.Bot, mine.bed()) // or it would go in for that
 			y.wantsEnd(trip(mine.at(3, -6)), "", "")
 			isSafe = func() bool { return slices.Contains(homePlan(mine).inside, standsOn(y.Bot).cell) }
 		}

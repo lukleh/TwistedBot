@@ -113,6 +113,11 @@ func sleep(j *bot.Job) {
 	}
 	place(j, item, cell)
 	h.placedBed = &placedThing{b.Dimension.Name, cell}
+	for _, side := range sidesOfCell {
+		if head := cell.Add(side); sideName(side) == b.Grid.At(cell).Property("facing") {
+			placesOf(b).hasPlaced(b, head)
+		}
+	}
 	sleepIn(j, cell, nil)
 }
 
@@ -172,11 +177,15 @@ func sleepIn(j *bot.Job, cell geom.Cell, wakes func() bool) {
 		"the server does not let me sleep in the bed at %v", cell)
 	if !lies() {
 		why := strings.TrimPrefix(b.Status.Overlay, bedMessage)
+		if why == noTime || why == notSafe {
+			comesBackTo(b, cell)
+		}
 		if text, ok := bedRefusals[why]; ok {
 			why = text
 		}
 		routine.Fail(routine.Refused, "cannot sleep, %s", why)
 	}
+	comesBackTo(b, cell)
 	sleepingLog.Msg("sleep in the bed at %v", cell)
 	housingOf(b).restedAt = b.Ticks
 	defer j.WaitingFor(0, "the morning, or that somebody wakes it")()

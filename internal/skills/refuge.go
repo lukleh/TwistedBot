@@ -165,7 +165,7 @@ const (
 	mostToCount   = 100 // blocks of water
 )
 
-// priceOfDangers is what a step costs more because of monsters and deep water. Search uses it for every way that the bot
+// priceOfDangers is what a step costs more because of monsters, deep water and what the bot has thrown away. Search uses it for every way that the bot
 // goes. The mobs are where they are now; the view is that in which the search looks. Forbids says why it is infinite.
 func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Place) float64, forbids func(from, to *path.Place) string) {
 	d, mobs := dangersOf(b), []lurker(nil)
@@ -197,8 +197,12 @@ func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Plac
 		}
 		return "it knows of no air near that water"
 	}
+	littered := cellsOfLitter(b, view)
 	return func(from, to *path.Place) float64 {
 		price := 0.0
+		if littered[to.Cell] {
+			price = costOfLitter
+		}
 		// It would have to turn back for air before it gets anywhere. It may always go nearer to the air, and when it
 		// knows of none it has to look for some.
 		if to.Block.IsWater {

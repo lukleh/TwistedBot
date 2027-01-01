@@ -37,7 +37,9 @@ type housing struct {
 	light     lightWatch
 	shutIn    shutInWatch
 
-	healRetryAt int
+	healRetryAt    int
+	roomRetryAt    int // in the inventory
+	respawnRetryAt int
 }
 
 type placedThing struct {
