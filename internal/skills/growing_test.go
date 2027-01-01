@@ -47,6 +47,7 @@ func onField(t *testing.T, world *grid.Grid, items map[string]int) *homestead {
 		c := cropOf(held.Name())
 		switch state := y.Grid.At(cell); {
 		case !y.Grid.At(above).IsAir:
+		case leavesToShield(held.Name()) && !y.Inventory.Slots[bot.OffhandSlot].IsEmpty() && !y.isSneaking: // as the server does
 		case slices.Contains(itemsEnding("_hoe"), held.Name()) && (state.Name == "dirt" || state.Name == "grass_block"):
 			testworld.Put(y.Grid, cell, "farmland")
 		case c != nil && state.Name == "farmland":
@@ -96,6 +97,17 @@ func (y *homestead) grows(earth geom.Cell, age int) {
 }
 
 func (y *homestead) plants() (count int) { return len(placesOf(y.Bot).field.planted) }
+
+// With a shield in the other hand the server lets only a player who sneaks use a hoe.
+func TestMakesAFieldWithAShieldInTheOtherHand(t *testing.T) {
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
+	y.Inventory.Slots[bot.OffhandSlot] = some(1, aShield)
+	y.pond()
+	if outcome := y.does(plantField); outcome.Reason != "" {
+		t.Fatal(outcome)
+	}
+	y.wants("planted", y.placed("wheat"), 10)
+}
 
 func TestMakesAFieldBesideItsHome(t *testing.T) {
 	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})

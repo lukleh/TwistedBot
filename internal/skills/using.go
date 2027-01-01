@@ -262,10 +262,16 @@ func UseOn(item string, cell geom.Cell) bot.Order {
 		}}
 }
 
-// needsSneaking is whether the click would do something else than use the item there: a chest or a door opens, and with a
-// shield in the other hand an axe leaves the click to that. [AxeItem.playerHasBlockingItemUseIntent]
+// needsSneaking is whether the click would do something else than use the item there: a chest or a door opens, or the shield
+// in the other hand gets it.
 func needsSneaking(item string, state *blocks.State) bool {
-	return hasWindow(state.Name) || state.Property("open") != "" || strings.HasSuffix(item, "_axe")
+	return hasWindow(state.Name) || state.Property("open") != "" || leavesToShield(item)
+}
+
+// leavesToShield is whether the tool does nothing to a block while there is a shield in the other hand, unless the bot sneaks:
+// an axe, a hoe and a shovel. [BlockTransformer.playerHasBlockingItemUseIntent]
+func leavesToShield(item string) bool {
+	return strings.HasSuffix(item, "_axe") || strings.HasSuffix(item, "_hoe") || strings.HasSuffix(item, "_shovel")
 }
 
 func SetState(cell geom.Cell, property, value string) bot.Order {
@@ -278,6 +284,7 @@ func SetState(cell geom.Cell, property, value string) bot.Order {
 // the block; none for any. Worked is nil when everything that comes of it is right.
 func useOn(j *bot.Job, item inHand, cell geom.Cell, side protocol.Face, points []geom.Vec, sneaks bool, worked func(*Outcome) bool) *Outcome {
 	defer j.Doing("use %s on the block at %v", item.name, cell)()
+	sneaks = sneaks || leavesToShield(item.name)
 	return use{item: item, cell: cell, find: onSide(cell, side, points...), sneaks: sneaks, worked: worked}.do(j)
 }
 
