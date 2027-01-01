@@ -378,6 +378,54 @@ func TestTakesOnlyItsOwnBlocks(t *testing.T) {
 	}
 }
 
+// It had no pickaxe, and dug all its hut of cobblestone by hand: 50 seconds, and it got nothing for it.
+func TestDigsOnlyItsWayOutOfStoneWithoutAPickaxe(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		items        map[string]int
+		left, inBag  int
+		isInTheWater bool
+	}{
+		{"by hand", map[string]int{"cobblestone": 12}, 8, 2, false},
+		{"with a pickaxe", map[string]int{"cobblestone": 12, "stone_pickaxe": 1}, 0, 12, false},
+		{"water all around", map[string]int{"cobblestone": 12}, 0, 2, true},
+	} {
+		y := onLot(t, testworld.Flat(), origin, c.items)
+		addGroundTags(y)
+		y.setTime(midnight)
+		y.wantsEnd(TakeShelter(), "", "")
+		y.wants(c.name+": in the walls", y.placed("cobblestone"), 10)
+		if c.isInTheWater {
+			for _, side := range sidesOfCell {
+				for up := range 2 {
+					cell := origin.Offset(2*side.X, up, 2*side.Z)
+					fill(y.Grid, cell.X, cell.Y, cell.Z, cell.X, cell.Y, cell.Z, "water")
+				}
+			}
+		}
+		y.setTime(noon)
+		y.ticks(4000)
+		y.wants(c.name+": left", y.placed("cobblestone"), c.left)
+		y.wants(c.name+": in the bag", y.held("cobblestone"), c.inBag)
+		y.wants(c.name+": it is out", housingOf(y.Bot).hut == nil, true)
+	}
+}
+
+// Of earth and stone it takes the earth, and digs no more when that has opened the hut.
+func TestTakesTheEarthOfAMixedHut(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 6, "cobblestone": 6})
+	y.setTime(midnight)
+	y.wantsEnd(TakeShelter(), "", "")
+	stone := y.placed("cobblestone")
+	y.setTime(noon)
+	y.ticks(3000)
+	y.wants("earth in the bag", y.held("dirt"), 6)
+	y.wants("earth that is left", y.placed("dirt"), 0)
+	if now := y.placed("cobblestone"); stone == 0 || now < stone-2 {
+		t.Error("stone that stands", stone, now)
+	}
+}
+
 // Earth in a wall becomes grass when it is light. It is still that of the bot, and drops earth.
 func TestGrassGrowsOverItsHut(t *testing.T) {
 	y := onLot(t, testworld.Flat(), origin, map[string]int{"dirt": 12})
