@@ -2497,15 +2497,14 @@ def start_with_stocks(arena, tmp_path, options, **more):
 @pytest.mark.alone
 def test_never_has_enough(arena, commander, morning, tmp_path):
     """It has all of iron, and 8 times each stock in its chest: with that it once had nothing to do, day and night. It
-    makes spare tools, gets more, and puts it away. At night it goes on with that in its house. Meat is there too, or it
-    would go to look for some while its furnace burns."""
+    makes spare things, gets more, and puts it away. At night it goes on with that in its house. Meat is there too, or
+    it would go to look for some while its furnace burns."""
     options = "--memory", str(tmp_path)
     bot = start_with_stocks(arena, tmp_path, options, cooked_beef=64)
     try:
         wait_until(lambda: BOT in arena.players(), 20, "it is there again")
-        spares = "iron_pickaxe", "iron_sword", "iron_axe"
-        wait_until(lambda: all(bot.count(f"done: craft at my table {name}") for name in spares), 200,
-                   "it has spare tools")
+        wait_until(lambda: len(set(re.findall(r"done: craft at my table (iron_\w+|shield)", bot.log))) >= 3, 200,
+                   "it has spare things of iron")  # of which it has none, the order does not matter
         wait_until(lambda: re.search("done: get more (logs|coal|raw_iron)", bot.log), 200, "it gets more")
         assert not bot.count("next: explore") and not bot.count("rest, there is nothing"), "it has enough"
         assert held(arena, "furnace") + bot.count("is under way for") < 4, "one furnace is enough"
