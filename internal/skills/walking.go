@@ -453,6 +453,8 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
 				} else if geom.Lte(body.Position.Y, from.FloorY) {
 					keys.Direction = s.direction(space, view, body, from, to, stops)
+				} else if from.IsUnder(body.Position.X, body.Position.Z) { // it may have come here with speed
+					keys.Direction = body.SteerTo(view, from.Middle().X, from.Middle().Z, false)
 				}
 				return keys, false, true
 			}
