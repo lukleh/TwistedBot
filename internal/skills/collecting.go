@@ -219,6 +219,9 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 		before := held
 		if held = w.held(b); held >= count {
 			takeAlong(j, w, from)
+			if isAlone(b) {
+				takeLeftovers(j, from)
+			}
 			return
 		}
 		gained += max(0, held-before)
