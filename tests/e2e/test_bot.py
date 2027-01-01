@@ -2066,6 +2066,30 @@ def test_goes_back_and_repairs_its_home(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_repairs_its_home_behind_the_furniture(arena, commander, morning):
+    """The walls and the roof around the table are gone. It can place them only from outside, and it builds no second home."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
+        x, y, z = map(int, re.search(home, bot.log).groups())
+        a, c = next((a, c) for a in range(x - 4, x + 5) for c in range(z - 4, z + 5)
+                    if "Test passed" in arena(f"execute if block ~{a - MIDDLE} {y} {c} crafting_table"))
+        gone = arena(f"fill ~{a - MIDDLE - 1} {y} {c - 1} ~{a - MIDDLE + 1} {y + 2} {c + 1} air replace oak_planks")
+        assert int(re.search(r"(\d+) block", gone)[1]) >= 8, gone
+        wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
+        assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
+        assert "no home at" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_comes_back_to_its_home_after_a_death(arena, commander, morning):
     """It has never slept in its new home. It clicks on the bed there by day, so a death does not take it far away."""
     bot = join(arena, options=())
@@ -2798,6 +2822,20 @@ def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, 
         wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
     finally:
         arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
+
+
+def test_opens_a_door_from_a_vine(bot, arena, commander):
+    """It comes down to the door on a vine and holds on to it, and who sneaks with something in the hand opens none."""
+    y = FLOOR
+    arena(f"fill ~-4 {y} 3 ~4 {y + 3} 3 stone", f"fill ~-4 {y} 1 ~-4 {y + 3} 9 stone",
+          f"fill ~4 {y} 1 ~4 {y + 3} 9 stone", f"setblock ~0 {y} 3 oak_door[facing=south,half=lower]",
+          f"setblock ~0 {y + 1} 3 oak_door[facing=south,half=upper]",
+          f"fill ~-3 {y} 2 ~-1 {y} 2 stone", f"fill ~0 {y} 1 ~0 {y + 3} 1 stone", f"fill ~1 {y} 2 ~1 {y + 3} 2 stone",
+          f"fill ~0 {y} 2 ~0 {y + 2} 2 vine[east=true]", f"give {BOT} iron_pickaxe")
+    arena.sign(0, y, 7, "waypoint", BASE)
+    show(arena, bot, 0, y, 7)
+    go(arena, commander, 0, y, 7)
+    assert "does not get open" not in bot.log
 
 
 @pytest.mark.parametrize("facing", ["north", "west"])
