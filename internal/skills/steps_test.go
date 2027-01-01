@@ -273,6 +273,40 @@ func TestGetsOffALadderThatGoesOnAboveItsTarget(t *testing.T) {
 	}
 }
 
+// A vine hung over the water at the shore. Each jump out of the water took the bot above the shore, and there it turned
+// back to the middle of the vine.
+func TestGetsOutOfTheWaterUnderAVine(t *testing.T) {
+	steps := 0
+	for _, above := range []string{"air", "vine[west=true]", "vine[north=true]", "ladder[facing=east]"} {
+		for _, side := range sidesOfCell {
+			for start := 0.1; start < 1.3; start += 0.1 {
+				g := testworld.New(3, "stone")
+				testworld.Put(g, geom.Cell{}, "water")
+				testworld.Fill(g, geom.Cell{Y: 1}, geom.Cell{Y: 6}, above)
+				s := stride{from: geom.Cell{Y: 1}, to: side.Offset(0, 1, 0)}
+				if !s.isPossible(&g.View) { // the ladder itself is in the way
+					continue
+				}
+				steps++
+				body := physics.New(geom.Vec{X: 0.5, Y: start, Z: 0.5})
+				isThere, ok := false, true
+				for n := 0; n < mostStepTicks && ok && !isThere; n++ {
+					var keys physics.Keys
+					if keys, isThere, ok = s.keys(&g.View, &body); ok && !isThere {
+						body.Tick(&g.View, keys)
+					}
+				}
+				if !isThere {
+					t.Errorf("%s, from height %.1f to %v: it is at %v", above, start, s.to, body.Position)
+				}
+			}
+		}
+	}
+	if steps < 150 {
+		t.Errorf("only %d steps", steps)
+	}
+}
+
 // The same rule is for these: up and down in one column, and over to the next ladder at the same height.
 func TestKeepsToTheLadder(t *testing.T) {
 	for _, climbed := range []string{"vine[north=true]", "ladder[facing=south]"} {

@@ -548,10 +548,12 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 			if !geom.Eq(rise, 0) {
 				// Whoever touches a wall while on a ladder climbs up, so the bot keeps in the middle of the column. It
 				// leaves for another one only below the ceiling that may be over the way there. Up to a higher place it is
-				// over its floor now, and goes on: it would only come down again.
+				// over its floor now, and goes on: it would only come down again. So it does to one at the same height when
+				// nothing is in the way up here: under a vine at the shore each jump out of the water brought it up.
 				if to.IsUnder(body.Position.X, body.Position.Z) {
 					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
-				} else if geom.Gt(to.FloorY, from.FloorY) || geom.Lte(body.Position.Y, from.FloorY) {
+				} else if geom.Gt(to.FloorY, from.FloorY) || geom.Lte(body.Position.Y, from.FloorY) ||
+					to.CanStand && geom.Eq(to.FloorY, from.FloorY) && view.IsFree(body.Box().ExtendTo(away.X, 0, away.Z)) {
 					keys.Direction = s.direction(space, view, body, from, to, stops)
 				} else if from.IsUnder(body.Position.X, body.Position.Z) && body.Position.Y > from.FloorY+stillSlides {
 					// It may have come here with speed, and would drift out.
