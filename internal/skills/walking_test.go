@@ -484,3 +484,25 @@ func TestSinksAsLongAsItTakes(t *testing.T) {
 		}
 	}}, 400)
 }
+
+// In the user's world it jumped onto the tip of a dripstone in a fight, and no search found a way from there, for 24 s, until
+// the next creeper came. What stands beside it is no way down: there it would touch something new that hurts.
+func TestGetsDownFromWhatHurts(t *testing.T) {
+	t.Parallel()
+	for _, block := range []string{"pointed_dripstone[thickness=tip,vertical_direction=up]", "magma_block"} {
+		world := testworld.New(3, "stone")
+		tip := cellAt(0, 1, 0)
+		testworld.Put(world, tip, block)
+		for _, side := range []geom.Cell{{X: 1}, {X: -1}, {Z: 1}} {
+			testworld.Put(world, tip.Add(side), "cactus")
+		}
+		g := start(t, world, cellAt(0, 2, 0))
+		if on := g.Body.Ground(&g.Grid.View); !g.Body.OnGround || !on.IsHarmful {
+			t.Fatal("it stands on", on, g.Body.Position)
+		}
+		if outcome := g.ends(trip(cellAt(0, 1, -5)), 400); outcome.Reason != "" {
+			t.Error(block, outcome)
+		}
+		g.wantsAt(cellAt(0, 1, -5))
+	}
+}
