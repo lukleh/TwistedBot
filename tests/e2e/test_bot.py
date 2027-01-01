@@ -1987,6 +1987,44 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("place", ["meadow", "mine"])
+def test_makes_a_chest_where_it_works(arena, commander, morning, place):
+    """Far from home. In a mine there is only a hole in the wall for the chest, and stone above it."""
+    trifles = ["arrow", "feather", "leather", "bone", "egg", "string", "gunpowder", "flint"]
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        time.sleep(4)
+        far, count = 110, bot.count("thrown away {")
+        if place == "mine":
+            arena(f"tp {BOT} ~{far}.5 {FLOOR + 9} ~.5")
+            time.sleep(1)
+            arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
+                  f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
+        arena(f"give {BOT} chest", *(f"give {BOT} {name}" for name in trifles), f"tp {BOT} ~{far}.5 {FLOOR} ~.5")
+        bot.wait_for("I have a new chest at", 60)
+        x, y, z = map(int, re.search(r"I have a new chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        assert abs(x - MIDDLE - far) < 12, (x, y, z)
+        wait_until(lambda: held(arena, "string") == 0, 30, "it puts them away")
+        there = {name for name, _ in content(arena, x - MIDDLE, y, z).values()}
+        assert {"gunpowder", "arrow", "string"} <= there, there
+        arena(f"give {BOT} diorite 512")
+        wait_until(lambda: bot.count("thrown away {") > count, 60, "it leaves the stone there")
+        assert abs(arena.position()[0] - MIDDLE - far) < 40, arena.position()
+        assert bot.count("I have a new chest at") == 1
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air")
+
+
+@pytest.mark.alone
 def test_makes_a_double_chest_when_its_chest_is_full(arena, commander, morning, tmp_path):
     """Nothing in it is rubble. Until there is room the bot does not go home for nothing, and it remembers the room."""
     options = "--memory", str(tmp_path)

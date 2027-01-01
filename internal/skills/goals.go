@@ -55,8 +55,10 @@ type facts struct {
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
 	hasChest  bool
-	isTooFull bool           // there is something to put away
-	throws    bool           // and the chest here does not want all of it
+	isTooFull bool // there is something to put away
+	throws    bool // and the chest here does not want all of it
+	hasRubble bool // that is only earth and stone
+	chests    chestWays
 	needsHalf bool           // the chest is full, and there is room to make a double chest of it
 	bed       string         // that the bot has placed somewhere, empty for none
 	toBed     int            // ticks
@@ -231,9 +233,25 @@ func addGoals(p *plan.Planner[facts]) {
 		if !f.hasChest || !f.isTooFull {
 			return isReached
 		}
-		step := f.atChest(simpleStep("put away", 0, putAway))
-		step.Inside = step.Inside && !f.throws // that goes before the house
-		return []plan.Way{{step}}
+		var ways []plan.Way
+		if f.chests.hasRoom || f.isInHome {
+			step := f.atChest(simpleStep("put away", 0, putAway))
+			if f.chests.hasRoom {
+				step.Ticks = ticksAtChest + f.chests.toRoom
+			}
+			step.Inside = step.Inside && !f.throws // that goes before the house
+			ways = append(ways, plan.Way{step})
+		}
+		if !f.chests.isFar() || f.isInHome {
+			return ways
+		}
+		here, way := simpleStep("throw away earth and stone", ticksAtChest, throwAwayHere), plan.Way{}
+		if !f.hasRubble {
+			here = simpleStep("put away in a new chest here", 2*ticksAtChest, putAwayHere)
+			way = plan.Way{plan.Have{Items: []string{aChest}, Count: 1}}
+		}
+		here.Inside = f.canDig() // in its mine also at night
+		return append(ways, append(way, here))
 	})
 	p.Goal("stock", func(f facts) []plan.Way { // something to do and something to build with
 		way := plan.Way{}
@@ -429,11 +447,17 @@ func fromChest(f facts, d *plan.Draft, item string, count int) []plan.Way {
 	if count = min(count, f.chest[item]-planned); !f.hasChest || count <= 0 {
 		return nil
 	}
-	return []plan.Way{{f.atChest(plan.Step{Key: key, Count: count, Gives: []plan.Amount{{Item: item, Count: count}},
+	way, ok := f.chests.toItem[item]
+	if !ok {
+		way = f.toHome
+	}
+	step := f.atChest(plan.Step{Key: key, Count: count, Gives: []plan.Amount{{Item: item, Count: count}},
 		Adds: true, Do: func(count int) bot.Order {
 			return bot.Order{Skill: "take out", Title: fmt.Sprintf("take %d %s out of my chest", count, item),
 				Run: func(j *bot.Job) { takeOut(j, item, count) }}
-		}})}}
+		}})
+	step.Ticks = ticksAtChest + way
+	return []plan.Way{{step}}
 }
 
 func fetching(f facts, d *plan.Draft, item string, _ int) (ways []plan.Way) {
@@ -519,11 +543,14 @@ func factsOf(b *bot.Bot) facts {
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning = isInUse(b, home.furnace())
 		if atHome, ok := chestAtHome(b); ok {
-			f.hasChest, f.chest, f.isTooFull = true, inChests(b), len(surplus(b)) > 0
+			more := surplus(b)
+			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, onlyRubble(more)
+			f.chests = chestWaysOf(b)
 			f.needsHalf = needsHalf(b, atHome)
 			into, _ := chestToFill(b)
 			if f.isInHome && isTimeToGoIn(b) { // it does not go out to the others
 				f.chest, f.throws = maps.Clone(atHome.store.content), into != atHome
+				f.chests = onlyChest(b, atHome)
 			}
 			for name, count := range notNeeded(b) {
 				f.throws = f.throws || isRubble(name) && count > roomForRubble(into.store.content, name)
