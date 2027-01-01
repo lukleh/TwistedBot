@@ -121,7 +121,7 @@ type wayLight struct{ dark *geom.Cell }
 
 // lightsTheWay under the ground. The bot has just taken the step. It puts a torch behind it only when the next one would not
 // light all that is dark between, or when it comes to where there is light again. So two torches have up to 26 cells between
-// them, and a short dark end gets none.
+// them, and a short dark end gets none. It puts up none beside what somebody has built.
 func lightsTheWay(j *bot.Job, step digStep, goesAgain bool) {
 	b, view, way := j.Bot, &j.Bot.Grid.View, bot.State[wayLight](j.Bot)
 	if b.Inventory.Counts()["torch"] <= torchesKept(b, goesAgain) || !isUnderGround(view, step.from) {
@@ -134,7 +134,8 @@ func lightsTheWay(j *bot.Job, step digStep, goesAgain bool) {
 		_, staysNear := wayOfLight(view, *way.dark, step.to)
 		if !isNear || lightAt(view, *way.dark) > 0 { // it has come from elsewhere, or there is another light
 			way.dark = nil
-		} else if (isLit || !staysNear) && isFree(b, step.from) {
+		} else if (isLit || !staysNear) && isFree(b, step.from) &&
+			layerOf(b, &trade{soil: soilOf(b, view, "cobblestone"), replaces: replaceableBlocks(b)}).mayLay(view, step.from) {
 			if failed := routine.Try(func() { place(j, "torch", step.from) }); failed != nil {
 				lightingLog.Msg("no light here: %s", failed.Detail)
 			}

@@ -291,7 +291,7 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       `places.go`), so that it can go there and back from then on
 - [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
       with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
-      it does not go again 8
+      it does not go again 8. None on a way in an order, and none beside what somebody has built
 - [x] stairs of stair blocks where it often goes under the ground: a goal of the planner, `stairs` before the iron tools, and
       `stairs.go`. It counts how often it has gone over each step, and after 14 times, when a stair has paid, it lays one.
       Only with a table that it carries and with more than half of its stock of stone left

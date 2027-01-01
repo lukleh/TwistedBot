@@ -85,3 +85,31 @@ func TestLightsTheStairsThatItGoesAgain(t *testing.T) {
 		}
 	}
 }
+
+// The dark stairs of a player. In an order the bot places nothing there, and never beside what somebody has built.
+func TestLightsNoStairsOfAPlayer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		skill string
+		block string
+		want  int
+	}{
+		"alone in the rock":    {liveAlone, "stone", 1},
+		"an order in the rock": {"go to place", "stone", 0},
+		"alone on planks":      {liveAlone, "oak_planks", 0},
+		"an order on planks":   {"go to place", "oak_planks", 0},
+		"alone, stone bricks":  {liveAlone, "stone_bricks", 0},
+	} {
+		q, top, bottom := onItsStairs(t, 15)
+		for n := 1; n <= 15; n++ {
+			testworld.Put(q.Grid, cellAt(top.X+n, -n, 0), c.block)
+		}
+		q.has("torch", 16)
+		for _, to := range []geom.Cell{bottom, top, bottom} {
+			q.wants(q.ends(bot.Order{Skill: c.skill, Title: c.skill, Run: func(j *bot.Job) { goFar(j, to) }}, 6000), "")
+		}
+		if used := 16 - q.torches(); used != c.want {
+			t.Errorf("%s: %d torches", name, used)
+		}
+	}
+}
