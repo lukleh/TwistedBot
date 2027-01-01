@@ -103,7 +103,7 @@ var (
 		names []string // that count together
 		get   string
 		count int
-	}{{logNames, "logs", 16}, {[]string{"cobblestone"}, "cobblestone", 32}, {[]string{"coal", "charcoal"}, "coal", 8},
+	}{{logNames, "logs", 16}, {stones, "cobblestone", 32}, {[]string{"coal", "charcoal"}, "coal", 8},
 		{[]string{"raw_iron", "iron_ingot"}, "raw_iron", 8}}
 
 	// Planned together, so that it gets the wood for all of them at once.
@@ -260,7 +260,7 @@ func addGoals(p *plan.Planner[facts]) {
 			way = append(way, moreMeat(f))
 		}
 		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
-			plan.Have{Items: []string{"cobblestone"}, Count: stockOfStone, Stays: true})}
+			plan.Have{Items: stones, Count: stockOfStone, Stays: true})}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all

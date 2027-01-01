@@ -13,9 +13,11 @@ func TestRoomForRubbleInTheChest(t *testing.T) {
 		room  int
 	}{
 		{"what it uses has its own room", full, "dirt", 192},
-		{"which can be used up", full, "cobblestone", 0},
-		{"the other kinds share theirs", full, "granite", 64 - 448},
-		{"also one that is not there yet", full, "tuff", 64 - 448},
+		{"which can be used up", map[string]int{"cobblestone": 256}, "cobblestone", 0},
+		{"the stones for tools count together", full, "cobblestone", 256 - 384},
+		{"also for the other kind", map[string]int{"cobblestone": 200}, "cobbled_deepslate", 56},
+		{"the other kinds share theirs", full, "granite", 64 - 320},
+		{"also one that is not there yet", full, "tuff", 64 - 320},
 		{"nothing is there", map[string]int{}, "granite", 64},
 		{"what is no rubble does not count", map[string]int{"raw_copper": 640, "cobblestone": 256}, "granite", 64},
 		{"what is there of another kind counts", map[string]int{"diorite": 60}, "granite", 4},

@@ -42,6 +42,31 @@ var minedItems = map[string]mined{
 	"andesite": {[]string{"andesite"}, 1, true}, "tuff": {[]string{"tuff"}, 1, true},
 }
 
+// stones are as good as each other for tools, a furnace and walls. Which of them there is depends on how deep the bot is.
+var stones = []string{"cobblestone", "cobbled_deepslate"}
+
+// anyStone is what the bot digs for when it needs stones for itself. Who asks for one of them gets that one.
+const anyStone = "stones"
+
+// itemsOf what it digs for, and minedOf where that comes from.
+func itemsOf(what string) []string {
+	if what == anyStone {
+		return stones
+	}
+	return []string{what}
+}
+
+func minedOf(what string) (all mined) {
+	for i, item := range itemsOf(what) {
+		if m := minedItems[item]; i == 0 {
+			all = m
+		} else {
+			all.from = append(slices.Clone(all.from), m.from...)
+		}
+	}
+	return all
+}
+
 func (m mined) isOre() bool { return strings.HasSuffix(m.from[0], "_ore") }
 
 var (
@@ -100,7 +125,7 @@ func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 	}
 	s.isNight = isAlone(b) && isTimeToGoIn(b)
 	replaceable, flowers := numbersIn(b.Tags["block"]["replaceable"]), numbersIn(b.Tags["block"]["flowers"])
-	ground := map[string]bool{}
+	ground, from := map[string]bool{}, minedOf(item).from
 	for _, m := range minedItems {
 		for _, name := range m.from {
 			ground[name] = true
@@ -117,7 +142,7 @@ func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 		}
 		if ground[name] && isDroppedWith(b, blocks.Of(gamedata.Blocks[number].FirstState)) {
 			t |= isDiggable
-			if slices.Contains(minedItems[item].from, name) {
+			if slices.Contains(from, name) {
 				t |= isWanted
 			}
 		}
