@@ -19,11 +19,13 @@ import (
 // how far it has got: what comes next follows from what is there.
 
 const (
-	jumpRise       = 1.2  // of the eyes, a little less than at the top of a jump
-	crouchingEyes  = 1.27 // the bot sneaks when it clicks
-	aboutTheMiddle = 0.1
-	mostHelp       = 12 // blocks that only hold others
-	lightOfATorch  = 14 // one less with each block
+	jumpRise        = 1.2  // of the eyes, a little less than at the top of a jump
+	crouchingEyes   = 1.27 // the bot sneaks when it clicks
+	aboutTheMiddle  = 0.1
+	mostHelp        = 12 // blocks that only hold others
+	lightOfATorch   = 14 // one less with each block
+	mostAround      = 4  // blocks from a cell in it
+	mostCellsBeside = 600
 )
 
 // stuff is what a part of a building is made of.
@@ -90,11 +92,14 @@ type blueprint struct {
 type buildingRules struct {
 	replaces replaceable
 	clears   map[int]bool // blocks that the bot digs when they are in the way
+	// fromOutside is whether it also goes around the building for what it cannot do from the inside: in a home that is
+	// furnished, things stand before a third of the walls.
+	fromOutside bool
 }
 
 // rulesFor a new building: only plants are cleared for it.
 func rulesFor(b *bot.Bot) buildingRules {
-	rules := buildingRules{replaceableBlocks(b), map[int]bool{}}
+	rules := buildingRules{replaces: replaceableBlocks(b), clears: map[int]bool{}}
 	for _, tag := range []string{"small_flowers", "flowers"} {
 		for _, number := range b.Tags["block"][tag] {
 			rules.clears[number] = true
@@ -116,7 +121,7 @@ func (r buildingRules) forRepair() buildingRules {
 			clears[i] = true
 		}
 	}
-	return buildingRules{r.replaces, clears}
+	return buildingRules{r.replaces, clears, true}
 }
 
 // wants is what has to be done with the cell before the part can come there.
@@ -142,16 +147,21 @@ type buildingStep struct {
 //
 // The lower ones come first, and of these the far ones: a wall that stands would hide what is behind it.
 func (p *blueprint) next(view *grid.View, rules buildingRules, here geom.Cell) (step *buildingStep, left *part) {
-	stands := p.stands(view, here)
+	stands := [][]geom.Cell{p.stands(view, here)}
 	for _, isInner := range []bool{false, true} {
 		missing, help := p.missing(view, isInner)
 		if len(missing) == 0 {
 			continue
 		}
-		for _, jumps := range []bool{false, true} {
-			for _, parts := range [][]part{missing, help} {
-				if step := chooseStep(view, rules, parts, stands, jumps); step != nil {
-					return step, nil
+		for i := 0; i < len(stands) || i == 1 && rules.fromOutside; i++ {
+			if i == len(stands) {
+				stands = append(stands, p.standsOutside(view, here))
+			}
+			for _, jumps := range []bool{false, true} {
+				for _, parts := range [][]part{missing, help} {
+					if step := chooseStep(view, rules, parts, stands[i], jumps); step != nil {
+						return step, nil
+					}
 				}
 			}
 		}
@@ -167,7 +177,7 @@ func (p *blueprint) next(view *grid.View, rules buildingRules, here geom.Cell) (
 // missing parts in the order in which they are best placed.
 func (p *blueprint) missing(view *grid.View, isInner bool) (missing, help []part) {
 	for _, part := range p.parts {
-		if part.isInner != isInner || part.isOutside || part.isThere(view) {
+		if part.isInner != isInner || part.isOutside || part.isThere(view) || p.isCovered(view, part.cell) {
 			continue
 		}
 		if part.isHelp {
@@ -206,6 +216,33 @@ func (p *blueprint) stands(view *grid.View, here geom.Cell) (out []geom.Cell) {
 	}
 	slices.SortStableFunc(out, func(a, b geom.Cell) int { return cmp.Compare(a.Distance(here), b.Distance(here)) })
 	return out
+}
+
+// standsOutside are the cells around it to which the bot can go, the nearest first.
+func (p *blueprint) standsOutside(view *grid.View, here geom.Cell) (out []geom.Cell) {
+	for place := range path.Flood(context.Background(), view, path.Query{Start: here, MaxCells: mostCellsBeside, For: "a place beside my " + p.name}).All() {
+		isNear := slices.ContainsFunc(p.inside, func(c geom.Cell) bool { return c.Distance(place.Cell) <= mostAround })
+		isOfPlan := slices.ContainsFunc(p.parts, func(part part) bool { return slices.Contains(part.cells(), place.Cell) })
+		if place.CanStand && isNear && !isOfPlan && !p.isInterior(place.Cell) {
+			out = append(out, place.Cell)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b geom.Cell) int {
+		if da, db := a.Distance(here), b.Distance(here); da != db {
+			return cmp.Compare(da, db)
+		}
+		if a.Less(b) {
+			return -1
+		}
+		return 1
+	})
+	return out
+}
+
+// isCovered is whether it is a piece of the floor with a thing on it. Nobody comes in there, or gets to it.
+func (p *blueprint) isCovered(view *grid.View, cell geom.Cell) bool {
+	above := cell.Offset(0, 1, 0)
+	return slices.Contains(p.inside, above) && len(view.At(above).Collision) > 0
 }
 
 // chooseStep takes the first part of the lowest layer that the bot can place from where it is, or after a few steps.
@@ -374,7 +411,7 @@ func (p *blueprint) isClosed(view *grid.View) bool {
 			for _, way := range normals {
 				beside := cell.Add(way)
 				state := view.At(beside)
-				if !p.isInterior(beside) && !state.IsFull && state.IsKnown() && !(p.has(doorStuff) && isDoor(state)) {
+				if !p.isInterior(beside) && !p.isCovered(view, beside) && !state.IsFull && state.IsKnown() && !(p.has(doorStuff) && isDoor(state)) {
 					return false
 				}
 			}
@@ -436,7 +473,7 @@ func (p *blueprint) isReachable(view *grid.View) bool {
 // isWhole is whether everything is there that belongs to it, but for what the bot has not seen since it was started.
 func (p *blueprint) isWhole(view *grid.View) bool {
 	for _, part := range p.parts {
-		if !part.isExtra && !part.isHelp && !part.isOutside && view.At(part.cell).IsKnown() && !part.isThere(view) {
+		if !part.isExtra && !part.isHelp && !part.isOutside && !p.isCovered(view, part.cell) && view.At(part.cell).IsKnown() && !part.isThere(view) {
 			return false
 		}
 	}

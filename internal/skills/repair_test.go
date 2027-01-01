@@ -1,0 +1,108 @@
+package skills
+
+import (
+	"maps"
+	"strings"
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/blocks"
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+)
+
+// furnished is a home as the bot lives in it, with the chest that it gets later, and with the blocks gone.
+func furnished(t *testing.T, isGone func(h home, cell geom.Cell) bool) (y *lot, h home, gone []geom.Cell) {
+	items := maps.Clone(forHome)
+	items["oak_planks"] += 40
+	y = onLot(t, testworld.Flat(), origin, items)
+	y.setTime(1000)
+	y.wantsEnd(BuildHome(), "", "")
+	h, _ = homeOf(y.Bot)
+	y.Grid.Change(h.chest(), testworld.State("chest"))
+	for _, p := range homePlan(h).parts {
+		if p.of == homeStuff && isGone(h, p.cell) {
+			y.Grid.Change(p.cell, 0)
+			gone = append(gone, p.cell)
+		}
+	}
+	return y, h, gone
+}
+
+var repairOrder = bot.Order{Skill: repairKey, Title: repairKey, Run: repairHome}
+
+// Things stand before a third of the walls, so what is gone behind them can only be placed from outside. An oak was a part
+// of the west wall; the bot cut it, a block of the roof above the table was gone too, and it began a new home.
+func TestRepairsWhatIsBehindTheFurniture(t *testing.T) {
+	for name, isGone := range map[string]func(h home, c geom.Cell) bool{
+		"roof above the table":  func(h home, c geom.Cell) bool { return c == h.table().Offset(0, 2, 0) },
+		"wall behind the table": func(h home, c geom.Cell) bool { return c == h.at(1, 4) },
+		"wall beside the chest": func(h home, c geom.Cell) bool { return c == h.at(2, 1) },
+		"trunk, and the roof": func(h home, c geom.Cell) bool {
+			return c.Y == h.Entrance.Y+2 || c == h.at(-2, 3) || c == h.at(-2, 3).Offset(0, 1, 0)
+		},
+		"wall behind everything": func(h home, c geom.Cell) bool { return c == h.at(2, 1) || c == h.at(2, 2) || c == h.at(2, 3) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			y, h, gone := furnished(t, isGone)
+			if _, ok := homeOf(y.Bot); ok || len(gone) == 0 {
+				t.Fatal("nothing is gone")
+			}
+			broken := len(y.broken)
+			y.wantsEnd(repairOrder, "", "")
+			if _, ok := homeOf(y.Bot); !ok {
+				t.Error("it is not whole")
+			}
+			if len(y.broken) != broken || blocks.Of(y.Grid.At(h.chest()).ID).Name != "chest" {
+				t.Error("it has taken something away", y.broken)
+			}
+		})
+	}
+}
+
+// What lies in the ground under a table nobody gets to, and nobody comes in there.
+func TestHasAHomeWithoutTheFloorUnderATable(t *testing.T) {
+	y, _, _ := furnished(t, func(h home, c geom.Cell) bool { return c == h.table().Offset(0, -1, 0) })
+	if _, ok := homeOf(y.Bot); !ok {
+		t.Error("it is no home")
+	}
+	y, _, _ = furnished(t, func(h home, c geom.Cell) bool { return c == h.at(0, 1).Offset(0, -1, 0) })
+	if _, ok := homeOf(y.Bot); ok {
+		t.Error("there is a hole in the middle")
+	}
+}
+
+// For one block that it cannot place it does not leave a house with all that is in it, and what it can mend it does.
+func TestTriesToRepairBeforeItBuildsANewHome(t *testing.T) {
+	stuck, free := geom.Cell{}, geom.Cell{}
+	y, h, _ := furnished(t, func(h home, c geom.Cell) bool {
+		stuck, free = h.table().Offset(0, 2, 0), h.at(0, 1).Offset(0, 2, 0)
+		return c == stuck || c == free
+	})
+	y.Grid.Change(stuck, testworld.State("oak_fence")) // it does not take that away
+	for name, count := range forHome {
+		for range count {
+			y.gets(name)
+		}
+	}
+	plans := func() []string {
+		return textsOf(newPlanner().Make(t.Context(), factsOf(y.Bot), plan.Question{Has: y.Inventory.Counts(),
+			Refused: livingOf(y.Bot).refusedNow(y.Bot), Goals: []string{"home"}}))
+	}
+	for times := range mostRepairs {
+		y.wants("before", strings.Join(plans(), ", "), repairKey)
+		y.wantsEnd(repairOrder, routine.Blocked, "")
+		y.wants("mended", blocks.Of(y.Grid.At(free).ID).Name, "oak_planks")
+		livingOf(y.Bot).refuse(y.Bot, repairKey)
+		if times < mostRepairs-1 {
+			y.wants("after it", strings.Join(plans(), ", "), "")
+			y.Ticks += mostRefused
+		}
+	}
+	y.wants("in the end", strings.Join(plans(), ", "), "build my home")
+	if placesOf(y.Bot).home == nil || placesOf(y.Bot).home.Entrance != h.Entrance {
+		t.Error("it has forgotten its home")
+	}
+}
