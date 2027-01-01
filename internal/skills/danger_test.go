@@ -1,0 +1,220 @@
+package skills
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+)
+
+const (
+	bareSkin, inIron        = 1, 0.48
+	stoneSword, ironSword   = 5.0 / 13, 6.0 / 13
+	stillNight, soonMorning = 9323, 1000
+)
+
+// afterTheSecondDeath is the bot at home at 17:31:07 in the log of 1 January: 8 ingots are in the furnace, the other iron of
+// its chest is in its bag, it has nothing to eat and knows of no animal.
+func afterTheSecondDeath(t *testing.T) *life {
+	l := newLife(t, itemCounts{"oak_log": 26, "cobblestone": 64, "raw_iron": 24, "torch": 16, "stone_pickaxe": 1, "stone_sword": 1,
+		"stone_axe": 1, "stick": 7, "oak_planks": 26, "birch_planks": 4})
+	l.livesAt(10)
+	l.hasInChest(itemCounts{"oak_log": 60, "cobblestone": 300, "coal": 40})
+	l.isInHome, l.isInMine, l.isBurning, l.seesMeat = true, true, true, false // there is rock over the house
+	l.smelts(8, 5, 1533)
+	l.underWay[0].isIn = true
+	l.danger = condition{fullHealth, fullFood, bareSkin, stoneSword}.price()
+	return l
+}
+
+func (l *life) wellEquipped() {
+	l.has = withItems(l.has, itemCounts{"cooked_beef": 20, "iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
+		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1, "shield": 1, "raw_iron": 0})
+	l.underWay, l.isBurning = nil, false
+	l.danger = condition{fullHealth, fullFood + 160, inIron, ironSword}.price()
+}
+
+func (l *life) at(dark int) *plan.Plan {
+	return l.ask(plan.Question{Together: len(basicGoals), Stays: len(l.underWay) > 0, Dark: dark, Late: dark > 0, Table: l.hasWorkshop()})
+}
+
+// afterCrafting is what it does when it has prepared what it can.
+func (l *life) afterCrafting(dark int) string {
+	for strings.HasPrefix(nextOf(l.at(dark)), "craft") {
+		l.do(mustNext(l.at(dark)))
+	}
+	return nextOf(l.at(dark))
+}
+
+func TestPriceOfDanger(t *testing.T) {
+	naked := condition{fullHealth, fullFood, bareSkin, stoneSword}
+	last := naked.price()
+	for _, better := range []struct {
+		name string
+		condition
+	}{
+		{"with food", condition{fullHealth, fullFood + enoughFood, bareSkin, stoneSword}},
+		{"in iron too", condition{fullHealth, fullFood + enoughFood, inIron, stoneSword}},
+	} {
+		if price := better.price(); price >= last {
+			t.Errorf("%s: %d, before %d", better.name, price, last)
+		} else {
+			last = price
+		}
+	}
+	if last != 0 {
+		t.Error("who is well equipped is slowed down by", last)
+	}
+	for _, worse := range []condition{{9, 16, bareSkin, stoneSword}, {fullHealth, fullFood, bareSkin, 0.1}} {
+		if worse.price() <= naked.price() || worse.price() > costOfDeath {
+			t.Error(worse, worse.price())
+		}
+	}
+}
+
+// It went for more iron at once, naked and without food, and died with all of it. All that it has lost lay there as iron.
+func TestMakesArmorOfWhatIsThereBeforeItGoesNaked(t *testing.T) {
+	l := afterTheSecondDeath(t)
+	if next := nextOf(l.at(stillNight)); next != "" {
+		t.Errorf("%q instead of a rest until the iron is ready", next)
+	}
+	l.underWay[0].wait = 0
+	l.wants(nextOf(l.at(stillNight)), "fetch iron_ingot at <9 64 0>")
+	l.underWay, l.isBurning = nil, false
+	l.has["iron_ingot"] = 8
+	for range 40 { // the night is long enough for all of it
+		step, ok := l.at(stillNight).Next()
+		if !ok || strings.HasPrefix(step.Key, "get more") {
+			break
+		}
+		l.has["coal"] = 9
+		l.do(step)
+	}
+	for _, piece := range armors {
+		if l.has["iron_"+piece] == 0 {
+			t.Errorf("no %s before %q", piece, l.done)
+		}
+	}
+}
+
+func TestGetsFoodFirstByDay(t *testing.T) {
+	l := afterTheSecondDeath(t)
+	l.isInMine = false
+	if next := nextOf(l.at(0)); !strings.HasPrefix(next, "get more logs") { // and stays near the furnace meanwhile
+		t.Errorf("%q", next)
+	}
+	l.underWay, l.isBurning, l.has["raw_iron"] = nil, false, 0 // nothing is left for armor
+	l.wants(l.afterCrafting(0), "explore")
+	l.seesMeat = true
+	l.wants(nextOf(l.at(0)), "get more meat 3")
+}
+
+func TestGoesMiningAsBeforeWhenWellEquipped(t *testing.T) {
+	for _, dark := range []int{0, stillNight} {
+		l := afterTheSecondDeath(t)
+		l.wellEquipped()
+		next, all := nextOf(l.at(dark)), textsOf(l.at(dark))
+		l.danger = 0
+		if got := textsOf(l.at(dark)); next != "get more raw_iron 8" || !slices.Equal(all, got) {
+			t.Errorf("%q, and %q instead of %q", next, all, got)
+		}
+	}
+}
+
+// Nothing is forbidden: with nothing else to do it goes, or it would sit at home and starve.
+func TestGoesIntoDangerWhenAllElseCostsMore(t *testing.T) {
+	bare := func(dark int) string {
+		l := afterTheSecondDeath(t)
+		l.underWay, l.isBurning, l.has["raw_iron"] = nil, false, 0
+		return l.afterCrafting(dark)
+	}
+	if next := bare(stillNight); !strings.HasPrefix(next, "get more raw_iron") {
+		t.Errorf("a long night: %q", next)
+	}
+	if next := bare(soonMorning); next != "" {
+		t.Errorf("just before the morning: %q", next)
+	}
+	l := afterTheSecondDeath(t) // a land without animals
+	l.underWay, l.isBurning, l.isInMine, l.meets = nil, false, false, meetsNothing
+	l.has["raw_iron"] = 0
+	for range 60 {
+		if step := mustNext(l.at(0)); strings.HasPrefix(step.Key, "get more raw_iron") {
+			break
+		} else {
+			l.do(step)
+		}
+	}
+	if l.legs < 8 || l.legs > 24 {
+		t.Errorf("it goes for iron after %d legs: %q", l.legs, l.done)
+	}
+}
+
+// Ore in a cliff is no way into a cave, and stone is everywhere.
+func TestOreUnderTheOpenSkyIsNoDanger(t *testing.T) {
+	l := newLife(t, nil)
+	l.danger = 5000
+	for _, c := range []struct {
+		item   string
+		danger int
+	}{{"raw_iron", 5000}, {"coal", 0}, {"cobblestone", 0}} {
+		l.outside = map[string]bool{"coal": true}
+		way := diggingWay(l.look(), c.item, 1)
+		if got := way[len(way)-1].(plan.Step).Danger; got != c.danger {
+			t.Errorf("%s: %d", c.item, got)
+		}
+	}
+	a := startAlone(t)
+	here := feetOf(a.Bot)
+	testworld.Fill(a.Grid, here.Offset(5, 0, 0), here.Offset(5, 0, 0), "coal_ore")
+	testworld.Fill(a.Grid, here.Offset(0, -2, 0), here.Offset(0, -2, 0), "iron_ore")
+	if got := oresOutside(a.Bot); !got["coal"] || got["raw_iron"] {
+		t.Error(got)
+	}
+}
+
+// It dug on for two and a half minutes with 9 health and nothing to eat. No alarm comes here, only its state is another one.
+func TestPlansAnewWhenItIsHurtInTheMiddleOfAStep(t *testing.T) {
+	for _, c := range []struct {
+		health float64
+		food   int
+		bread  int
+		trips  int
+	}{{9, 15, 0, 2}, {18, 20, 0, 1}, {9, 20, 20, 1}} {
+		w := startCommuter(t, nil, goThere)
+		w.gets(c.bread)
+		w.Apply(protocol.SetHealth{Health: fullHealth, Food: fullFood})
+		w.livesUntil("half of the way", w.passes(12))
+		w.Apply(protocol.SetHealth{Health: c.health, Food: c.food})
+		w.livesUntil("there", w.passes(39))
+		if w.trips != c.trips {
+			t.Errorf("%+v: begun %d times", c, w.trips)
+		}
+	}
+}
+
+// It is well, but what made the way safe is gone.
+func TestPlansAnewWhenItHasLostItsSword(t *testing.T) {
+	for isLost, trips := range map[bool]int{true: 2, false: 1} {
+		w := startCommuter(t, nil, goThere)
+		w.gets(20)
+		w.Inventory.Slots[bot.MainSlot+1] = one("iron_sword")
+		w.livesUntil("half of the way", w.passes(12))
+		if isLost {
+			w.Inventory.Slots[bot.MainSlot+1] = protocol.Stack{}
+		}
+		w.livesUntil("there", w.passes(39))
+		if w.trips != trips {
+			t.Errorf("lost %v: begun %d times", isLost, w.trips)
+		}
+	}
+}
+
+func (w *commuter) gets(bread int) {
+	if bread > 0 {
+		w.Inventory.Slots[bot.MainSlot] = protocol.Stack{Item: protocol.ItemNamed("bread"), Count: bread}
+	}
+}

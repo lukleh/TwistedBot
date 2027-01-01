@@ -44,9 +44,11 @@ const (
 
 // facts are what the bot knows when it begins to plan.
 type facts struct {
-	food      int  // that it carries
-	stomach   int  // 20 is full
-	isWeak    bool // hurt, and without food to get well with
+	food      int             // that it carries
+	stomach   int             // 20 is full
+	isWeak    bool            // hurt, and without food to get well with
+	danger    int             // what a way to where monsters are costs it as it is now, in ticks
+	outside   map[string]bool // ores that it can take under the open sky
 	freeSlots int
 	hasHome   bool
 	toHome    int  // ticks
@@ -339,12 +341,14 @@ func (f facts) carries(items []string) (count int) {
 }
 
 // moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in
-// the chest counts, and what did not work just now is left out.
+// the chest counts, and what did not work just now is left out. Who would get only ore, and that is dangerous for it now, can
+// get more of the rest by day.
 func moreStock(f facts) (ways []plan.Way) {
 	if f.freeSlots < freeForStock {
 		return isReached
 	}
-	for times := 1; times <= mostStocks && ways == nil; times++ {
+	isForMore := func(way plan.Way) bool { return way[len(way)-1].(plan.Step).Danger == 0 || f.isLate }
+	for times := 1; times <= mostStocks && !slices.ContainsFunc(ways, isForMore); times++ {
 		for _, stock := range stocks {
 			there := 0
 			for _, name := range stock.names {
@@ -428,11 +432,19 @@ func diggingWay(f facts, item string, count int) plan.Way {
 	for _, m := range miningTimes {
 		if m.item == item {
 			step := gettingStep(item, item, count, m.ticks)
-			step.Inside = f.canDig()
+			step.Inside, step.Danger = f.canDig(), f.dangerAt(item)
 			return plan.Way{toolOf("pickaxe", pickaxesFor(item)), step}
 		}
 	}
 	return nil
+}
+
+// dangerAt the place where it digs for this. Ore is in caves, or deep down; stone is everywhere, so it takes that beside it.
+func (f facts) dangerAt(item string) int {
+	if !minedOf(item).isOre() || f.outside[item] {
+		return 0
+	}
+	return f.danger
 }
 
 const lookBelowFor = "look under the ground for "
@@ -446,7 +458,7 @@ func belowWay(f facts, item string, count int) plan.Way {
 	pickaxe := toolOf("pickaxe", pickaxesFor(item))
 	pickaxe.Stays = !found.needsNew
 	return plan.Way{pickaxe, plan.Step{Key: lookBelowFor + item, Count: count, Ticks: found.start + found.each*count, Adds: true,
-		Gives: []plan.Amount{{Item: item, Count: count}}, Inside: f.canDig(),
+		Gives: []plan.Amount{{Item: item, Count: count}}, Inside: f.canDig(), Danger: f.danger,
 		Do: func(count int) bot.Order { return lookUnderGround(item, count) }}}
 }
 
@@ -660,6 +672,9 @@ func factsOf(b *bot.Bot) facts {
 		f.repair, f.canRepair = toRepair(b), livingOf(b).refused[repairKey].ticks < refusedTicks<<(mostRepairs-1)
 		f.inTime = isInTimeToRepair(b, f.repair)
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
+	}
+	if f.danger = dangerFor(b); f.danger > 0 {
+		f.outside = oresOutside(b)
 	}
 	f.underWay = arrivals(b)
 	f.below = looksBelow(b)

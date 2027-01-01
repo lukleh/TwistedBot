@@ -449,6 +449,9 @@ func describePlan(made *plan.Plan, question plan.Question, took time.Duration) {
 		if steps[i].Wait > 0 {
 			r.Int("wait", steps[i].Wait)
 		}
+		if steps[i].Danger > 0 {
+			r.Int("danger", steps[i].Danger)
+		}
 		if question.Dark > 0 {
 			r.Bool("inside", steps[i].Inside)
 		}

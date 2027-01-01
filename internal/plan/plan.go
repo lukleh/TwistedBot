@@ -65,6 +65,7 @@ type Step struct {
 	Elsewhere int                       // how long the bot looks for a place for it when this is none; 0 when all are the same
 	Unseen    bool                      // the bot sees nothing here for which it could do it
 	Search    int                       // the price of looking for it now, in Ticks too; the planner sets it, 0 when it is here
+	Danger    int                       // what the place can cost the bot in its state, in ticks; cheaper things come before it
 	Urgent    bool                      // the bot looks for it also when it would have to stay for what is under way
 	LooksFor  []string                  // when it is the way to look for something: the keys of the steps that need it
 	Inside    bool                      // the bot can do it without going under the open sky
@@ -177,6 +178,8 @@ type Search struct {
 // price falls with the time, or many short ones would put the search off for ever. A search is some legs one after another,
 // and only what takes a moment comes between them. After each whole search in vain the price is twice as high, so that the
 // rest gets its turn.
+//
+// What is here but dangerous for the bot as it is now has that as a price too, and waits in the same way.
 func (q *Question) priced(step Step) Step {
 	about := q.Searches[step.Key]
 	isHere := step.Elsewhere == 0 || !step.Unseen && !about.Missing
@@ -184,8 +187,10 @@ func (q *Question) priced(step Step) Step {
 		step.Ticks += q.Dark
 	}
 	if isHere {
+		step.Ticks += step.Danger
 		return step
 	}
+	step.Danger = 0 // it looks for it over the land, and knows the place only then
 	step.Search = step.Elsewhere / partAtLeast
 	if about.Failed%legsToLook == 0 {
 		step.Search = max(step.Search, min(mostSearch, step.Elsewhere<<min(about.Failed/legsToLook, 9))-about.Rested)
@@ -205,6 +210,7 @@ type Plan struct {
 	steps  []planned
 	stays  bool
 	isDark bool
+	dark   int // ticks until the morning
 	looks  Step
 }
 
@@ -247,6 +253,9 @@ func (p *Plan) Steps() []Step {
 	return out
 }
 
+// putOff is the price for which the step waits, 0 when it does not.
+func (s Step) putOff() int { return s.Search + s.Danger }
+
 func (p *Plan) String() string {
 	var out strings.Builder
 	for i, s := range p.Steps() {
@@ -271,16 +280,21 @@ func (p *Plan) String() string {
 // Next is the first step that can be done here and does not have to wait for something, with what later steps get of the
 // same. When there is none, the bot looks for the one that is the cheapest to look for, or takes the one with the shortest
 // time to wait. Not ok when there is nothing to do. At night it neither looks for anything nor waits: it can sleep.
+//
+// Into danger it goes only when it would wait longer for something else, or for the morning. What comes then, such as
+// armor from the furnace, can make that cheaper.
 func (p *Plan) Next() (next Step, ok bool) {
-	at, looks := p.ready()
-	if at < 0 && looks >= 0 {
+	at, putOff := p.ready()
+	if at < 0 && putOff >= 0 && p.steps[putOff].Search > 0 {
 		return p.looking(), true
 	}
-	if at < 0 && !p.isDark {
-		for i, s := range p.steps {
-			if s.Do != nil && s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
-				at = i
-			}
+	if at < 0 {
+		wait := p.shortestWait()
+		switch {
+		case putOff >= 0 && !p.canWaitInstead(putOff):
+			at = putOff
+		case !p.isDark:
+			at = wait
 		}
 	}
 	if at < 0 {
@@ -300,23 +314,42 @@ func (p *Plan) Next() (next Step, ok bool) {
 	return next, true
 }
 
-// ready is the first step that can be done now, and the one that is the cheapest to look for. Each is -1 when there is none.
-func (p *Plan) ready() (first, looks int) {
-	looks = -1
+// shortestWait is the step that is ready first of those that are under way, -1 when there is none.
+func (p *Plan) shortestWait() int {
+	at := -1
+	for i, s := range p.steps {
+		if s.Do != nil && s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
+			at = i
+		}
+	}
+	return at
+}
+
+// canWaitInstead is whether that costs less than the danger of the step.
+func (p *Plan) canWaitInstead(at int) bool {
+	danger, wait := p.steps[at].Danger, p.shortestWait()
+	return wait >= 0 && p.steps[wait].Wait < danger || 0 < p.dark && p.dark < danger
+}
+
+// ready is the first step that can be done now, and of those that are put off, because the bot has to look for them or because
+// of the danger, the cheapest one. Each is -1 when there is none.
+func (p *Plan) ready() (first, putOff int) {
+	putOff = -1
 	waits := make([]bool, len(p.steps))
 	for i, s := range p.steps {
 		waits[i] = p.waits(s, waits[:i])
 		if waits[i] {
 			continue
 		}
-		if s.Search == 0 {
-			return i, looks
+		if s.putOff() == 0 {
+			return i, putOff
 		}
-		if waits[i] = true; !p.isDark && (s.Urgent || !p.stays) && (looks < 0 || s.Search < p.steps[looks].Search) {
-			looks = i
+		mayGo := s.Search == 0 || !p.isDark && (s.Urgent || !p.stays)
+		if waits[i] = true; mayGo && (putOff < 0 || s.putOff() < p.steps[putOff].putOff()) {
+			putOff = i
 		}
 	}
-	return -1, looks
+	return -1, putOff
 }
 
 // looking is one step for all that is missing: whatever the bot goes for, it sees the rest too.
@@ -336,7 +369,8 @@ func (p *Plan) looking() Step {
 //
 // It does the same while something for this one has to be looked for, as long as the next goal takes less time than the
 // price of the search. So the bot first does what it can do from here, and what it sees comes in its order again. A long
-// goal does not put the search off for ever, nor does an endless one.
+// goal does not put the search off for ever, nor does an endless one. A step into danger is put off in the same way; while it
+// would rather wait for something, an endless goal is better than to stand there.
 //
 // At night it goes on in the same way while this one needs something from under the open sky.
 //
@@ -344,7 +378,7 @@ func (p *Plan) looking() Step {
 // it makes its pickaxe before it goes for two more logs.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	s := newSearch(ctx, p, w, q)
-	plan := &Plan{stays: q.Stays, isDark: q.Dark > 0, looks: p.looks}
+	plan := &Plan{stays: q.Stays, isDark: q.Dark > 0, looks: p.looks, dark: q.Dark}
 	draft := newDraft(q)
 	names := q.Goals
 	if names == nil {
@@ -352,7 +386,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	}
 	var before []string
 	for number, name := range names {
-		first, looks := plan.ready()
+		first, putOff := plan.ready()
 		if number >= q.Together && first >= 0 {
 			if quick, done := s.quickOne(names[number:], before, draft.ticks, plan, first); done != nil {
 				plan.For, plan.steps, draft = []string{quick}, done.steps, done
@@ -360,9 +394,9 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 			break
 		}
 		if first >= 0 || q.Late {
-			looks = -1
+			putOff = -1
 		}
-		if looks >= 0 && p.isEndless(name) {
+		if putOff >= 0 && p.isEndless(name) && !plan.canWaitInstead(putOff) {
 			continue
 		}
 		done := s.reach(draft, name)
@@ -370,7 +404,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 			plan.NoWay = append(plan.NoWay, name)
 			continue
 		}
-		if looks >= 0 && done.here()-draft.here() > plan.steps[looks].Search {
+		if putOff >= 0 && done.here()-draft.here() > plan.steps[putOff].putOff() {
 			continue
 		}
 		if len(done.steps) > len(draft.steps) {
@@ -476,11 +510,11 @@ func (d *Draft) copy() *Draft {
 	return &Draft{slices.Clone(d.items), slices.Clip(d.steps), d.ticks, slices.Clip(d.uses)}
 }
 
-// here is the time of all that can be done before anything is looked for.
+// here is the time of all that can be done before anything that is put off.
 func (d *Draft) here() (ticks int) {
 	waits := make([]bool, len(d.steps))
 	for i, s := range d.steps {
-		waits[i] = s.Search > 0 || s.needsOneOf(waits[:i])
+		waits[i] = s.putOff() > 0 || s.needsOneOf(waits[:i])
 		if !waits[i] {
 			ticks += s.Ticks
 		}

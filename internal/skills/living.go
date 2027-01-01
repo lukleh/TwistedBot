@@ -186,7 +186,8 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
 	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
-	made := makePlan(j, nil, factsOf(b))
+	now := factsOf(b)
+	made := makePlan(j, nil, now)
 	if j.Interruptions > interruptions { // it was made for how things were before
 		return true
 	}
@@ -205,7 +206,7 @@ func liveOn(j *bot.Job) bool {
 	}
 	ticks, fought, before, failed := j.Ticks, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
 	why, hasLeft := routine.Leaving(func() {
-		l.step = &underway{interruptions: interruptions}
+		l.step = &underway{interruptions: interruptions, danger: now.danger, isWeak: now.isWeak}
 		defer func() { l.step = before }() // a step of the night is done within one of the day
 		failed = routine.Try(func() { doStep(j, step) })
 	})

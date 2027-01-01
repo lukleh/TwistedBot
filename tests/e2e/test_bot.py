@@ -1921,6 +1921,30 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
 
 
 @pytest.mark.alone
+def test_makes_armor_of_its_iron_before_it_goes_for_more(arena, commander, morning):
+    """It is in the rock at night, without armor and without food, and sees iron at the end of a dark tunnel. What it
+    carries is enough for a chestplate, and to wait for that costs less than to go there as it is."""
+    y = 16
+    arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~-2 {y} -2 ~2 {y + 2} 2 air",
+          f"fill ~3 {y} 0 ~14 {y + 1} 0 air", f"fill ~15 {y} 0 ~15 {y + 1} 1 iron_ore", "time set midnight")
+    bot = join(arena, y=y)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe", "shield", "torch 16",
+            "cobblestone 64", "furnace", "crafting_table", "coal 32", "raw_iron 8")))
+        commander.say("live")
+        bot.wait_for("next: smelt at my furnace iron_ingot 8", 30)
+        wait_until(lambda: "chestplate" in arena.data(BOT, "equipment.chest"), 150, "it wears its chestplate")
+        assert "next: get more raw_iron" not in bot.log and "next: look under" not in bot.log
+        bot.wait_for("next: get more raw_iron", 200)  # with nothing better to do it goes, or after the night
+        assert arena.health() == 20
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 air strict")
+
+
+@pytest.mark.alone
 def test_lays_a_floor_over_a_hole_in_its_tunnel(arena, commander, morning, tmp_path):
     """Like the one before, but on each side there is a deep gap of two blocks before the iron. A player lays a block
     and goes on."""

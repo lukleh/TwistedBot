@@ -14,8 +14,10 @@ const mostRestUntilAgain = 600 // ticks; what drives it off the same step later 
 
 // underway is the step that the bot does now.
 type underway struct {
-	interruptions int // of the job, when the bot has looked around to plan it
-	unfinished    int // things that must not stay as they are, see unfinished
+	interruptions int  // of the job, when the bot has looked around to plan it
+	unfinished    int  // things that must not stay as they are, see unfinished
+	danger        int  // what danger cost the bot in the state in which it was then, see condition
+	isWeak        bool // it was hurt without food to get well already
 }
 
 // unfinished until the returned function is called: the bot does not leave its step meanwhile. For a house with half of its
@@ -37,8 +39,16 @@ func mayLeave(j *bot.Job) {
 		return
 	}
 	// After an alarm the bot is somewhere else, hurt, or has used up what it had.
-	if j.Interruptions > step.interruptions && isOnFirmGround(j.Bot) {
-		routine.Leave("something has gone before it")
+	why := ""
+	switch {
+	case j.Interruptions > step.interruptions:
+		why = "something has gone before it"
+	case needsFoodToHeal(j.Bot) && !step.isWeak, // then only food counts
+		dangerFor(j.Bot) > step.danger+muchWorse: // its food is gone, or its armor or its weapon is broken
+		why = "I am not as well as when I began"
+	}
+	if why != "" && isOnFirmGround(j.Bot) {
+		routine.Leave(why)
 	}
 }
 
