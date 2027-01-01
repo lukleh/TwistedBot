@@ -340,7 +340,9 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       but there the caves are full of lava: a level tunnel comes to it once in 220 steps up to y -54, and once in 2000 above.
       The 4 % more diamonds are not worth that, so the price of lava keeps the tunnels at y -53
 - [ ] found while it dug for diamonds: when it gets out of a hole it digs straight up below blocks that it does not see. Gravel
-      came down on its head, and it did not dig that away and suffocated, with a pickaxe in its bag
+      came down on its head, and it did not dig that away and suffocated, with a pickaxe in its bag.
+      The same on new stairs: the room to run over a step opened the roof, gravel fell into its head, and no alarm digs
+      out the block in which its head is
 - [ ] with the bag full deep down it throws rubble away in its tunnel, takes it up again on its way back, and then has to stop
       looking for ore for some seconds
 - [ ] on long stairs there is no place near to throw rubble away, because all of it would fall back to its feet. When its work
