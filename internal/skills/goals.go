@@ -75,6 +75,8 @@ type facts struct {
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
 	repair    plan.Way // of the home that it has had, empty for none
+	canRepair bool     // not when it has failed again and again
+	inTime    bool     // the repair, before the night
 }
 
 // arriving is something under way as the planner sees it.
@@ -218,11 +220,17 @@ func addGoals(p *plan.Planner[facts]) {
 	addTools(p, "stone", stoneOrBetter)
 	wants("torches", plan.Have{Items: []string{"torch"}, Count: wantedTorches, Stays: true})
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
-		if f.hasHome || !f.canBuild {
+		if f.hasHome {
 			return isReached
 		}
-		if len(f.repair) > 0 && !f.refused["repair my home"] {
+		if len(f.repair) > 0 && f.canRepair {
+			if f.refused[repairKey] || !f.inTime {
+				return isReached // later: it has a house with all that is in it, and would leave that for one block
+			}
 			return []plan.Way{f.repair}
+		}
+		if !f.canBuild {
+			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doorStuff.items, Count: 1},
 			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1}, plan.Tool(beds...),
@@ -596,7 +604,8 @@ func factsOf(b *bot.Bot) facts {
 			}
 		}
 	} else {
-		f.repair = toRepair(b)
+		f.repair, f.canRepair = toRepair(b), livingOf(b).refused[repairKey].ticks < refusedTicks<<(mostRepairs-1)
+		f.inTime = isInTimeToRepair(b, f.repair)
 	}
 	f.underWay = arrivals(b)
 	return f

@@ -26,6 +26,9 @@ const (
 	lateForBuilding = 9500 // of the day; it takes about a minute and a half
 	seesHome        = 32   // blocks, near enough for one search
 	homeName        = "home"
+	repairKey       = "repair my home"
+	mostRepairs     = 3 // in vain, before it builds a new one
+	spareTicks      = 600
 )
 
 // homeOf the bot when it is whole, in this dimension and not too far to live there.
@@ -105,8 +108,8 @@ func buildHome(j *bot.Job) {
 	endHome(j, reason)
 }
 
-// repairHome goes back to the home that it has had and puts in what is missing. When that does not work, the planner
-// builds a new one.
+// repairHome goes back to the home that it has had and puts in what is missing, as far as it can. When that does not work
+// again and again, the planner builds a new one.
 func repairHome(j *bot.Job) {
 	b, h, old := j.Bot, housingOf(j.Bot), placesOf(j.Bot).home
 	if old == nil {
@@ -119,7 +122,11 @@ func repairHome(j *bot.Job) {
 		h.forgetUnfinished()
 	}
 	h.unfinished = newBuilding(b, homePlan(*old))
-	endHome(j, tryHome(j, rulesFor(b).forRepair()))
+	failed := tryHome(j, rulesFor(b).forRepair())
+	if failed != nil && h.unfinished != nil {
+		h.forgetUnfinished()
+	}
+	endHome(j, failed)
 }
 
 // toRepair is all that is missing in the home that it has had, when that is not too far and at least half of it stands.
@@ -145,7 +152,7 @@ func toRepair(b *bot.Bot) (missing plan.Way) {
 		return nil
 	}
 	ticks := int(ticksTo(b, *old)) + (count+1)*ticksForPart
-	return append(missing, simpleStep("repair my home", ticks, repairHome))
+	return append(missing, simpleStep(repairKey, ticks, repairHome))
 }
 
 // tryHome at the site that is chosen. When it cannot stand there, nothing is left of it. When only something is missing
@@ -164,7 +171,9 @@ func tryHome(j *bot.Job, rules buildingRules) (failed *routine.Failed) {
 	if failed != nil {
 		homeLog.Msg("no home at %v: %s", h.unfinished.plan.inside[0], failed.Detail)
 		if failed.Reason != routine.Missing {
-			h.unfinished.takeAwayAll(j)
+			if !rules.fromOutside { // what it has mended stays
+				h.unfinished.takeAwayAll(j)
+			}
 			h.forgetUnfinished()
 		}
 	}
@@ -206,6 +215,17 @@ func (h *housing) forgetUnfinished() {
 
 func (h *building) isTooFar(b *bot.Bot, most float64) bool {
 	return h.plan.inside[0].Vec().Distance(b.Body.Position) > most
+}
+
+// isInTimeToRepair is whether what is missing would be there before the evening, with some time for what comes between. A
+// few blocks take seconds, and then the bot has its bed again for this night.
+func isInTimeToRepair(b *bot.Bot, repair plan.Way) bool {
+	now, ok := timeOfDay(b)
+	if !ok || isEvening(b) || len(repair) == 0 {
+		return false
+	}
+	step := repair[len(repair)-1].(plan.Step)
+	return now >= lightTicks || now+step.Ticks+spareTicks < duskTicks
 }
 
 // isTooLateToBuild is whether the home would not be ready before the night.
