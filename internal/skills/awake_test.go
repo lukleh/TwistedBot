@@ -275,6 +275,75 @@ func TestGetsWellInItsMineAtNight(t *testing.T) {
 	}
 }
 
+// A fight began with 10.5 health in a dark cave, without armor: just above the limit for hiding. It died in it.
+func TestHidesSoonerWhereMonstersAppear(t *testing.T) {
+	type situation struct {
+		health  float64
+		now     int
+		inMine  bool
+		wears   string
+		isLit   bool
+		isHurt  bool
+		because string
+	}
+	for _, s := range []situation{
+		{11, noon, true, "", false, true, "in the dark"},
+		{13, midnight, true, "", false, true, "in a mine at night"},
+		{14, noon, true, "", false, false, "well enough"},
+		{11, noon, false, "", false, false, "by day in the open"},
+		{13, midnight, false, "", false, true, "by night in the open"},
+		{11, noon, true, "iron", false, false, "in iron"},
+		{11, noon, true, "diamond", false, false, "in something better"},
+		{11, noon, true, "chainmail", false, true, "in something worse"},
+		{11, noon, true, "", true, false, "beside a torch"},
+		{10, noon, true, "iron", true, true, "half of its health is too little everywhere"},
+	} {
+		a := livesAtHome(t)
+		where := cellAt(20, 0, 20)
+		if s.inMine {
+			where = a.hasMine(12, 9)
+		}
+		a.goesTo(where)
+		a.setTime(s.now)
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, s.health, 20
+		if s.wears != "" {
+			for i, piece := range armorPieces {
+				a.Inventory.Slots[firstArmorSlot+i] = protocol.Stack{Item: protocol.ItemNamed(s.wears + "_" + piece), Count: 1}
+			}
+		}
+		if s.isLit {
+			fill(a.Grid, where.X, where.Y, where.Z, where.X, where.Y, where.Z, "torch")
+		}
+		a.wants(s.because, isHurt(a.Bot), s.isHurt)
+	}
+	a := livesAtHome(t)
+	a.goesTo(a.hasMine(12, 9))
+	for i, piece := range armorPieces[:3] {
+		a.Inventory.Slots[firstArmorSlot+i] = protocol.Stack{Item: protocol.ItemNamed("iron_" + piece), Count: 1}
+	}
+	a.wants("without boots it is not in iron", wearsIron(a.Bot), false)
+}
+
+// Hungry it eats first, because without that it does not heal. Then it stays until it is well, and does not begin again.
+func TestEatsAndStaysHiddenUntilItIsWell(t *testing.T) {
+	a := livesAtHome(t)
+	a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed("cobblestone"), Count: 30}
+	a.Inventory.Slots[bot.OffhandSlot-2] = protocol.Stack{Item: protocol.ItemNamed("cooked_beef"), Count: 3}
+	a.goesTo(a.hasMine(12, 9))
+	a.Jobs.Give(alone())
+	a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, 12, 15
+	a.wants("wants to eat", hunger(a.Bot) != nil, true)
+	a.Status.Food = 20 // as the server says after the meal
+	a.until(midnight, midnight+900)
+	a.wants("hides", housingOf(a.Bot).isClosedIn(a.Bot), true)
+	a.Status.Health = 15 // above the limit, but not well
+	a.until(midnight+900, midnight+1100)
+	a.wants("stays", housingOf(a.Bot).isClosedIn(a.Bot), true)
+	a.Status.Health = 16
+	a.until(midnight+1100, midnight+1105)
+	a.wants("does not begin again", healAlone(a.Bot) == nil, true)
+}
+
 // The stone in the wall of a shaft that is open to the sky is left for the day.
 func TestDigsAtNightOnlyUnderTheGround(t *testing.T) {
 	y := onLot(t, rock(), origin, map[string]int{"stone_pickaxe": 1})

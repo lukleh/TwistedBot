@@ -449,10 +449,29 @@ def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
     commander.say("follow")
     if persistent == "false":
         wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
-        assert "cut a way through the leaves" in bot.log
+        assert "through oak_leaves" in bot.log
     else:
         time.sleep(8)
         assert arena.distance(0.5, 0.5) < 1
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("ground", ["dirt", "mud"])
+def test_gets_out_of_a_hill(arena, commander, morning, ground):
+    """From a closed cave with plants on all walls. In mud the feet are lower than on other ground."""
+    y = FLOOR
+    arena(f"tp {COMMANDER} ~0.5 {y} -12.5", f"fill ~-7 {y} -7 ~7 {y + 5} 7 {ground}",
+          f"fill ~-1 {y + 1} 0 ~1 {y + 2} 0 air", f"fill ~0 {y + 1} -1 ~0 {y + 2} 1 air",
+          *(f"fill ~{x} {y + 1} {z} ~{x} {y + 2} {z} glow_lichen[{side}=true]"
+            for x, z, side in ((-1, 0, "west"), (1, 0, "east"), (0, -1, "north"), (0, 1, "south"))))
+    bot = join(arena, y=y + 1, options=())  # not before: it would remember the air that was there
+    try:
+        wait_until(lambda: arena.position()[1] >= y + 4.8 or max(map(abs, arena.position()[::2])) > 8, 90,
+                   "the bot is out")
+        assert "get out from" in bot.log and arena.health() == 20 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
 
 
 def test_goes_around_a_lake(bot, arena, commander):
@@ -2344,6 +2363,38 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
 
 
+@pytest.mark.alone
+@pytest.mark.parametrize("armor", [None, "iron"])
+def test_hides_sooner_in_a_dark_cave(bot, arena, commander, morning, armor):
+    """With 12 health it goes on by day or in iron, but not where monsters appear. Hungry it eats first."""
+    arena(f"fill ~-8 {FLOOR} ~-8 ~8 {FLOOR + 6} ~8 stone", f"fill ~-4 {FLOOR} ~-4 ~4 {FLOOR + 2} ~4 air",
+          f"fill ~5 {FLOOR} ~ ~8 {FLOOR + 1} ~ air",  # the way out, or it would dig one
+          f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20",
+          f"item replace entity {BOT} inventory.6 with cooked_beef 5", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true")
+    try:
+        if armor:
+            for slot, piece in (("head", "helmet"), ("chest", "chestplate"), ("legs", "leggings"), ("feet", "boots")):
+                arena(f"item replace entity {BOT} armor.{slot} with {armor}_{piece}")
+        else:
+            arena("difficulty easy", f"effect give {BOT} hunger 60 100 true")
+            wait_until(lambda: food_of(arena) < 18, what="it is hungry")
+            arena(f"effect clear {BOT} hunger")
+        arena(f"damage {BOT} 8 minecraft:generic")
+        commander.say("live")
+        bot.wait_for("start: live on my own")
+        if armor:
+            time.sleep(8)
+            assert "I hide until I am well" not in bot.log
+            return
+        wait_until(lambda: "I hide until I am well" in bot.log, 10, "it hides")
+        bot.wait_for("I go on, health", 90)
+        assert arena.health() >= 15 and bot.log.count("I hide until I am well") == 1
+        assert "eat cooked_beef" in bot.log
+    finally:
+        arena("difficulty peaceful", f"fill ~-8 {FLOOR} ~-8 ~8 {FLOOR + 6} ~8 air")
+
+
 def is_closed_in(arena):
     """On all sides and above."""
     x, y, z = arena.cell()
@@ -2380,18 +2431,60 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
 
 
 def test_fetches_the_things_of_two_deaths(arena, commander, morning):
-    """It dies again before it has fetched what it lost first. Both places are worth the way."""
+    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart."""
     bot = join(arena, options=())
     try:
         arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
         bot.wait_for("start: live on my own")
-        for item, x in (("iron_sword", 9), ("diamond", -9)):
+        for item, x in (("iron_sword", 18), ("diamond", -18)):
             arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
             time.sleep(1)
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 10, "it is back")
         wait_until(lambda: held(arena, "diamond") == 1 and held(arena, "iron_sword") == 2, 90, "it has its things")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
+    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword."""
+    bot = join(arena, options=())
+    try:
+        arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        for item, x in (("iron_sword", 18), ("string", -18)):
+            arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
+            time.sleep(1)
+            lives = bot.count("start: live on my own")
+            arena(f"kill {BOT}")
+            wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+        wait_until(lambda: held(arena, "iron_sword") == 1, 60, "it has its sword")
+        assert held(arena, "string") == 0
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, commander, morning):
+    """Something there kills it. With a sword and food it goes."""
+    bot = join(arena, options=())
+    try:
+        arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        for _ in range(2):
+            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~9")
+            time.sleep(1)
+            lives = bot.count("start: live on my own")
+            arena(f"kill {BOT}")
+            wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+            arena(f"tp {BOT} ~-9 {FLOOR} ~-9")
+        time.sleep(6)
+        assert "I have been at" not in bot.log and held(arena, "diamond") == 0
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
+        bot.wait_for("I have been at", 60)
+        wait_until(lambda: held(arena, "diamond") == 2, 10, "it has its things")
     finally:
         print(bot.log)
         bot.stop()
@@ -2826,7 +2919,7 @@ def test_gets_down_from_the_trunk_that_it_has_cut(bot, arena, commander):
     arena(f"tp {BOT} ~8.5 {top + 1} 6.5", f"tp {COMMANDER} ~0.5 {y} 0.5")
     commander.say("follow")
     wait_until(lambda: arena.distance(0.5, 0.5) < 3.5, 40, "the bot is there")
-    assert "cut a way through the tree" in bot.log and arena.health() == 20
+    assert re.search("get out from .*through .*birch_log", bot.log) and arena.health() == 20
 
 
 @pytest.mark.alone  # the bots of the others would take them

@@ -13,13 +13,14 @@ import (
 var healingLog = logbook.Log("HEALING")
 
 const (
+	carefulHealth = 14   // with less it hides where monsters appear, when it has no good armor
 	healedAt      = 16   // of 20; the rest comes on the way
 	mostHealTicks = 2000 // a point takes 80 ticks when the bot is not hungry
 )
 
 // healAlone is a need, whatever the bot is doing. It heals where nothing gets to it: at home, or in a hut.
 func healAlone(b *bot.Bot) func(*bot.Job) {
-	if !isAlone(b) || !isMortal(b) || !b.Status.IsKnown || b.Status.Health > wellHealth || !canHeal(b) ||
+	if !isAlone(b) || !isMortal(b) || !b.Status.IsKnown || !isHurt(b) || !canHeal(b) ||
 		housingOf(b).healRetryAt > b.Ticks {
 		return nil
 	}
@@ -41,6 +42,19 @@ func healAlone(b *bot.Bot) func(*bot.Job) {
 	return nil
 }
 
+// isHurt is whether it has too little health to go on. In the dark that is earlier: a death began there with 10.5,
+// just above the limit, and without armor.
+func isHurt(b *bot.Bot) bool {
+	health := b.Status.Health
+	return health <= wellHealth || health < carefulHealth && !wearsIron(b) && isWhereMonstersAppear(b)
+}
+
+// isWhereMonstersAppear is under the ground or at night, away from a torch. Lava also gives light, but is no place to be.
+func isWhereMonstersAppear(b *bot.Bot) bool {
+	feet := feetOf(b)
+	return (isDark(b) || isUnderGround(&b.Grid.View, feet)) && !hasBlockNear(b, feet, torchStuff.isRight)
+}
+
 // canHeal is whether it is not hungry, or has something to eat.
 func canHeal(b *bot.Bot) bool { return b.Status.Food >= healsFrom || hunger(b) != nil }
 
@@ -55,7 +69,7 @@ func heal(j *bot.Job, hide func()) {
 		return
 	}
 	passTime(j, mostHealTicks, fmt.Sprintf("health %d, as long as it is not hungry", healedAt), func() bool { return b.Status.Health >= healedAt || !canHeal(b) })
-	if b.Status.Health <= wellHealth {
+	if b.Status.Health < carefulHealth { // or it would begin again at once
 		h.healRetryAt = b.Ticks + retryTicks
 	}
 	healingLog.Msg("I go on, health %g", b.Status.Health)

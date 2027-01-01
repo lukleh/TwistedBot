@@ -971,6 +971,48 @@ func TestGetsWellAgainBeforeItGoesOn(t *testing.T) {
 	}
 }
 
+// Monsters drove it off one long way again and again for four minutes. It looked after itself only where a way begins, so
+// it did not eat its mutton and did not hide, and died.
+func TestLooksAfterItselfWhenADangerHasDrivenItOffItsWay(t *testing.T) {
+	y := onLot(t, testworld.Flat(), cellAt(-24, 1, 8), map[string]int{"dirt": 20, "mutton": 4})
+	y.setTime(1000)
+	says := func(health float64, food int) {
+		y.Status.GameMode = bot.Survival
+		y.Apply(protocol.SetHealth{Health: health, Food: food})
+	}
+	says(20, 20)
+	goal, flights, isInDanger := cellAt(24, 1, 8), 0, false
+	y.Alarm("danger", 1, func(*bot.Bot) *bot.Order {
+		if !isInDanger {
+			return nil
+		}
+		isInDanger = false
+		return &bot.Order{Title: "run", Run: func(*bot.Job) {
+			flights++
+			y.Body.Position = y.Body.Position.Offset(-3, 0, 2)
+		}}
+	})
+	y.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{goal}}).Go(j) }})
+	for range 3 {
+		y.ticks(30)
+		isInDanger = true
+		if flights == 2 {
+			says(9.8, 11)
+		}
+	}
+	y.ticks(20)
+	y.wants("flights", flights, 3)
+	y.wants("eats", y.bites, 1)
+	y.ticks(15)
+	y.Inventory.Slots[bot.FirstRowSlot+y.Inventory.ActiveSlot].Count--
+	says(9.8, 20)
+	y.ticks(600)
+	y.wants("hides", housingOf(y.Bot).isClosedIn(y.Bot), true)
+	says(16, 20)
+	y.ticks(900)
+	y.wants("goes on to the end", standsOn(y.Bot).cell, goal)
+}
+
 // Among snow, slabs and rocks: it chose the side to click on, sneaked, and from lower down did not see that one any more.
 // It gave up then, stood up and chose the same one again, five times.
 func TestPlacesAmongAllKindsOfShapes(t *testing.T) {

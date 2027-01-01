@@ -28,12 +28,16 @@ const (
 	mostLegs     = 5 // when a danger moves the bot or the place is flooded
 	chunksInView = 5 // to each side, a little more than how far away the bot notices an animal
 	partOfChunk  = 5 // of 16 places in it
+
+	afterNoWayUp = 6000 // ticks, until it tries again
 )
 
 // explored is where the bot has been and what it has seen, by the dimension.
 type explored struct {
 	places map[string][]geom.Cell
 	seen   map[string]map[grid.Column]bool // chunks of which it has seen the ground, or the trees on it
+
+	noWayUpUntil int // tick
 }
 
 func exploredBy(b *bot.Bot) *explored {
@@ -49,12 +53,13 @@ func Explore() bot.Order { return bot.Order{Skill: "explore", Title: "explore", 
 // explore goes one leg, to where the bot sees the most that it has not seen yet, and there to the place that is the
 // farthest from all where it has been. From there it can come back, unless it has been everywhere else: then it also
 // jumps down from a ledge or a treetop. When there is only water left, it swims, one leg after another until it comes to
-// land.
+// land. New land is under the open sky, and so it goes there first when it is in a cave or a mine.
 func explore(j *bot.Job) {
 	defer j.Doing("explore")()
 	b, dimension := j.Bot, j.Bot.Dimension.Name
 	j.LookAfterItself()
 	known, hasGotOut := exploredBy(b), false
+	known.goUp(j)
 	for range mostLegs {
 		lands(j)
 		getFree(j)
@@ -106,6 +111,20 @@ func explore(j *bot.Job) {
 		}
 	}
 	routine.Fail(routine.Stuck, "too much has changed on the way")
+}
+
+// goUp to where the bot was last under the open sky. When there is no way any more it explores from where it is.
+func (e *explored) goUp(j *bot.Job) {
+	b := j.Bot
+	cell, ok := placesOf(b).open[b.Dimension.Name]
+	if !ok || !isAlone(b) || e.noWayUpUntil > b.Ticks || !isUnderGround(&b.Grid.View, lands(j)) {
+		return
+	}
+	exploringLog.Msg("up first, to %v", cell)
+	if failed := routine.Try(func() { goFar(j, cell) }); failed != nil {
+		exploringLog.Msg("%s", failed.Detail)
+		e.noWayUpUntil = b.Ticks + afterNoWayUp
+	}
 }
 
 func isLand(p *path.Place) bool { return p.CanStand && !p.Block.IsWater }
