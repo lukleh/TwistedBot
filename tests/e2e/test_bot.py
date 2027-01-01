@@ -2003,7 +2003,7 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, place):
         time.sleep(4)
         far, count = 110, bot.count("thrown away {")
         if place == "mine":
-            arena(f"tp {BOT} ~{far}.5 {FLOOR + 9} ~.5")
+            arena(f"forceload add ~{far - 10} ~-6 ~{far + 10} ~6")  # it stands there before the bot has seen the place
             time.sleep(1)
             arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
                   f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
@@ -2021,7 +2021,7 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, place):
     finally:
         print(bot.log)
         bot.stop()
-        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air")
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air", "forceload remove ~100 ~-6 ~120 ~6")
 
 
 @pytest.mark.alone
