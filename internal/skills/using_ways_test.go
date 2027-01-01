@@ -205,6 +205,7 @@ func TestWaysThatAreOneUse(t *testing.T) {
 // Seeds into the composter, some without luck, until it is ready a second after the last, and then the bone meal.
 func TestMakesWithAWayOfTheGame(t *testing.T) {
 	s := using(t, "composter[level=5]", some(9, "wheat_seeds"))
+	s.hasMade() // one of a player it would leave alone
 	hasLuck := []bool{false, true, false, true}
 	s.answers = func(u used) []protocol.Event {
 		level := s.Grid.At(u.cell).Property("level")
@@ -337,6 +338,7 @@ func TestSneaksWhereAClickOpens(t *testing.T) {
 		}
 	}
 	s := using(t, "exposed_copper_chest", worn("iron_axe", 0))
+	s.hasMade()
 	s.answers = func(u used) []protocol.Event {
 		if !u.sneaks {
 			return s.refusal(u)
@@ -508,6 +510,7 @@ func TestNoRoomForWhatIsFilled(t *testing.T) {
 		}
 	}
 	s := using(t, "composter[level=8]", some(1, "stick"))
+	s.hasMade()
 	s.fill()
 	order, _ := makeOrder(s.Bot, "make", []string{"1", "bone", "meal"})
 	if end := s.run(order.Run); end.Reason != routine.Refused || len(s.uses) > 0 {
@@ -555,6 +558,7 @@ func TestCountsAllTheObsidian(t *testing.T) {
 func TestStopsWhenNothingComesOfIt(t *testing.T) {
 	s := using(t, "dirt", some(1, "bone_meal"))
 	testworld.Put(s.Grid, besideBot.Offset(0, 1, 0), "oak_sapling")
+	placesOf(s.Bot).hasMade(s.Bot, besideBot.Offset(0, 1, 0))
 	s.Inventory.Slots[bot.FirstRowSlot] = some(64, "bone_meal")
 	s.answers = func(u used) []protocol.Event {
 		return []protocol.Event{s.is(u.cell), s.is(u.side()), inHandNow(some(s.Inventory.Held().Count-1, "bone_meal"))}
@@ -568,6 +572,7 @@ func TestStopsWhenNothingComesOfIt(t *testing.T) {
 // A composter with bad luck takes more than that, and each layer starts to count again.
 func TestGoesOnWhileItGrows(t *testing.T) {
 	s := using(t, "composter[level=4]", some(64, "wheat_seeds"))
+	s.hasMade()
 	s.answers = func(u used) []protocol.Event {
 		level := s.Grid.At(u.cell)
 		if u.number%(mostUsesInVain-10) == mostUsesInVain-11 {

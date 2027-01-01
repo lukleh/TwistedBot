@@ -187,7 +187,7 @@ func addGoals(p *plan.Planner[facts]) {
 			look.LooksFor = []string{step.Key}
 			step = look
 		}
-		return append(grownWays(f, enoughFood-f.food), f.moreFood(step)...)
+		return append(grownWays(f, enoughFood-f.goodFood()), f.moreFood(step)...)
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
 		if f.isShutIn || f.hasLid { // it is made of them
@@ -198,10 +198,10 @@ func addGoals(p *plan.Planner[facts]) {
 	wants("tools", plan.Tool(swords...), plan.Tool(axes...))
 	p.Goal("food", func(f facts) []plan.Way {
 		// Nothing is put aside for it: how much the bot needs is in what the food fills, and not in how many.
-		if f.food >= enoughFood || f.isShortOfFood() { // then it is planned already
+		if f.goodFood() >= enoughFood || f.isShortOfFood() { // then it is planned already
 			return isReached
 		}
-		return append(grownWays(f.around(), stockOfFood-f.food), f.moreFood(moreMeat(f))...)
+		return append(grownWays(f.around(), stockOfFood-f.goodFood()), f.moreFood(moreMeat(f))...)
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
 		if f.hasHome || f.hasBedThere {
@@ -286,7 +286,7 @@ func addGoals(p *plan.Planner[facts]) {
 	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
-		way, missing := plan.Way{}, stockOfFood-f.food
+		way, missing := plan.Way{}, stockOfFood-f.goodFood()
 		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
 			if f.carries(kept.Items) < kept.Count/2 {
 				way = append(way, kept)
@@ -303,6 +303,12 @@ func addGoals(p *plan.Planner[facts]) {
 			ways[i] = append(ways[i], way...)
 		}
 		return ways
+	})
+	p.Goal("shield", func(f facts) []plan.Way { // as soon as there is iron left from the pickaxe, which gets more of it
+		if f.carries(toolOf("pickaxe", ironOrBetter).Items) == 0 {
+			return isReached
+		}
+		return []plan.Way{{plan.Tool(aShield)}}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -398,7 +404,7 @@ func (f facts) atChest(step plan.Step) plan.Step {
 	return step
 }
 
-func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.food < scarceFood }
+func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.goodFood() < scarceFood }
 
 func exploringStep() plan.Step {
 	step := simpleStep("explore", ticksToExplore, explore)

@@ -19,9 +19,9 @@ import (
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
-// farm is a lot with a home on grass. The server tills, plants and gives what the official one does for a click, see
+// homestead is a lot with a home on grass. The server tills, plants and gives what the official one does for a click, see
 // cmd/record/using.txt: a hoe needs air above, seeds need farmland, and ripe wheat gives one wheat and here two seeds.
-type farm struct {
+type homestead struct {
 	*lot
 	home home
 }
@@ -32,7 +32,7 @@ func grassland() *grid.Grid {
 	return world
 }
 
-func onFarm(t *testing.T, world *grid.Grid, items map[string]int) *farm {
+func onField(t *testing.T, world *grid.Grid, items map[string]int) *homestead {
 	y := onLot(t, world, origin, forHome)
 	addGroundTags(y)
 	y.setTime(1000)
@@ -71,34 +71,34 @@ func onFarm(t *testing.T, world *grid.Grid, items map[string]int) *farm {
 			y.gets(name)
 		}
 	}
-	return &farm{y, mine}
+	return &homestead{y, mine}
 }
 
 // pond of one source beside the home, with its water as high as the ground.
-func (y *farm) pond() geom.Cell {
+func (y *homestead) pond() geom.Cell {
 	water := geom.Cell{X: y.home.Entrance.X + 12, Z: y.home.Entrance.Z}
 	testworld.Put(y.Grid, water, "water")
 	return water
 }
 
-func (y *farm) does(what func(*bot.Job)) bot.Outcome {
-	return y.ends(bot.Order{Skill: "farm", Title: "farm", Run: what}, 20000)
+func (y *homestead) does(what func(*bot.Job)) bot.Outcome {
+	return y.ends(bot.Order{Skill: "homestead", Title: "homestead", Run: what}, 20000)
 }
 
-func (y *farm) plan(goals ...string) []string {
+func (y *homestead) plan(goals ...string) []string {
 	has := y.Inventory.Counts()
 	now := factsOf(y.Bot)
 	return textsOf(newPlanner().Make(context.Background(), now, plan.Question{Has: has, Goals: goals, Stored: now.stored()}))
 }
 
-func (y *farm) grows(earth geom.Cell, age int) {
+func (y *homestead) grows(earth geom.Cell, age int) {
 	testworld.Put(y.Grid, earth.Offset(0, 1, 0), "wheat[age="+strconv.Itoa(age)+"]")
 }
 
-func (y *farm) plants() (count int) { return len(placesOf(y.Bot).field.planted) }
+func (y *homestead) plants() (count int) { return len(placesOf(y.Bot).field.planted) }
 
 func TestMakesAFieldBesideItsHome(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
 	if got := y.plan("field"); len(got) > 0 {
 		t.Error("without water:", got)
 	}
@@ -145,7 +145,7 @@ func TestMakesAFieldBesideItsHome(t *testing.T) {
 }
 
 func TestTakesOnlyWhatIsRipeAndItsOwn(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 12})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 12})
 	y.pond()
 	if outcome := y.does(plantField); outcome.Reason != "" {
 		t.Fatal(outcome)
@@ -199,7 +199,7 @@ func TestTakesOnlyWhatIsRipeAndItsOwn(t *testing.T) {
 func TestNoFieldWhereSomebodyHasBuilt(t *testing.T) {
 	for block, want := range map[string]bool{"farmland": false, "oak_fence": false, "oak_planks": false, "short_grass": true,
 		"wheat[age=7]": false, "torch": true} {
-		y := onFarm(t, grassland(), nil)
+		y := onField(t, grassland(), nil)
 		water := y.pond()
 		testworld.Put(y.Grid, water.Offset(5, 1, 2), block)
 		if _, ok := homeOf(y.Bot); !ok {
@@ -212,7 +212,7 @@ func TestNoFieldWhereSomebodyHasBuilt(t *testing.T) {
 }
 
 func TestBringsTheWaterWithABucket(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
 	if siteNear(y.Bot, y.home) != nil {
 		t.Error("without water")
 	}
@@ -239,7 +239,7 @@ func TestBringsTheWaterWithABucket(t *testing.T) {
 
 // What grows is under way, but the bot neither stays for it nor waits for it, and far away it does not think of it.
 func TestDoesNotStayForItsField(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 12})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 12})
 	y.pond()
 	y.does(plantField)
 	y.wants("it counts on what has just been planted", factsOf(y.Bot).growsSoon(), 0)
@@ -278,7 +278,7 @@ func TestDoesNotStayForItsField(t *testing.T) {
 }
 
 func TestRemembersItsField(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
 	y.pond()
 	y.does(plantField)
 	p := placesOf(y.Bot)
@@ -445,7 +445,7 @@ func TestFillsItsStockFromTheFieldOnlyWhenThatIsAround(t *testing.T) {
 
 // An empty bucket is of use only when the bot knows where there is water.
 func TestPlansNoFieldWithAnEmptyBucketAndNoWater(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10, "bucket": 1})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10, "bucket": 1})
 	if f := siteNear(y.Bot, y.home); f != nil {
 		t.Error("there is no water", f.water)
 	}
@@ -458,7 +458,7 @@ func TestPlansNoFieldWithAnEmptyBucketAndNoWater(t *testing.T) {
 
 // After a crash the bot would not know its own plants.
 func TestSavesItsFieldAtOnce(t *testing.T) {
-	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
 	file := MemoryFile(t.TempDir(), "::1", 25565, "bot")
 	Memory(file)(y.Bot)
 	y.pond()
@@ -502,7 +502,7 @@ func TestCrops(t *testing.T) {
 
 func BenchmarkSiteForAField(b *testing.B) {
 	t := &testing.T{}
-	y := onFarm(t, grassland(), map[string]int{"water_bucket": 1})
+	y := onField(t, grassland(), map[string]int{"water_bucket": 1})
 	for b.Loop() {
 		bot.State[sites](y.Bot).isDone = false
 		if siteNear(y.Bot, y.home) == nil {

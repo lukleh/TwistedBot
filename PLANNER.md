@@ -22,7 +22,8 @@ A goal gets only what the goals before it do not need.
 - [~] stock: food that fills 60, 32 logs, 64 cobblestone. It fills up logs or stone when half of them are gone
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
-- [ ] shield, bucket, shears, bow and arrows
+- [x] shield, right after the iron pickaxe; a new one when it breaks
+- [ ] bucket, shears, bow and arrows
 - [~] cooked food: cooking is one more way to it, compared by time with hunting
 - [~] a field with wheat (`internal/skills/growing.go`): near its home, by water or with a bucket. It goes on with other
       work, takes what is ripe when it is around anyway, plants again, bakes bread and puts what is too much into its

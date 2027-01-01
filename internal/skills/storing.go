@@ -42,7 +42,7 @@ var kept = func() []keptItems {
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1},
 		{itemsNamed(isGrownFood), 16}, {itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
-		"_chestplate", "_leggings", "_boots")) {
+		"_chestplate", "_leggings", "_boots", aShield)) {
 		out = append(out, keptItems{[]string{name}, 1})
 	}
 	return out

@@ -311,7 +311,7 @@ func canBringWater(b *bot.Bot) bool {
 	if has["water_bucket"] > 0 || has["bucket"] == 0 {
 		return has["water_bucket"] > 0
 	}
-	wanted, here := map[int]bool{}, b.Body.Position
+	wanted, here, s := map[int]bool{}, b.Body.Position, sparingOf(b)
 	for id := range gamedata.StateCount {
 		if isWaterSource(blocks.Of(id)) {
 			wanted[id] = true
@@ -322,7 +322,7 @@ func canBringWater(b *bot.Bot) bool {
 			continue
 		}
 		for _, cell := range b.Grid.Chunk(column).Find(wanted) {
-			if cell.Vec().Distance(here) <= farthestTarget && isOpen(&b.Grid.View, cell) {
+			if cell.Vec().Distance(here) <= farthestTarget && isOpen(&b.Grid.View, cell) && !s.spares(&b.Grid.View, cell) {
 				return true
 			}
 		}
@@ -610,7 +610,7 @@ func eachNear(j *bot.Job, cells []geom.Cell, do func(geom.Cell)) (failed map[geo
 func snap(j *bot.Job, cell geom.Cell) {
 	b := j.Bot
 	if state := b.Grid.At(cell); !state.IsAir && digProgress(b, state, b.Inventory.Held()) < 1 { // such as a layer of snow
-		breakBlock(j, cell)
+		breakBlock(j, cell, false)
 		return
 	}
 	again(j, func() {
@@ -797,15 +797,16 @@ func (f *ownField) pour(j *bot.Job) {
 	if _, ok := b.Inventory.Find("water_bucket"); !ok {
 		bucket := itemNamed("bucket")
 		bucket.orMissing(b.Inventory)
-		onNearest(j, "water", isWaterSource, func(_ *blocks.State, cell geom.Cell) finder { return toTake(cell) },
-			func(cell geom.Cell) { scoop(j, bucket, cell).orFail("the bucket", cell) })
+		want := blocksWanted{isRight: isWaterSource, spares: sparingOf(b).spares,
+			find: func(_ *blocks.State, cell geom.Cell) finder { return toTake(cell) }}
+		onNearest(j, "water", want, func(cell geom.Cell) { scoop(j, bucket, cell).orFail("the bucket", cell) })
 		goToField(j, f)
 	}
 	if above := f.water.Offset(0, 1, 0); !b.Grid.At(above).IsAir {
 		snap(j, above)
 	}
 	if !b.Grid.At(f.water).IsAir {
-		breakBlock(j, f.water)
+		breakBlock(j, f.water, false)
 	}
 	if !holdsIt(&b.Grid.View, f.water) {
 		routine.Fail(routine.Refused, "the water would flow away at %v", f.water)

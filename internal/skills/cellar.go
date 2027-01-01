@@ -226,8 +226,9 @@ func (s *soil) whyNotDeeper(from geom.Cell) noDig {
 	return noDig{why: "it would not be under the ground there", at: here}
 }
 
-// comeOut from under the hut, and take that along. The bot has dug itself in there, so it also digs itself out when it has an
-// order. When it does not get there, the hut stays.
+// comeOut from under the hut, and take that along when nobody waits for the bot. For an order the hut stays: it is not in the
+// way, and to take it takes half a minute. The bot has dug itself in there, so it also digs itself out when it has an order.
+// When it does not get there, the hut stays too.
 func comeOut(j *bot.Job) {
 	b, h := j.Bot, housingOf(j.Bot)
 	defer j.Doing("come out from under my hut")()
@@ -251,6 +252,11 @@ func comeOut(j *bot.Job) {
 		}
 		if isBelow(feetOf(b)) {
 			routine.Fail(routine.Blocked, "I do not get up beside it")
+		}
+		if !isAlone(b) {
+			shelterLog.Msg("my hut stays, because of the order")
+			h.forgetHut()
+			return
 		}
 		openHut(j)
 	})

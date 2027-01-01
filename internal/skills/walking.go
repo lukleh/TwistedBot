@@ -53,6 +53,7 @@ type Trip struct {
 	Near          *geom.Vec   // somebody to go to: the bot stops a little before the end, but close to them
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
+	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
 
 	avoid  []path.Step
 	looked []geom.Cell // where it went to see more
@@ -185,7 +186,8 @@ func (t *Trip) once(j *bot.Job) {
 			// Nobody gets there from here on foot, as far as it has seen. A few blocks can be all that is in the way, and
 			// that is nearer than to look at every corner of a cave.
 			t.worked++
-			if getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
+			if t.getToKnownWay(j, start, result.Reached) ||
+				getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
 				t.avoid = nil
 				t.once(j)
 				return
@@ -271,6 +273,30 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 		t.detour -= float64(len(way))
 	}
 	return way, cost
+}
+
+// getToKnownWay digs to where a way begins that the bot has walked before and that leads to the goal, such as its stairs
+// above a cave into which it has fallen. Only for a goal that is too far away to dig there.
+func (t *Trip) getToKnownWay(j *bot.Job, from geom.Cell, reached *path.Reach) bool {
+	if distanceToNearest(from, t.Goals) <= nearTrail {
+		return false
+	}
+	trails, view := placesOf(j.Bot).trailsOf(j.Bot), &j.Bot.Grid.View
+	canWalkTo := map[int]bool{}
+	for _, n := range trails.near(from, nearTrail) {
+		canWalkTo[n] = slices.ContainsFunc(cellsAround(view, trails.points[n], aroundPlace), reached.Has)
+	}
+	route := trails.route(from, t.Goals[0], closedEnds{first: canWalkTo})
+	if len(route) == 0 {
+		return false
+	}
+	begin := trails.points[route[0]]
+	query := path.Query{Goals: cellsAround(view, begin, aroundPlace), Return: t.Return, MaxCells: cellsToWorkIn}
+	if len(query.Goals) == 0 || !getOutBy(j, query, priceOfDangers, false, mostExtra+extraPerBlock*from.Distance(begin)) {
+		return false
+	}
+	movingLog.Msg("I am at %v again, from where I know the way to %s", begin, oneOf(t.Goals))
+	return true
 }
 
 func (t *Trip) isGoalLoaded(b *bot.Bot) bool {
@@ -378,7 +404,7 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			}
 		}
 		// The first step only gets the bot to the middle of the block it stands on.
-		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i), sprints: mayRun(j.Bot)}
+		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i), sprints: t.mayRun(j.Bot)}
 		if i+1 < len(way) {
 			s.after = &way[i+1]
 		}
@@ -410,7 +436,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 
 // mayRun is whether the bot has enough in its stomach to run where it need not. To run makes hungry, to walk does not. It
 // eats as soon as it has less, so without food it walks, and can still flee.
-func mayRun(b *bot.Bot) bool { return b.Status.Food >= healsFrom }
+func (t *Trip) mayRun(b *bot.Bot) bool {
+	return b.Status.Food >= healsFrom && (t.MustWalk == nil || !t.MustWalk())
+}
 
 // ahead is the cell to look at on the way to this one. The next cells are in turn straight ahead and at an angle.
 func ahead(way []geom.Cell, i int) geom.Cell { return way[min(max(0, i+cellsAhead), len(way)-1)] }
@@ -472,7 +500,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 		}
 		t.walksAt(b.Body.Position)
 		lookAhead(b, ahead(way, goal-cellsAhead))
-		keys := physics.Keys{Direction: direction.Normalized(), Sprint: mayRun(b)}
+		keys := physics.Keys{Direction: direction.Normalized(), Sprint: t.mayRun(b)}
 		if landing, ok := leapTo(&b.Grid.View, b.Body, target); keys.Sprint && ok && space.IsOpenWay(landing, way[goal], path.Touched) {
 			b.LookAlong(geom.Vec{X: direction.X, Z: direction.Z})
 			keys.Jump, keys.Leap, leaps = true, true, true

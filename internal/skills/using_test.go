@@ -22,6 +22,14 @@ type recorded struct {
 	answers func(u used) []protocol.Event // before the answer that it is done
 	uses    []used
 	later   map[int]func()
+
+	dug  []dugBlock
+	lets func(state *blocks.State, with protocol.Stack) []protocol.Stack // what falls out of a block, nil for nothing
+}
+
+type dugBlock struct {
+	cell geom.Cell
+	with string // what was in the hand
 }
 
 type used struct {
@@ -51,6 +59,11 @@ func using(t *testing.T, block string, hold protocol.Stack) *recorded {
 			return
 		default:
 			return
+		case "player_action":
+			s.breaksAt(protocol.DigAction(r.VarInt()), r.Position())
+			r.U8() // face
+			s.Apply(protocol.BlockChangedAck{Sequence: r.VarInt()})
+			return
 		case "use_item_on":
 			r.VarInt()
 			u.cell, u.face = r.Position(), protocol.Face(r.VarInt())
@@ -65,6 +78,21 @@ func using(t *testing.T, block string, hold protocol.Stack) *recorded {
 		s.Apply(protocol.BlockChangedAck{Sequence: sequence})
 	}, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
 	return s
+}
+
+// breaksAt is done at the first click or when the bot says that it is ready.
+func (s *recorded) breaksAt(action protocol.DigAction, cell geom.Cell) {
+	state, with := s.Grid.At(cell), s.Inventory.Held()
+	if action != protocol.DigStop && (action != protocol.DigStart || ticksToDig(s.Bot, state) > 0) {
+		return
+	}
+	s.dug = append(s.dug, dugBlock{cell, with.Name()})
+	s.Apply(turns(cell, "air"))
+	if s.lets != nil {
+		for _, stack := range s.lets(state, with) {
+			s.Apply(s.falls(stack, cell)...)
+		}
+	}
 }
 
 // refusal of a click has both blocks as they are. One along the look has nothing.
@@ -108,7 +136,7 @@ func worn(name string, damage byte) protocol.Stack {
 
 // falls out of the block, and the bot has it some ticks later when it stands near.
 func (s *recorded) falls(stack protocol.Stack, cell geom.Cell) []protocol.Event {
-	kind, id := entityNumber("item"), 900+len(s.uses)+s.Ticks
+	kind, id := entityNumber("item"), 900+len(s.uses)+len(s.later)+s.Ticks
 	s.later[s.Ticks+15] = func() {
 		s.Apply(protocol.RemoveEntities{Entities: []int{id}})
 		for range stack.Count {
