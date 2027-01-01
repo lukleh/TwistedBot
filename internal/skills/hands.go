@@ -106,7 +106,7 @@ func standStill(j *bot.Job) {
 func reach(j *bot.Job, cell geom.Cell, find finder, keepOut ...geom.Cell) {
 	defer j.Doing("get to where I reach %v", cell)()
 	b := j.Bot
-	trip, useless := &Trip{}, map[geom.Cell]bool{}
+	trip, useless := &Trip{GoesAgain: goesThereAgain(b, cell)}, map[geom.Cell]bool{}
 	for range mostAttempts {
 		standStill(j)
 		isInTheWay := func(cell geom.Cell) bool { return b.Body.Box().Collides(geom.CellBox(cell)) }
