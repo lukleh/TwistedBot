@@ -246,7 +246,8 @@ func someThings() map[knownPlace]*landmark {
 func somePlaces() *places {
 	p := &places{named: map[string]knownPlace{"mine": {"overworld", cellAt(3, -12, 40)}}, things: someThings(),
 		home: &home{"overworld", cellAt(1, 64, 2), geom.Cell{Z: 1}}, trails: map[string]*trails{"overworld": {}, "the_nether": {}},
-		mines: map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}}}
+		mines: map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}},
+		open:  map[string]geom.Cell{"overworld": cellAt(8, 70, 8)}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
 	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000, true)
 	burning.dimension = "overworld"
@@ -267,7 +268,8 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	after, _ := loadedFrom(file)
 	a, _ := before.toJSON()
 	b, _ := after.toJSON()
-	if string(a) != string(b) || *after.home != *before.home || !reflect.DeepEqual(after.things, before.things) || len(after.mines["overworld"]) != 2 {
+	if string(a) != string(b) || *after.home != *before.home || !reflect.DeepEqual(after.things, before.things) || len(after.mines["overworld"]) != 2 ||
+		after.open["overworld"] != cellAt(8, 70, 8) {
 		t.Errorf("%s\n%s", a, b)
 	}
 	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||

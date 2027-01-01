@@ -300,6 +300,7 @@ type remembered struct {
 	Trails  map[string]*trailsInFile `json:"trails"`
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
+	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
 	Home    *homeInFile              `json:"home"`
@@ -384,6 +385,12 @@ func (p *places) toJSON() ([]byte, error) {
 		}
 		out.Mines[dimension] = cells
 	}
+	for dimension, cell := range p.open {
+		if out.Open == nil {
+			out.Open = map[string]cellInFile{}
+		}
+		out.Open[dimension] = cellInFile(cell)
+	}
 	for _, s := range p.underWay.all {
 		if out.Burning == nil {
 			out.Burning = &burningInFile{Last: p.underWay.last}
@@ -435,6 +442,10 @@ func (p *places) fromJSON(text []byte) error {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
 		}
 	}
+	open := map[string]geom.Cell{}
+	for dimension, cell := range in.Open {
+		open[dimension] = geom.Cell(cell)
+	}
 	seen := places{}
 	for _, one := range in.Things {
 		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen}
@@ -474,6 +485,6 @@ func (p *places) fromJSON(text []byte) error {
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
-	p.respawn = (*knownPlace)(in.Respawn)
+	p.respawn, p.open = (*knownPlace)(in.Respawn), open
 	return nil
 }
