@@ -116,7 +116,7 @@ It covers every block with its own shape or movement but those that the bot avoi
 
 Not always the same is the movement of a player with another size (`scale`), such as when it grows into soul sand, and of one who sneaks with a step height of zero. Only commands do that, so the random arenas leave it out. When the tool is killed (`kill -9`) its temporary directory stays. With `--count 0` nothing names the blocks that are compared but not counted.
 
-The unit tests notice most mistakes, but not all of them, so after a change in physics.py or collisions.py run it with a few seeds. `--save` writes some of the arenas to tests/unit/physics_cases.json.gz, which the unit tests repeat without Java.
+The unit tests notice most mistakes, but not all of them, so after a change in physics.py or collisions.py run it with a few seeds. `--save` writes some of the arenas to internal/physics/testdata/physics_cases.json.gz, which the unit tests repeat without Java.
 
 #### Another version of Minecraft
 Packet numbers, blocks, items and other registries are in internal/data/minecraft.json.gz, generated from the official server. Docker is needed.

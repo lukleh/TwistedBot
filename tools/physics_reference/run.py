@@ -15,7 +15,8 @@ code computes in doubles, with some constants and products in floats, and does t
 one, so nothing but the last digits may differ. A float is exact to 6e-8, and where one is forgotten, the difference
 is over the tolerance soon.
 
---save writes tests/unit/physics_cases.json.gz, from which a unit test repeats the comparison without Java.
+--save writes internal/physics/testdata/physics_cases.json.gz, from which a unit test repeats the comparison without
+Java.
 """
 
 import argparse
@@ -43,7 +44,7 @@ from generate import Generator
 from twistedbot import blocks, gamedata
 
 HERE = Path(__file__).resolve().parent
-CASES = HERE.parent.parent / "tests" / "unit" / "physics_cases.json.gz"
+CASES = HERE.parent.parent / "internal" / "physics" / "testdata" / "physics_cases.json.gz"
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 TOLERANCE = 1e-9
 SAVED_DIGITS = 7

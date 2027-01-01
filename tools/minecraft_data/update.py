@@ -25,7 +25,7 @@ import know
 HERE = Path(__file__).resolve().parent
 OUTPUT = HERE.parent.parent / "internal" / "data" / "minecraft.json.gz"
 BODIES = OUTPUT.with_name("bodies.json")
-EXAMPLES = HERE.parent.parent / "tests" / "unit" / "components.json"
+EXAMPLES = HERE.parent.parent / "internal" / "protocol" / "testdata" / "components.json"
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 PREFIX = "minecraft:"
 
