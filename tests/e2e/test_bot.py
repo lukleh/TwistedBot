@@ -1891,12 +1891,13 @@ def test_works_under_the_ground_at_night(bot, arena, commander, hill):
 @pytest.mark.alone
 def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp_path):
     """It is in a hole in the rock, at a height where there is much iron, and sees no ore. On each side there is
-    iron some blocks away, which shows itself only to who digs a level tunnel there."""
+    iron some blocks away, which shows itself only to who digs a level tunnel there. A torch gives light for 13 blocks,
+    and the tunnel is longer."""
     y = 16
     arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
           *(f"fill ~{x} {y} {z} ~{to_x} {y + 1} {to_z} iron_ore" for x, z, to_x, to_z in (
-              (9, 1, 9, 2), (9, -2, 9, -1), (-9, 1, -9, 2), (-9, -2, -9, -1),
-              (1, 9, 2, 9), (-2, 9, -1, 9), (1, -9, 2, -9), (-2, -9, -1, -9))), "time set midnight")
+              (17, 1, 17, 2), (17, -2, 17, -1), (-17, 1, -17, 2), (-17, -2, -17, -1),
+              (1, 17, 2, 17), (-2, 17, -1, 17), (1, -17, 2, -17), (-2, -17, -1, -17))), "time set midnight")
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, y=y, options=options)  # not before, or it would remember air where the stone is
     try:
@@ -1917,6 +1918,89 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
     file, = tmp_path.glob("*.json")
     levels = json.loads(file.read_text())["levels"]["overworld"]
     assert sum(level["ore"] for level in levels) >= 4, levels
+
+
+@pytest.mark.alone
+def test_lays_a_floor_over_a_hole_in_its_tunnel(arena, commander, morning, tmp_path):
+    """Like the one before, but on each side there is a deep gap of two blocks before the iron. A player lays a block
+    and goes on."""
+    y = 16
+    bottom = y - 8
+    arena(f"fill ~-20 {bottom} -20 ~20 {y + 8} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
+          *(f"fill ~{x} {bottom + 1} {z} ~{to_x} {y + 1} {to_z} air" for x, z, to_x, to_z in (
+              (5, -6, 6, 6), (-6, -6, -5, 6), (-6, 5, 6, 6), (-6, -6, 6, -5))),
+          *(f"fill ~{x} {y} {z} ~{to_x} {y + 1} {to_z} iron_ore" for x, z, to_x, to_z in (
+              (12, 1, 12, 2), (12, -2, 12, -1), (-12, 1, -12, 2), (-12, -2, -12, -1),
+              (1, 12, 2, 12), (-2, 12, -1, 12), (1, -12, 2, -12), (-2, -12, -1, -12))), "time set midnight")
+    bot = join(arena, y=y, options=("--idle", "--memory", str(tmp_path)))
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+            "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "raw_iron") + held(arena, "iron_ingot") >= 2, 150, "it has found the iron")
+        assert arena.cell()[1] in (y - 1, y, y + 1), "the tunnel is level"
+        assert arena.health() == 20 and "I am dead" not in bot.log
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {bottom} -20 ~20 {y + 8} 20 air strict")
+    file, = tmp_path.glob("*.json")
+    assert len(json.loads(file.read_text())["laid"]["overworld"]) >= 2, "it has laid the floor"
+
+
+@pytest.mark.alone
+def test_lays_stairs_where_it_often_goes(arena, commander, morning, tmp_path):
+    """It digs stairs in the rock for iron, and is sent up and down there. After some walks it has paid to lay stairs,
+    and the bot walks over them instead of jumping. Recorded for 12 steps with both level ends: up 66 ticks instead of
+    132, down 122 instead of 147. The upper end is a big room, otherwise the bot would be shut in there."""
+    low, high = 6, 20
+    try:
+        for y in range(4, 32, 9):
+            arena(f"fill ~-20 {y} -20 ~20 {y + 8} 20 stone")
+        arena(f"fill ~-20 {low} -20 ~20 {low} 20 iron_ore", f"fill ~-5 {high} -5 ~5 {high + 2} 5 air")
+        bot = join(arena, y=high, options=("--idle", "--memory", str(tmp_path)))
+        try:
+            def walk(name):
+                done = f"done: go to {name} after "
+                before = bot.count(done)
+                commander.say(f"go {name}")
+                wait_until(lambda: bot.count(done) > before, 40, lambda: f"{arena.position()}")
+                return int(re.findall(done + r"(\d+) ticks", bot.log)[-1])
+
+            commander.say("remember attic")
+            bot.wait_for("this is attic now", 10)
+            arena(f"give {BOT} iron_pickaxe")
+            commander.say("debug get 1 raw_iron")
+            bot.wait_for("get 1 raw iron finished", 120)
+            commander.say("remember cellar")
+            bot.wait_for("this is cellar now", 10)
+            walk("attic")
+            for _ in range(7):
+                down, up = walk("cellar"), walk("attic")
+            arena("time set midnight", *(f"give {BOT} {item}" for item in (
+                "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_sword",
+                "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+            commander.say("live")
+            bot.wait_for("I have laid", 120)
+            commander.say("stop")
+            walk("attic")
+            then_down, then_up = walk("cellar"), walk("attic")
+            print(f"down {down} ticks, then {then_down}; up {up}, then {then_up}")
+            assert then_down < down and then_up < 0.8 * up
+            assert arena.health() == 20 and "I am dead" not in bot.log
+            assert bot.count("received location") == bot.teleports, "the server corrected the position"
+        finally:
+            print(bot.log)
+            bot.stop()
+        file, = tmp_path.glob("*.json")
+        steps = [step["high"] for step in json.loads(file.read_text())["worn"]["overworld"] if step["walks"] >= 14]
+        laid = ["passed" in arena(f"execute if block {x} {y - 1} {z} cobblestone_stairs") for x, y, z in steps]
+        assert sum(laid) >= 8, steps
+    finally:
+        for y in range(4, 32, 9):
+            arena(f"fill ~-20 {y} -20 ~20 {y + 8} 20 air strict")
 
 
 @pytest.mark.alone
