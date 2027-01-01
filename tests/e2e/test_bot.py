@@ -2388,9 +2388,9 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
     commander.say("live")
     wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
     assert arena.health() < 14
-    bot.wait_for("I go on, health", 120)
+    wait_until(lambda: arena.health() >= 16, 120, "it is well")
     print("FLESH", 10 - held(arena, "rotten_flesh"), "FOOD", food_of(arena), "HEALTH", arena.health())
-    assert arena.health() >= 15 and held(arena, "rotten_flesh") > 0
+    assert is_closed_in(arena) and held(arena, "rotten_flesh") > 0
 
 
 @pytest.mark.alone
