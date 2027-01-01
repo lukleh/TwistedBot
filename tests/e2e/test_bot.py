@@ -2842,6 +2842,20 @@ def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, 
         arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
 
 
+def test_opens_a_door_from_a_vine(bot, arena, commander):
+    """It comes down to the door on a vine and holds on to it, and who sneaks with something in the hand opens none."""
+    y = FLOOR
+    arena(f"fill ~-4 {y} 3 ~4 {y + 3} 3 stone", f"fill ~-4 {y} 1 ~-4 {y + 3} 9 stone",
+          f"fill ~4 {y} 1 ~4 {y + 3} 9 stone", f"setblock ~0 {y} 3 oak_door[facing=south,half=lower]",
+          f"setblock ~0 {y + 1} 3 oak_door[facing=south,half=upper]",
+          f"fill ~-3 {y} 2 ~-1 {y} 2 stone", f"fill ~0 {y} 1 ~0 {y + 3} 1 stone", f"fill ~1 {y} 2 ~1 {y + 3} 2 stone",
+          f"fill ~0 {y} 2 ~0 {y + 2} 2 vine[east=true]", f"give {BOT} iron_pickaxe")
+    arena.sign(0, y, 7, "waypoint", BASE)
+    show(arena, bot, 0, y, 7)
+    go(arena, commander, 0, y, 7)
+    assert "does not get open" not in bot.log
+
+
 @pytest.mark.parametrize("facing", ["north", "west"])
 def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
     """There and back, in a wall round the bot."""
