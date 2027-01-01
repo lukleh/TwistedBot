@@ -59,7 +59,7 @@ type facts struct {
 	hasChest  bool
 	isTooFull bool // there is something to put away
 	throws    bool // and the chest here does not want all of it
-	hasRubble bool // that is only earth and stone
+	hasRubble bool // that is earth and stone, and few other things
 	chests    chestWays
 	needsHalf bool           // the chest is full, and there is room to make a double chest of it
 	bed       string         // that the bot has placed somewhere, empty for none
@@ -555,7 +555,7 @@ func factsOf(b *bot.Bot) facts {
 		f.isBurning = isInUse(b, home.furnace())
 		if atHome, ok := chestAtHome(b); ok {
 			more := surplus(b)
-			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, onlyRubble(more)
+			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, isMostlyRubble(more)
 			f.chests = chestWaysOf(b)
 			f.needsHalf = needsHalf(b, atHome)
 			into, _ := chestToFill(b)
