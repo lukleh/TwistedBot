@@ -68,7 +68,7 @@ func TestBreaksTheLeavesOnWhichALogLies(t *testing.T) {
 	}
 }
 
-func TestWorthOf(t *testing.T) {
+func TestWorthOfDrop(t *testing.T) {
 	t.Parallel()
 	y := newYard(t, testworld.Flat(), home0, boss0)
 	for _, c := range []struct {
@@ -76,16 +76,16 @@ func TestWorthOf(t *testing.T) {
 		count int
 		want  float64
 	}{{"oak_log", 2, 2 * ticksForLog}, {"raw_iron", 1, 200}, {"mutton", 1, ticksForAnimal}, {"cobblestone", 3, 180}, {"dirt", 9, 0}} {
-		if got := worthOf(y.Bot, c.item, c.count); got != c.want {
+		if got := worthOfDrop(y.Bot, c.item, c.count); got != c.want {
 			t.Errorf("%s: %v", c.item, got)
 		}
 	}
 	y.has(20, "cobblestone", stockOfStone)
 	y.tick()
-	if got := worthOf(y.Bot, "cobblestone", 9); got != 0 {
+	if got := worthOfDrop(y.Bot, "cobblestone", 9); got != 0 {
 		t.Error("there is plenty of it", got)
 	}
-	if worthOf(y.Bot, "diamond", 1) <= worthOf(y.Bot, "raw_iron", 1) {
+	if worthOfDrop(y.Bot, "diamond", 1) <= worthOfDrop(y.Bot, "raw_iron", 1) {
 		t.Error("a diamond")
 	}
 }

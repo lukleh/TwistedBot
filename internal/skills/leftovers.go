@@ -20,8 +20,8 @@ const (
 	ticksForLeaf    = 15  // with the hand, and until what lay on it has fallen
 )
 
-// worthOf so many of the item is about how many ticks the bot needs to get them again. Zero for what it does not miss.
-func worthOf(b *bot.Bot, item string, count int) float64 {
+// worthOfDrop: so many of the item is about how many ticks the bot needs to get them again. Zero for what it does not miss.
+func worthOfDrop(b *bot.Bot, item string, count int) float64 {
 	each := 0
 	switch {
 	case slices.Contains(logNames, item):
@@ -51,7 +51,7 @@ func ticksOfMining(item string) int {
 
 // mostTicksFor is how long the bot may take to fetch it, with the way back.
 func mostTicksFor(b *bot.Bot, stack protocol.Stack) float64 {
-	worth := worthOf(b, stack.Name(), stack.Count)
+	worth := worthOfDrop(b, stack.Name(), stack.Count)
 	if worth == 0 {
 		return 0
 	}
@@ -69,7 +69,7 @@ func takeLeftovers(j *bot.Job, from source) {
 				return false
 			}
 			is, _ := isGivenUp(b, e)
-			return !is && worthOf(b, stack.Name(), stack.Count) > 0
+			return !is && worthOfDrop(b, stack.Name(), stack.Count) > 0
 		})
 		if next < 0 {
 			return
