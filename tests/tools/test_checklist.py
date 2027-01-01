@@ -28,8 +28,9 @@ def test_status_is_about_lines_that_exist():
     assert STATUS.keys() - by_hand <= LINES.keys()
     assert {line.split(": ")[0] for line in by_hand} == checklist.BY_HAND.keys()
     assert all(entry or line in by_hand for line, entry in STATUS.items())
-    assert all(entry.keys() <= {"tests", "left_out", "first"} for entry in STATUS.values())
+    assert all(entry.keys() <= {"tests", "partly", "left_out", "first"} for entry in STATUS.values())
     assert not [line for line, entry in STATUS.items() if "left_out" in entry and entry.keys() != {"left_out"}]
+    assert not [line for line, entry in STATUS.items() if {"tests", "partly"} <= entry.keys()]
 
 
 def test_list_is_of_the_version_of_the_bot():
@@ -40,7 +41,8 @@ def test_list_is_of_the_version_of_the_bot():
 def test_what_is_done_has_a_live_test():
     source = "".join(path.read_text() for path in (ROOT / "tests" / "e2e").glob("test_*.py"))
     live = set(re.findall(r"^def (test_\w+)", source, re.MULTILINE))
-    assert not {test for entry in STATUS.values() for test in entry.get("tests", ())} - live
+    assert not {test for entry in STATUS.values() for kind in ("tests", "partly")
+                for test in entry.get(kind, ())} - live
 
 
 @pytest.mark.parametrize(("section", "names"), [
@@ -88,12 +90,13 @@ def test_known_things_are_where_they_belong(line, name):
 
 def test_states_of_a_line():
     lines = {"use block: door": ["iron_door", "oak_door"], "use block: end_rod": ["end_rod"],
-             "use block: test": ["test_block"]}
+             "use block: test": ["test_block"], "use block: bed": ["red_bed"]}
     text = checklist.text({"version": "1.2.3", "lines": lines},
                           {"use block: door": {"tests": ["test_x"]}, "use block: end_rod": {"first": True},
-                           "use block: test": {"left_out": "only tests"}, "world: sand falls": {}})
+                           "use block: test": {"left_out": "only tests"}, "world: sand falls": {},
+                           "use block: bed": {"partly": ["test_y"]}})
     assert "Minecraft 1.2.3" in text
     assert ("- [x] door: iron_door, oak_door\n- [ ] end rod *first*\n"
-            "- [ ] test: test_block (left out: only tests)\n") in text
-    assert "| Using a block | 1 | 1 | 1 |" in text
+            "- [ ] test: test_block (left out: only tests)\n- [~] bed: red_bed\n") in text
+    assert "| Using a block | 1 | 2 | 1 |" in text
     assert "## What happens by itself\n\n- [ ] sand falls\n" in text

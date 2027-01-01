@@ -3,7 +3,8 @@
     uv run tools/minecraft_data/checklist.py 26.4.1
 
 Needs Docker, like update.py. Blocks, items and entities that work alike share a line, which names all of them.
-checklist.json says by hand what the bot can do: the live tests that show it, or why it is left out on purpose.
+checklist.json says by hand what the bot can do: the live tests that show it or a part of it (partly), or why it is
+left out on purpose.
 It also has the lines of the sections BY_HAND, for what cannot be read from the server; look for new ones there.
 CHECKLIST.md is made from both:
 
@@ -174,7 +175,8 @@ def text(mechanics, status):
            "things. They can miss something. So can the generated ones, when a thing is in none of the lists they "
            "are made from. Add what you find.", "",
            "Done means that a test on the official server shows it. Things that work alike share a line. "
-           "A line with *first* is needed to live alone for three days.", "", "| | done | to do | left out |",
+           "`[~]` is done in part, and counts as to do. A line with *first* is needed to live alone for three days.",
+           "", "| | done | to do | left out |",
            "|---|---:|---:|---:|"]
     body = []
     totals = [0, 0, 0]
@@ -190,7 +192,8 @@ def text(mechanics, status):
             name = line.split(": ", 1)[1].replace("_", " ")
             same = [name.replace(" ", "_")]
             some = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
-            body.append(f"- [{'x' if state == 0 else ' '}] {name}" + (f": {some}" if names and names != same else "")
+            mark = "x" if state == 0 else "~" if "partly" in entry else " "
+            body.append(f"- [{mark}] {name}" + (f": {some}" if names and names != same else "")
                         + (" *first*" if entry.get("first") else "")
                         + (f" (left out: {entry['left_out']})" if state == 2 else ""))
         out.append(f"| {title} | " + " | ".join(map(str, numbers)) + " |")

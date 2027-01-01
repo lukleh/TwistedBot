@@ -4,7 +4,7 @@ What a player can do or meet in Minecraft 26.4.1. Made by `tools/minecraft_data/
 
 The sections from *Breaking blocks, by the tool* on are generated from the official server. The sections before are written by hand in `tools/minecraft_data/checklist.json`, because the server has no list of such things. They can miss something. So can the generated ones, when a thing is in none of the lists they are made from. Add what you find.
 
-Done means that a test on the official server shows it. Things that work alike share a line. A line with *first* is needed to live alone for three days.
+Done means that a test on the official server shows it. Things that work alike share a line. `[~]` is done in part, and counts as to do. A line with *first* is needed to live alone for three days.
 
 | | done | to do | left out |
 |---|---:|---:|---:|
