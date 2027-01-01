@@ -2432,6 +2432,30 @@ def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_a_pickaxe_down_there_without_one(arena, commander, morning):
+    """Its only pickaxe broke at the bottom of the stairs. It digs the hole for its table by hand."""
+    steps = [(0, 0), (1, 0), (1, 1), (0, 1)] * 2
+    arena(f"fill ~-4 {FLOOR} -4 ~5 {FLOOR + len(steps) - 1} 5 andesite")
+    for up, (x, z) in enumerate(steps):
+        arena(f"fill ~{x} {FLOOR + up} {z} ~{x} {FLOOR + up + 2} {z} air")
+    bot = join(arena)  # not before, or it would remember air where the stone is
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "cooked_beef 20", "white_bed", "dirt 24", "stone_sword", "stone_axe", "cobblestone 64", "oak_planks 60",
+            "oak_log 32", "torch 16", "crafting_table", "furnace")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "stone_pickaxe") == 1, 40, "it has made a pickaxe")
+        wait_until(lambda: held(arena, "crafting_table") == 1, 10, "it has taken its table with it")
+        assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) < 2, "it has made it down there"
+        assert "there is no room for my" not in bot.log
+        assert held(arena, "andesite") == 0, "what it digs by hand is lost"
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("has_zombies", [False, True])
 def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
     """It builds it in the evening, places its bed inside, and takes all with it in the morning."""

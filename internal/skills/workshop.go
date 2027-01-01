@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/plan"
@@ -110,7 +112,8 @@ func roomForBlock(b *bot.Bot) (best geom.Cell, ok bool) {
 }
 
 // digRoom in a wall beside the bot, such as on its stairs, where no cell is free. It takes the hole from the last time
-// when there is one.
+// when there is one. Without a tool that gets the block it digs with its hands, and the block is lost: the bot stood in
+// its shaft for a night, as its pickaxe had broken and there was no room for the table to make another one.
 func digRoom(j *bot.Job) (cell geom.Cell, ok bool) {
 	b := j.Bot
 	again(j, func() {
@@ -122,22 +125,34 @@ func digRoom(j *bot.Job) (cell geom.Cell, ok bool) {
 		if !isSeen {
 			routine.Fail(routine.Moved, "it cannot be reached from here any more")
 		}
-		ground := soilOf(b, &b.Grid.View, "")
+		ground, isLost := soilOf(b, &b.Grid.View, ""), !isDroppedWith(b, b.Grid.At(cell))
+		if isLost {
+			ground = ground.byHand()
+		}
 		dig(j, cell, chosen.point, func() bool {
-			return isDroppedWith(b, b.Grid.At(cell)) && ground.whyDigNoHole(cell).isAllowed()
+			return (isLost || isDroppedWith(b, b.Grid.At(cell))) && ground.whyDigNoHole(cell).isAllowed()
 		})
 	})
 	return cell, ok
 }
 
 // holeBeside the bot is the one that is dug the soonest with what it has, of those the nearest to its eyes. Only right
-// beside it, or it would not get back what it places there.
+// beside it, or it would not get back what it places there. One for which it has no tool is only for when there is no
+// other.
 func holeBeside(b *bot.Bot, here spot) (best geom.Cell, ok bool) {
 	if !here.found || housingOf(b).isClosedIn(b) {
 		return best, false
 	}
+	ground := soilOf(b, &b.Grid.View, "")
+	if best, ok = holeIn(b, here, ground, "a hole to place something in"); !ok {
+		best, ok = holeIn(b, here, ground.byHand(), "a hole by hand to place something in")
+	}
+	return best, ok
+}
+
+func holeIn(b *bot.Bot, here spot, ground *soil, what string) (best geom.Cell, ok bool) {
 	view, eyes := &b.Grid.View, b.Body.Eyes()
-	ground, space, notes, result := soilOf(b, view, ""), path.NewSpace(view), newDigNotes(), "none"
+	space, notes, result := path.NewSpace(view), newDigNotes(), "none"
 	least, nearest := math.Inf(1), math.Inf(1)
 	for _, side := range sidesOfCell {
 		for y := -1; y <= 1; y++ {
@@ -163,8 +178,22 @@ func holeBeside(b *bot.Bot, here spot) (best geom.Cell, ok bool) {
 			}
 		}
 	}
-	notes.write("a hole to place something in", here.cell, result, 3*len(sidesOfCell), nil)
+	notes.write(what, here.cell, result, 3*len(sidesOfCell), nil)
 	return best, ok
+}
+
+// byHand is the same ground for a bot that digs without getting anything. By hand stone takes 150 ticks and deepslate,
+// the hardest of these, 300. Ores are too good for that.
+func (s *soil) byHand() *soil {
+	other := *s
+	other.traits = slices.Clone(s.traits)
+	for number := range other.traits {
+		name := gamedata.Blocks[number].Name
+		if s.traits[number]&isGround != 0 && !strings.HasSuffix(name, "_ore") {
+			other.traits[number] |= isDiggable
+		}
+	}
+	return &other
 }
 
 // ticksWithBest is how long it takes to dig the block with the best tool that the bot has.
