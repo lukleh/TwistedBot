@@ -1,0 +1,413 @@
+# What happens when the bot clicks on an animal or another entity with what it holds. Recorded on the official server
+# 26.4.1. The server gives no answer to such a click, so each trial asks for one after it, with mark.
+
+# ---- shear
+
+== shear, a sheep with wool
+run summon sheep ~2 ~ ~ {NoAI:1b,Color:14b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== shear, a sheep without wool
+run summon sheep ~2 ~ ~ {NoAI:1b,Sheared:1b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== shear, a lamb
+run summon sheep ~2 ~ ~ {NoAI:1b,Age:-20000}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.4 0.5
+interact sheep
+mark
+
+== shear, with the free hand
+run summon sheep ~2 ~ ~ {NoAI:1b}
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== shear, a mooshroom
+run summon mooshroom ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.8 0.5
+interact mooshroom
+mark
+
+== shear, a snow golem
+run summon snow_golem ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 1.2 0.5
+interact snow_golem
+mark
+
+== shear, out of reach
+run summon sheep ~7.5 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 8 0.8 0.5
+interact sheep
+mark
+
+== shear, 5 blocks away
+run summon sheep ~5 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 5.5 0.8 0.5
+interact sheep
+mark
+
+== shear, behind a wall
+run summon sheep ~3 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 3.5 0.8 0.5
+wait 5
+run fill ~2 ~ ~-1 ~2 ~1 ~1 glass
+interact sheep
+mark
+
+== shear, twice at once
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.8 0.5
+interact sheep
+mark
+interact sheep
+mark
+
+# ---- milk
+
+== milk, a cow
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== milk, with three buckets
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with bucket 3
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== milk, a calf
+run summon cow ~2 ~ ~ {NoAI:1b,Age:-20000}
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 0.4 0.5
+interact cow
+mark
+
+== milk, a mooshroom with a bowl
+run summon mooshroom ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with bowl
+look 2.5 0.8 0.5
+interact mooshroom
+mark
+
+== a flower to a brown mooshroom, and then a bowl
+run summon mooshroom ~2 ~ ~ {NoAI:1b,Type:"brown"}
+run item replace entity @s weapon.mainhand with poppy
+look 2.5 0.8 0.5
+interact mooshroom
+mark
+wait 5
+run item replace entity @s weapon.mainhand with bowl
+wait 5
+interact mooshroom
+mark
+
+# ---- feed
+
+== feed, one cow
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with wheat 3
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== feed, a cow twice
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with wheat 3
+look 2.5 0.8 0.5
+interact cow
+mark
+wait 5
+interact cow
+mark
+
+== feed, a cow with what it does not eat
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with carrot 3
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== feed, a calf
+run summon cow ~2 ~ ~ {NoAI:1b,Age:-20000}
+run item replace entity @s weapon.mainhand with wheat 3
+look 2.5 0.4 0.5
+interact cow
+mark
+
+== feed, a cow that has had a calf not long ago
+run summon cow ~2 ~ ~ {NoAI:1b,Age:5000}
+run item replace entity @s weapon.mainhand with wheat 3
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== feed, a calf that is nearly grown
+run summon cow ~2 ~ ~ {NoAI:1b,Age:-60}
+run item replace entity @s weapon.mainhand with wheat 3
+look 2.5 0.8 0.5
+interact cow
+mark
+ticks 80
+
+== feed, two cows, one after the other
+run summon cow ~2 ~ ~1
+run summon pig ~4 ~ ~5 {NoAI:1b}
+run item replace entity @s weapon.mainhand with wheat 3
+run execute as @e[type=cow,limit=1,sort=nearest] run data merge entity @s {InLove:600}
+run summon cow ~1 ~ ~-1
+look 1.5 0.8 -0.5
+interact cow
+mark
+ticks 200
+
+# ---- tame
+
+== tame, a wolf
+run summon wolf ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with bone 9
+look 2.5 0.5 0.5
+interact wolf
+mark
+times 8
+
+== tame, a wolf that is tame, sits down and gets up
+run summon wolf ~2 ~ ~ {NoAI:1b}
+run tp @s ~ ~ ~
+run data modify entity @e[type=wolf,limit=1,sort=nearest] Owner set from entity @s UUID
+run item replace entity @s weapon.mainhand with bone 9
+look 2.5 0.5 0.5
+interact wolf
+mark
+wait 10
+interact wolf
+mark
+
+== feed, a wolf that is tame and hurt
+run summon wolf ~2 ~ ~ {NoAI:1b,Health:5f}
+run data modify entity @e[type=wolf,limit=1,sort=nearest] Owner set from entity @s UUID
+run item replace entity @s weapon.mainhand with beef 9
+look 2.5 0.5 0.5
+interact wolf
+mark
+
+== tame, a cat
+run summon cat ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with cod 9
+look 2.5 0.3 0.5
+interact cat
+mark
+times 4
+
+== tame, a parrot
+run summon parrot ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with wheat_seeds 9
+look 2.5 0.3 0.5
+interact parrot
+mark
+times 4
+
+== tame, a horse with the free hand
+run summon horse ~2 ~ ~ {Temper:90}
+look 2.5 1 0.5
+interact horse
+mark
+ticks 300
+times 2
+
+# ---- lead
+
+== lead, on
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with lead 2
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== lead, on and off
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with lead
+look 2.5 0.8 0.5
+interact sheep
+mark
+wait 10
+interact sheep
+mark
+
+== lead, a villager
+run summon villager ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with lead
+look 2.5 1.2 0.5
+interact villager
+mark
+
+== lead, to a fence and off again
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run setblock ~2 ~ ~2 oak_fence
+run item replace entity @s weapon.mainhand with lead
+look 2.5 0.8 0.5
+interact sheep
+mark
+wait 10
+look 2.5 0.5 2.5
+click 2 0 2 north
+wait 10
+interact leash_knot
+mark
+
+== lead, a click on the one that is tied to a fence
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run setblock ~2 ~ ~2 oak_fence
+run item replace entity @s weapon.mainhand with lead
+look 2.5 0.8 0.5
+interact sheep
+mark
+wait 10
+look 2.5 0.5 2.5
+click 2 0 2 north
+wait 10
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== lead, shears cut it
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with lead
+look 2.5 0.8 0.5
+interact sheep
+mark
+wait 10
+run item replace entity @s weapon.mainhand with shears
+wait 5
+interact sheep
+mark
+
+# ---- names, colours, golems, others
+
+== name, a cow
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with name_tag[custom_name="Berta"] 2
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== name, a tag without a name
+run summon cow ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with name_tag
+look 2.5 0.8 0.5
+interact cow
+mark
+
+== dye, a sheep
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with blue_dye 2
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== dye, a sheep that has the colour
+run summon sheep ~2 ~ ~ {NoAI:1b,Color:11b}
+run item replace entity @s weapon.mainhand with blue_dye 2
+look 2.5 0.8 0.5
+interact sheep
+mark
+
+== heal, an iron golem that is hurt
+run summon iron_golem ~2.5 ~ ~ {NoAI:1b,Health:50f}
+run item replace entity @s weapon.mainhand with iron_ingot 2
+look 3 1.5 0.5
+interact iron_golem
+mark
+
+== heal, an iron golem that is well
+run summon iron_golem ~2.5 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with iron_ingot 2
+look 3 1.5 0.5
+interact iron_golem
+mark
+
+== trade, a villager without a job
+run summon villager ~2 ~ ~ {NoAI:1b}
+look 2.5 1.2 0.5
+interact villager
+mark
+
+== trade, a farmer
+run summon villager ~2 ~ ~ {NoAI:1b,VillagerData:{profession:farmer,level:1,type:plains}}
+look 2.5 1.2 0.5
+interact villager
+mark
+
+== bucket, a fish in the water
+run fill ~2 ~-2 ~ ~2 ~-1 ~ water
+run summon cod ~2 ~-1 ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 -0.7 0.5
+interact cod
+mark
+
+== brush, an armadillo
+run summon armadillo ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with brush
+look 2.5 0.4 0.5
+interact armadillo
+mark
+
+== an entity that is gone
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.8 0.5
+interact sheep
+run kill @e[type=sheep,distance=..20]
+mark
+
+# ---- these live only where it is not peaceful, so they need difficulty easy before. All names have "monster" in them.
+
+== monster, cure a zombie villager that is weak
+run summon zombie_villager ~2 ~ ~ {NoAI:1b,active_effects:[{id:weakness,duration:2000}]}
+run item replace entity @s weapon.mainhand with golden_apple 2
+look 2.5 1.2 0.5
+interact zombie_villager
+mark
+
+== monster, cure a zombie villager that is not weak
+run summon zombie_villager ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with golden_apple 2
+look 2.5 1.2 0.5
+interact zombie_villager
+mark
+
+== monster, barter with a piglin
+run summon piglin ~2 ~ ~ {IsImmuneToZombification:1b}
+run item replace entity @s armor.head with golden_helmet
+run item replace entity @s weapon.mainhand with gold_ingot 2
+look 2.5 1.2 0.5
+interact piglin
+mark
+wait 10
+interact piglin
+mark
+ticks 160
+
+== monster, shear a bogged
+run summon bogged ~2 ~ ~ {NoAI:1b}
+run item replace entity @s weapon.mainhand with shears
+look 2.5 1.2 0.5
+interact bogged
+mark

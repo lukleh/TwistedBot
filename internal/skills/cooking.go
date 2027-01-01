@@ -20,7 +20,8 @@ const (
 // dish is what fills more when it is cooked.
 type dish struct {
 	raw, cooked string
-	fills, more int // the raw one, and how much more the cooked one
+	fills, more int  // the raw one, and how much more the cooked one
+	harms       bool // the raw one can: the bot eats it only when there is nothing else, see chooseFood
 }
 
 var dishes = sync.OnceValue(func() (all []dish) {
@@ -29,7 +30,7 @@ var dishes = sync.OnceValue(func() (all []dish) {
 		for _, raw := range from {
 			before := know.FactsOf(named("item:" + raw))
 			if before.Food > 0 && food.Food > before.Food {
-				all = append(all, dish{raw, cooked, before.Food, food.Food - before.Food})
+				all = append(all, dish{raw, cooked, before.Food, food.Food - before.Food, len(before.Effects) > 0})
 			}
 		}
 	}
@@ -58,15 +59,39 @@ func (f facts) moreFood(hunt plan.Step) []plan.Way {
 	return append(ways, f.cooking()...)
 }
 
-// cooking in the furnace that it has with it, or at home when it is there. It makes none for that and does not go for it.
+// hasFurnace for its food: one that it has with it, or the one at home when it is there. It makes none for that and does not
+// go for it.
+func (f facts) hasFurnace() bool {
+	if f.isAtHome {
+		return !f.isBurning && (f.isInHome || f.toHome <= nearFurnace*ticksWayHome)
+	}
+	return f.has["furnace"] > 0
+}
+
+// goodFood is what the food that it carries fills, without what it does not eat raw and can cook now. It went hungry with
+// 30 raw chickens and a furnace, as they were enough food, and it did not eat them.
+func (f facts) goodFood() int {
+	food := f.food
+	for _, d := range dishes() {
+		if d.harms && f.hasFurnace() && !f.refused["smelt at my furnace "+d.cooked] {
+			food -= f.has[d.raw] * d.fills
+		}
+	}
+	return food
+}
+
+// cooking in its furnace.
 // What the bot keeps is as much as it always wants to have: with less it could not get well when something hits it meanwhile.
 // So it cooks a part first, and the rest when it has that.
 func (f facts) cooking() (ways []plan.Way) {
-	if f.isAtHome && (f.isBurning || !f.isInHome && f.toHome > nearFurnace*ticksWayHome) || !f.isAtHome && f.has["furnace"] == 0 {
+	if !f.hasFurnace() {
 		return nil
 	}
 	for _, d := range dishes() {
-		count := min(f.has[d.raw], mostAtOnce, (f.stomach+f.food-enoughFood)/d.fills)
+		count := min(f.has[d.raw], mostAtOnce)
+		if !d.harms {
+			count = min(count, (f.stomach+f.goodFood()-enoughFood)/d.fills)
+		}
 		if count*d.more < worthCooking {
 			continue
 		}

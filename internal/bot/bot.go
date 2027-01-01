@@ -187,6 +187,15 @@ func (b *Bot) NextSequence() int {
 	return b.sequence
 }
 
+// Mark asks the server for an answer that comes when everything before it is done, because it gives none to a click on
+// an entity. It stops digging a block that is too far away to be dug, so nothing else comes of it. The number is the
+// one to wait for. [ServerGamePacketListenerImpl.handlePlayerAction, ServerPlayerGameMode.handleBlockBreakAction]
+func (b *Bot) Mark() (number int) {
+	number = b.NextSequence()
+	b.Game.Dig(protocol.DigAbort, b.Body.Position.Cell().Offset(0, outOfReach, 0), protocol.Up, number)
+	return number
+}
+
 // IsInTag says whether the server counts the block, item... among those with the tag, for example logs.
 func (b *Bot) IsInTag(registry, tag string, number int) bool {
 	return b.Tags.Has(registry, tag, number)
@@ -195,8 +204,9 @@ func (b *Bot) IsInTag(registry, tag string, number int) bool {
 func (b *Bot) place() (dimension string, position geom.Vec) { return b.Dimension.Name, b.Body.Position }
 
 const (
-	timeStep = 50 * time.Millisecond
-	mostLate = 5 * timeStep // a later tick is not caught up with, the server would not accept so many at once
+	timeStep   = 50 * time.Millisecond
+	outOfReach = 64           // blocks
+	mostLate   = 5 * timeStep // a later tick is not caught up with, the server would not accept so many at once
 )
 
 // Run is the bot from now on, until the context or the events end. Lines are commands from the terminal.

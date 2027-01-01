@@ -2,6 +2,7 @@ package skills
 
 import (
 	"math"
+	"strings"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -43,6 +44,17 @@ const waterInBottle = "potion{water}"
 func isWaterInBottle(stack protocol.Stack) bool {
 	inside, _ := stack.Potion()
 	return stack.Name() == "potion" && inside.Kind == "water"
+}
+
+// isItem is whether the stack is what package know calls so, such as "potion{fire_resistance}" or
+// "enchanted_book{soul_speed}".
+func isItem(b *bot.Bot, stack protocol.Stack, thing string) bool {
+	name, more, hasMore := strings.Cut(strings.TrimSuffix(thing, "}"), "{")
+	if stack.Name() != name || !hasMore {
+		return stack.Name() == name
+	}
+	inside, _ := stack.Potion()
+	return inside.Kind == more || b.Enchantments(stack.Item)[more] > 0
 }
 
 // lastsLongest is that one of them which can still be used the most times.

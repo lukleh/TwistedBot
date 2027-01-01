@@ -10,6 +10,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
@@ -30,9 +31,9 @@ const (
 // Gathering is the plugin with the command "bring".
 func Gathering(b *bot.Bot) {
 	watchDeliveries(b)
-	b.Command(bot.Command{Verb: "bring", Help: []string{"bring you logs from trees, what is in the ground, or what " +
-		"animals drop, for example 'bring 10 logs', 'bring 5 birch logs', 'bring 20 cobblestone', 'bring 5 beef' or " +
-		"'bring 5 meat'"}, Do: func(args []string) {
+	b.Command(bot.Command{Verb: "bring", Help: []string{"bring you logs from trees, what is in the ground, what " +
+		"falls out of other blocks, or what animals drop, for example 'bring 10 logs', 'bring 5 birch logs', " +
+		"'bring 20 cobblestone', 'bring 2 poppy', 'bring 5 beef' or 'bring 5 meat'"}, Do: func(args []string) {
 		count, ok := 0, false
 		if len(args) >= 2 {
 			count, ok = countOf(args[0])
@@ -43,8 +44,8 @@ func Gathering(b *bot.Bot) {
 		}
 		what, ok := whatToBring(b, args[1:])
 		if !ok {
-			b.Chat.Say("I can only bring logs so far, what is in the ground, like cobblestone, and what animals drop, " +
-				"like beef")
+			b.Chat.Say("I can only bring logs so far, what is in the ground, like cobblestone, what falls out of other blocks, " +
+				"like flowers, and what animals drop, like beef")
 			return
 		}
 		b.Jobs.Give(Bring(what, count))
@@ -58,11 +59,21 @@ func whatToBring(b *bot.Bot, words []string) (what string, ok bool) {
 		if what == "log" {
 			what = "logs"
 		}
-		if _, isItem := gamedata.ItemIDs[what]; what == "logs" || isPlainLog(what) && isItem || isMined(what) || isCaught(what) {
+		if _, isItem := gamedata.ItemIDs[what]; what == "logs" || isPlainLog(what) && isItem || isMined(what) || isCaught(what) || growsOn(b, what) {
 			return what, true
 		}
 	}
 	return name, false
+}
+
+// growsOn is whether the item falls out of a block that there is in the open country.
+func growsOn(b *bot.Bot, item string) bool {
+	return isDugOut(item) && slices.ContainsFunc(know.To(named("item:"+item)), func(w *know.Way) bool {
+		return canDigFor(w) && slices.ContainsFunc(dugBlocks(w), func(block string) bool {
+			block, _, _ = strings.Cut(block, "{")
+			return growsWild()[block] || b.IsInTag("block", "flowers", firstStates()[block].BlockID)
+		})
+	})
 }
 
 func inWords(name string) string { return strings.ReplaceAll(name, "_", " ") }

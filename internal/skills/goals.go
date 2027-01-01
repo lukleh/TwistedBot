@@ -194,7 +194,7 @@ func addGoals(p *plan.Planner[facts]) {
 	wants("tools", plan.Tool(swords...), plan.Tool(axes...))
 	p.Goal("food", func(f facts) []plan.Way {
 		// Nothing is put aside for it: how much the bot needs is in what the food fills, and not in how many.
-		if f.food >= enoughFood || f.isShortOfFood() { // then it is planned already
+		if f.goodFood() >= enoughFood || f.isShortOfFood() { // then it is planned already
 			return isReached
 		}
 		return f.moreFood(moreMeat(f))
@@ -282,7 +282,7 @@ func addGoals(p *plan.Planner[facts]) {
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
 		ways, way := []plan.Way{{}}, plan.Way{}
-		if f.food < stockOfFood {
+		if f.goodFood() < stockOfFood {
 			ways = f.moreFood(moreMeat(f))
 		}
 		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
@@ -395,7 +395,7 @@ func (f facts) atChest(step plan.Step) plan.Step {
 	return step
 }
 
-func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.food < scarceFood }
+func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.goodFood() < scarceFood }
 
 func exploringStep() plan.Step {
 	step := simpleStep("explore", ticksToExplore, explore)

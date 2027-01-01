@@ -53,6 +53,7 @@ type Trip struct {
 	Near          *geom.Vec   // somebody to go to: the bot stops a little before the end, but close to them
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
+	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
 
 	avoid  []path.Step
 	looked []geom.Cell // where it went to see more
@@ -378,7 +379,7 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			}
 		}
 		// The first step only gets the bot to the middle of the block it stands on.
-		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i), sprints: mayRun(j.Bot)}
+		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i), sprints: t.mayRun(j.Bot)}
 		if i+1 < len(way) {
 			s.after = &way[i+1]
 		}
@@ -410,7 +411,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 
 // mayRun is whether the bot has enough in its stomach to run where it need not. To run makes hungry, to walk does not. It
 // eats as soon as it has less, so without food it walks, and can still flee.
-func mayRun(b *bot.Bot) bool { return b.Status.Food >= healsFrom }
+func (t *Trip) mayRun(b *bot.Bot) bool {
+	return b.Status.Food >= healsFrom && (t.MustWalk == nil || !t.MustWalk())
+}
 
 // ahead is the cell to look at on the way to this one. The next cells are in turn straight ahead and at an angle.
 func ahead(way []geom.Cell, i int) geom.Cell { return way[min(max(0, i+cellsAhead), len(way)-1)] }
@@ -472,7 +475,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 		}
 		t.walksAt(b.Body.Position)
 		lookAhead(b, ahead(way, goal-cellsAhead))
-		keys := physics.Keys{Direction: direction.Normalized(), Sprint: mayRun(b)}
+		keys := physics.Keys{Direction: direction.Normalized(), Sprint: t.mayRun(b)}
 		if landing, ok := leapTo(&b.Grid.View, b.Body, target); keys.Sprint && ok && space.IsOpenWay(landing, way[goal], path.Touched) {
 			b.LookAlong(geom.Vec{X: direction.X, Z: direction.Z})
 			keys.Jump, keys.Leap, leaps = true, true, true
