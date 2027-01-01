@@ -776,12 +776,13 @@ def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
 @pytest.mark.alone
 @pytest.mark.parametrize("name", ["skeleton", "creeper"])
 def test_blocks_with_its_shield_in_a_tunnel(bot, arena, commander, night, name):
-    """There is no way aside. It takes the shield into the other hand, and the blows wear that out instead of the bot."""
+    """There is no way aside. It takes the shield into the other hand, and that wears out instead of the bot."""
     arena(*[f"fill ~-4 {FLOOR} {z} ~18 {FLOOR + 3} {z} stone" for z in (-1, 1)],
           f"fill ~-4 {FLOOR + 2} 0 ~18 {FLOOR + 3} 0 stone", f"fill ~-4 {FLOOR} 0 ~-3 {FLOOR + 1} 0 stone",
           f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
     wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
-    for _ in range(3):  # the first arrow may be late, and the archer is dead by then
+    # The first arrow may be late, and the archer is dead by then. After an explosion there is no tunnel any more.
+    for _ in range(3 if name == "skeleton" else 1):
         # without these data it would have no bow
         arena(f"summon {name} ~11.5 {FLOOR} 0.5 {{PersistenceRequired:1b,Tags:[mob]"
               + (',equipment:{mainhand:{id:"bow",count:1}}}' if name == "skeleton" else "}"))
@@ -2385,6 +2386,23 @@ def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, 
         bot.wait_for("done: fetch iron_ingot", 90)
         assert "is gone" not in bot.log
         wait_until(lambda: held(arena, "iron_pickaxe") == 1 or held(arena, "iron_ingot") == 3, 60, "it has its iron")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_makes_a_shield_by_itself(arena, commander, morning):
+    """As soon as it has an iron pickaxe and one more ingot. And another one when that is gone."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "iron_pickaxe", "iron_ingot 2")))
+        for left in (1, 0):
+            wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 60, "it holds its shield")
+            assert held(arena, "iron_ingot") == left
+            arena(f"item replace entity {BOT} weapon.offhand with air")
     finally:
         print(bot.log)
         bot.stop()
