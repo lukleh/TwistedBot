@@ -229,6 +229,30 @@ func TestLaysStairsWhereItDigsDown(t *testing.T) {
 	}
 }
 
+// In the user's world it came up from the step below, slid with one foot on the stair behind the cell, and the whole search for
+// coal ended: "not at the end of my stairs".
+func TestDigsOnWithOneFootOnAStair(t *testing.T) {
+	t.Parallel()
+	world := meadow()
+	at, below, next := cellAt(0, -5, 0), cellAt(1, -6, 0), cellAt(0, -5, 1)
+	fill(world, -3, -5, 0, 0, -3, 0, "air")
+	fill(world, 1, -6, 0, 1, -3, 0, "air")
+	testworld.Put(world, at.Offset(-1, 0, 0), stairBlock+"[facing=west,half=bottom]")
+	q := openQuarry(t, world, below, "stone_pickaxe")
+	_, s := newGround(q.Bot, "cobblestone")
+	wasOnStair := false
+	outcome := q.ends(bot.Order{Skill: "dig", Title: "dig", Run: func(j *bot.Job) {
+		(&Trip{Goals: []geom.Cell{at}}).Go(j)
+		standStill(j)
+		wasOnStair = standsOn(q.Bot).cell == at.Offset(-1, 0, 0)
+		q.Body.Position = middle(below)
+		s.(*groundSource).digStep(j, digStep{at, next})
+	}}, 600)
+	if outcome.Reason != "" || !isNothing(q.Grid.At(next)) || !wasOnStair {
+		t.Error(outcome, q.Grid.At(next), "was on the stair:", wasOnStair)
+	}
+}
+
 // The less stone is left, the more it is worth. To make them where it digs, and not at home, costs the time for the table, so
 // it makes more of them at once.
 func TestHowManyStairsPay(t *testing.T) {

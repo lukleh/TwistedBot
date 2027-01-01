@@ -2252,8 +2252,8 @@ def test_makes_stairs_at_the_table_in_its_home(arena, commander, morning, tmp_pa
                 "crafting_table", "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe",
                 "iron_sword", "iron_axe", "torch 20", "oak_log 64", "cobblestone 64", "furnace", "oak_door", "shield")))
             bot.wait_for("my home is at", 100)
-            time.sleep(5)
-            assert held(arena, "crafting_table") == held(arena, "cobblestone_stairs") == 0
+            wait_until(lambda: held(arena, "crafting_table") == 0, 30, "the table is in the house")
+            assert held(arena, "cobblestone_stairs") == 0
             x, y, z = arena.position()
             for at in (f"~{away - 1}.5 -60", f"~{away + 11}.5 -50"):  # it has to have seen the steps and the furnace
                 arena(f"tp {BOT} {at} 0.5 -90 20")

@@ -407,6 +407,11 @@ func TestKeepsWhatItNeeds(t *testing.T) {
 	if more := notNeeded(y.Bot); !maps.Equal(more, map[string]int{"cobbled_deepslate": 34}) {
 		t.Error("more than the stock", more)
 	}
+	// Once it put the stairs away that it had made for its next way, and never laid one.
+	y = onLot(t, testworld.Flat(), origin, map[string]int{stairBlock: stairsAtOnce + 3})
+	if more := notNeeded(y.Bot); !maps.Equal(more, map[string]int{stairBlock: 3}) {
+		t.Error("the stairs for its next way", more)
+	}
 	y = onLot(t, testworld.Flat(), origin, map[string]int{"cobblestone": 64*7 + 1})
 	y.wants("worth the way", surplus(y.Bot)["cobblestone"], 64*6+1)
 }
