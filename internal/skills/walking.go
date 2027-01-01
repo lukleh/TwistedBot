@@ -443,7 +443,12 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 // step is false when the door there has closed before the bot.
 func (t *Trip) step(j *bot.Job, s stride) bool {
 	b := j.Bot
+	interruptions := j.Interruptions
 	for range s.mostTicks() {
+		if j.Interruptions > interruptions && s.isOff(&b.Grid.View, b.Body.Position) {
+			routine.Fail(routine.Stuck, "driven from the step from %v to %v to %v", s.from, s.to, b.Body.Position)
+		}
+		interruptions = j.Interruptions
 		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
 		if isThere {
 			return true
@@ -476,6 +481,23 @@ type stride struct {
 
 // mostTicks it may take. In water the bot sinks slowly.
 func (s stride) mostTicks() int { return mostStepTicks + path.TicksToSink*max(0, s.from.Y-s.to.Y) }
+
+// isOff is whether the bot is somewhere that the step does not lead through. There the search knows nothing of what is before
+// it: a creeper had driven it 10 blocks down a shaft, and it pressed on towards the step above it, into lava, four times.
+func (s stride) isOff(view *grid.View, at geom.Vec) bool {
+	const aside, below, above = 1, 0.6, 1.5 // blocks; above is a jump
+	space := path.NewSpaceFrom(view, s.from)
+	from, to := space.At(s.from), space.At(s.to)
+	if at.Y < min(from.FloorY, to.FloorY)-below || at.Y > max(from.FloorY, to.FloorY)+above {
+		return true
+	}
+	start, way := from.Middle(), to.Middle().Sub(from.Middle())
+	part := 0.0
+	if length := way.X*way.X + way.Z*way.Z; length > 0 {
+		part = min(1, max(0, ((at.X-start.X)*way.X+(at.Z-start.Z)*way.Z)/length))
+	}
+	return math.Hypot(at.X-start.X-part*way.X, at.Z-start.Z-part*way.Z) > aside
+}
 
 // isPossible is whether the blocks still let the bot go there.
 func (s stride) isPossible(view *grid.View) bool { return s.whyNot(view) == path.Allowed }

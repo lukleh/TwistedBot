@@ -247,3 +247,52 @@ func TestLogSaysWhatDrivesItOff(t *testing.T) {
 		}
 	}
 }
+
+// A creeper had driven it down a shaft. Then it went on towards the step that it had been at, 10 blocks above it, and that led
+// over an edge into lava. It got out and did the same again, until it was dead.
+func TestDoesNotGoOnWithAStepFromWhichItWasDriven(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		to   geom.Vec // from the ledge on which it walks
+		lava [2]geom.Cell
+		off  bool
+	}{
+		{"far below", geom.Vec{Y: -10}, [2]geom.Cell{{X: 1, Y: -11, Z: -1}, {X: 4, Y: -11, Z: 1}}, true},
+		{"beside it", geom.Vec{Z: 2}, [2]geom.Cell{{X: -3, Y: -1, Z: 1}, {X: 6, Y: -1, Z: 1}}, true},
+		{"still there", geom.Vec{}, [2]geom.Cell{{X: -3, Y: -1, Z: 1}, {X: 6, Y: -1, Z: 1}}, false},
+	} {
+		start := cellAt(-10, 11, 0)
+		world := testworld.Flat()
+		fill(world, -12, 10, 0, 12, 10, 0, "stone") // a ledge one block wide
+		fill(world, -12, 10, 2, 12, 10, 2, "stone")
+		y := onLot(t, world, start, nil)
+		flights, isInDanger, inLava := 0, false, 0
+		y.Alarm("danger", 1, func(*bot.Bot) *bot.Order {
+			if !isInDanger {
+				return nil
+			}
+			isInDanger = false
+			return &bot.Order{Title: "run", Run: func(*bot.Job) {
+				flights++
+				here := feetOf(y.Bot)
+				fill(y.Grid, here.X+c.lava[0].X, here.Y+c.lava[0].Y, here.Z+c.lava[0].Z, here.X+c.lava[1].X, here.Y+c.lava[1].Y,
+					here.Z+c.lava[1].Z, "lava")
+				y.Body.Position = middle(here).Add(c.to)
+			}}
+		})
+		y.Jobs.Give(bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{cellAt(10, 11, 0)}}).Go(j) }})
+		y.ticks(25)
+		isInDanger = true
+		for range 200 {
+			y.ticks(1)
+			if strings.Contains(y.Grid.At(feetOf(y.Bot)).Name, "lava") {
+				inLava++
+			}
+		}
+		y.wants(c.name+": flights", flights, 1)
+		y.wants(c.name+": ticks in the lava", inLava, 0)
+		if !c.off {
+			y.wants(c.name+": is there", standsOn(y.Bot).cell, cellAt(10, 11, 0))
+		}
+	}
+}
