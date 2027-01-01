@@ -295,6 +295,12 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return ways
 	})
+	p.Goal("shield", func(f facts) []plan.Way { // as soon as there is iron left from the pickaxe, which gets more of it
+		if f.carries(toolOf("pickaxe", ironOrBetter).Items) == 0 {
+			return isReached
+		}
+		return []plan.Way{{plan.Tool(aShield)}}
+	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
