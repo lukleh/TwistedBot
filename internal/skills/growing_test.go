@@ -1,11 +1,13 @@
 package skills
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -337,6 +340,7 @@ func TestPlanOfAField(t *testing.T) {
 		"no place":             func(l *life) { l.field.free = 0 },
 		"no bucket any more":   func(l *life) { l.field.needsPour = true },
 		"all plants are there": func(l *life) { l.field.plants = 20 },
+		"a few plants":         func(l *life) { l.field.plants = fewSeeds }, // their seeds fill it
 	} {
 		l := ready()
 		change(l)
@@ -347,7 +351,8 @@ func TestPlanOfAField(t *testing.T) {
 	l = ready()
 	l.refused["get more wheat_seeds"] = true
 	l.wants(nextOf(l.plan("field")), "")
-	l.has["wheat_seeds"] = 6 // there was not more grass
+	l.refused["get more wheat_seeds"] = false
+	l.has["wheat_seeds"] = 6 // that is enough to begin with, also while there is more grass
 	if got := textsOf(l.plan("field")); got[len(got)-1] != "plant my field" {
 		t.Error(got)
 	}
@@ -465,6 +470,177 @@ func TestPlansNoFieldWithAnEmptyBucketAndNoWater(t *testing.T) {
 	bot.State[sites](y.Bot).isDone = false
 	if f := siteNear(y.Bot, y.home); f == nil || isWaterSource(y.Grid.At(f.water)) {
 		t.Error("it can bring the water", f)
+	}
+}
+
+// An hour long a bot with 32 iron made no field beside a river between hills, and did not say why.
+func TestKnowsThatItLacksABucket(t *testing.T) {
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10, "iron_ingot": 3})
+	var log bytes.Buffer
+	logbook.AddOutput(&log)
+	again := func() { bot.State[sites](y.Bot).isDone = false }
+	y.wants("without any water", factsOf(y.Bot).field.needsBucket, false)
+	river := y.home.Entrance.Offset(30, 0, 0) // too far from the home for a field there
+	river.Y = 0
+	testworld.Put(y.Grid, river, "water")
+	for range 3 {
+		again()
+		y.wants("now it needs one", factsOf(y.Bot).field.needsBucket, true)
+	}
+	if got := strings.Count(log.String(), "and I have no bucket"); got != 1 || strings.Count(log.String(), "no water near") != 1 {
+		t.Error("it says it once:", log.String())
+	}
+	if got := y.plan("field", "bucket"); !slices.Equal(got, []string{"craft at my table bucket 1"}) {
+		t.Error(got)
+	}
+	y.gets("bucket") // it sees at once that it has one
+	if got := y.plan("field", "bucket"); !slices.Equal(got, []string{"plant my field"}) {
+		t.Error(got)
+	}
+	now := factsOf(y.Bot).field
+	if f := siteNear(y.Bot, y.home); now.way != ticksToWalk(y.Bot, river)+int(river.Distance(f.water)*ticksForBlock) {
+		t.Error("the way goes over the water", now.way)
+	}
+	y.Inventory.Slots = [len(y.Inventory.Slots)]protocol.Stack{}
+	y.pond() // with level water it needs none
+	again()
+	y.wants("by the pond", factsOf(y.Bot).field.needsBucket, false)
+}
+
+// The iron is for the tools and the armor first.
+func TestMakesItsBucketAfterTheArmor(t *testing.T) {
+	l := newLife(t, withItems(settled, itemCounts{"cobblestone": 64, "stick": 4, "oak_log": 32, "torch": 16, "iron_ingot": 3, "coal": 8}))
+	l.livesAt(10)
+	l.field = growing{needsBucket: true}
+	if got := textsOf(l.plan()); !isInOrder(got, "craft at my table iron_pickaxe 1", "craft at my table iron_boots 1", "craft at my table bucket 1") {
+		t.Error(got)
+	}
+	for _, item := range []string{"iron_pickaxe", "iron_sword", "iron_axe", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield"} {
+		l.has[item] = 1
+	}
+	if got := textsOf(l.plan()); !slices.Contains(got, "craft at my table bucket 1") {
+		t.Error(got)
+	}
+	l.field.needsBucket = false
+	if got := textsOf(l.plan()); slices.Contains(got, "craft at my table bucket 1") {
+		t.Error("nobody needs it", got)
+	}
+}
+
+// A bucket is made in a moment, so it came before the logs for the iron pickaxe, out of its 3 ingots.
+func TestMakesNoBucketOfTheIronForItsTools(t *testing.T) {
+	iron := []string{"iron_pickaxe", "iron_sword", "iron_axe", "shield"}
+	armor := []string{"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"}
+	for _, c := range []struct {
+		name string
+		has  []string
+		logs int
+		want string
+	}{
+		{"no pickaxe, few logs", nil, 3, "get more logs 29"},
+		{"no pickaxe, no logs", nil, 0, "get more logs 32"},
+		{"no armor", iron, 3, "get more logs 29"},
+		{"nothing else to make of iron", append(iron, armor...), 3, "craft at my table bucket 1"},
+	} {
+		l := newLife(t, withItems(settled, itemCounts{"cobblestone": 64, "torch": 16, "iron_ingot": 3, "coal": 8, "oak_log": c.logs}))
+		for _, item := range append(c.has, "stone_pickaxe", "stone_sword", "stone_axe") {
+			l.has[item] = 1
+		}
+		l.livesAt(10)
+		l.hasChest, l.field = true, growing{needsBucket: true}
+		made := l.ask(plan.Question{Together: len(basicGoals)})
+		if got := nextOf(made); got != c.want {
+			t.Errorf("%s: %s instead of %s; %v", c.name, got, c.want, made)
+		}
+	}
+}
+
+// inGrass is a homestead with grass at these cells, where each so many of it drop a seed.
+func inGrass(t *testing.T, each int, grass ...geom.Cell) *homestead {
+	y := onField(t, grassland(), nil)
+	for _, cell := range grass {
+		testworld.Put(y.Grid, cell, "short_grass")
+	}
+	cut := 0
+	y.dropsFrom = func(state *blocks.State) []string {
+		if cut++; state.Name == "short_grass" && cut%each == 0 {
+			return []string{"wheat_seeds"}
+		}
+		return nil
+	}
+	return y
+}
+
+func (y *homestead) cut() (count int) {
+	for _, name := range y.broken {
+		if name == "short_grass" {
+			count++
+		}
+	}
+	return count
+}
+
+// Two bots walked for 2,900 and 6,500 ticks from one plant to the next, for 10 seeds.
+func TestGetsOnlyTheSeedsThatAreWorthTheirTime(t *testing.T) {
+	var single, sparse, dense []geom.Cell
+	for x := -3; x <= 3; x++ {
+		for z := 1; z <= 4; z++ {
+			single = append(single, geom.Cell{X: 17 * x, Y: 1, Z: 17 * z})
+		}
+		for z := 3; z <= 6; z++ {
+			sparse = append(sparse, geom.Cell{X: 7 * x, Y: 1, Z: 7 * z})
+		}
+		for z := 20; z < 40; z++ {
+			dense = append(dense, geom.Cell{X: x, Y: 1, Z: z})
+		}
+	}
+	for name, c := range map[string]struct {
+		grass       []geom.Cell
+		seeds, cuts int
+	}{"one here and there": {single, 2, 5}, "far apart": {sparse, fewSeeds, 2 * fewSeeds}, "close together": {dense, firstSeeds, 2 * firstSeeds}} {
+		y := inGrass(t, 2, c.grass...)
+		outcome := y.does(func(j *bot.Job) { getSeeds(j, &crops[0], firstSeeds) })
+		if (outcome.Reason == "") != (c.seeds == firstSeeds) {
+			t.Error(name, outcome)
+		}
+		y.wants(name+": seeds", y.held("wheat_seeds"), c.seeds)
+		y.wants(name+": plants", y.cut(), c.cuts)
+	}
+}
+
+// One plant on the other side of a mountain took 1,481 ticks.
+func TestLeavesGrassWithALongWay(t *testing.T) {
+	behind, open := geom.Cell{X: 0, Y: 1, Z: 16}, geom.Cell{X: 0, Y: 1, Z: 23}
+	for _, isOpen := range []bool{false, true} {
+		y := inGrass(t, 1, behind)
+		fill(y.Grid, -40, 1, 14, 40, 6, 14, "stone")
+		if isOpen {
+			testworld.Put(y.Grid, behind, "air")
+			testworld.Put(y.Grid, open, "short_grass")
+			fill(y.Grid, -40, 1, 14, 40, 6, 14, "air")
+		}
+		y.Apply(protocol.PlayerPosition{Position: middle(geom.Cell{X: 0, Y: 1, Z: 12})})
+		y.does(func(j *bot.Job) { getSeeds(j, &crops[0], firstSeeds) })
+		y.wants("seeds", y.held("wheat_seeds"), map[bool]int{false: 0, true: 1}[isOpen])
+	}
+}
+
+// With a few plants the harvest pays by the seeds, which fill the field. Otherwise a small beginning would stay small.
+func TestHarvestsASmallFieldForItsSeeds(t *testing.T) {
+	y := onField(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 4})
+	y.pond()
+	y.does(plantField)
+	f := placesOf(y.Bot).field
+	for earth := range f.planted {
+		y.grows(earth, 7)
+	}
+	y.Body.Position = middle(f.water.Offset(0, 1, 12))
+	if got := y.plan("fetch"); !slices.Equal(got, []string{"harvest my field"}) {
+		t.Error(got)
+	}
+	f.places = slices.DeleteFunc(f.places, func(c geom.Cell) bool { return !f.planted[c] }) // there is no room for more
+	if got := y.plan("fetch"); len(got) > 0 {
+		t.Error("it is not worth the way", got)
 	}
 }
 
