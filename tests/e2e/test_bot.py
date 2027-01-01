@@ -1499,6 +1499,22 @@ def test_leaves_before_lava_comes(healthy, arena):
     assert arena.cell() != (x, y, z)
 
 
+@pytest.mark.parametrize("name", ["cobblestone", "oak_planks"])
+def test_shuts_out_the_lava_that_comes(healthy, arena, name):
+    """In a dead end, where it cannot run. Planks would burn, so with those it only tries to get out."""
+    x, y, z = arena.cell()
+    arena(f"clear {BOT}", f"give {BOT} {name} 3", f"fill ~{x - 1} {y} {z - 1} ~{x + 5} {y + 2} {z + 1} bedrock",
+          f"fill ~{x} {y} {z} ~{x + 4} {y + 1} {z} air", f"tp {BOT} ~{x}.5 {y} {z}.5")
+    healthy.teleports += 1
+    time.sleep(1)
+    arena(f"setblock ~{x + 4} {y} {z} lava")
+    if name == "cobblestone":
+        assert lowest_health(arena, 14) == 20
+        assert "Test passed" in arena(f"execute if block ~{x + 1} {y} {z} cobblestone")
+    else:
+        healthy.wait_for("lava comes and I have nowhere to go")
+
+
 def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     """There is no air above it, only at the end of a passage."""
     x, y, z = arena.cell()
