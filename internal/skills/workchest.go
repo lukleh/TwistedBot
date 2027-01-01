@@ -46,7 +46,7 @@ func (w *chestWays) isFar() bool { return !w.hasRoom || w.toRoom > nearHome*tick
 func isMostlyRubble(items map[string]int) bool {
 	others := 0
 	for name := range items {
-		if isNoRubble(name) {
+		if isNotPlenty(name) {
 			others++
 		}
 	}

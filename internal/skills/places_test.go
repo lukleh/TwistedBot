@@ -265,7 +265,7 @@ func somePlaces() *places {
 		worn:   map[string][]wornStep{"overworld": {{cellAt(5, 40, 5), cellAt(6, 41, 5), 7}}},
 		open:   map[string]geom.Cell{"overworld": cellAt(8, 70, 8)}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
-	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000, true)
+	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000)
 	burning.dimension = "overworld"
 	p.underWay = underWay{all: []*started{burning}, last: 8000}
 	p.losses = []*loss{{knownPlace{"overworld", cellAt(343, -42, -744)}, 1200, 1, 2}}
@@ -290,7 +290,7 @@ func TestMemoryKeepsEverything(t *testing.T) {
 		t.Errorf("%s\n%s", a, b)
 	}
 	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||
-		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 || !s[0].isOwn {
+		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 {
 		t.Error("the furnace is forgotten", s)
 	}
 	if !reflect.DeepEqual(after.worn, before.worn) {

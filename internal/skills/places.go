@@ -52,6 +52,8 @@ type places struct {
 	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
 	underWay underWay
+	field    *ownField
+	isToSave bool // now, and not only with the next regular time
 
 	watched *grid.Grid
 	unwatch func()

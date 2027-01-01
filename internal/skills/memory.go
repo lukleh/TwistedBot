@@ -65,6 +65,10 @@ func Memory(file string) bot.Plugin {
 		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
 		seen.loadSeen(b)
 		b.EachTick(func() {
+			if known.isToSave {
+				known.isToSave = false
+				kept.save(known, false)
+			}
 			if b.Ticks%saveEvery == saveEvery-1 {
 				kept.save(known, false)
 				seen.write(b.Seen(), false)
@@ -322,6 +326,7 @@ type remembered struct {
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
+	Field   *fieldInFile             `json:"field,omitempty"`
 	Deaths  []deathInFile            `json:"deaths,omitempty"`
 }
 
@@ -360,6 +365,7 @@ type thingInFile struct {
 	Kind  string       `json:"kind"`
 	At    placeInFile  `json:"at"`
 	IsOwn bool         `json:"own"`
+	Work  bool         `json:"for_work,omitempty"`
 	Seen  int          `json:"seen"`
 	NoWay int          `json:"no_way_until,omitempty"`
 	Chest *storeInFile `json:"chest,omitempty"`
@@ -386,16 +392,15 @@ type furnaceInFile struct {
 	Dimension string     `json:"dimension"`
 	Cell      cellInFile `json:"cell"`
 	Ready     int        `json:"ready"`
-	IsOwn     bool       `json:"own"`
 }
 
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
-		Respawn: (*placeInFile)(p.respawn),
-		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
+		Respawn: (*placeInFile)(p.respawn), Field: p.field.toFile(),
+		Broken: toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
-		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
+		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Work: t.forWork, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
 			one.Chest = &storeInFile{(*cellInFile)(s.half), s.content, s.isKnown, s.slots, s.free, s.looked}
 			if p.home != nil && t.isOwn && t.Dimension == p.home.Dimension && slices.Contains(t.cells(), p.home.chest()) {
@@ -451,7 +456,7 @@ func (p *places) toJSON() ([]byte, error) {
 			out.Burning = &burningInFile{Last: p.underWay.last}
 		}
 		out.Burning.Furnaces = append(out.Burning.Furnaces,
-			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready, s.isOwn})
+			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready})
 	}
 	for _, l := range p.losses {
 		out.Losses = append(out.Losses, lossInFile{placeInFile(l.at), l.loaded, l.tries, l.deaths})
@@ -553,7 +558,7 @@ func (p *places) fromJSON(text []byte) error {
 	}
 	seen := places{}
 	for _, one := range in.Things {
-		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen, noWay: one.NoWay}
+		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, forWork: one.Work, seen: one.Seen, noWay: one.NoWay}
 		if c := one.Chest; c != nil && c.Content != nil {
 			t.store = &store{(*geom.Cell)(c.Half), c.Content, c.IsKnown, c.Slots, c.Free, c.Looked}
 		} else if t.kind == aChest {
@@ -580,7 +585,7 @@ func (p *places) fromJSON(text []byte) error {
 		if f.What == "" || f.Count < 1 {
 			return fmt.Errorf("nothing is in the furnace at %v", f.Cell)
 		}
-		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready, f.IsOwn)
+		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready)
 		s.dimension = f.Dimension
 		burning.all = append(burning.all, s)
 	}
@@ -588,6 +593,7 @@ func (p *places) fromJSON(text []byte) error {
 	for _, l := range in.Losses {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
+	p.field = in.Field.toField()
 	p.deaths = nil
 	for _, d := range in.Deaths {
 		p.deaths = append(p.deaths, death{knownPlace(d.At), d.When})
