@@ -180,10 +180,47 @@ about ways asks for the name of a block, only for these.
 - [ ] a move is good when the exact physics gets there. What the search allows by a quick rule is held against the physics in
       random worlds from all blocks, in both directions: steps that do not arrive, and steps that it does not know
 - [ ] getting out of a tree, a pit and a cave, stairs to ore, and the way out of a night room are then the same question with other
-      goals. The searches in `leaves.go`, `tunnel.go` and `shutin.go` go away
+      goals. The searches in `tunnel.go` and `shutin.go` go away, as that in `leaves.go` has
 - [ ] what the bot may dig or place is a rule of its own beside the moves: nothing that a player has built, nothing that lets water or lava in
 - [ ] a live problem is first a world for the general test. Only when the model of the world is right and the bot still fails is it
       something else
+
+How a search digs (`internal/path/change.go`):
+
+- `path.Query` can have `Hands`: how many ticks each block takes, infinite when the bot must not touch it, and how much a fall may
+  hurt. They are a rule from outside, the search knows no names of blocks. Without them it is the search as before.
+- A step for which something has to go is a step like the others. The blocks are taken out of the world and the usual rules say
+  whether the bot can go there, and back when it has to come back. What the way has dug before counts too.
+- The world after a way is another one for each way. The search keeps the best way to each cell, with what that one has dug. So each
+  way that it returns is right, but it can miss one, and "nothing found" is never "there is no way".
+- How much room a step needs follows from the height of the floor on both sides, so mud and slabs are no cases of their own.
+- The hand hits the outline of a block, also of what stops nobody, such as grass or a vine. The search looks from the eyes as the
+  walker does (`grid.View.Aim`), and what is before a block goes first and has its price.
+- Where a block with water in it or beside it goes, there is water then. The bot does not dig where water lifts it.
+- What the bot has not seen counts as stone. It lets itself fall only onto ground that it has seen.
+- The goal `Out` is any place from which it can walk far. To look in the right direction it guesses what the way through the rock
+  costs to the nearest such place that it knows. When it knows none around, it looks above, up to the top of the world. When
+  there is nothing either, such as after a new start in a cave, it goes eight blocks up and searches again from there.
+- To dig where somebody has built right beside costs a lot, so the bot goes around a house. Its own home it never digs under.
+- The result says which blocks go before which step. The walker (`Trip.walkAndWork`) goes over the whole rest of the way with
+  `path.Check` before it breaks anything and after each block, and searches again when the world is not as it was thought.
+
+Known limits of this part:
+
+- It does not get out of a place where water lifts it or where it is stuck in a cobweb, and not from inside of a scaffolding.
+- Sand, gravel, cobblestone and ore stay closed, until the rule for what may be dug has effects and not names.
+- A house of nothing but natural blocks is not recognised as one.
+- Under a wide lake or a layer that it cannot dig, and that it has not seen, it goes on digging for a long time.
+- What it has not seen counts as whole blocks. When it is mud, the way ends one step later and it looks for a new one, so
+  it needs some more steps. When it knows no land around and none above, it only knows that it has to go up.
+- It does not foresee that water flows on through what it has opened.
+
+- [x] first part: digging, and out of a tree, a pit and a cave
+- [ ] second: the rule for what may be dug in one place, `skills/changing.go`, with the walls of a room for the night. A block
+      `Falls` as an effect instead of three lists of names
+- [ ] third: ore and stairs down, with goals inside rock and a guess for the way through rock to them. `tunnel.go` goes away
+- [ ] fourth: placing blocks, first recorded on the real server: from the edge, sneaking. A gap of two, steps up out of a hole
+- [ ] the constants of `path` in ticks
 
 First measurement, 31 December: 378,762 steps in 7,659 random worlds, walked with the physics. 527 do not arrive (0.14 %), most of
 them diagonals beside thin things such as panes and bars. Of 69,920 straight steps that the search refuses, the physics makes 6,336

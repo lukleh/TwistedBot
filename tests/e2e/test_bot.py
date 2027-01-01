@@ -449,10 +449,29 @@ def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
     commander.say("follow")
     if persistent == "false":
         wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
-        assert "cut a way through the leaves" in bot.log
+        assert "through oak_leaves" in bot.log
     else:
         time.sleep(8)
         assert arena.distance(0.5, 0.5) < 1
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("ground", ["dirt", "mud"])
+def test_gets_out_of_a_hill(arena, commander, morning, ground):
+    """From a closed cave with plants on all walls. In mud the feet are lower than on other ground."""
+    y = FLOOR
+    arena(f"tp {COMMANDER} ~0.5 {y} -12.5", f"fill ~-7 {y} -7 ~7 {y + 5} 7 {ground}",
+          f"fill ~-1 {y + 1} 0 ~1 {y + 2} 0 air", f"fill ~0 {y + 1} -1 ~0 {y + 2} 1 air",
+          *(f"fill ~{x} {y + 1} {z} ~{x} {y + 2} {z} glow_lichen[{side}=true]"
+            for x, z, side in ((-1, 0, "west"), (1, 0, "east"), (0, -1, "north"), (0, 1, "south"))))
+    bot = join(arena, y=y + 1, options=())  # not before: it would remember the air that was there
+    try:
+        wait_until(lambda: arena.position()[1] >= y + 4.8 or max(map(abs, arena.position()[::2])) > 8, 90,
+                   "the bot is out")
+        assert "get out from" in bot.log and arena.health() == 20 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
 
 
 def test_goes_around_a_lake(bot, arena, commander):
@@ -2914,7 +2933,7 @@ def test_gets_down_from_the_trunk_that_it_has_cut(bot, arena, commander):
     arena(f"tp {BOT} ~8.5 {top + 1} 6.5", f"tp {COMMANDER} ~0.5 {y} 0.5")
     commander.say("follow")
     wait_until(lambda: arena.distance(0.5, 0.5) < 3.5, 40, "the bot is there")
-    assert "cut a way through the tree" in bot.log and arena.health() == 20
+    assert re.search("get out from .*through .*birch_log", bot.log) and arena.health() == 20
 
 
 @pytest.mark.alone  # the bots of the others would take them

@@ -59,8 +59,44 @@ func digProgress(b *bot.Bot, state *blocks.State, item protocol.Stack) float64 {
 	if state.Hardness == 0 {
 		return math.Inf(1)
 	}
+	speed, drops := digSpeed(b, state, item)
+	if b.Grid.At(b.Body.Eyes().Cell()).IsWater {
+		speed *= b.Body.Attributes.SubmergedMiningSpeed
+	}
+	if !b.Body.OnGround {
+		speed /= 5
+	}
+	return partInATick(state, speed, drops)
+}
+
+// ticksOnGround to dig the block with the best tool the bot has, when it stands on the ground and not under water.
+func ticksOnGround(b *bot.Bot, state *blocks.State) float64 {
+	if state.Hardness <= 0 {
+		return map[bool]float64{true: 0, false: math.Inf(1)}[state.Hardness == 0]
+	}
+	most := 0.0
+	for _, slot := range append(b.Inventory.Occupied(), -1) {
+		item := protocol.Stack{}
+		if slot >= 0 {
+			item = b.Inventory.Slots[slot]
+		}
+		speed, drops := digSpeed(b, state, item)
+		most = max(most, partInATick(state, speed, drops))
+	}
+	switch ticks := math.Ceil(1 / most); {
+	case most >= 1:
+		return 0
+	case ticks > mostDigTicks:
+		return math.Inf(1)
+	default:
+		return ticks
+	}
+}
+
+// digSpeed with the item, wherever the bot is. Drops is whether something comes out of the block.
+func digSpeed(b *bot.Bot, state *blocks.State, item protocol.Stack) (speed float64, drops bool) {
 	attributes := b.Body.Attributes
-	speed, drops := toolFor(b, state, item)
+	speed, drops = toolFor(b, state, item)
 	if speed > 1 {
 		speed += attributes.MiningEfficiency
 	}
@@ -74,13 +110,11 @@ func digProgress(b *bot.Bot, state *blocks.State, item protocol.Stack) float64 {
 	if strength, ok := b.Status.Effects["mining_fatigue"]; ok {
 		speed *= math.Pow(0.3, float64(strength+1))
 	}
-	speed *= attributes.BlockBreakSpeed
-	if b.Grid.At(b.Body.Eyes().Cell()).IsWater {
-		speed *= attributes.SubmergedMiningSpeed
-	}
-	if !b.Body.OnGround {
-		speed /= 5
-	}
+	return speed * attributes.BlockBreakSpeed, drops
+}
+
+// partInATick of the block that breaks at this speed.
+func partInATick(state *blocks.State, speed float64, drops bool) float64 {
 	if drops {
 		return speed / state.Hardness / ticksWithDrops
 	}
