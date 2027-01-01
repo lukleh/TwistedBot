@@ -47,6 +47,24 @@ func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
 	}
 }
 
+// For a string and rotten flesh it ran back to lava, and gave up the place with its iron pickaxe.
+func TestWorthlessThingsDoNotReplaceGoodOnes(t *testing.T) {
+	for item, isWorth := range map[string]bool{"iron_pickaxe": true, "raw_iron": true, "iron_boots": true,
+		"mutton": true, "diamond": true, "oak_log": true, "string": false, "rotten_flesh": false, "bone": false,
+		"cobblestone": false, "dirt": false, "oak_planks": false} {
+		q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
+		diesWith(q, "iron_sword", cellAt(-20, 1, 0))
+		diesWith(q, item, cellAt(20, 1, 0))
+		want := cellAt(-20, 1, 0)
+		if isWorth {
+			want = cellAt(20, 1, 0)
+		}
+		if next := placesOf(q.Bot).lossToFetch(q.Bot); next == nil || next.at.Cell != want {
+			t.Errorf("after a death with %s it goes to %v", item, next)
+		}
+	}
+}
+
 // It died three times in one cave: it ran back there with empty hands each time.
 func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
 	first, near, far := cellAt(20, 1, 0), cellAt(12, 1, 10), cellAt(-20, 1, 0)

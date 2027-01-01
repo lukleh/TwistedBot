@@ -5,6 +5,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -46,21 +47,30 @@ func (p *places) lose(b *bot.Bot, cell geom.Cell, deaths int) {
 	p.losses = p.losses[max(0, len(p.losses)-mostOfLoss):]
 }
 
-// isWorthFetching is whether it has more than earth, stones and planks, which are everywhere.
+// valuables are not for what the bot makes itself, but worth a way.
+var valuables = []string{"diamond", "emerald", "gold_ingot", "raw_gold"}
+
+// isWorthFetching is whether it has something that it wants to carry and that is not everywhere. For a string it ran
+// back into a cave, and gave up its iron pickaxe for that.
 func isWorthFetching(b *bot.Bot) bool {
-	for name := range b.Inventory.Counts() {
-		if !isEarthOrStone(name) && !isBuildingMaterial(name) {
-			return true
-		}
-	}
-	return false
+	items := itemsCarried(b)
+	return hasMeal(items) || slices.ContainsFunc(items, func(item protocol.Stack) bool {
+		name := item.Name()
+		isKept := slices.ContainsFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
+		return (isKept || slices.Contains(valuables, name)) && !isEarthOrStone(name) && !isBuildingMaterial(name)
+	})
+}
+
+// hasMeal is whether there is food that does no harm.
+func hasMeal(items []protocol.Stack) bool {
+	wouldBeHungry := bot.Status{IsKnown: true, Health: fullHealth, Food: hungry + nextMeal}
+	return chooseFood(&wouldBeHungry, items) != ""
 }
 
 // isReadyForPeril is whether it has a weapon and something to eat.
 func isReadyForPeril(b *bot.Bot) bool {
 	items := itemsCarried(b)
-	wouldBeHungry := bot.Status{IsKnown: true, Health: fullHealth, Food: hungry + nextMeal}
-	return bestWeapon(items).damage >= leastDamage && chooseFood(&wouldBeHungry, items) != ""
+	return bestWeapon(items).damage >= leastDamage && hasMeal(items)
 }
 
 func (p *places) countLosses(b *bot.Bot, ticks int) {
@@ -92,8 +102,8 @@ func (p *places) lossToFetch(b *bot.Bot) *loss {
 	return nil
 }
 
-// fetchThings from where the bot has died, when it can be there in time. It goes at once, with empty hands. But where it has
-// died again, it goes only with a weapon and food, and does other things until it has them.
+// fetchThings from where the bot has died, when it can be there in time. It goes at once, with empty hands. But where it
+// has died again, it goes only with a weapon and food, and does other things until it has them.
 func fetchThings(j *bot.Job) {
 	b, known := j.Bot, placesOf(j.Bot)
 	lost := known.lossToFetch(b)

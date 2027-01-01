@@ -2429,6 +2429,25 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
         bot.stop()
 
 
+def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
+    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword."""
+    bot = join(arena, options=())
+    try:
+        arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        for item, x in (("iron_sword", 13), ("string", -13)):
+            arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
+            time.sleep(1)
+            lives = bot.count("start: live on my own")
+            arena(f"kill {BOT}")
+            wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+        wait_until(lambda: held(arena, "iron_sword") == 1, 60, "it has its sword")
+        assert held(arena, "string") == 0
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, commander, morning):
     """Something there kills it. With a sword and food it goes."""
     bot = join(arena, options=())
