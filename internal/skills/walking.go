@@ -301,9 +301,6 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			if failed := routine.Try(func() { setOpen(j, s.from, false) }); failed != nil {
 				movingLog.Msg("%s", failed.Detail) // it does not matter much
 			}
-			if d := latchOf(j.Bot, s.from); d != nil { // it has got out
-				d.until = 0
-			}
 		}
 		i++
 	}

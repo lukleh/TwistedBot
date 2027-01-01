@@ -179,6 +179,7 @@ func watchDangers(b *bot.Bot) {
 		for _, id := range e.Entities {
 			delete(d.known, id)
 		}
+		forgetAtDoors(b, e.Entities)
 		d.arrows = slices.DeleteFunc(d.arrows, func(a arrow) bool { return slices.Contains(e.Entities, a.id) })
 	})
 	bot.On(b, func(e protocol.AddEntity) {

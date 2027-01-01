@@ -241,8 +241,14 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	if mayGo && distance > swordReach && !c.goTo(target) {
 		return false
 	}
-	if mayGo && c.run != nil && c.opensAhead() {
-		return true
+	if mayGo && c.run != nil {
+		if door, ok := c.doorAhead(); ok && isBarred(b, door) {
+			c.dropWay("a danger is right behind the door")
+			return false
+		}
+		if c.opensAhead() {
+			return true
+		}
 	}
 	aim := -1
 	if mayGo || distance < beginsToStep {
@@ -460,14 +466,22 @@ func (c *combat) tryDoor(cell geom.Cell, opens bool) {
 	}
 }
 
-// opensAhead the door that is the next on the way. False when there is none.
-func (c *combat) opensAhead() bool {
-	b, r := c.j.Bot, c.run
-	if r.isAtEnd() || !b.Grid.At(r.way[r.next]).IsClosedDoor {
-		return false
+// doorAhead is the closed one that is the next on the way.
+func (c *combat) doorAhead() (door geom.Cell, ok bool) {
+	r := c.run
+	if r.isAtEnd() || !c.j.Bot.Grid.At(r.way[r.next]).IsClosedDoor {
+		return door, false
 	}
-	c.tryDoor(r.way[r.next], true)
-	return true
+	return r.way[r.next], true
+}
+
+// opensAhead that door. False when there is none.
+func (c *combat) opensAhead() bool {
+	door, ok := c.doorAhead()
+	if ok {
+		c.tryDoor(door, true)
+	}
+	return ok
 }
 
 // openDoor before the bot, and close it behind it: a zombie opens none.

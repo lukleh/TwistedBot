@@ -11,7 +11,9 @@ import (
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
+	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
 // The room is 2 cells wide and 4 long, with the doorway in the middle of its northern wall. All mobs come from there.
@@ -39,6 +41,18 @@ func roomWith(wall, inDoorway string) *grid.Grid {
 	if strings.Contains(inDoorway, "_door[") {
 		testworld.Put(world, doorway.Offset(0, 1, 0), strings.Replace(inDoorway, "lower", "upper", 1))
 	}
+	return world
+}
+
+// widen the room to 5 cells, with space for a fight in it.
+func widen(world *grid.Grid, wall, inDoorway string) *grid.Grid {
+	testworld.Fill(world, geom.Cell{X: -3, Y: 1}, geom.Cell{X: 3, Y: 1, Z: 5}, wall)
+	if wall == "stone" {
+		testworld.Fill(world, geom.Cell{X: -3, Y: 2}, geom.Cell{X: 3, Y: 3, Z: 5}, wall)
+	}
+	testworld.Fill(world, geom.Cell{X: -2, Y: 1, Z: 1}, geom.Cell{X: 2, Y: 2, Z: 4}, "air")
+	testworld.Put(world, doorway.Offset(0, 1, 0), "air")
+	(&field{game: &game{Bot: &bot.Bot{Grid: world}}}).door(inDoorway)
 	return world
 }
 
@@ -168,6 +182,54 @@ func (f *field) isGuard(x, z float64) {
 	f.boss(x, z)
 }
 
+// shutOnes are the doors that the bot has shut on somebody.
+func shutOnes(b *bot.Bot) (n int) {
+	for _, d := range latchesOf(b) {
+		if d.isShut {
+			n++
+		}
+	}
+	return n
+}
+
+// Without a weapon it is of no help to the player outside, who can open the door.
+func TestShutsTheDoorWhenItCannotHelp(t *testing.T) {
+	f := fieldAt(t, roomWith("stone", openDoor), behindDoor)
+	f.boss(2.5, -4)
+	f.mob(20, "zombie", 0.5, -3.9)
+	if f.run(40); shutOnes(f.Bot) != 1 { // it also closes it behind itself when it runs out
+		t.Error("the door is open:", f.isOpen(), "and the bot at", f.Body.Position)
+	}
+}
+
+// Behind its closed door it goes out to the player who has a creeper there, from a room in which it has space.
+func TestComesOutForACreeperAtThePlayer(t *testing.T) {
+	f := fieldAt(t, widen(roomWith("stone", door), "stone", door), geom.Cell{Y: 1, Z: 3})
+	f.isGuard(0.5, -1.5)
+	f.mob(20, "creeper", 0.5, -4.5)
+	for range 200 {
+		f.tick()
+	}
+	if len(f.attacks) < 5 {
+		t.Error("it hit the creeper", len(f.attacks), "times, the door is open:", f.isOpen())
+	}
+}
+
+// No creeper goes for a player in creative, so the one that stands beside them comes in to the bot.
+func TestWaitsForACreeperBesideAPlayerInCreative(t *testing.T) {
+	f := fieldAt(t, widen(roomWith("stone", door), "stone", door), geom.Cell{Y: 1, Z: 2})
+	f.isGuard(0.5, -3.5)
+	f.Apply(protocol.PlayerInfoUpdate{Players: []protocol.PlayerInfo{{UUID: wire.UUID{1}, Name: "Boss", GameMode: int(bot.Creative)}}})
+	f.mob(20, "creeper", 0.5, -2.5)
+	f.Jobs.Give(trip(geom.Cell{Y: 1, Z: -8}))
+	for range 200 {
+		f.tick()
+	}
+	if f.clicks > 0 {
+		t.Error("it opens the door")
+	}
+}
+
 // Inside with the bot the player is as safe as it is.
 func TestShutsTheDoorWithThePlayerInside(t *testing.T) {
 	f := fieldAt(t, roomWith("stone", openDoor), behindDoor)
@@ -292,20 +354,291 @@ func TestDoorsNear(t *testing.T) {
 	}
 }
 
-// Nobody sees through the door whether the danger is still there, so the bot gives it some time to go away.
-func TestWaitsAfterItHasShutTheDoor(t *testing.T) {
-	f := fieldAt(t, roomWith("stone", openDoor), behindDoor)
-	f.mob(20, "creeper", 0.5, -3.9)
-	f.run(20)
-	f.Apply(protocol.RemoveEntities{Entities: []int{20}})
-	f.Jobs.Give(trip(geom.Cell{Y: 1, Z: -8}))
-	if f.run(firstHold - 40); f.isOpen() || f.clicks != 1 {
-		t.Error("it opens the door at once,", f.clicks, "clicks")
+// Who was called only waits for the one on which it has shut the door, and no longer when that is dead or far away. It had
+// waited up to a minute after the fourth creeper, with all of them gone.
+func TestWaitsOnlyAsLongAsTheDangerIsThere(t *testing.T) {
+	at := geom.Vec{X: -6.5, Y: 1, Z: -6.5}
+	come := bot.Order{Skill: "come", Title: "come", Run: func(j *bot.Job) {
+		(&Trip{Goals: []geom.Cell{at.Cell()}, Near: &at}).Go(j)
+	}}
+	gone := func(f *field, e *bot.Entity) { f.Apply(protocol.RemoveEntities{Entities: []int{e.ID}}) }
+	for what, c := range map[string]struct {
+		then        func(f *field, e *bot.Entity)
+		first, last int // ticks in which it opens the door
+	}{
+		"dead":    {func(f *field, e *bot.Entity) { e.Data["health"] = 0.0 }, 0, 40},
+		"gone":    {gone, 0, 40},
+		"far":     {func(f *field, e *bot.Entity) { f.put(e, geom.Vec{X: 40, Y: 1, Z: -4}) }, 0, 40},
+		"another": {func(f *field, e *bot.Entity) { gone(f, e); f.mob(30, "creeper", 4.5, -3.9) }, 0, 40},
+		"there":   {func(f *field, e *bot.Entity) {}, firstHold - 80, firstHold + 20}, // and the others before are gone
+	} {
+		f := fieldAt(t, roomWith("stone", openDoor), behindDoor)
+		for i := range 4 {
+			f.door(openDoor)
+			e := f.mob(20+i, "creeper", 0.5, -3.9)
+			if f.run(60); f.isOpen() {
+				t.Fatal("it does not shut the door")
+			}
+			if i < 3 {
+				gone(f, e)
+			} else {
+				c.then(f, e)
+			}
+		}
+		f.Jobs.Give(come)
+		opened := 0
+		for ; opened < 2*firstHold && !f.isOpen(); opened++ {
+			f.tick()
+		}
+		if opened < c.first || opened > c.last {
+			t.Errorf("%s: it opens the door after %d ticks", what, opened)
+		}
 	}
+}
+
+// sightedAt is a field in which the bot knows only what it sees, as on the official server.
+func sightedAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
+	f := fieldAt(t, world, cell)
+	f.Apply(protocol.Login{Entity: 1, Dimension: protocol.Dimension{Name: "overworld", MinY: -64}})
+	for _, column := range world.Columns() {
+		f.Apply(protocol.LevelChunk{Chunk: world.Chunk(column)})
+	}
+	f.Apply(protocol.PlayerPosition{Position: middle(cell)})
+	f.Status.GameMode, f.Status.IsKnown, f.Status.Health, f.Status.Food = bot.Survival, true, 20, 20
+	f.Game = protocol.NewGame(func(name string, body []byte) {
+		r := wire.NewReader(body)
+		switch name {
+		case "attack":
+			f.attacks = append(f.attacks, r.VarInt())
+		case "use_item_on":
+			r.VarInt()
+			at := r.Position()
+			state := f.Grid.At(at)
+			now := choice(state.Property("open") == "true", "false", "true")
+			change := protocol.BlocksChanged{}
+			for _, c := range append(doorCells(&f.Grid.View, doorway), at) {
+				change.Changes = append(change.Changes, protocol.BlockChange{Cell: c, State: f.Grid.At(c).With("open", now).ID})
+			}
+			f.clicks++
+			f.Acknowledged++
+			f.Apply(change)
+		}
+	}, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
+	for range 60 {
+		f.tick()
+	}
+	return f
+}
+
+// Behind the door it does not see the creeper any more and has soon forgotten it, which does not mean that it is gone. It
+// opens it neither for an order that is urgent nor for the player, whom it sees attacked through a window, until it has
+// waited for a while.
+func TestWaitsForACreeperThatItDoesNotSeeAnyMore(t *testing.T) {
+	for _, c := range []struct {
+		mob         string
+		isForPlayer bool
+		least       int // ticks until it opens the door
+	}{{"creeper", false, firstHold - 20}, {"creeper", true, firstHold - 20}, {"zombie", false, 110}} { // which it beats
+		world := widen(roomWith("stone", openDoor), "stone", openDoor)
+		testworld.Fill(world, geom.Cell{X: 3, Y: 2, Z: 1}, geom.Cell{X: 3, Y: 2, Z: 4}, "glass")
+		f := sightedAt(t, world, geom.Cell{X: 8, Y: 1, Z: -4}) // from where it sees the ground outside
+		f.Apply(protocol.PlayerPosition{Position: middle(behindDoor)})
+		for range 60 {
+			f.tick()
+		}
+		f.has(bot.FirstRowSlot, "iron_sword")
+		f.mob(20, c.mob, 0.5, -3.9)
+		shut := 0
+		for ; shut < 40 && f.isOpen(); shut++ {
+			f.tick()
+		}
+		for range 110 {
+			f.tick()
+		}
+		if f.isOpen() || f.Entities.Get(20) != nil {
+			t.Fatal("the door is open:", f.isOpen(), "it knows of", f.Entities.Get(20))
+		}
+		if c.isForPlayer {
+			f.boss(12.5, 2.5)
+			f.mob(21, "zombie", 10.5, 2.5)
+		} else {
+			at := geom.Vec{X: -6.5, Y: 1, Z: -6.5}
+			f.Jobs.Give(bot.Order{Skill: "come", Title: "come", Run: func(j *bot.Job) {
+				(&Trip{Goals: []geom.Cell{at.Cell()}, Near: &at}).Go(j)
+			}})
+		}
+		opened := 110
+		for ; opened < 500 && !f.isOpen(); opened++ {
+			f.tick()
+		}
+		if opened < c.least || opened > c.least+150 || c.mob == "zombie" && opened > c.least+40 {
+			t.Error(c, "it opens the door after", opened, "ticks")
+		}
+	}
+}
+
+// A mob that jumps is in no cell for a moment, and the bot had opened the door to it just then.
+func TestWaitsForOneThatJumps(t *testing.T) {
+	f := fieldAt(t, roomWith("stone", door), geom.Cell{Y: 1, Z: 2})
+	f.mobAt(20, "creeper", geom.Vec{X: 0.5, Y: 2.1, Z: -2.5})
+	f.Jobs.Give(trip(geom.Cell{Y: 1, Z: -8}))
+	for range 60 {
+		f.tick()
+	}
+	if f.clicks > 0 {
+		t.Error("it opens the door")
+	}
+}
+
+// The player is attacked while a creeper stands right behind the door that the bot has shut on it. It had opened it to
+// them and died. When the creeper is gone it helps.
+func TestDoesNotLetACreeperInToHelpThePlayer(t *testing.T) {
+	for _, c := range []struct {
+		wall, inDoorway string
+		isWide          bool
+		player, creeper float64
+	}{{"stone", openDoor, false, -14, -0.9}, {"stone", openDoor, true, -14, -0.9}, {"stone", openDoor, true, -7, -0.9},
+		{"oak_fence", openGate, true, -14, -0.9}, {"oak_fence", openGate, true, -14, -3.9}} {
+		world := roomWith(c.wall, c.inDoorway)
+		if c.isWide {
+			widen(world, c.wall, c.inDoorway)
+		}
+		f := fieldAt(t, world, geom.Cell{Y: 1, Z: 3})
+		creeper := f.mob(20, "creeper", 0.5, -2.9)
+		if f.run(60); f.isOpen() {
+			t.Fatal(c, "it does not shut it")
+		}
+		f.isGuard(0.5, c.player)
+		f.mob(21, "zombie", 2.5, c.player)
+		f.put(creeper, geom.Vec{X: 0.5, Y: 1, Z: c.creeper})
+		for range 300 {
+			if f.tick(); f.isOpen() {
+				t.Fatal(c, "it opens it to the creeper")
+			}
+		}
+		f.Apply(protocol.RemoveEntities{Entities: []int{20}})
+		for range 600 {
+			if f.tick(); slices.Contains(f.attacks, 21) {
+				break
+			}
+		}
+		if !slices.Contains(f.attacks, 21) {
+			t.Error(c, "it does not help, it is at", f.Body.Position)
+		}
+	}
+}
+
+// The bot has opened the door itself and would fight a creeper that is near the player. This one comes to the bot.
+func TestShutsTheDoorOnACreeperFarFromThePlayer(t *testing.T) {
+	for _, hasFoe := range []bool{false, true} { // and the player is attacked there
+		f := fieldAt(t, widen(roomWith("stone", door), "stone", door), behindDoor)
+		f.Jobs.Give(bot.Order{Skill: "open", Title: "open", Run: func(j *bot.Job) { setOpen(j, doorway, true) }})
+		if f.run(20); !f.isOpen() {
+			t.Fatal("it does not open it")
+		}
+		f.isGuard(0.5, -14)
+		if hasFoe {
+			f.mob(21, "zombie", 2.5, -14)
+			f.run(10)
+			f.Body.Position = middle(behindDoor)
+		}
+		f.mob(20, "creeper", 0.5, -3.9)
+		if f.run(30); f.isOpen() {
+			t.Error("the door is open, the player is attacked:", hasFoe)
+		}
+	}
+}
+
+// Doors are forgotten one after the other, while the bot looks through them for a gate.
+func TestForgetsDoors(t *testing.T) {
+	f := fieldAt(t, roomWith("stone", door), behindDoor)
+	for i := range 3 {
+		addLatch(f.Bot, geom.Cell{X: i}).at += i
+	}
+	for left := 3; left >= 0; left-- {
+		if shutGate(f.Bot); len(latchesOf(f.Bot)) != left {
+			t.Error(len(latchesOf(f.Bot)), "doors and not", left)
+		}
+		if f.Ticks++; left == 3 {
+			f.Ticks += remembersDoor
+		}
+	}
+}
+
+// In a room without space for a fight it had shut the player out with a creeper: it did not count as one that it beats.
+func TestHelpsThePlayerBeforeItsNarrowRoom(t *testing.T) {
+	f := fieldAt(t, roomWith("stone", openDoor), geom.Cell{Y: 1, Z: 2})
+	f.isGuard(0.5, -1.5)
+	f.mob(20, "creeper", 0.5, -4.5)
 	for range 200 {
 		f.tick()
 	}
-	f.wantsAt(geom.Cell{Y: 1, Z: -8})
+	if len(f.attacks) < 5 || latchOf(f.Bot, doorway) != nil {
+		t.Error("it hit the creeper", len(f.attacks), "times, the door is open:", f.isOpen())
+	}
+}
+
+// Mobs in a big cave below the house have no way up. The bot had waited for them each time that it went out.
+func TestDoesNotWaitForWhoIsInACaveBelow(t *testing.T) {
+	for _, name := range []string{"skeleton", "zombie", "creeper"} {
+		world := roomWith("stone", door)
+		testworld.Fill(world, geom.Cell{X: -26, Y: -8, Z: -26}, geom.Cell{X: 26, Y: 0, Z: 26}, "stone")
+		testworld.Fill(world, geom.Cell{X: -25, Y: -4, Z: -25}, geom.Cell{X: 25, Y: -2, Z: 25}, "air")
+		f := fieldAt(t, world, geom.Cell{Y: 1, Z: 2})
+		f.mobAt(20, name, geom.Vec{X: 0.5, Y: -4, Z: 1.5})
+		f.Jobs.Give(trip(geom.Cell{Y: 1, Z: -6}))
+		for range 100 {
+			f.tick()
+		}
+		if f.Body.Position.Z > -5 {
+			t.Error(name, "it waits at", f.Body.Position)
+		}
+	}
+}
+
+// With a sword it goes out to one that it beats, and does not shut the door on it that it has just opened. Weak and
+// without one it waits.
+func TestDoesNotHideFromWhoItBeats(t *testing.T) {
+	for _, name := range []string{"zombie", "skeleton"} {
+		for _, isArmed := range []bool{true, false} {
+			f := fieldAt(t, roomWith("stone", door), geom.Cell{Y: 1, Z: 2})
+			if f.Status.Health = 10; isArmed {
+				f.has(bot.FirstRowSlot, "iron_sword")
+				f.Status.Health = 20
+			}
+			f.mob(20, name, 0.5, -3.5)
+			f.Jobs.Give(trip(geom.Cell{Y: 1, Z: -8}))
+			for range 200 {
+				f.tick()
+			}
+			if isArmed && (len(f.attacks) < 5 || f.clicks != 1) || !isArmed && f.clicks > 0 {
+				t.Error(name, "armed:", isArmed, "blows:", len(f.attacks), "clicks:", f.clicks)
+			}
+		}
+	}
+}
+
+// It wants nothing outside, so its gate stays shut as long as the creeper is there. With an order it has to try.
+func TestOpensTheGateOnlyWhenItHasTo(t *testing.T) {
+	for _, hasOrder := range []bool{false, true} {
+		f := fieldAt(t, roomWith("oak_fence", openGate), geom.Cell{Y: 1, Z: 3})
+		e := f.mob(20, "creeper", 0.5, -3.4)
+		if hasOrder {
+			f.Jobs.Give(bot.Order{Skill: "walk", Title: "walk", Run: func(j *bot.Job) {
+				for {
+					routine.Try(func() { (&Trip{Goals: []geom.Cell{{Y: 1, Z: -8}}}).Go(j) })
+					j.Wait(50)
+				}
+			}})
+		}
+		for range 1500 {
+			f.run(1)
+			f.put(e, geom.Vec{X: 0.5, Y: 1, Z: -3.4})
+		}
+		if f.clicks != 1 && !hasOrder || f.clicks < 2 && hasOrder {
+			t.Error("has an order:", hasOrder, "clicks:", f.clicks)
+		}
+	}
 }
 
 // Somebody closes the door right before the bot, which had pushed against it for 5 seconds.

@@ -97,8 +97,8 @@ func protect(j *bot.Job) {
 		c.noted.chance = chance{wins: true}
 		target := c.firstToHit(foes)
 		if !c.fight(target, foes) {
-			if gate := shutGate(j.Bot); gate != nil && routine.Try(func() { setOpen(j, gate.cell, true) }) == nil {
-				gate.until = 0
+			if gate := shutGate(j.Bot); gate != nil && !isBarred(j.Bot, gate.cell) &&
+				routine.Try(func() { setOpen(j, gate.cell, true) }) == nil {
 				continue
 			}
 			dangerLog.Msg("cannot get to %s at %v", target.Name, target.Position())
