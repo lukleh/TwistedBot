@@ -108,11 +108,20 @@ func (s *soil) toDig(step digStep) (dug []geom.Cell, no noDig) {
 	return dug, noDig{}
 }
 
-// after the step is dug. Its floor is stone when the bot does not see it yet.
+// after the step is dug. Its floor and what is over it are stone when the bot does not see them yet. It looks again when they
+// are open.
 func (s *soil) after(step digStep, dug []geom.Cell) *grid.View {
-	view, floor := s.without(dug...), step.to.Offset(0, -1, 0)
-	if s.At(floor) == blocks.Unseen {
-		view = view.With(map[geom.Cell]*blocks.State{floor: stone})
+	view, hidden := s.without(dug...), map[geom.Cell]*blocks.State{}
+	if floor := step.to.Offset(0, -1, 0); s.At(floor) == blocks.Unseen {
+		hidden[floor] = stone
+	}
+	for _, cell := range dug {
+		if over := cell.Offset(0, 1, 0); view.At(over) == blocks.Unseen {
+			hidden[over] = stone
+		}
+	}
+	if len(hidden) > 0 {
+		view = view.With(hidden)
 	}
 	return view
 }
@@ -128,7 +137,8 @@ type digSearch struct {
 	seeds     []digSeed
 	direction geom.Cell // to go on with
 	bad       map[digStep]bool
-	targets   map[geom.Cell]bool // blocks to get, one is enough; nil for stairs down
+	targets   map[geom.Cell]bool // blocks to get, one is enough; nil for stairs
+	isUp      bool               // stairs up, which stay under the ground
 
 	notes *digNotes // nil when there is no debug log
 }
@@ -139,7 +149,7 @@ type dugCell struct {
 	soil   *soil // with all that was dug on the way there
 	cost   float64
 	steps  int
-	depth  int // below its seed
+	depth  int // below its seed, or above it for stairs up
 	isGoal bool
 }
 
@@ -190,6 +200,9 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 				q.notes.add(here.soil.View, step.from, step.to, noDig{why: "it has not worked before", at: step.to})
 				continue
 			}
+			if q.isUp && !isUnderGround(here.soil.View, step.to) {
+				continue
+			}
 			dug, no := here.soil.toDig(step)
 			if no.isAllowed() && len(dug) > 0 && closesAWay(here.soil.View, dug) {
 				no = noDig{why: wouldClose, at: dug[0]}
@@ -198,8 +211,12 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 				q.notes.add(here.soil.View, step.from, step.to, no)
 				continue
 			}
+			deeper := step.from.Y - step.to.Y
+			if q.isUp {
+				deeper = -deeper
+			}
 			next := &dugCell{step: step, before: here, soil: here.soil, cost: here.cost + 1, steps: here.steps + 1,
-				depth: here.depth + step.from.Y - step.to.Y}
+				depth: here.depth + deeper}
 			if len(dug) > 0 {
 				next.soil = here.soil.in(here.soil.after(step, dug))
 			}

@@ -1826,6 +1826,37 @@ def test_works_under_the_ground_at_night(bot, arena, commander, hill):
     assert arena.health() == 20 and "Traceback" not in bot.log
 
 
+@pytest.mark.alone
+def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp_path):
+    """It is in a hole in the rock, at a height where there is much iron, and sees no ore. On each side there is
+    iron some blocks away, which shows itself only to who digs a level tunnel there."""
+    y = 16
+    arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
+          *(f"fill ~{x} {y} {z} ~{to_x} {y + 1} {to_z} iron_ore" for x, z, to_x, to_z in (
+              (9, 1, 9, 2), (9, -2, 9, -1), (-9, 1, -9, 2), (-9, -2, -9, -1),
+              (1, 9, 2, 9), (-2, 9, -1, 9), (1, -9, 2, -9), (-2, -9, -1, -9))), "time set midnight")
+    options = "--idle", "--memory", str(tmp_path)
+    bot = join(arena, y=y, options=options)  # not before, or it would remember air where the stone is
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+            "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "raw_iron") + held(arena, "iron_ingot") >= 4, 150, "it has found the iron")
+        assert "next: look under the ground for raw_iron" in bot.log
+        assert arena.cell()[1] in (y - 1, y, y + 1), "the tunnel is level"
+        assert held(arena, "torch") < 16, "there is light in it"
+        assert not is_closed_in(arena) and arena.health() == 20
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 air strict")  # the next test clears only the ground
+    file, = tmp_path.glob("*.json")
+    levels = json.loads(file.read_text())["levels"]["overworld"]
+    assert sum(level["ore"] for level in levels) >= 4, levels
+
+
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, options=options)
