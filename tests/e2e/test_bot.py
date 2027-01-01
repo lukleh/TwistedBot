@@ -2660,6 +2660,27 @@ def test_heals_fast_with_steaks(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_cooks_the_chicken_that_it_does_not_eat_raw(arena, commander, morning):
+    """It went hungry and looked for new land with 30 raw chickens, coal and a furnace: they can make ill when raw."""
+    bot = join(arena)
+    try:
+        arena("difficulty easy", f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) <= 13, 60, "it is hungry")
+        arena(f"effect clear {BOT} hunger", *(f"give {BOT} {item}" for item in (
+            "white_bed", "chicken 30", "oak_planks 10", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "furnace", "crafting_table", "coal 5")))
+        grow(arena, (8, 6), (-7, 7), (2, 13))
+        commander.say("live")
+        bot.wait_for("next: smelt at my furnace cooked_chicken 8", 20)
+        wait_until(lambda: food_of(arena) >= 18, 150, lambda: f"it has eaten, its food is {food_of(arena)}")
+        assert "eat cooked_chicken" in bot.log and "eat chicken," not in bot.log
+    finally:
+        arena("difficulty peaceful")
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_cooks_its_meat_beside_other_work(arena, commander, morning):
     """It has raw meat, coal and a furnace. The server cooks a piece in 10 seconds, and the bot works meanwhile.
     Five of seven, as it keeps two to eat meanwhile."""
