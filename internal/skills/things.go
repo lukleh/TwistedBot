@@ -35,9 +35,11 @@ func kindOf(state *blocks.State) string {
 type landmark struct {
 	kind string
 	knownPlace
-	isOwn bool
-	seen  int // game time when the bot has noticed or used it last
-	noWay int // game time until which it leaves it out, because there was no way to it
+	isOwn   bool
+	forWork bool // the bot has placed it only for its own work, so it may take it along again
+	seen    int  // game time when the bot has noticed or used it last
+	noWay   int  // game time until which it leaves it out, because there was no way to it
+	burns   int  // game time until which it leaves the furnace alone, because something burns there that it does not know of
 
 	store *store // of a chest
 }
@@ -116,6 +118,11 @@ func (p *places) hasPlaced(b *bot.Bot, cell geom.Cell) *landmark {
 	return t
 }
 
+// at is what the bot knows there, in the dimension where it is, or nil.
+func (p *places) at(b *bot.Bot, cell geom.Cell) *landmark {
+	return p.things[knownPlace{b.Dimension.Name, cell}]
+}
+
 // all things once, always in the same order.
 func (p *places) all() (out []*landmark) {
 	for at, t := range p.things {
@@ -147,7 +154,7 @@ func nearest(b *bot.Bot, kind string, is func(*landmark) bool) (best *landmark, 
 	return best, ticks, ok
 }
 
-// thingsOf the kind that are not too far, and not those to which there was no way.
+// thingsOf the kind that are not too far, and not those to which there was no way or around which the bot has died.
 func thingsOf(b *bot.Bot, kind string) (out []*landmark) {
 	places := placesOf(b)
 	for _, t := range places.all() {
@@ -155,7 +162,8 @@ func thingsOf(b *bot.Bot, kind string) (out []*landmark) {
 			t.Cell.Vec().Distance(b.Body.Position)*ticksWayHome > mostTicksHome {
 			continue
 		}
-		if places.see(b, t); places.things[t.knownPlace] == t && !t.isLeftOut(b) {
+		if places.see(b, t); places.things[t.knownPlace] == t && !t.isLeftOut(b) &&
+			!(t.isOwn && leavesOut(b, "my "+kind+" at "+t.Cell.String(), t.Cell)) {
 			out = append(out, t)
 		}
 	}

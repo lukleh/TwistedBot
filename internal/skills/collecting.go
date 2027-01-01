@@ -155,6 +155,9 @@ func giveUpDrop(b *bot.Bot, drop *bot.Entity, why *routine.Failed) {
 		ticks = tryAgainTicks
 	}
 	g.drops[drop] = givenUpDrop{b.Ticks + ticks, drop.Position().Cell(), why.Reason == routine.NoPath}
+	stack, _ := drop.Item()
+	logbook.Debug("drop").Text("what", "given up").Int("id", drop.ID).Text("item", stack.Name()).Int("count", stack.Count).
+		Point("at", drop.Position()).Text("why", why.Detail).End()
 }
 
 // isGivenUp is whether the bot has tried to pick it up not long ago, and whether it could not get there.
@@ -186,7 +189,7 @@ func (w wanted) drops(b *bot.Bot) (drops []*bot.Entity, left, outOfReach int) {
 		if !ok || entity.Name != "item" || !w.isItem(stack) { // a frame has an item too
 			continue
 		}
-		if isAlone(b) && isLitter(b, entity.Position()) {
+		if isAlone(b) && (isLitter(b, entity.Position()) || leavesOut(b, "what lies there", entity.Position().Cell())) {
 			continue
 		}
 		is, noPath := isGivenUp(b, entity)

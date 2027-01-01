@@ -198,7 +198,12 @@ func liveOn(j *bot.Job) bool {
 		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
 	}
 	ticks := j.Ticks
-	failed := routine.Try(func() { doStep(j, step) })
+	failed := routine.Try(func() {
+		if goesAway(step) {
+			takeWhatItPlaced(j)
+		}
+		doStep(j, step)
+	})
 	l.hasLooked(b, step.LooksFor, failed == nil)
 	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
@@ -231,7 +236,7 @@ func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 			return made
 		}
 	}
-	question.Table = now.hasWorkshop()
+	question.Table, question.HasTable = now.hasWorkshop(), now.stands[aTable]
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {

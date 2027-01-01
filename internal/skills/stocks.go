@@ -132,7 +132,10 @@ func moreStock(f facts, ahead int) (ways []plan.Way) {
 	least := leastOf(levels)
 	for _, s := range stocks() {
 		if level, isUseful := levels[s.get]; isUseful && level == least+ahead && (s.of == "" || level <= levels[s.of]) {
-			part := max(s.first, min(mostParts*s.first, f.owns(s.names)/usedEvery))
+			part := s.first
+			if ahead < mostAhead { // further on the price of a search would be less than the work, and it would go past ore to look
+				part = max(part, min(mostParts*s.first, f.owns(s.names)/usedEvery))
+			}
 			ways = append(ways, s.how(f, s, min(part, s.room(f)))...)
 		}
 	}
@@ -155,8 +158,9 @@ func levelsOf(f facts) map[string]int {
 
 func leastOf(levels map[string]int) int { return slices.Min(slices.Collect(maps.Values(levels))) }
 
-// lookingForStock is the way to all that the bot does not get here, when it has a lot more of the rest. Nil when there is
-// nothing that it could look for.
+// lookingForStock is the way to all that the bot does not get here, when it has a lot more of the rest. It goes home before it
+// is so far away that it would live as if it had none, and from there to another side. Nil when there is nothing that it
+// could look for, or no way home.
 func lookingForStock(f facts) (way plan.Way) {
 	if f.isFull() {
 		return nil
@@ -169,20 +173,23 @@ func lookingForStock(f facts) (way plan.Way) {
 			way = append(way, step)
 		}
 	}
+	if way != nil && f.isFarOut() {
+		return goingHome(f)
+	}
 	return way
 }
 
-// orHome is that way, or the one home before the bot is so far away that it would live as if it had none. From there it goes
-// to another side.
-func (f facts) orHome(way plan.Way) plan.Way {
+func (f facts) isFarOut() bool { return f.hasHome && f.toHome+ticksToExplore > mostTicksHome }
+
+// goingHome is nil when that did not work just now.
+func goingHome(f facts) plan.Way {
 	step := simpleStep("go home", f.toHome, func(j *bot.Job) {
 		if mine, ok := homeOf(j.Bot); ok {
 			goHome(j, mine)
 		}
 	})
-	step.Leaves = true
-	if !f.hasHome || f.toHome+ticksToExplore <= mostTicksHome || f.refused[step.Key] {
-		return way
+	if step.Leaves = true; f.refused[step.Key] {
+		return nil
 	}
 	return plan.Way{step}
 }

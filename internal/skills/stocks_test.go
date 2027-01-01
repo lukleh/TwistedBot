@@ -418,27 +418,39 @@ func TestGetsTheRestWhenOneThingIsNotHere(t *testing.T) {
 	}
 }
 
-// Farther away it would live as if it had no home. When there is no way there it looks on.
+// Farther away it would live as if it had no home. When there is no way there it works where it is, and only when it has
+// no room for that it goes on.
 func TestGoesHomeBeforeItIsTooFarAway(t *testing.T) {
 	for _, c := range []struct {
-		toHome      int
-		has, refuse bool
-		want        string
-	}{{1000, true, false, "explore"}, {mostTicksHome - 100, true, false, "go home"}, {mostTicksHome - 100, true, true, "explore"},
-		{0, false, false, "explore"}} {
-		for _, freeSlots := range []int{20, 0} { // it looks for meat, or only for new land
+		toHome         int
+		has, refuse    bool
+		looks, hasFull string
+	}{{1000, true, false, "explore", "explore"}, {mostTicksHome - 100, true, false, "go home", "go home"},
+		{mostTicksHome - 100, true, true, "get more logs", "explore"}, {0, false, false, "explore", "explore"}} {
+		for freeSlots, want := range map[int]string{20: c.looks, 0: c.hasFull} {
 			l := newLife(t, withItems(hasEverything, itemCounts{"oak_log": 300, "cobblestone": 64, "coal": 300,
 				"raw_iron": 300, "torch": 300}))
 			l.freeSlots, l.seesMeat, l.refused["go home"] = freeSlots, false, c.refuse
 			l.refused["smelt at my furnace iron_ingot"] = true
+			l.searches["get more meat"] = plan.Search{Failed: 1}
 			if l.toHome = c.toHome; c.has {
 				l.hasHome, l.hasChest = true, true
 			}
-			if got := mustNext(l.nextGoals()).Key; got != c.want {
+			if got := mustNext(l.nextGoals()).Key; got != want {
 				t.Errorf("%v with %d free slots: %q", c, freeSlots, got)
 			}
 		}
 	}
+}
+
+// On a server it went past the iron beside its home to look for meat, as it wanted 23 of it at once.
+func TestTakesTheOreThatIsHereBeforeItLooks(t *testing.T) {
+	l := newLife(t, withItems(hasEverything, itemCounts{"oak_log": 300, "cobblestone": 64, "coal": 300, "raw_iron": 92, "torch": 300}))
+	for _, key := range []string{"smelt at my furnace iron_ingot", "get more logs", "get more coal"} {
+		l.refused[key] = true
+	}
+	l.seesMeat, l.searches["get more meat"] = false, plan.Search{Rested: 900}
+	l.wants(nextOf(l.nextGoals()), "get more raw_iron 8")
 }
 
 // In the morning its chest takes them. It had thrown away 3 stacks at dusk, and then got new ones.

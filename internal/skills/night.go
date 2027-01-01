@@ -107,7 +107,7 @@ func workInMine(j *bot.Job) {
 		return
 	}
 	for _, a := range readyNear(arrivals(b)) {
-		if failed := routine.Try(func() { a.fetch(1).Run(j) }); failed != nil {
+		if failed := routine.Try(func() { a.fetch(0).Run(j) }); failed != nil {
 			livingLog.Msg("%s: %s", a.key, failed.Detail)
 		}
 	}

@@ -40,6 +40,8 @@ type Entity struct {
 	position  geom.Vec
 	seenAt    int      // tick
 	seenIn    geom.Vec // the position then
+	fallsTill int      // tick; what falls out of a block of the bot's own, and that it has not seen. 0 for all others
+	isTold    bool     // the debug log has it
 }
 
 func (e *Entity) IsPlayer() bool { return e.Name == "player" }
