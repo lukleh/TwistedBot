@@ -14,8 +14,8 @@ import (
 )
 
 // Which logs are a tree that has grown: the walls of a house are made of logs too. There is no way to be sure, so the bot
-// rather leaves a tree alone: one that touches another tree or a house, and one with long branches. In the forests of
-// the official server most of the wood is left, in the least kind two thirds.
+// rather leaves a tree alone: one that touches a house, and one with long branches. Trees that touch each other are trees
+// when each of their trunks ends under leaves that have grown there, and no log lies between them.
 
 const mostRemembered = 20000 // logs, that is hundreds of trees
 
@@ -188,7 +188,7 @@ func treeAt(view *grid.View, start geom.Cell, logs map[int]bool, known grid.Plac
 	first := view.At(start)
 	leaves, hasLeaves := []string{}, false
 	isWhole, isKnown := true, true
-	leavesAbove := map[string]bool{}
+	leavesAbove := map[geom.Cell]string{}
 	onGround := map[geom.Cell]bool{}
 	seen[start] = true
 	t.logs = []geom.Cell{start}
@@ -210,7 +210,7 @@ func treeAt(view *grid.View, start geom.Cell, logs map[int]bool, known grid.Plac
 					t.logs = append(t.logs, near)
 				}
 			case near == cell.Offset(0, 1, 0) && isGrownLeaf(state):
-				leavesAbove[state.Name] = true
+				leavesAbove[cell] = state.Name
 			case near == cell.Offset(0, -1, 0) && len(state.Collision) > 0 && !strings.HasSuffix(state.Name, "_leaves"):
 				onGround[cell] = true
 			}
@@ -224,23 +224,32 @@ func treeAt(view *grid.View, start geom.Cell, logs map[int]bool, known grid.Plac
 		return t, true
 	}
 	leaves = leavesOf(first.Name, len(t.logs))
-	for _, name := range leaves {
-		hasLeaves = hasLeaves || leavesAbove[name]
+	for _, name := range leavesAbove {
+		hasLeaves = hasLeaves || slices.Contains(leaves, name)
 	}
-	if !isWhole || !hasLeaves || !isOneTrunk(onGround) {
+	trunks := trunksOf(onGround)
+	if !isWhole || !hasLeaves || len(trunks) == 0 {
 		return t, false
 	}
 	inColumn := map[geom.Cell]bool{}
-	for cell := range onGround {
-		if !isUpright(view, cell) {
-			return t, false
+	for _, trunk := range trunks {
+		isUnderLeaves := false
+		for _, cell := range trunk {
+			if !isUpright(view, cell) {
+				return t, false
+			}
+			for ; logs[view.At(cell).ID] && isUpright(view, cell); cell.Y++ {
+				inColumn[cell] = true
+			}
+			isUnderLeaves = isUnderLeaves || slices.Contains(leaves, leavesAbove[cell.Offset(0, -1, 0)])
 		}
-		for ; logs[view.At(cell).ID] && isUpright(view, cell); cell.Y++ {
-			inColumn[cell] = true
+		if !isThin(trunk) || len(trunks) > 1 && !isUnderLeaves { // a post of a house has none that have grown there
+			return t, false
 		}
 	}
 	for _, cell := range t.logs {
-		if !inColumn[cell] && !isNearLeaves(view, cell, leaves) {
+		isBeam := len(trunks) > 1 && !isUpright(view, cell) // it can be of a floor or a bridge from tree to tree
+		if !inColumn[cell] && (isBeam || !isNearLeaves(view, cell, leaves)) {
 			return t, false
 		}
 	}
@@ -258,32 +267,34 @@ func isNearLeaves(view *grid.View, cell geom.Cell, leaves []string) (is bool) {
 	return is
 }
 
-// isOneTrunk is whether the logs on the ground are one trunk, at most two by two. Those that touch each other only with
-// an edge are one too, on a slope.
-func isOneTrunk(onGround map[geom.Cell]bool) bool {
-	low, high := geom.Cell{X: 1 << 40, Z: 1 << 40}, geom.Cell{X: -1 << 40, Z: -1 << 40}
-	var left []geom.Cell
+// trunksOf the logs on the ground. Those that touch each other only with an edge are one too, on a slope.
+func trunksOf(onGround map[geom.Cell]bool) (trunks [][]geom.Cell) {
+	seen := map[geom.Cell]bool{}
 	for cell := range onGround {
-		low = geom.Cell{X: min(low.X, cell.X), Z: min(low.Z, cell.Z)}
-		high = geom.Cell{X: max(high.X, cell.X), Z: max(high.Z, cell.Z)}
-		left = append(left, cell)
+		if seen[cell] {
+			continue
+		}
+		seen[cell] = true
+		trunk := []geom.Cell{cell}
+		for i := 0; i < len(trunk); i++ {
+			eachAround(trunk[i], 1, func(near geom.Cell) bool {
+				if onGround[near] && !seen[near] {
+					seen[near] = true
+					trunk = append(trunk, near)
+				}
+				return true
+			})
+		}
+		trunks = append(trunks, trunk)
 	}
-	if len(left) == 0 || high.X-low.X > 1 || high.Z-low.Z > 1 {
-		return false
-	}
-	joined := map[geom.Cell]bool{left[0]: true}
-	for waiting := left[:1:1]; len(waiting) > 0; {
-		cell := waiting[0]
-		waiting = waiting[1:]
-		eachAround(cell, 1, func(near geom.Cell) bool {
-			if onGround[near] && !joined[near] {
-				joined[near] = true
-				waiting = append(waiting, near)
-			}
-			return true
-		})
-	}
-	return len(joined) == len(onGround)
+	return trunks
+}
+
+// isThin is whether the trunk is at most two by two.
+func isThin(trunk []geom.Cell) bool {
+	return !slices.ContainsFunc(trunk, func(a geom.Cell) bool {
+		return slices.ContainsFunc(trunk, func(b geom.Cell) bool { return max(abs(a.X-b.X), abs(a.Z-b.Z)) > 1 })
+	})
 }
 
 // ---- what changes while another thread looks

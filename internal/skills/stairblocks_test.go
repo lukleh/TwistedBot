@@ -117,6 +117,43 @@ func TestKeepsWhatIsBuiltAtTheWay(t *testing.T) {
 	}
 }
 
+// The way from the house to the mine is long, as on the server of the user, where the mine ended 86 blocks away. It gets better as
+// one beside the house does.
+func TestMakesALongWayToItsMineBetter(t *testing.T) {
+	t.Parallel()
+	for home, isGood := range map[int]bool{86: true, 120: true, 200: false} {
+		q, top, bottom := onItsStairs(t, 15)
+		q.livesNear(home)
+		q.has(stairBlock, 30)
+		for range 3 {
+			q.goes(bottom)
+			q.goes(top)
+		}
+		if count := q.stairs(top, 15); isGood && count < 9 || !isGood && count > 0 {
+			t.Error(count, "stairs with the home", home, "blocks away")
+		}
+	}
+}
+
+// It walks down to where it digs on, and has not asked for its mine by name. In an order nothing changes.
+func TestMakesTheWayToTheNextStepBetter(t *testing.T) {
+	t.Parallel()
+	for skill, isGood := range map[string]bool{liveAlone: true, "collect": false} {
+		q, top, bottom := onItsStairs(t, 15)
+		q.livesNear(86)
+		q.has(stairBlock, 30)
+		_, s := newGround(q.Bot, "cobblestone")
+		next := digStep{bottom, bottom.Offset(1, 0, 0)}
+		q.wants(q.ends(bot.Order{Skill: skill, Title: skill, Run: func(j *bot.Job) {
+			s.(*groundSource).dig(j, &groundPlan{steps: []digStep{next}})
+		}}, 6000), "")
+		q.wantsAt(next.to)
+		if count := q.stairs(top, 15); isGood != (count >= 4) || !isGood && count > 0 {
+			t.Error(count, "stairs in", skill)
+		}
+	}
+}
+
 // Where it does not come again it changes nothing, and neither in an order, nor far from its home, where it does not pay.
 func TestLeavesTheStepsWhereItDoesNotComeAgain(t *testing.T) {
 	t.Parallel()
@@ -189,6 +226,30 @@ func TestLaysStairsWhereItDigsDown(t *testing.T) {
 		if count := q.stairs(cellAt(0, 1, 0), 12); isGood && count < 9 || !isGood && count > 0 {
 			t.Error(count, "stairs with the home", home, "blocks away")
 		}
+	}
+}
+
+// In the user's world it came up from the step below, slid with one foot on the stair behind the cell, and the whole search for
+// coal ended: "not at the end of my stairs".
+func TestDigsOnWithOneFootOnAStair(t *testing.T) {
+	t.Parallel()
+	world := meadow()
+	at, below, next := cellAt(0, -5, 0), cellAt(1, -6, 0), cellAt(0, -5, 1)
+	fill(world, -3, -5, 0, 0, -3, 0, "air")
+	fill(world, 1, -6, 0, 1, -3, 0, "air")
+	testworld.Put(world, at.Offset(-1, 0, 0), stairBlock+"[facing=west,half=bottom]")
+	q := openQuarry(t, world, below, "stone_pickaxe")
+	_, s := newGround(q.Bot, "cobblestone")
+	wasOnStair := false
+	outcome := q.ends(bot.Order{Skill: "dig", Title: "dig", Run: func(j *bot.Job) {
+		(&Trip{Goals: []geom.Cell{at}}).Go(j)
+		standStill(j)
+		wasOnStair = standsOn(q.Bot).cell == at.Offset(-1, 0, 0)
+		q.Body.Position = middle(below)
+		s.(*groundSource).digStep(j, digStep{at, next})
+	}}, 600)
+	if outcome.Reason != "" || !isNothing(q.Grid.At(next)) || !wasOnStair {
+		t.Error(outcome, q.Grid.At(next), "was on the stair:", wasOnStair)
 	}
 }
 

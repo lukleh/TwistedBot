@@ -23,12 +23,18 @@ A goal gets only what the goals before it do not need.
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [x] shield, right after the iron pickaxe; a new one when it breaks
-- [ ] bucket, shears, bow and arrows
+- [~] bucket, after the armor, when there is no place for a field without one. It fills it on the way to the field
+- [ ] shears, bow and arrows
 - [~] cooked food: cooking is one more way to it, compared by time with hunting
 - [~] a field with wheat (`internal/skills/growing.go`): near its home, by water or with a bucket. It goes on with other
       work, takes what is ripe when it is around anyway, plants again, bakes bread and puts what is too much into its
       chest. It hunts for its stock only what the field does not give soon. It does not come home for any of it, unless it
       is hungry and that is the nearest food
+- [~] the first seeds come from grass that is worth the way: on average up to 400 ticks for each of the first 4, without which
+      there is no field, and 200 for up to 6 more. The harvest gives the rest. Why it makes no field is once in the log
+- [~] trees near its home (`internal/skills/grove.go`): it takes the saplings that lie within 8 blocks of way where it cuts, and
+      plants them when it is around its home, until 12 trees stand there. What has grown it cuts like any other tree. No
+      propagules, and it does not get saplings back out of its chest
 - [ ] animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
@@ -337,11 +343,11 @@ Hours of the bot on a player's server went into one mountain with little iron.
 - [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
       with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
       it does not go again 8. None on a way in an order, and none beside what somebody has built
-- [x] good ways where it goes again, `goodways.go`. Not counted: what the way is for says how many walks are to come, near its
-      home 30, elsewhere 10, and none in an order, for what it has lost or while it looks for something. Who has made the way does
-      not matter; what somebody has built, and what touches it, stays, and so do walls and rooms of plain earth or stone, which
-      it knows by their shape. At most 20 s of work on one trip, so a way gets better a piece at a time. Not at night under
-      the open sky
+- [x] good ways where it goes again, `goodways.go`. Not counted: what the way is for says how many walks are to come, up to 128
+      blocks from its home 30, elsewhere 10, and none in an order, for what it has lost or while it looks for something. Who has
+      made the way does not matter; what somebody has built, and what touches it, stays, and so do walls and rooms of plain earth
+      or stone, which it knows by their shape. At most 20 s of work on one trip, so a way gets better a piece at a time. Not at
+      night under the open sky
     - stairs of stair blocks and room over the head, `stairs.go`, under the ground or between two walls. It lays them as it
       comes along and behind itself where it digs down. The goal `stairs` only makes the blocks. The less stone is left,
       the more that is worth
