@@ -13,9 +13,9 @@ const (
 )
 
 // CanSprint is whether it is good to sprint with these keys. The server does not check it. Not in water, where the body
-// would swim, and not in a jump, which it makes longer.
+// would swim, and not in a jump, which it makes longer, unless it leaps.
 func (b *Body) CanSprint(view *grid.View, keys Keys, food int) bool {
-	return food > tooHungryToSprint && !keys.Jump && !keys.Sneak && (b.OnGround || b.IsSprinting) && !b.InWater(view)
+	return food > tooHungryToSprint && (!keys.Jump || keys.Leap) && !keys.Sneak && (b.OnGround || b.IsSprinting) && !b.InWater(view)
 }
 
 // Hold are the keys to stay where it is: on a ladder, above the water, and without sliding away on ice.

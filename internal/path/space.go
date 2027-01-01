@@ -520,9 +520,12 @@ func (s *Space) isCornerHarmless(from, to *Place) bool {
 	return true
 }
 
+// IsField is whether the bot spoils it when it comes down on it from a jump.
+func IsField(state *blocks.State) bool { return state.Name == "farmland" }
+
 // SpoilsFarmland is whether the bot falls on a field. To walk on it does no harm, and neither does a jump up to it.
 func SpoilsFarmland(from, to *Place) bool {
-	return to.Block.Name == "farmland" && geom.Gt(from.FloorY-to.FloorY, safeFall)
+	return IsField(to.Block) && geom.Gt(from.FloorY-to.FloorY, safeFall)
 }
 
 // IsDangerBehind is whether the bot would touch something harmful if it went a little too far.

@@ -23,7 +23,8 @@ A goal gets only what the goals before it do not need.
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [ ] shield, bucket, shears, bow and arrows
-- [ ] cooked food, a field with wheat, animals to breed
+- [~] cooked food: cooking is one more way to it, compared by time with hunting
+- [ ] a field with wheat, animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
   further one. Its things it fetches once, its home it never gives up, and ways are only more expensive there (perils.go)
@@ -46,7 +47,12 @@ A goal gets only what the goals before it do not need.
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
-- [ ] cook meat
+- [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and a part at a time, so that
+      it can eat and get well meanwhile. Iron gets another furnace then, when the bot has the stone. Smokers and
+      campfires are not used yet
+- [ ] fetch food that it has left in a furnace more than 64 blocks away when it is hungry and sees no animals
+- [ ] with an empty stomach hunt the animal in sight, and not wait for the meat in the furnace
+- [ ] the bot does not go to new land while meat is in the furnace, so it waits up to 80 s when there is nothing to do near
 - [ ] gather plants, seeds, sugar cane; plant and harvest
 - [ ] shear, milk, breed, fish, trade, open chests that it finds
 
@@ -282,7 +288,8 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [x] the price of that step is the ticks until the bot is at a good height, and for each block of ore the steps until a wall
       shows one, by the height, times the ticks of a step with its tools. Tunnels near there that gave less make it dearer
 - [x] rock that it has seen from a tunnel counts as searched. A new level tunnel starts where most of the rock is still unseen,
-      and 4 blocks or more beside old ones. It ends after 64 steps without ore. Both hold after a restart
+      and 4 blocks or more beside old ones. It goes on with the same tunnel until the rock lets it go no
+      farther. Both hold after a restart
 - [ ] a mine that has ended is used up with all ends of the same tunnels, and stays so. No new stairs run into old ones
 - [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
 - [ ] remembered iron without a known way costs more after each failure
