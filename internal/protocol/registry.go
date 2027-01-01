@@ -15,7 +15,16 @@ type Entry struct {
 }
 
 // The others are not needed yet.
-var neededRegistries = []string{"dimension_type", "chat_type", "world_clock", "damage_type", "enchantment"}
+var neededRegistries = []string{"dimension_type", "chat_type", "world_clock", "damage_type", "enchantment",
+	"worldgen/biome", "instrument"}
+
+// Name in the registry, empty when the server has not sent it.
+func (r Registries) Name(registry string, number int) string {
+	if entries := r[registry]; number >= 0 && number < len(entries) {
+		return entries[number].Name
+	}
+	return ""
+}
 
 // entry returns nothing when the server has not sent it.
 func (r *reader) entry(registry string, number int) (string, any) {

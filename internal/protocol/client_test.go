@@ -324,7 +324,7 @@ func TestTickThatDoesNotWakeUp(t *testing.T) {
 	wait[SetHeldSlot](client)
 }
 
-// The bot does not know what it has missed, so it connects again. But it does not do that forever.
+// The bot plays on without what was in it.
 func TestPacketThatCannotBeDecoded(t *testing.T) {
 	for name, body := range map[string][]byte{
 		"set_health":             {0},
@@ -337,11 +337,6 @@ func TestPacketThatCannotBeDecoded(t *testing.T) {
 		client := server.run(nil)
 		p := server.accept().enterGame(false)
 		p.send(name, body)
-		p.expectEnd()
-		if ending := wait[Disconnected](client); !strings.Contains(ending.Reason, name) || ending.IsFinal {
-			t.Error(ending)
-		}
-		p = server.accept().enterGame(false)
 		p.send(name, body)
 		p.send("system_chat", append(nbtText("still here"), 0))
 		if message := wait[SystemChat](client).Message; message != "still here" {
@@ -393,7 +388,7 @@ func TestBrokenStream(t *testing.T) {
 	client := server.run(nil)
 	for range 3 {
 		p := server.accept().enterGame(false)
-		p.Write([]byte{2, 0xff, 0x7f}) // no packet has this number
+		p.Write([]byte{0xff, 0xff, 0xff, 0xff}) // no packet is so long
 		p.expectEnd()
 		if ending := wait[Disconnected](client); !strings.Contains(ending.Reason, "cannot understand") {
 			t.Error(ending)

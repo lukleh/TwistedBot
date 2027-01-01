@@ -87,6 +87,14 @@ func (r *reader) nameOf(what string, names []string) string {
 	return names[number]
 }
 
+// nameIfKnown is for what does not stop the bot from reading on: empty for a number that is not in the list.
+func (r *reader) nameIfKnown(names []string) string {
+	if number := r.VarInt(); number >= 0 && number < len(names) {
+		return names[number]
+	}
+	return ""
+}
+
 // plain is a name without the space in which all of the game itself are.
 func plain(name string) string { return strings.TrimPrefix(name, "minecraft:") }
 

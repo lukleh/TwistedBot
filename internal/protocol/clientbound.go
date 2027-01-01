@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/lukleh/TwistedBot/internal/gamedata"
@@ -68,17 +69,19 @@ func nameOfEvent(event Event) string { return fmt.Sprintf("%T", event) }
 func readSpawn(r *reader) (dimension Dimension, gameMode int) {
 	kind := r.VarInt()
 	dimension.Name, gameMode = plain(r.String()), r.VarInt()
-	varInt(r)                                  // game mode before
-	boolean(r)                                 // flat world
-	optional(all(text, position))(r)           // last death
-	all(varInt, varInt)(r)                     // rest from portals, level of the sea
-	_, data := r.entry("dimension_type", kind) // the last, so that an error in it is not taken for one in the packet
+	varInt(r)                        // game mode before
+	boolean(r)                       // flat world
+	optional(all(text, position))(r) // last death
+	varInt(r)                        // rest from portals
+	dimension.SeaLevel = r.VarInt()
+	name, data := r.entry("dimension_type", kind) // the last, so that an error in it is not taken for one in the packet
 	properties, _ := data.(map[string]any)
 	lowest, ok := properties["min_y"].(int32)
 	if !ok {
 		r.Fail("dimension %d is not in the registry", kind)
 	}
-	dimension.MinY = int(lowest)
+	dimension.MinY, dimension.Type = int(lowest), name
+	dimension.describe(properties)
 	return dimension, gameMode
 }
 
@@ -217,24 +220,6 @@ func readPlayerChat(r *reader) Event {
 
 // ---- blocks
 
-// skipBiomes: they come like the blocks, one for each. (Older versions had one for 4x4x4 blocks.)
-func skipBiomes(r *wire.Reader) {
-	const biomes = 16 * 16 * 16 // of a section
-	size := int(r.U8())
-	switch {
-	case size == 0:
-		r.VarInt()
-		return
-	case size <= 8:
-		wire.List(r, r.VarInt)
-	case size > 64:
-		r.Fail("biomes with %d bits", size)
-		return
-	}
-	perLong := 64 / size
-	r.Bytes((biomes + perLong - 1) / perLong * 8)
-}
-
 func readLevelChunk(r *reader) Event {
 	x, z := int(r.I32()), int(r.I32())
 	for count := r.VarInt(); count > 0 && r.Err() == nil; count-- { // heights
@@ -242,27 +227,55 @@ func readLevelChunk(r *reader) Event {
 		r.Bytes(r.VarInt() * 8)
 	}
 	chunk := &grid.Chunk{X: x, Z: z, MinY: r.minY}
+	out := LevelChunk{Chunk: chunk}
 	data := wire.NewReader(r.Bytes(r.VarInt()))
 	for data.Remaining() > 0 {
 		data.U16() // number of blocks
 		data.U16() // number of fluids
 		chunk.Sections = append(chunk.Sections, grid.ReadSection(data))
-		skipBiomes(data)
+		biomes, err := readBiomes(data)
+		out.Biomes, out.Wrong = append(out.Biomes, biomes), errors.Join(out.Wrong, err)
 	}
 	if err := data.Err(); err != nil {
 		r.Fail("%v", err)
 	}
-	out := LevelChunk{Chunk: chunk}
+	if r.Err() != nil {
+		return out
+	}
+	// The bot stands still where it has no blocks, and nobody sends the chunk again. So what is wrong from here on costs
+	// only the data and the light.
+	rest := *r
+	rest.Reader = wire.NewReader(r.Rest())
+	out.Wrong = errors.Join(out.Wrong, out.readBesides(&rest))
+	return out
+}
+
+func (c *LevelChunk) readBesides(r *reader) (wrong error) {
 	for count := r.Count(); count > 0 && r.Err() == nil; count-- {
 		xz, y := int(r.U8()), int(r.I16())
-		r.VarInt() // kind
-		if lines, ok := signLines(r.NBT()); ok {
-			out.Signs = append(out.Signs, Sign{geom.Cell{X: x*16 + xz>>4, Y: y, Z: z*16 + xz&15}, lines})
+		cell := geom.Cell{X: c.Chunk.X*16 + xz>>4, Y: y, Z: c.Chunk.Z*16 + xz&15}
+		kind := r.VarInt()
+		data := BlockData{Cell: cell}
+		data.Data, _ = r.NBT().(map[string]any)
+		if kind < 0 || kind >= len(gamedata.BlockEntities) {
+			wrong = errors.Join(wrong, fmt.Errorf("unknown kind of data of a block %d at %v", kind, cell))
+			continue
 		}
+		if r.Err() != nil {
+			break
+		}
+		data.Kind = gamedata.BlockEntities[kind]
+		if lines, ok := signLines(data.Data); ok {
+			c.Signs = append(c.Signs, Sign{cell, lines})
+		}
+		c.Data = append(c.Data, data)
 	}
-	all(text, text, text, text)(r) // which sections have light from the sky or from blocks, and which have none
-	all(list(text), list(text))(r) // the light
-	return out
+	light := readLight(r)
+	if err := r.End(); err != nil {
+		return errors.Join(wrong, err)
+	}
+	c.Light = light
+	return wrong
 }
 
 func readForgetLevelChunk(r *reader) Event {
@@ -288,18 +301,22 @@ func readSectionBlocksUpdate(r *reader) Event {
 	})}
 }
 
+func readBlockData(r *reader, cell geom.Cell) BlockData {
+	out := BlockData{Cell: cell, Kind: r.nameOf("kind of data of a block", gamedata.BlockEntities)}
+	out.Data, _ = r.NBT().(map[string]any)
+	return out
+}
+
 func readBlockEntityData(r *reader) Event {
-	cell := r.Position()
-	r.VarInt() // kind
-	if lines, ok := signLines(r.NBT()); ok {
-		return SignChanged{Sign{cell, lines}}
+	data := readBlockData(r, r.Position())
+	if lines, ok := signLines(data.Data); ok {
+		return SignChanged{Sign{data.Cell, lines}, data}
 	}
-	return nil
+	return BlockDataChanged{data}
 }
 
 // signLines is false for other blocks with data.
-func signLines(tag any) (lines [4]string, ok bool) {
-	data, _ := tag.(map[string]any)
+func signLines(data map[string]any) (lines [4]string, ok bool) {
 	front, ok := data["front_text"].(map[string]any)
 	messages, _ := front["messages"].([]any)
 	for i, message := range messages[:min(len(messages), 4)] {

@@ -327,6 +327,23 @@ func (h *building) takeAwayAll(j *bot.Job) bool {
 	return h.isOver(b)
 }
 
+// leaveWhatGivesNothing when the bot digs it with what it has. It is not a part of the building any more.
+func (h *building) leaveWhatGivesNothing(b *bot.Bot) (left []ownBlock) {
+	tools := append(itemsCarried(b), protocol.Stack{}) // and the hand
+	h.look(b)
+	h.blocks = slices.DeleteFunc(h.blocks, func(own ownBlock) bool {
+		givesSomething := slices.ContainsFunc(tools, func(tool protocol.Stack) bool {
+			_, drops := toolFor(b, b.Grid.At(own.cell), tool)
+			return drops
+		})
+		if !givesSomething {
+			left = append(left, own)
+		}
+		return !givesSomething
+	})
+	return left
+}
+
 // takeOne from where the bot is, or, when something has pushed it out, from where it can reach the block.
 func (h *building) takeOne(j *bot.Job, cell geom.Cell) {
 	b, find := j.Bot, onBlock(cell)

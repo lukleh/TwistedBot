@@ -363,6 +363,11 @@
  "send: block_entity_tag_query": {
   "left_out": "only an operator or creative mode"
  },
+ "send: bundle_item_selected": {
+  "tests": [
+   "test_wire_takes_the_selected_item_from_a_bundle"
+  ]
+ },
  "send: change_difficulty": {
   "left_out": "only an operator or creative mode"
  },
@@ -390,6 +395,11 @@
    "test_respawns_and_continues"
   ]
  },
+ "send: container_button_click": {
+  "tests": [
+   "test_wire_presses_a_button"
+  ]
+ },
  "send: container_click": {
   "tests": [
    "test_drop_inventory"
@@ -401,11 +411,27 @@
    "test_puts_to_a_chest_and_takes"
   ]
  },
+ "send: container_slot_state_changed": {
+  "tests": [
+   "test_wire_sets_a_crafter"
+  ]
+ },
  "send: debug_subscription_request": {
   "left_out": "only an operator or creative mode"
  },
+ "send: edit_book": {
+  "tests": [
+   "test_wire_writes_a_book"
+  ]
+ },
  "send: entity_tag_query": {
   "left_out": "only an operator or creative mode"
+ },
+ "send: interact": {
+  "tests": [
+   "test_wire_feeds_a_cow",
+   "test_wire_uses_the_other_hand_and_sneaks"
+  ]
  },
  "send: jigsaw_generate": {
   "left_out": "only an operator or creative mode"
@@ -416,6 +442,16 @@
  "send: move_player_pos_rot": {
   "tests": [
    "test_go_over_obstacles"
+  ]
+ },
+ "send: move_vehicle": {
+  "tests": [
+   "test_wire_steers_a_boat"
+  ]
+ },
+ "send: paddle_boat": {
+  "tests": [
+   "test_wire_steers_a_boat"
   ]
  },
  "send: player_action": {
@@ -430,7 +466,26 @@
   ]
  },
  "send: player_input": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_wire_all_keys",
+   "test_wire_gets_off_a_boat"
+  ]
+ },
+ "send: rename_item": {
+  "tests": [
+   "test_wire_renames_on_an_anvil"
+  ]
+ },
+ "send: select_trade": {
+  "tests": [
+   "test_wire_trades"
+  ]
+ },
+ "send: set_beacon": {
+  "tests": [
+   "test_wire_sets_a_beacon"
+  ]
  },
  "send: set_carried_item": {
   "tests": [
@@ -457,6 +512,11 @@
  },
  "send: set_test_block": {
   "left_out": "only an operator or creative mode"
+ },
+ "send: sign_update": {
+  "tests": [
+   "test_wire_writes_a_sign"
+  ]
  },
  "send: spectator_action": {
   "left_out": "only an operator or creative mode"
