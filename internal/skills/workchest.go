@@ -101,6 +101,9 @@ func throwAwayHere(j *bot.Job) {
 		routine.Fail(routine.NotFound, "there is no whole stack of it that I do not need")
 	}
 	standStill(j)
+	if comesBack(j.Bot) {
+		routine.Fail(routine.Blocked, "there is no room here to throw it away")
+	}
 	throwTo(j, sidesOfCell[:], slots, thrown)
 	storingLog.Msg("thrown away {%s}", listOf(thrown))
 }
