@@ -355,7 +355,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	for number, name := range names {
 		first, looks := plan.ready()
 		if number >= q.Together && first >= 0 {
-			if quick, done := s.quickOne(names[number:], before, draft.ticks, plan, first); done != nil {
+			if quick, done := s.quickOne(names[number:], before, draft, plan, first); done != nil {
 				plan.For, plan.steps, draft = []string{quick}, done.steps, done
 			}
 			break
@@ -386,14 +386,14 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 }
 
 // quickOne of the goals that the plan has left out is one that can be finished now, in a moment, sooner than the next step
-// of the plan. What is planned must not take longer after it: then it has used something up that the plan needs. Nil when
-// there is none.
-func (s *search[W]) quickOne(names, before []string, ticks int, plan *Plan, first int) (string, *Draft) {
+// of the plan. What is planned must not take longer after it, nor the goals that come before it: then it has used something
+// up that they need. Nil when there is none.
+func (s *search[W]) quickOne(names, before []string, draft *Draft, plan *Plan, first int) (string, *Draft) {
 	if plan.steps[first].Urgent {
 		return "", nil
 	}
 	most := min(quickly, plan.steps[first].Ticks-1)
-	for _, name := range names {
+	for number, name := range names {
 		if s.isEndless(name) {
 			continue
 		}
@@ -412,11 +412,30 @@ func (s *search[W]) quickOne(names, before []string, ticks int, plan *Plan, firs
 				break
 			}
 		}
-		if rest != nil && rest.ticks <= done.ticks+ticks {
+		if rest != nil && rest.ticks <= done.ticks+draft.ticks && !s.takesFrom(names[:number], draft, rest, done.ticks) {
 			return name, done
 		}
 	}
 	return "", nil
+}
+
+// takesFrom is whether one of the goals takes longer after the quick one than after only what is planned. The rest has both,
+// and the ticks are those of the quick one.
+func (s *search[W]) takesFrom(goals []string, draft, rest *Draft, ticks int) bool {
+	for _, name := range goals {
+		if s.isEndless(name) {
+			continue
+		}
+		next := s.reach(draft, name)
+		if next == nil { // there is no way to it now
+			continue
+		}
+		if rest = s.reach(rest, name); rest == nil || rest.ticks > next.ticks+ticks {
+			return true
+		}
+		draft = next
+	}
+	return false
 }
 
 // canAllBeDone is whether no step has to wait.
