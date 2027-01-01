@@ -12,6 +12,7 @@ package plan
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -68,6 +69,7 @@ type Step struct {
 	Elsewhere int                       // how long the bot looks for a place for it when this is none; 0 when all are the same
 	Unseen    bool                      // the bot sees nothing here for which it could do it
 	Search    int                       // the price of looking for it now, in Ticks too; the planner sets it, 0 when it is here
+	Danger    int                       // what the place can cost the bot in its state, in ticks. No part of Ticks, see Question.Safer
 	Urgent    bool                      // the bot looks for it also when it would have to stay for what is under way
 	LooksFor  []string                  // when it is the way to look for something: the keys of the steps that need it
 	Inside    bool                      // the bot can do it without going under the open sky
@@ -166,6 +168,9 @@ type Question struct {
 	Dark     int      // ticks until the morning when it is night, otherwise 0. What is under the open sky waits so long
 	Table    bool     // it can make something at a table without going under the open sky
 	HasTable bool     // one stands here that it can use, so it needs none in its bag
+	// Safer is by how much the danger of later steps falls with each of these goals, in ticks. Empty when there is none.
+	Safer  map[string]int
+	avoids bool // the steps into danger, until one of those goals is reached
 }
 
 // Search is what the bot knows of looking for a step, by the key.
@@ -191,6 +196,7 @@ func (q *Question) priced(step Step) Step {
 	if isHere {
 		return step
 	}
+	step.Danger = 0 // it looks for it over the land, and knows the place only then
 	step.Search = step.Elsewhere / partAtLeast
 	if about.Failed%legsToLook == 0 {
 		step.Search = max(step.Search, min(mostSearch, step.Elsewhere<<min(about.Failed/legsToLook, 9))-about.Rested)
@@ -207,6 +213,7 @@ type Plan struct {
 	Ticks  int
 	Trials int // how many ways it has looked at
 	Tried  []Tried
+	quick  string // the goal that it is for, when that comes before the others because it takes a moment
 	steps  []planned
 	stays  bool
 	isDark bool
@@ -350,8 +357,86 @@ func (p *Plan) looking() Step {
 //
 // Before something that takes longer it does what it can finish in a moment, for any goal: with iron and a table in the bag
 // it makes its pickaxe before it goes for two more logs.
+//
+// When the next step leads into danger, and the bot can first get something that saves more there than it takes, it does that
+// and what else is safe. What goes before that all the same says keepPlace. With nothing of that the danger puts nothing off:
+// it does not get less by waiting.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
-	s := newSearch(ctx, p, w, q)
+	plan := p.makeFor(newSearch(ctx, p, w, q))
+	next, ok := plan.Next()
+	if !ok || next.Danger == 0 && (plan.quick == "" || len(q.Safer) == 0) {
+		return plan
+	}
+	q.avoids = true
+	s, first := newSearch(ctx, p, w, q), plan.quick
+	if next.Danger > 0 {
+		first = s.safer()
+	}
+	if first == "" {
+		return plan
+	}
+	if q.Goals == nil {
+		q.Goals = p.Goals()
+	}
+	before := s.keepPlace(first, q.Goals, next.Danger > 0)
+	if next.Danger == 0 && len(before) == 0 {
+		return plan
+	}
+	before = append(before, first)
+	s.asked.Goals = append(before, slices.DeleteFunc(slices.Clone(q.Goals), func(name string) bool { return slices.Contains(before, name) })...)
+	safe := p.makeFor(s)
+	if _, ok := safe.Next(); !ok && q.Dark == 0 {
+		return plan
+	}
+	safe.Trials += plan.Trials
+	return safe
+}
+
+// safer is the goal that saves the most, less what it takes. Empty when none is worth it. A search takes its whole time here:
+// that the bot has put it off for long does not make it shorter, and after one in vain the next one is hardly worth it.
+func (s *search[W]) safer() (best string) {
+	before, most := s.asked.Searches, 0
+	defer func() { s.asked.Searches = before }()
+	s.asked.Searches = maps.Clone(before)
+	for key, about := range before {
+		about.Rested = 0
+		s.asked.Searches[key] = about
+	}
+	for _, goal := range s.goals {
+		saves := s.asked.Safer[goal.name]
+		if saves <= most {
+			continue
+		}
+		if done := s.reach(newDraft(s.asked), goal.name); done != nil && len(done.steps) > 0 && saves-done.ticks > most {
+			best, most = goal.name, saves-done.ticks
+		}
+	}
+	return best
+}
+
+// keepPlace before this one the goals that the bot can reach safely with what it finds here, but not any more when it has
+// reached this one: they need the same few things. They keep it also when they have to wait for something under way.
+// Otherwise it took two of its three ingots out of the furnace for a sword, and had none for its first iron pickaxe.
+//
+// With quicker also those that take less time than this one. With the first ingot of a full furnace it makes its shield, and
+// does not wait for the eight of its chestplate.
+func (s *search[W]) keepPlace(goal string, names []string, quicker bool) (out []string) {
+	kept := newDraft(s.asked)
+	for _, name := range names[:max(0, slices.Index(names, goal))] {
+		with := s.reach(kept, name)
+		if with == nil || len(with.steps) == len(kept.steps) ||
+			slices.ContainsFunc(with.steps, func(s planned) bool { return s.Search > 0 }) {
+			continue
+		}
+		if after := s.reach(kept, goal); after != nil && (quicker && with.ticks < after.ticks || s.reach(after, name) == nil) {
+			out, kept = append(out, name), with
+		}
+	}
+	return out
+}
+
+func (p *Planner[W]) makeFor(s *search[W]) *Plan {
+	q := s.asked
 	plan := &Plan{stays: q.Stays, isDark: q.Dark > 0, looks: p.looks}
 	draft := newDraft(q)
 	names := q.Goals
@@ -367,7 +452,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 		first, looks := plan.ready()
 		if number >= q.Together && first >= 0 {
 			if quick, done := s.quickOne(names[number:], before, draft, plan, first); done != nil {
-				plan.For, plan.steps, draft = []string{quick}, done.steps, done
+				plan.For, plan.quick, plan.steps, draft = []string{quick}, quick, done.steps, done
 			}
 			break
 		}

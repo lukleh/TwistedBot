@@ -124,6 +124,9 @@ func (l *life) do(step plan.Step) {
 		l.has[what] += step.Count
 	case strings.HasPrefix(step.Key, "get more"):
 		l.has[what] += step.Count
+	case strings.HasPrefix(step.Key, "take out"):
+		l.chest[what] -= step.Count
+		l.has[what] += step.Count
 	default:
 		l.t.Fatalf("what is %v?", step)
 	}

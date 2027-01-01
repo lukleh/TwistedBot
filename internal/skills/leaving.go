@@ -17,10 +17,35 @@ const mostRestUntilAgain = 600 // ticks; what drives it off the same step later 
 
 // underway is the step that the bot does now.
 type underway struct {
-	interruptions int // of the job, when the bot has looked around to plan it
-	unfinished    int // things that must not stay as they are, see unfinished
+	job           *bot.Job
+	isAtWork      bool // or it is a step of the night, in the middle of a need
+	interruptions int  // of the job, when the bot has looked around to plan it
+	unfinished    int  // things that must not stay as they are, see unfinished
 	gives         []plan.Amount
 	gain          float64 // ticks, when it goes for a find
+	leadsToDanger bool
+
+	// How the bot was then.
+	danger int // what that costs it, see condition
+	health float64
+	isWeak bool // hurt, and without food to get well with
+	heals  bool // with what is in its stomach or in its bag
+}
+
+// newUnderway is for the step that the bot chooses next.
+func newUnderway(j *bot.Job) *underway {
+	b := j.Bot
+	return &underway{job: j, isAtWork: j.IsAtWork(), interruptions: j.Interruptions, danger: dangerFor(b), health: b.Status.Health,
+		isWeak: needsFoodToHeal(b), heals: canHeal(b)}
+}
+
+// isWorseNow is whether the bot is so much weaker that another step may be better. How much health is too little depends on
+// the place, so that alone is no reason: it would come back to the same step for nothing.
+func (u *underway) isWorseNow(b *bot.Bot) bool {
+	if needsFoodToHeal(b) && !u.isWeak && (b.Status.Health < u.health || u.heals) { // then only food counts
+		return true
+	}
+	return dangerFor(b) > u.danger+muchWorse // its food is gone, or its armor or its weapon is broken
 }
 
 // unfinished until the returned function is called: the bot does not leave its step meanwhile, as when something that it has
@@ -52,17 +77,25 @@ func mayLeave(j *bot.Job) {
 // whyLeave is empty when the bot goes on with its step. The find is that for which it would leave, if it is for one.
 func whyLeave(j *bot.Job) (why string, v *find) {
 	step := livingOf(j.Bot).step
-	if step == nil || step.unfinished > 0 || !j.IsAtWork() {
+	// A need or an alarm in the middle of it has its own ways.
+	if step == nil || step.unfinished > 0 || j != step.job || j.IsAtWork() != step.isAtWork {
 		return "", nil
 	}
-	// After an alarm the bot is somewhere else, hurt, or has used up what it had.
-	if j.Interruptions > step.interruptions && isOnFirmGround(j.Bot) {
-		return "something has gone before it", nil
+	switch {
+	case step.isWorseNow(j.Bot):
+		why = "I am not as well as when I began"
+	case !step.isAtWork: // what comes in the night is a part of it, and it goes for no find then
+	case j.Interruptions > step.interruptions: // it is somewhere else, or has used up what it had
+		why = "something has gone before it"
+	default:
+		if v = livingOf(j.Bot).finds.comes(j, step); v != nil {
+			why = fmt.Sprintf("%v, %d ticks there and back, and worth %.0f", v, v.ticks, v.worth)
+		}
 	}
-	if v = livingOf(j.Bot).finds.comes(j, step); v != nil && isOnFirmGround(j.Bot) {
-		return fmt.Sprintf("%v, %d ticks there and back, and worth %.0f", v, v.ticks, v.worth), v
+	if why == "" || !isOnFirmGround(j.Bot) {
+		return "", nil
 	}
-	return "", nil
+	return why, v
 }
 
 // isOnFirmGround is whether it can go on from here to anywhere: not on a pillar or a bridge, with a deep fall on two sides.
