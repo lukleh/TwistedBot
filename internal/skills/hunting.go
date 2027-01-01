@@ -404,7 +404,7 @@ func (h *herd) goNearer(j *bot.Job, trip *Trip, animal *bot.Entity, kind *mobKin
 	}).Result()
 	if way == nil {
 		trip.Goals = []geom.Cell{goal}
-		if way = trip.wayToLook(j, here.cell); way == nil {
+		if way, _ = trip.wayToLook(j, here.cell); way == nil {
 			return false
 		}
 		huntingLog.Msg("I do not see a way to the %s, I look from %v", animal.Name, way[len(way)-1])
