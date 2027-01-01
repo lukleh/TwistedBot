@@ -3606,6 +3606,7 @@ def test_gets_food_and_a_bed_of_one_colour(bot, arena, commander, morning):
     """It has the tools and the wood for its hut, so none of that may go into the bed. Of the white sheep there are too
     few."""
     arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with stone_sword",
+          f"item replace entity {BOT} inventory.4 with stone_pickaxe",
           f"item replace entity {BOT} inventory.6 with stone_axe",
           f"item replace entity {BOT} inventory.7 with oak_planks 13",
           f"item replace entity {BOT} inventory.8 with crafting_table")
