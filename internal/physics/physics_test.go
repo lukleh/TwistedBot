@@ -176,6 +176,22 @@ func TestLadder(t *testing.T) {
 	}
 }
 
+// In its hut it jumped within a vine, held on right above the floor, and did not stand on it any more for an hour.
+func TestStandsOnTheFloorWithinAVine(t *testing.T) {
+	for _, feet := range []float64{1, 1.1, 1.5, 3} {
+		g, b := testworld.Flat(), standingAt(0.5, feet, 0.5)
+		fill(g, 1, 1, 0, 1, 6, 0, "stone")
+		fill(g, 0, 1, 0, 0, 6, 0, "vine[east=true]")
+		b.OnGround = false
+		for range 20 {
+			b.Tick(&g.View, b.Hold(&g.View))
+		}
+		if isNear := feet < 1.15; b.OnGround != isNear || !isNear && b.Position.Y < feet-0.2 {
+			t.Errorf("from %v: at %v, on the ground: %v", feet, b.Position, b.OnGround)
+		}
+	}
+}
+
 func TestWater(t *testing.T) {
 	g, b := testworld.New(2, ""), New(geom.Vec{X: 0.5, Z: 0.5})
 	fill(g, -5, -10, -5, 5, 10, 5, "water[level=0]")
