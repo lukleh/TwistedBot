@@ -92,19 +92,20 @@ func worthOf(b *bot.Bot, item string) float64 {
 	return ticks * m.needs / (m.needs + m.has(b.Inventory.Counts()))
 }
 
-// itsNearest table or furnace outside of its home where nothing is going on. At night it goes out to none.
-func itsNearest(b *bot.Bot, kind string) (t *landmark, ticks int, ok bool) {
+// itsNearest table or furnace outside of its home where nothing is going on. At night it goes out to none. The one in a home
+// that is not whole it uses too.
+func itsNearest(b *bot.Bot, kind string, is func(*landmark) bool) (t *landmark, ticks int, ok bool) {
 	mine, hasHome := homeOf(b)
 	isNight := isAlone(b) && isTimeToGoIn(b)
 	return nearest(b, kind, func(t *landmark) bool {
-		return t.isOwn && !(hasHome && mine.isPartOf(t.Cell)) && !isBusyAt(b, t.Cell) &&
+		return t.isOwn && is(t) && !(hasHome && mine.isPartOf(t.Cell)) && !isBusyAt(b, t.Cell) &&
 			!(isNight && !isUnderGround(&b.Grid.View, t.Cell))
 	})
 }
 
 // standsHere is the one that the bot uses, because the way to it is shorter than what a new one costs.
 func standsHere(b *bot.Bot, kind string) (*landmark, bool) {
-	t, ticks, ok := itsNearest(b, kind)
+	t, ticks, ok := itsNearest(b, kind, func(*landmark) bool { return true })
 	return t, ok && ticks <= nearHome*ticksWayHome && float64(ticks) <= ticksForNew+worthOf(b, kind)
 }
 
@@ -136,34 +137,53 @@ func goesAway(step plan.Step) bool {
 	})
 }
 
-// takeWhatItPlaced here along, when the bot has no other of it and it is worth the time.
+func hasFreeSlot(b *bot.Bot) bool {
+	return slices.ContainsFunc(b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot], protocol.Stack.IsEmpty)
+}
+
+// takeWhatItPlaced for its work along, when the bot has no other of it and it is worth the time. What belongs to its home, or
+// what somebody has told it to place, stays.
 func takeWhatItPlaced(j *bot.Job) {
 	b := j.Bot
-	hasRoom := slices.ContainsFunc(b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot], protocol.Stack.IsEmpty)
 	for _, kind := range []string{aTable, aFurnace} {
-		if !hasRoom || b.Inventory.Counts()[kind] > 0 || housingOf(b).isClosedIn(b) {
+		if !hasFreeSlot(b) || b.Inventory.Counts()[kind] > 0 || housingOf(b).isClosedIn(b) {
 			continue
 		}
-		t, ticks, ok := itsNearest(b, kind)
+		t, ticks, ok := itsNearest(b, kind, func(t *landmark) bool { return t.forWork })
 		if !ok || ticks > takesAlongFrom*ticksWayHome || worthOf(b, kind) <= float64(ticksToTake+ticks) || !isDroppedWith(b, b.Grid.At(t.Cell)) {
 			continue
 		}
-		if failed := routine.Try(func() { takeAway(j, t.Cell, isNamed(kind)) }); failed != nil {
-			livingLog.Msg("I leave my %s at %v: %s", kind, t.Cell, failed.Detail)
+		if !t.takeAlong(j) {
 			t.leaveOut(b)
 		}
 	}
+}
+
+// takeAlong with what is in it. While something burns there, or without room for it, it stays.
+func (t *landmark) takeAlong(j *bot.Job) (isDone bool) {
+	failed := routine.Try(func() {
+		if t.kind == aFurnace && !clearOut(j, t.Cell) {
+			routine.Fail(routine.Blocked, "something burns in it")
+		}
+		if !hasFreeSlot(j.Bot) { // it could be that not all came out
+			routine.Fail(routine.Refused, "I have no room for it")
+		}
+		takeAway(j, t.Cell, isNamed(t.kind))
+	})
+	if failed != nil {
+		livingLog.Msg("I leave my %s at %v: %s", t.kind, t.Cell, failed.Detail)
+	}
+	return failed == nil
 }
 
 // leaveOrTake what the bot has just used. In its home, its closed hut and its way nothing stays. Alone it takes the rest along
 // before it goes away, see liveOn; after an order it does that at once.
 func leaveOrTake(j *bot.Job, cell geom.Cell) {
 	b := j.Bot
-	mine, hasHome := homeOf(b)
-	if name := b.Grid.At(cell).Name; hasHome && mine.isPartOf(cell) || housingOf(b).isClosedIn(b) || isInTheWay(&b.Grid.View, cell) {
-		if failed := routine.Try(func() { takeAway(j, cell, isNamed(name)) }); failed != nil {
-			livingLog.Msg("I leave my %s at %v: %s", name, cell, failed.Detail)
-		}
+	mine, t := placesOf(b).home, placesOf(b).at(b, cell)
+	isAtHome := mine != nil && mine.Dimension == b.Dimension.Name && mine.isPartOf(cell)
+	if t != nil && t.forWork && (isAtHome || housingOf(b).isClosedIn(b) || isInTheWay(&b.Grid.View, cell)) {
+		t.takeAlong(j)
 	} else if !isAlone(b) {
 		takeWhatItPlaced(j)
 	}
@@ -192,7 +212,7 @@ func craftAtTable(item string, count int) bot.Order {
 			makePlanks(j, planksOfLog)
 			craft(j, plan.Table, 1, nil)
 		}
-		cell := placeOwn(j, plan.Table)
+		cell := placeForWork(j, plan.Table)
 		failed := routine.Try(func() { craft(j, item, count, &cell) })
 		leaveOrTake(j, cell)
 		if failed != nil {
@@ -225,6 +245,15 @@ func placeOwn(j *bot.Job, item string) geom.Cell {
 	}
 	place(j, item, cell)
 	placesOf(j.Bot).hasPlaced(j.Bot, cell)
+	return cell
+}
+
+// placeForWork is to place a table or a furnace that nobody else has asked for.
+func placeForWork(j *bot.Job, item string) geom.Cell {
+	cell := placeOwn(j, item)
+	if t := placesOf(j.Bot).at(j.Bot, cell); t != nil {
+		t.forWork = true
+	}
 	return cell
 }
 
@@ -435,7 +464,7 @@ func smeltAtFurnace(result string, count int) bot.Order {
 		_, stands := standsHere(b, aFurnace)
 		furnaces := 0
 		if !stands {
-			if mine, isHome := bringsHome(j); isHome && !isInUse(b, mine.furnace()) {
+			if mine, isHome := bringsHome(j); isHome && !isInUse(b, mine.furnace()) && clearOut(j, mine.furnace()) {
 				loadOne(j, mine.furnace(), result, min(all, max(needed, mostInOne)))
 				return
 			} else if isHome { // not a house full of them
@@ -495,21 +524,42 @@ func moreFurnaces(j *bot.Job, count int) {
 	}
 }
 
-// loadNext furnace that stands here, or a new one.
+// loadNext furnace that stands here, or a new one. What is ready in it the bot takes before. Where something still burns it
+// goes on to another.
 func loadNext(j *bot.Job, result string, count int) {
-	if t, ok := standsHere(j.Bot, aFurnace); ok {
-		t.use(j, func() { loadOne(j, t.Cell, result, count) })
-		return
+	for t, ok := standsHere(j.Bot, aFurnace); ok; t, ok = standsHere(j.Bot, aFurnace) {
+		isFree := false
+		t.use(j, func() {
+			if isFree = clearOut(j, t.Cell); isFree {
+				loadOne(j, t.Cell, result, count)
+			}
+		})
+		if isFree {
+			return
+		}
 	}
-	loadOne(j, placeOwn(j, aFurnace), result, count)
+	moreFurnaces(j, 1)
+	loadOne(j, placeForWork(j, aFurnace), result, count)
 }
 
-// loadOne furnace. What is ready in it the bot takes before.
-func loadOne(j *bot.Job, cell geom.Cell, result string, count int) {
+// clearOut takes what is ready in its furnace, also what the bot has forgotten. False while something still burns there. Of
+// what it does not know it looks again only after some time.
+func clearOut(j *bot.Job, cell geom.Cell) (isFree bool) {
 	b := j.Bot
 	if s := startedAt(b, cell); s != nil {
 		takeReady(j, s)
+		return startedAt(b, cell) == nil
 	}
+	_, isBusy := emptyFurnace(j, cell)
+	if t := placesOf(b).at(b, cell); isBusy && t != nil {
+		t.burns = b.GameTime + mostInOne*smeltingTicks
+	}
+	return !isBusy
+}
+
+// loadOne furnace, which is empty.
+func loadOne(j *bot.Job, cell geom.Cell, result string, count int) {
+	b := j.Bot
 	item, fuel, burns, count := toSmelt(b.Inventory, smelted()[result], count)
 	if count == 0 {
 		routine.Fail(routine.Missing, "I have no more to make %s of, or no fuel", result)
@@ -545,14 +595,12 @@ func toSmelt(inventory *bot.Inventory, from []string, count int) (item, fuel str
 
 // fetchSmelted takes what is done, and then the furnace too when that is worth it.
 func fetchSmelted(j *bot.Job, s *started) {
-	isHome := comesHomeFor(j, s.cell)
+	comesHomeFor(j, s.cell)
 	results := takeReady(j, s)
 	if startedAt(j.Bot, s.cell) != nil { // not all of it
 		return
 	}
-	if t := placesOf(j.Bot).things[knownPlace{s.dimension, s.cell}]; t != nil && t.isOwn && !isHome {
-		leaveOrTake(j, s.cell)
-	}
+	leaveOrTake(j, s.cell)
 	if results == 0 {
 		routine.Fail(routine.NotFound, "there is no %s any more", s.what)
 	}
@@ -577,13 +625,10 @@ func takeReady(j *bot.Job, s *started) (results int) {
 }
 
 // comesHomeFor the furnace in the house: through the door, and it is closed behind the bot.
-func comesHomeFor(j *bot.Job, cell geom.Cell) bool {
-	mine, ok := homeOf(j.Bot)
-	if ok && mine.furnace() == cell {
+func comesHomeFor(j *bot.Job, cell geom.Cell) {
+	if mine, ok := homeOf(j.Bot); ok && mine.furnace() == cell {
 		bringsHome(j)
-		return true
 	}
-	return false
 }
 
 // ---- getting

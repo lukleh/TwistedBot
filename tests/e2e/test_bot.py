@@ -2615,14 +2615,37 @@ def test_fills_its_furnaces_and_leaves_them(arena, commander, morning):
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 30", "dirt 24", "stone_sword", "stone_axe", "stick 8",
-            "torch 16", "oak_log 32", "cobblestone 64", "raw_iron 40", "coal 12")), "time set 10000")  # too late for a house
-        commander.say("live")
+            "torch 16", "oak_log 32", "cobblestone 64", "raw_iron 40", "coal 12")),
+              "time set 10000")
+        commander.say("live")  # it is too late for a house
         wait_until(lambda: held(arena, "iron_pickaxe") == 1, 120, "it has its pickaxe")
         begun = bot.count("is under way for")
         assert begun >= 2, "it uses more than one furnace"
         assert held(arena, "raw_iron") == 0 and bot.count("next: craft crafting_table") == 1
         if not bot.count("my home is at"):
             assert (takes_away(arena, "crafting_table"), takes_away(arena, "furnace")) == (1, begun)
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_takes_its_furnace_along_only_when_it_is_empty(arena, commander, morning):
+    """It has no stone for another one, so it takes it with it. It broke it once with the ingots still in it."""
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 30", "dirt 24", "stone_sword", "stone_axe", "stone_pickaxe",
+            "stick 8", "torch 16", "oak_log 32", "furnace", "crafting_table", "raw_iron 9", "coal 12")),
+              "time set 10000")
+        commander.say("live")
+        wait_until(lambda: held(arena, "furnace") == 0, 30, "its furnace stands there")
+        wait_until(lambda: held(arena, "furnace") == 1, 150, "it has taken it along")
+        lying = arena('execute as @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}] run data get entity @s Pos')
+        made = {"iron_pickaxe": 3, "iron_sword": 2, "iron_axe": 3, "iron_helmet": 5, "iron_boots": 4,
+                "bucket": 3, "shield": 1}
+        iron = held(arena, "iron_ingot") + sum(each * held(arena, item) for item, each in made.items())
+        assert iron == 9, f"it has lost some, {lying}"
     finally:
         print(bot.log)
         bot.stop()

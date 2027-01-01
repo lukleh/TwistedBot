@@ -35,9 +35,11 @@ func kindOf(state *blocks.State) string {
 type landmark struct {
 	kind string
 	knownPlace
-	isOwn bool
-	seen  int // game time when the bot has noticed or used it last
-	noWay int // game time until which it leaves it out, because there was no way to it
+	isOwn   bool
+	forWork bool // the bot has placed it only for its own work, so it may take it along again
+	seen    int  // game time when the bot has noticed or used it last
+	noWay   int  // game time until which it leaves it out, because there was no way to it
+	burns   int  // game time until which it leaves the furnace alone, because something burns there that it does not know of
 
 	store *store // of a chest
 }
@@ -114,6 +116,11 @@ func (p *places) hasPlaced(b *bot.Bot, cell geom.Cell) *landmark {
 		t.isOwn, t.seen = true, b.GameTime
 	}
 	return t
+}
+
+// at is what the bot knows there, in the dimension where it is, or nil.
+func (p *places) at(b *bot.Bot, cell geom.Cell) *landmark {
+	return p.things[knownPlace{b.Dimension.Name, cell}]
 }
 
 // all things once, always in the same order.

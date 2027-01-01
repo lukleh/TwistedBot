@@ -272,8 +272,7 @@ func TestTakesItsTableOnlyWhenItGoesAway(t *testing.T) {
 	for _, next := range []string{"throw away earth and stone", "craft at my table furnace", "go far"} {
 		s := atBench(t, testworld.New(2, "sand"), map[string]int{"oak_log": 3, "stone_axe": 1})
 		cell := cellAt(3, 1, 0)
-		testworld.Put(s.Grid, cell, aTable)
-		placesOf(s.Bot).hasPlaced(s.Bot, cell)
+		s.standsAt(cell, aTable)
 		Living(s.Bot)
 		looksInVain(s.Bot, "logs")
 		livingOf(s.Bot).planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
@@ -320,8 +319,7 @@ func TestTakesWhatIsInTheFurnaceBeforeItUsesIt(t *testing.T) {
 	for _, isKnown := range []bool{true, false} {
 		s := atBench(t, testworld.New(2, "stone"), map[string]int{"raw_iron": 3, "coal": 3, "cobblestone": 20, "stone_pickaxe": 1})
 		cell := cellAt(3, 1, 0)
-		testworld.Put(s.Grid, cell, aFurnace)
-		placesOf(s.Bot).hasPlaced(s.Bot, cell)
+		s.standsAt(cell, aFurnace)
 		s.furnaces[cell] = &fire{slots: [3]protocol.Stack{resultSlot: things("iron_ingot", 5)}}
 		if isKnown {
 			underWayOf(s.Bot).add(s.Bot, inFurnace("iron_ingot", 5, cell, s.GameTime))
@@ -330,6 +328,109 @@ func TestTakesWhatIsInTheFurnaceBeforeItUsesIt(t *testing.T) {
 		if s.held("iron_ingot") != 5 || s.inFire() != 3 || s.placed(aFurnace) != 1 || len(underWayOf(s.Bot).all) != 1 {
 			t.Errorf("known %v: %v, %d in the furnace, %v", isKnown, s.Inventory.Counts(), s.inFire(), underWayOf(s.Bot).all)
 		}
+	}
+}
+
+// standsAt is one that it has placed there for its work.
+func (y *lot) standsAt(cell geom.Cell, kind string) *landmark {
+	testworld.Put(y.Grid, cell, kind)
+	t := placesOf(y.Bot).hasPlaced(y.Bot, cell)
+	t.forWork = true
+	return t
+}
+
+// goesFar is the only thing that there is to do for it alone. It returns whether it has gone.
+func (s *bench) goesFar(next string) bool {
+	Living(s.Bot)
+	livingOf(s.Bot).planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+	done := false
+	livingOf(s.Bot).planner.Goal("next", func(facts) []plan.Way {
+		if done {
+			return isReached
+		}
+		return []plan.Way{{simpleStep(next, 10, func(*bot.Job) { done = true })}}
+	})
+	s.Obey("live")
+	for range 400 {
+		s.tick()
+	}
+	return done
+}
+
+// It once broke a furnace with five ingots in it, as they were ready and nobody had got them. What burns in it is of no
+// less worth, and it may have forgotten what there is.
+func TestTakesNoFurnaceWithSomethingInIt(t *testing.T) {
+	full := [3]protocol.Stack{resultSlot: things("iron_ingot", 5)}
+	burning := [3]protocol.Stack{things("raw_iron", 30), things("coal", 4), things("iron_ingot", 5)}
+	for name, c := range map[string]struct {
+		slots   [3]protocol.Stack
+		isKnown bool
+		isAlone bool
+	}{"ready": {full, true, true}, "forgotten": {full, false, true}, "after an order": {full, true, false}, "forgotten, and it burns": {burning, false, true}} {
+		s := atBench(t, testworld.New(2, "stone"), map[string]int{"stone_pickaxe": 1, "iron_ingot": 3, "stick": 2, "oak_log": 5})
+		cell := cellAt(3, 1, 0)
+		s.standsAt(cell, aFurnace)
+		s.furnaces[cell] = &fire{slots: c.slots, started: s.GameTime}
+		if c.isKnown {
+			underWayOf(s.Bot).add(s.Bot, inFurnace("iron_ingot", 5, cell, s.GameTime))
+		}
+		if c.isAlone {
+			if !s.goesFar("go far") {
+				t.Error(name, "it does not go")
+			}
+		} else {
+			s.standsAt(cellAt(0, 1, 3), aTable)
+			s.does(craftAtTable("iron_pickaxe", 1))
+		}
+		got, isThere := s.held("iron_ingot")-choiceOf(c.isAlone, 3, 0), s.Grid.At(cell).Name == aFurnace
+		if burns := c.slots[inputSlot].Count > 0; got != 5 || isThere != burns || s.held(aFurnace) != choiceOf(burns, 0, 1) || len(underWayOf(s.Bot).all) > 0 {
+			t.Errorf("%s: %d ingots, it stands %v, %v, %v", name, got, isThere, s.Inventory.Counts(), underWayOf(s.Bot).all)
+		}
+	}
+}
+
+// What the commander wants to stand there is not the bot's to take, however dear a table is.
+func TestLeavesTheTableThatItWasToldToPlace(t *testing.T) {
+	s := atBench(t, testworld.New(2, "stone"), map[string]int{aTable: 1, "stick": 4, "cobblestone": 3})
+	s.does(PlaceNear(aTable))
+	s.does(craftAtTable("stone_pickaxe", 1))
+	if s.placed(aTable) != 1 || len(s.broken) > 0 || s.held("stone_pickaxe") != 1 {
+		t.Errorf("%d tables, %v, broken %v", s.placed(aTable), s.Inventory.Counts(), s.broken)
+	}
+}
+
+// A creeper has made a hole in its house. Its table and furnace are still those of the house, which it mends next.
+func TestLeavesTheFurnitureOfItsBrokenHouse(t *testing.T) {
+	y, h, _ := furnished(t, func(h home, cell geom.Cell) bool { return cell == h.at(2, 1) })
+	for slot := range y.Inventory.Slots {
+		y.Inventory.Slots[slot] = protocol.Stack{}
+	}
+	y.Inventory.Slots[bot.MainSlot] = things("stone_pickaxe", 1)
+	if _, ok := homeOf(y.Bot); ok {
+		t.Fatal("it is whole")
+	}
+	y.wantsEnd(bot.Order{Skill: "go", Title: "go", Run: func(j *bot.Job) { goHome(j, *placesOf(y.Bot).home) }}, "", "")
+	if stands := standingHere(y.Bot); !stands[aTable] || !stands[aFurnace] {
+		t.Error("it makes others beside them", stands)
+	}
+	y.ends(bot.Order{Skill: "go", Title: "go", Run: takeWhatItPlaced}, 600)
+	for _, cell := range []geom.Cell{h.table(), h.furnace()} { // it has used them
+		y.ends(bot.Order{Skill: "leave", Title: "leave", Run: func(j *bot.Job) { leaveOrTake(j, cell) }}, 600)
+	}
+	if table, furnace := y.Grid.At(h.table()).Name, y.Grid.At(h.furnace()).Name; table != aTable || furnace != aFurnace || len(y.broken) > 0 {
+		t.Error(table, furnace, y.broken)
+	}
+}
+
+// Something of somebody burns there, or the bot does not know any more what. It makes its iron in another one at once.
+func TestUsesAnotherFurnaceWhenItsOwnBurns(t *testing.T) {
+	s := atBench(t, testworld.New(2, "stone"), map[string]int{aFurnace: 1, "cobblestone": 64, "raw_iron": 3, "coal": 3, "stone_pickaxe": 1})
+	cell := cellAt(3, 1, 0)
+	s.standsAt(cell, aFurnace)
+	s.furnaces[cell] = &fire{slots: [3]protocol.Stack{things("raw_iron", 60), things("coal", 8)}, started: s.GameTime}
+	s.does(smeltAtFurnace("iron_ingot", 3))
+	if s.placed(aFurnace) != 2 || s.held("raw_iron") != 0 || standingHere(s.Bot)[aFurnace] || s.furnaces[cell].slots[inputSlot].Count < 58 {
+		t.Errorf("%d furnaces, %v, %v", s.placed(aFurnace), s.Inventory.Counts(), standingHere(s.Bot))
 	}
 }
 
@@ -365,8 +466,7 @@ func TestLeavesNothingInItsWay(t *testing.T) {
 func TestLeavesNothingInItsClosedHut(t *testing.T) {
 	s := atBench(t, testworld.New(2, "stone"), map[string]int{"cobblestone": 64, "oak_log": 9, "stone_pickaxe": 1})
 	cell := cellAt(2, 1, 0)
-	testworld.Put(s.Grid, cell, aTable)
-	placesOf(s.Bot).hasPlaced(s.Bot, cell)
+	s.standsAt(cell, aTable)
 	hut := newBuilding(s.Bot, roomPlan(cellAt(0, 1, 0), geom.Cell{X: 1}))
 	for _, part := range hut.plan.parts {
 		if !part.isInner {
@@ -383,15 +483,14 @@ func TestLeavesNothingInItsClosedHut(t *testing.T) {
 	}
 }
 
-// Its furnace at home is in use, so it places another one in the house. That does not stay there.
+// It has placed another table in the house. That does not stay there.
 func TestLeavesNothingInItsHouse(t *testing.T) {
 	y, mine := inNewHome(t, map[string]int{"cobblestone": 64, "stone_pickaxe": 1})
 	cell := mine.otherHalf() // in nobody's way, but a chest comes there
-	testworld.Put(y.Grid, cell, aFurnace)
-	placesOf(y.Bot).hasPlaced(y.Bot, cell)
+	y.standsAt(cell, aTable)
 	y.wantsEnd(bot.Order{Skill: "leave", Title: "leave", Run: func(j *bot.Job) { leaveOrTake(j, cell) }}, "", "")
-	if y.Grid.At(cell).Name == aFurnace || y.Grid.At(mine.furnace()).Name != aFurnace {
-		t.Error("in the house:", y.Grid.At(cell).Name, y.Grid.At(mine.furnace()).Name)
+	if y.Grid.At(cell).Name == aTable || y.Grid.At(mine.table()).Name != aTable {
+		t.Error("in the house:", y.Grid.At(cell).Name, y.Grid.At(mine.table()).Name)
 	}
 }
 
@@ -458,6 +557,31 @@ func TestWaitsOnlyForWhatItNeeds(t *testing.T) {
 	}
 }
 
+// The nearest one is not always the one that it can use: it has just not got there, or it is night and only the other one is
+// in its mine.
+func TestFetchesFromAnotherFurnaceWhenItCannotUseTheNearest(t *testing.T) {
+	for name, c := range map[string]struct {
+		refused string
+		dark    int
+		want    string
+	}{"both": {"", 0, "near"}, "refused": {"near", 0, "far"}, "night": {"", 9000, "far"}, "both of them": {"far", 9000, ""}} {
+		l := newLife(t, forIron)
+		l.smelts(8, 50, 0)
+		far := l.underWay[0]
+		l.underWay[0].key = "fetch near"
+		far.key, far.way, far.isIn = "fetch far", 90, true
+		l.underWay = append(l.underWay, far)
+		if c.refused != "" {
+			l.refused = map[string]bool{"fetch " + c.refused: true}
+		}
+		l.isInMine, l.isLate = true, c.dark > 0
+		step, ok := l.ask(plan.Question{Goals: []string{"iron pickaxe"}, Together: 99, Dark: c.dark}).Next()
+		if isFetch := strings.HasPrefix(step.Key, "fetch "); c.want != "" && step.Key != "fetch "+c.want || c.want == "" && ok && isFetch {
+			t.Errorf("%s: %v %v", name, step, ok)
+		}
+	}
+}
+
 // Ten furnaces that are alike do not make the search long.
 func TestManyFurnacesDoNotSlowDownThePlan(t *testing.T) {
 	l := newLife(t, forIron)
@@ -484,8 +608,7 @@ func TestRemembersItsWorkshop(t *testing.T) {
 	s := atBench(t, testworld.New(2, "stone"), map[string]int{"cobblestone": 64, "oak_log": 9})
 	table, furnace := cellAt(3, 1, 0), cellAt(3, 1, 2)
 	for cell, kind := range map[geom.Cell]string{table: aTable, furnace: aFurnace} {
-		testworld.Put(s.Grid, cell, kind)
-		placesOf(s.Bot).hasPlaced(s.Bot, cell)
+		s.standsAt(cell, kind)
 	}
 	placesOf(s.Bot).remember(s.Bot, "here", cellAt(0, 1, 0)) // a file without any place is not written
 	underWayOf(s.Bot).add(s.Bot, inFurnace("iron_ingot", 5, furnace, s.GameTime+900))
@@ -496,6 +619,9 @@ func TestRemembersItsWorkshop(t *testing.T) {
 	(&memoryFile{name: file}).load(placesOf(after.Bot))
 	if stands := standingHere(after.Bot); !stands[aTable] || stands[aFurnace] || len(underWayOf(after.Bot).all) != 1 {
 		t.Error("its table stands there, and its furnace is in use", stands, underWayOf(after.Bot).all)
+	}
+	if !placesOf(after.Bot).at(after.Bot, table).forWork {
+		t.Error("it may not take it along any more")
 	}
 	after.waits(1000)
 	if !standingHere(after.Bot)[aFurnace] {

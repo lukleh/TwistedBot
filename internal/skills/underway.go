@@ -106,12 +106,13 @@ func startedAt(b *bot.Bot, cell geom.Cell) *started {
 	return nil
 }
 
-func isInUse(b *bot.Bot, cell geom.Cell) bool { return startedAt(b, cell) != nil }
+// isInUse is whether something is in there, also what is ready.
+func isInUse(b *bot.Bot, cell geom.Cell) bool { return startedAt(b, cell) != nil || isBusyAt(b, cell) }
 
 // isBusyAt is whether something there is not ready yet.
 func isBusyAt(b *bot.Bot, cell geom.Cell) bool {
-	s := startedAt(b, cell)
-	return s != nil && s.ready > b.GameTime
+	s, t := startedAt(b, cell), placesOf(b).at(b, cell)
+	return s != nil && s.ready > b.GameTime || t != nil && t.burns > b.GameTime
 }
 
 // hasToStay is whether something goes on only as long as the bot is near.

@@ -353,6 +353,7 @@ type thingInFile struct {
 	Kind  string       `json:"kind"`
 	At    placeInFile  `json:"at"`
 	IsOwn bool         `json:"own"`
+	Work  bool         `json:"for_work,omitempty"`
 	Seen  int          `json:"seen"`
 	NoWay int          `json:"no_way_until,omitempty"`
 	Chest *storeInFile `json:"chest,omitempty"`
@@ -387,7 +388,7 @@ func (p *places) toJSON() ([]byte, error) {
 		Respawn: (*placeInFile)(p.respawn),
 		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
-		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
+		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Work: t.forWork, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
 			one.Chest = &storeInFile{(*cellInFile)(s.half), s.content, s.isKnown, s.slots, s.free, s.looked}
 			if p.home != nil && t.isOwn && t.Dimension == p.home.Dimension && slices.Contains(t.cells(), p.home.chest()) {
@@ -542,7 +543,7 @@ func (p *places) fromJSON(text []byte) error {
 	}
 	seen := places{}
 	for _, one := range in.Things {
-		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen, noWay: one.NoWay}
+		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, forWork: one.Work, seen: one.Seen, noWay: one.NoWay}
 		if c := one.Chest; c != nil && c.Content != nil {
 			t.store = &store{(*geom.Cell)(c.Half), c.Content, c.IsKnown, c.Slots, c.Free, c.Looked}
 		} else if t.kind == aChest {

@@ -544,23 +544,31 @@ func fromChest(f facts, d *plan.Draft, item string, count int) []plan.Way {
 	return []plan.Way{{step}}
 }
 
-// fetching from where it is the soonest: of some furnaces that are alike the order does not matter.
+// fetching from where it is the soonest: of some furnaces that are alike the order does not matter. One under the open sky
+// can be of no use now, so the soonest of the others is another way.
 func fetching(f facts, d *plan.Draft, item string, count int) []plan.Way {
-	var best plan.Way
-	least := 0
+	var best, inside *plan.Step
 	for _, a := range f.underWay {
 		at := slices.IndexFunc(a.gives, func(g plan.Amount) bool { return g.Item == item && g.Count > 0 })
-		if again, _ := d.Planned(a.key); at < 0 || again > 0 {
+		if again, _ := d.Planned(a.key); at < 0 || again > 0 || f.refused[a.key] {
 			continue
 		}
-		if step := a.part(at, count).step(f); best == nil || step.Ticks < least {
-			best, least = plan.Way{step}, step.Ticks
+		step := a.part(at, count).step(f)
+		if best == nil || step.Ticks < best.Ticks {
+			best = &step
+		}
+		if step.Inside && (inside == nil || step.Ticks < inside.Ticks) {
+			inside = &step
 		}
 	}
 	if best == nil {
 		return nil
 	}
-	return []plan.Way{best}
+	ways := []plan.Way{{*best}}
+	if inside != nil && !best.Inside {
+		ways = append(ways, plan.Way{*inside})
+	}
+	return ways
 }
 
 // part of it is ready sooner than all: three ingots for a pickaxe do not wait for the other ones in the furnace. On those
