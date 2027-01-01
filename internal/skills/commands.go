@@ -13,6 +13,7 @@ import (
 // Basics is the plugin with what the bot does without an order, and with the commands to move it and to ask it.
 func Basics(b *bot.Bot) {
 	b.Idle = Idle(b)
+	watchClicked(b)
 	give := func(verb, help string, order func() bot.Order) {
 		b.Command(bot.Command{Verb: verb, Help: []string{help}, Do: func([]string) { b.Jobs.Give(order()) }})
 	}

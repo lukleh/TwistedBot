@@ -142,7 +142,23 @@ var (
 	ItemComponents    = loaded.ItemComponents  // for each item indexes of what it has from the start
 	EntityValueKinds  = loaded.EntityValueKinds
 	EntityFields      = loaded.EntityFields
+	Bodies            = bodies() // by the name of the kind
 )
+
+// Body is how wide and how high an entity is when it is grown.
+type Body struct{ Width, Height float64 }
+
+func bodies() map[string]Body {
+	var sizes map[string][2]float64
+	if err := json.Unmarshal(data.Bodies, &sizes); err != nil {
+		panic(fmt.Sprintf("the data of the game in the program is broken: %v", err))
+	}
+	out := make(map[string]Body, len(sizes))
+	for name, size := range sizes {
+		out[name] = Body{size[0], size[1]}
+	}
+	return out
+}
 
 func load() (f file) {
 	packed, err := gzip.NewReader(bytes.NewReader(data.Minecraft))
