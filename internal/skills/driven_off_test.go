@@ -25,7 +25,7 @@ func (f *field) tunnel(from, to int) {
 // farBoss is a player who is too far away for the mobs.
 func (f *field) farBoss() *bot.Entity { return f.boss(0.5, 70.5) }
 
-// It runs twice from the same creeper. After that it kills it and steps back from each explosion.
+// It goes for the creeper at once, and steps back from each explosion.
 func TestKillsACreeperInItsWay(t *testing.T) {
 	for _, inTunnel := range []bool{true, false} {
 		for _, x := range []float64{4.5, 5.2, 6.3, 6.9} {
@@ -34,7 +34,7 @@ func TestKillsACreeperInItsWay(t *testing.T) {
 				f.tunnel(-70, 20)
 			}
 			f.has(bot.FirstRowSlot, "iron_sword")
-			_, toBot, left := f.creepers(1500, f.farBoss(), geom.Vec{X: x, Y: 1, Z: 0.5})
+			_, toBot, left := f.creepers(300, f.farBoss(), geom.Vec{X: x, Y: 1, Z: 0.5})
 			if left > 0 || toBot > 0 || len(f.attacks) < 4 {
 				t.Errorf("tunnel %v, %.1f: %d left, %.0f to the bot, %d blows", inTunnel, x, left, toBot, len(f.attacks))
 			}
@@ -43,13 +43,11 @@ func TestKillsACreeperInItsWay(t *testing.T) {
 }
 
 // One that only stands there does not come to the bot, so the bot goes to it.
-func TestGoesToACreeperInItsWay(t *testing.T) {
+func TestGoesToACreeper(t *testing.T) {
 	f := newField(t)
 	f.tunnel(-30, 20)
 	f.has(bot.FirstRowSlot, "iron_sword")
-	e := f.mob(20, "creeper", 6.5, 0.5)
-	known := dangersOf(f.Bot).of(e)
-	known.flights, known.flightsUntil = 2, 1000
+	f.mob(20, "creeper", 6.5, 0.5)
 	for range 60 {
 		if f.run(1); len(f.attacks) > 0 {
 			return
@@ -58,53 +56,71 @@ func TestGoesToACreeperInItsWay(t *testing.T) {
 	t.Error("it did not get to it:", f.Body.Position)
 }
 
-func TestWhenItFightsACreeperInItsWay(t *testing.T) {
-	const iron, stone, wood, axe = "iron_sword", "stone_sword", "wooden_sword", "iron_axe"
+// Who is not fit gets away, as long as there is a way out of the reach of the creeper. In a corner it exploded beside the
+// bot, which only stood there.
+func TestWhenItFightsACreeper(t *testing.T) {
+	const iron, wood, nothing = "iron_sword", "wooden_sword", "oak_log"
 	for name, c := range map[string]struct {
 		item     string
-		flights  int
 		health   float64
 		creepers int
 		wall     int // where the tunnel ends behind the bot
 		wins     bool
 	}{
-		"it has run twice":                {iron, 2, 20, 1, -30, true},
-		"four blows":                      {stone, 2, 20, 1, -30, true},
-		"an axe needs three":              {axe, 2, 20, 1, -30, true},
-		"just enough room":                {iron, 2, 20, 1, -5, true},
-		"it has run once":                 {iron, 1, 20, 1, -30, false},
-		"five blows are too many":         {wood, 2, 20, 1, -30, false},
-		"nothing to fight with":           {"oak_log", 2, 20, 1, -30, false},
-		"not well":                        {iron, 2, 10, 1, -30, false},
-		"no room behind":                  {iron, 2, 20, 1, -4, false},
-		"two of them need too many blows": {iron, 2, 20, 2, -30, false},
+		"well and with a sword":           {iron, 20, 1, -30, true},
+		"a weak sword":                    {wood, 20, 1, -30, true},
+		"two of them":                     {iron, 20, 2, -30, true},
+		"its blows make room":             {iron, 20, 1, 0, true},
+		"nothing to fight with":           {nothing, 20, 1, -30, false},
+		"not well":                        {iron, 10, 1, -30, false},
+		"just enough to get away":         {nothing, 20, 1, -4, false},
+		"nothing to fight with, cornered": {nothing, 20, 1, -3, true},
+		"not well, cornered":              {iron, 5, 1, -2, true},
 	} {
 		f := newField(t)
 		f.tunnel(c.wall, 20)
 		f.has(bot.FirstRowSlot, c.item)
 		f.Status.Health = c.health
 		for i := range c.creepers {
-			known := dangersOf(f.Bot).of(f.mob(20+i, "creeper", 4.5+float64(i), 0.5))
-			known.flights, known.flightsUntil = c.flights, f.Ticks+boldTicks
+			f.mob(20+i, "creeper", 4.5+float64(i), 0.5)
 		}
-		got := chanceOf(f.Bot, threats(f.Bot, 0, nil))
-		if got.wins != c.wins || got.wins != (got.why == "") {
+		if got := chanceOf(f.Bot, threats(f.Bot, 0, nil)); got.wins != c.wins || got.wins != (got.why == "") {
 			t.Error(name, got)
-		}
-		if f.Ticks += boldTicks; canWin(f.Bot, threats(f.Bot, 0, nil)) {
-			t.Error(name, "it was long ago")
 		}
 	}
 }
 
-// At the commander nothing has changed: there it needs room on all sides, however often it has run.
-func TestFlightsDoNotMatterAtTheCommander(t *testing.T) {
+// It stands on a ledge, and the bot finds no way up. It does not wait below for it to come down.
+func TestLeavesACreeperToWhichThereIsNoWay(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 4, Y: 1}, geom.Cell{X: 4, Y: 3}, "stone")
+	e := f.mobAt(20, "creeper", geom.Vec{X: 4.5, Y: 4, Z: 0.5})
+	f.run(80)
+	if away := f.Body.Position.Distance(e.Position()); away < 10 {
+		t.Error("it is still", away, "away")
+	}
+}
+
+// It swells already, right beside the bot, which has nowhere to go. A blow throws it out of there.
+func TestHitsACreeperThatSwellsBesideIt(t *testing.T) {
+	f := newField(t)
+	f.tunnel(0, 20)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	f.mob(20, "creeper", 2.9, 0.5).Data["swell_dir"] = 1
+	f.run(10)
+	if len(f.attacks) != 1 {
+		t.Error(f.attacks, f.Body.Position)
+	}
+}
+
+// At the commander it needs room on all sides.
+func TestNeedsRoomForACreeperAtTheCommander(t *testing.T) {
 	f := newField(t)
 	f.tunnel(-30, 20)
 	f.has(bot.FirstRowSlot, "iron_sword")
 	f.boss(8.5, 0.5)
-	known := dangersOf(f.Bot).of(f.mob(20, "creeper", 4.5, 0.5))
-	known.flights, known.flightsUntil = 2, f.Ticks+boldTicks
+	f.mob(20, "creeper", 4.5, 0.5)
 	if got := chanceOf(f.Bot, threats(f.Bot, 0, nil)); got.wins {
 		t.Error(got)
 	}
@@ -192,7 +208,7 @@ func TestFightsThatItWinsDoNotDriveItOff(t *testing.T) {
 }
 
 // Living alone it ran twice from a creeper, killed it, and the first flight from the next one was the third. So it gave up
-// a way that was free. Only a kill begins to count again, not each mob that is gone.
+// a way that was free. Here it gets well after two flights from each. Only a kill begins to count again, not each mob that is gone.
 func TestCountsFromTheBeginningAfterAKill(t *testing.T) {
 	health := slices.Index(gamedata.EntityFields[gamedata.EntityIDs["creeper"]], "health")
 	for _, kills := range []bool{true, false} {
@@ -200,7 +216,8 @@ func TestCountsFromTheBeginningAfterAKill(t *testing.T) {
 		f.tunnel(-60, 40)
 		f.has(bot.FirstRowSlot, "iron_sword")
 		f.mob(20, "creeper", 9.5, 0.5)
-		out, gone := (*bot.Outcome)(nil), 0
+		out, gone, flights := (*bot.Outcome)(nil), 0, 0
+		f.Status.Health = wellHealth
 		f.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{{X: 38, Y: 1}}}).Go(j) }})
 		for seen := 0; f.Ticks < 6000 && out == nil; {
 			blows := len(f.attacks)
@@ -212,10 +229,13 @@ func TestCountsFromTheBeginningAfterAKill(t *testing.T) {
 				if gone++; gone < 3 {
 					f.mob(20+gone, "creeper", 9.5, 0.5)
 				}
+				f.Status.Health, flights = wellHealth, 0 // the fight becomes the first flight from the next one
 			}
 			for _, o := range f.Jobs.History()[seen:] {
 				if seen++; o.Skill == liveAlone {
 					out = &o
+				} else if flights++; flights == 2 {
+					f.Status.Health = 20
 				}
 			}
 		}
@@ -240,11 +260,8 @@ func TestLogSaysWhatDrivesItOff(t *testing.T) {
 	for _, e := range ofKind(all, "fight") {
 		reasons[e.Chance] = true
 	}
-	for _, why := range []string{"it does not fight with a creeper before it has run from it 2 times",
-		"the creeper in its way would take 20 blows, and 5 are too many"} {
-		if !reasons[why] {
-			t.Error("not there:", why, reasons)
-		}
+	if why := "for a creeper it needs a weapon and health, and it can still get away"; !reasons[why] {
+		t.Error("not there:", why, reasons)
 	}
 }
 

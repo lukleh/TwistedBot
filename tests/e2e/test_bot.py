@@ -765,7 +765,7 @@ def mobs_of(arena):
 
 
 @pytest.mark.alone
-@pytest.mark.parametrize("name", ["zombie", "skeleton"])
+@pytest.mark.parametrize("name", ["zombie", "skeleton", "creeper"])
 def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
     arena(f"clear {BOT}", f"give {BOT} oak_log", f"give {BOT} iron_sword")
     summon(arena, name, 6.5, 0.5)

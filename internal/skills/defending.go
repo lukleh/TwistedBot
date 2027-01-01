@@ -70,6 +70,8 @@ func defend(j *bot.Job) {
 		if c.noted.chance = chanceOf(j.Bot, foes); c.noted.chance.wins {
 			if target := c.firstToHit(foes); c.fight(target, foes) {
 				continue
+			} else if target.kind.explodes { // to wait for it is no good
+				c.d.of(target.Entity).outOfReachUntil = j.Bot.Ticks + outOfReachTicks
 			} else if !target.kind.shoots { // it waits until the others come
 				c.noted.step = "wait until they come, there is no way to them"
 				c.tick(c.footwork(foes, -1, 0, false))
@@ -89,8 +91,8 @@ func defend(j *bot.Job) {
 	if d.blows > blows && !flees {
 		d.fought++
 	}
-	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer or creeper for ever
-		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && (kind.shoots || kind.explodes) {
+	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer for ever
+		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && kind.shoots {
 			known := d.of(e)
 			if known.flightsUntil <= j.Bot.Ticks {
 				known.flights = 0
@@ -214,8 +216,8 @@ func (c *combat) watch(f foe) *acquaintance {
 
 // ---- fight
 
-// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, to a creeper in its way, and to those
-// near the commander, because they may go there. The others come. False when it should go nearer and there is no way;
+// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, to creepers, and to those near the
+// commander, because they may go there. The others come. False when it should go nearer and there is no way;
 // nothing is done then.
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
@@ -227,7 +229,8 @@ func (c *combat) fight(target foe, foes []foe) bool {
 		c.tick(c.footwork(foes, -1, 0, true))
 		return true
 	}
-	mayGo := target.kind.shoots || isInTheWay(b, target) || isNearCommander(b, target.Entity) && !c.isAngry(target)
+	isNear := isNearCommander(b, target.Entity)
+	mayGo := target.kind.shoots || target.kind.explodes && !isNear || isNear && !c.isAngry(target)
 	arm := takeWeapon(c.j, nil)
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
 	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
@@ -280,7 +283,8 @@ func (c *combat) fight(target foe, foes []foe) bool {
 }
 
 // fuses looks at the creepers that swell. One that swells at the commander is the next to hit: blows throw it back
-// until it is too far away from them. The bot hits another one first only when it still gets away from the others after it.
+// until it is too far away from them. The bot hits first only when it still gets away after it: one that swells in its reach
+// gets a blow too, which throws it out of there.
 func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
 	b, most := c.j.Bot, -1
 	isAtCommander := func(f foe) bool { return isNearCommander(b, f.Entity) && !c.isAngry(f) }
@@ -299,7 +303,7 @@ func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
 		return target, false
 	}
 	way := max(0, distanceBetween(b.Body.Eyes(), target.Entity, target.kind)-swordReach)
-	return target, !isAtCommander(target) || most+int(way/sprintPace) >= lastFuseTicks
+	return target, most+int(way/sprintPace) >= lastFuseTicks
 }
 
 // isOpenWayTo is whether the bot can run straight at it.
