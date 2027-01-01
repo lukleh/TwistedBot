@@ -71,11 +71,12 @@ func defend(j *bot.Job) {
 			continue
 		}
 		if c.noted.chance = chanceOf(j.Bot, foes); c.noted.chance.wins {
-			if target := c.firstToHit(foes); c.fight(target, foes) {
+			target := c.firstToHit(foes)
+			if c.fight(target, foes) {
 				continue
-			} else if target.kind.explodes { // to wait for it is no good
-				c.d.of(target.Entity).outOfReachUntil = j.Bot.Ticks + outOfReachTicks
-			} else if !target.kind.shoots { // it waits until the others come
+			}
+			c.d.of(target.Entity).putOutOfReach(j.Bot, target.Entity)
+			if !target.kind.explodes && !target.kind.shoots { // it waits until the others come
 				c.noted.step = "wait until they come, there is no way to them"
 				c.tick(c.footwork(foes, -1, 0, false))
 				continue

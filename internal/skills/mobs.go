@@ -26,6 +26,7 @@ const (
 	comingCheckTicks = 20  // between two looks whether it has one
 	afraidTicks      = 100 // of who has hit the bot
 	remembersTicks   = 60  // so long the bot knows that a danger is still there, when something hides it
+	goneFromThere    = 2   // blocks: then there may be a way to it
 	angryTicks       = 200 // so long a mob goes for the bot that has hit it
 	hitFrom          = 16  // blocks: who has hit the bot is a danger at least from there
 	shotFrom         = 24  // the same for who shoots
@@ -129,7 +130,7 @@ type acquaintance struct {
 	isAngryUntil       int // because the bot has hit it
 	harmlessUntil      int // it has no way to the bot
 	checkedUntil       int
-	outOfReachUntil    int // the bot has no way to it
+	outOfReachUntil    int // the bot has no way to it, as long as it stays at outOfReachAt
 	shutOutUntil       int // by the door at shutOutBy, as long as it is closed
 	inVainUntil        int // the bot has hunted it and lost it
 	inVain             int // so many times
@@ -138,6 +139,7 @@ type acquaintance struct {
 	flightsUntil       int
 	at                 geom.Vec
 	shutOutBy          geom.Cell
+	outOfReachAt       geom.Vec
 	staysWithCommander bool     // a creeper, whatever the bot does
 	drawsSince         int      // tick; the bow
 	stillSince         int      // tick
@@ -183,6 +185,16 @@ func (d *dangers) about(e *bot.Entity) *acquaintance {
 		return known
 	}
 	return &nobody
+}
+
+// putOutOfReach remembers that the bot has found no way to it. Or it would turn round in each tick, to the mob and away from it.
+func (a *acquaintance) putOutOfReach(b *bot.Bot, e *bot.Entity) {
+	a.outOfReachUntil, a.outOfReachAt = b.Ticks+outOfReachTicks, e.Position()
+}
+
+// isOutOfReach is whether the bot has found no way to it, and it has not gone somewhere else since.
+func (a *acquaintance) isOutOfReach(b *bot.Bot, e *bot.Entity) bool {
+	return a.outOfReachUntil > b.Ticks && a.outOfReachAt.Distance(e.Position()) < goneFromThere
 }
 
 // watchDangers keeps up what the bot remembers.

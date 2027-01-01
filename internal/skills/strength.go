@@ -122,6 +122,8 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 			isAtCommander = true
 		case !f.kind.canFight:
 			return chance{why: "it does not fight with a " + f.Name}
+		case f.kind.shoots && dangersOf(b).about(f.Entity).isOutOfReach(b, f.Entity): // it would only stand in its arrows
+			return chance{why: "it has found no way to the " + f.Name}
 		}
 		isBesideArcher = isBesideArcher || f.kind.shoots && f.distance < nearArcher
 		isForCommander = isForCommander || isNear
@@ -136,7 +138,7 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 	isCornered := false
 	for _, f := range creepers {
 		switch {
-		case dangersOf(b).about(f.Entity).outOfReachUntil > b.Ticks:
+		case dangersOf(b).about(f.Entity).isOutOfReach(b, f.Entity):
 			return chance{why: "it has found no way to the creeper"}
 		case isFit:
 		case canGetAway(b, f):

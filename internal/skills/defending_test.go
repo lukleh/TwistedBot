@@ -807,6 +807,45 @@ func TestLeavesOneThatItCannotGetTo(t *testing.T) {
 	}
 }
 
+// An archer on a pillar, without a bow. In a log of a night the bot took one step to it and one back in turns, for a minute, and
+// lost 16 health. It remembers that there is no way, and goes behind the wall.
+func TestTakesCoverFromAnArcherThatItCannotGetTo(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 8, Y: 1}, geom.Cell{X: 8, Y: 3}, "stone")
+	testworld.Fill(f.Grid, geom.Cell{X: -4, Y: 1, Z: -4}, geom.Cell{X: -4, Y: 4, Z: 4}, "stone")
+	e := f.mobAt(20, "skeleton", geom.Vec{X: 8.5, Y: 4, Z: 0.5})
+	turns, goes := 0, 0.0
+	for range 80 {
+		before := f.Body.Position.X
+		f.run(1)
+		if step := f.Body.Position.X - before; step*goes < 0 {
+			turns, goes = turns+1, step
+		} else if step != 0 {
+			goes = step
+		}
+	}
+	if turns > 10 || sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type]) {
+		t.Errorf("it has turned round %d times and is at %v", turns, f.Body.Position)
+	}
+}
+
+// It jumps down, and there is a way to it.
+func TestGoesToAnArcherThatHasComeDown(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 8, Y: 1}, geom.Cell{X: 8, Y: 3}, "stone")
+	e := f.mobAt(20, "skeleton", geom.Vec{X: 8.5, Y: 4, Z: 0.5})
+	f.run(10)
+	if canWin(f.Bot, threats(f.Bot, 0, nil)) {
+		t.Error("it goes for an archer to whom it has no way")
+	}
+	f.put(e, geom.Vec{X: 5.5, Y: 1, Z: 0.5})
+	if !canWin(f.Bot, threats(f.Bot, 0, nil)) {
+		t.Error("it still thinks that there is no way")
+	}
+}
+
 // One blow, and then further than 7 blocks from it before its 30 ticks are over.
 func TestLeavesACreeperWhenItSwells(t *testing.T) {
 	f := newField(t)

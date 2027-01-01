@@ -64,7 +64,7 @@ func judgeForCommander(b *bot.Bot, commander, e *bot.Entity) (f foe, isDanger bo
 		return f, false, "the bot does not fight with it"
 	case isDying(e):
 		return f, false, "it dies"
-	case dangersOf(b).about(e).outOfReachUntil > b.Ticks:
+	case dangersOf(b).about(e).isOutOfReach(b, e):
 		return f, false, "the bot has found no way to it"
 	case kind.isNeutral && !isDark(b): // a spider in the light
 		return f, false, "it does nothing in the light"
@@ -109,7 +109,7 @@ func protect(j *bot.Job) {
 				continue
 			}
 			dangerLog.Msg("cannot get to %s at %v", target.Name, target.Position())
-			c.d.of(target.Entity).outOfReachUntil = j.Bot.Ticks + outOfReachTicks
+			c.d.of(target.Entity).putOutOfReach(j.Bot, target.Entity)
 		}
 	}
 }
