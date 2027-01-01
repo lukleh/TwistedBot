@@ -349,11 +349,12 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	if names == nil {
 		names = p.Goals()
 	}
+	var before []string
 	for number, name := range names {
 		first, looks := plan.ready()
 		if number >= q.Together && first >= 0 {
-			if quick := s.quickOne(draft, names[number:], plan, first); quick != nil {
-				plan.For, plan.steps, draft = []string{quick.name}, quick.steps, quick.draft
+			if quick, done := s.quickOne(names[number:], before, draft.ticks, plan, first); done != nil {
+				plan.For, plan.steps, draft = []string{quick}, done.steps, done
 			}
 			break
 		}
@@ -374,6 +375,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 		if len(done.steps) > len(draft.steps) {
 			plan.For = append(plan.For, name)
 		}
+		before = append(before, name)
 		draft = done
 		plan.steps = draft.steps
 	}
@@ -381,51 +383,38 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	return plan
 }
 
-type quickOne struct {
-	name  string
-	steps []planned
-	draft *Draft
-}
-
 // quickOne of the goals that the plan has left out is one that can be finished now, in a moment, sooner than the next step
-// of the plan, and without what the plan needs. The first of them gets what they all need. Nil when there is none.
-func (s *search[W]) quickOne(draft *Draft, names []string, plan *Plan, first int) *quickOne {
+// of the plan. What is planned must not take longer after it: then it has used something up that the plan needs. Nil when
+// there is none.
+func (s *search[W]) quickOne(names, before []string, ticks int, plan *Plan, first int) (string, *Draft) {
 	if plan.steps[first].Urgent {
-		return nil
+		return "", nil
 	}
 	most := min(quickly, plan.steps[first].Ticks-1)
 	for _, name := range names {
 		if s.isEndless(name) {
 			continue
 		}
-		done := s.reach(draft, name)
-		if done == nil {
+		done := s.reach(newDraft(s.asked), name)
+		if done == nil || len(done.steps) == 0 || done.ticks > most ||
+			slices.ContainsFunc(done.steps, func(s planned) bool { return s.Search > 0 }) {
 			continue
 		}
-		before := len(draft.steps)
-		if steps, ok := done.only(before); ok && done.ticks-draft.ticks <= most {
-			alone := &Plan{steps: steps, stays: plan.stays, isDark: plan.isDark}
-			if !slices.ContainsFunc(steps, func(s planned) bool { return s.Search > 0 }) && alone.canAllBeDone() {
-				return &quickOne{name, steps, &Draft{ticks: done.ticks - draft.ticks}}
+		alone := &Plan{steps: done.steps, stays: plan.stays, isDark: plan.isDark}
+		if !alone.canAllBeDone() {
+			continue
+		}
+		rest := done
+		for _, other := range before {
+			if rest = s.reach(rest, other); rest == nil {
+				break
 			}
 		}
-	}
-	return nil
-}
-
-// only the steps from there on. Not ok when there are none, or when they need one of those before.
-func (d *Draft) only(begin int) (steps []planned, ok bool) {
-	for _, s := range d.steps[begin:] {
-		if s.from < begin || slices.ContainsFunc(s.uses, func(k int) bool { return k < begin }) {
-			return nil, false
+		if rest != nil && rest.ticks <= done.ticks+ticks {
+			return name, done
 		}
-		s.from, s.uses = s.from-begin, slices.Clone(s.uses)
-		for i := range s.uses {
-			s.uses[i] -= begin
-		}
-		steps = append(steps, s)
 	}
-	return steps, len(steps) > 0
+	return "", nil
 }
 
 // canAllBeDone is whether no step has to wait.
