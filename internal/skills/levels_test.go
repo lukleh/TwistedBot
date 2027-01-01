@@ -143,25 +143,50 @@ func TestFindsHiddenIron(t *testing.T) {
 	q.comesUp(cellAt(0, minesAt, 0))
 }
 
-// It ends after so many steps without ore, and the next one is in other rock. Also when the program has started again.
+// Rock without ore does not end a tunnel. The next time it goes on, also when the program has started again.
+func TestGoesOnWithATunnelWithoutOre(t *testing.T) {
+	t.Parallel()
+	for _, isStartedAgain := range []bool{false, true} {
+		q := inRock(t, asItIs, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe")
+		for range 2 {
+			q.wants(q.looksFor("raw_iron", 3, 20000), "")
+			if isStartedAgain {
+				q.startsAgain()
+			}
+		}
+		if all := q.levels(); all[0].steps <= mostInVain+leastOfLevel || len(q.broken)/2 != 2*mostInVain { // up to the end of the world
+			t.Error(all)
+		}
+		q.comesUp(cellAt(0, minesAt, 0))
+	}
+}
+
+// startsAgain with what it has saved.
+func (q *quarry) startsAgain() {
+	q.t.Helper()
+	text, err := placesOf(q.Bot).toJSON()
+	if err != nil {
+		q.t.Fatal(err)
+	}
+	*placesOf(q.Bot) = places{}
+	if err := placesOf(q.Bot).fromJSON(text); err != nil {
+		q.t.Fatal(err)
+	}
+}
+
+// Where the rock lets it go no farther the next one is in other rock. Also when the program has started again.
 func TestNextTunnelIsElsewhere(t *testing.T) {
 	t.Parallel()
 	for _, isStartedAgain := range []bool{false, true} {
 		q := inRock(t, asItIs, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe")
 		q.wants(q.looksFor("raw_iron", 3, 20000), "") // to know that there is none is no failure
-		first := q.levels()
-		if steps := len(q.broken) / 2; steps != mostInVain || !first[len(first)-1].isEnded {
-			t.Fatal(steps, first)
+		if steps := len(q.broken) / 2; steps != mostInVain {
+			t.Fatal(steps, q.levels())
 		}
+		placesOf(q.Bot).endLevel(q.Bot, q.levels()[0].to, "the test says so")
+		first := q.levels()
 		if isStartedAgain {
-			text, err := placesOf(q.Bot).toJSON()
-			if err != nil {
-				t.Fatal(err)
-			}
-			*placesOf(q.Bot) = places{}
-			if err := placesOf(q.Bot).fromJSON(text); err != nil {
-				t.Fatal(err)
-			}
+			q.startsAgain()
 		}
 		before := len(q.broken)
 		q.wants(q.looksFor("raw_iron", 3, 20000), "")

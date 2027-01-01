@@ -432,6 +432,7 @@ func TestFillsItsStockFromTheFieldOnlyWhenThatIsAround(t *testing.T) {
 		l.livesAt(c.home)
 		l.isAtHome = c.home <= nearHome*ticksWayHome
 		l.seesMeat = c.want != "explore"
+		l.isBurning = true // so it cannot cook
 		l.hasInChest(itemCounts{"bread": c.bread})
 		if c.soon > 0 {
 			l.underWay = []arriving{{key: "wait for my field", gives: []plan.Amount{{Item: "wheat", Count: c.soon}}, way: c.way, wait: 5000, grows: true}}

@@ -70,6 +70,8 @@ func defend(j *bot.Job) {
 		if c.noted.chance = chanceOf(j.Bot, foes); c.noted.chance.wins {
 			if target := c.firstToHit(foes); c.fight(target, foes) {
 				continue
+			} else if target.kind.explodes { // to wait for it is no good
+				c.d.of(target.Entity).outOfReachUntil = j.Bot.Ticks + outOfReachTicks
 			} else if !target.kind.shoots { // it waits until the others come
 				c.noted.step = "wait until they come, there is no way to them"
 				c.tick(c.footwork(foes, -1, 0, false))
@@ -89,8 +91,8 @@ func defend(j *bot.Job) {
 	if d.blows > blows && !flees {
 		d.fought++
 	}
-	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer or creeper for ever
-		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && (kind.shoots || kind.explodes) {
+	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer for ever
+		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && kind.shoots {
 			known := d.of(e)
 			if known.flightsUntil <= j.Bot.Ticks {
 				known.flights = 0
@@ -164,9 +166,15 @@ func (c *combat) whoCanCome(foes []foe) []foe {
 
 // firstToHit: a mob goes for who has hit it. So each one that is near the commander gets a blow first, and after that
 // the bot kills them one after another. A creeper stays with the commander, so the nearest one to them is thrown back.
+// Otherwise a creeper in reach goes before who is nearer: a zombie takes 3 health, and while the bot hits that one it swells.
 func (c *combat) firstToHit(foes []foe) foe {
 	b := c.j.Bot
 	first, least := foes[0], math.Inf(1)
+	if i := slices.IndexFunc(foes, func(f foe) bool {
+		return f.kind.explodes && distanceBetween(b.Body.Eyes(), f.Entity, f.kind) <= swordReach
+	}); i > 0 {
+		first = foes[i]
+	}
 	for i, f := range foes {
 		if !isNearCommander(b, f.Entity) || c.isAngry(f) {
 			continue
@@ -214,8 +222,8 @@ func (c *combat) watch(f foe) *acquaintance {
 
 // ---- fight
 
-// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, to a creeper in its way, and to those
-// near the commander, because they may go there. The others come. False when it should go nearer and there is no way;
+// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, to creepers, and to those near the
+// commander, because they may go there. The others come. False when it should go nearer and there is no way;
 // nothing is done then.
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
@@ -227,7 +235,8 @@ func (c *combat) fight(target foe, foes []foe) bool {
 		c.tick(c.footwork(foes, -1, 0, true))
 		return true
 	}
-	mayGo := target.kind.shoots || isInTheWay(b, target) || isNearCommander(b, target.Entity) && !c.isAngry(target)
+	isNear := isNearCommander(b, target.Entity)
+	mayGo := target.kind.shoots || target.kind.explodes && !isNear || isNear && !c.isAngry(target)
 	arm := takeWeapon(c.j, nil)
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
 	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
@@ -280,7 +289,9 @@ func (c *combat) fight(target foe, foes []foe) bool {
 }
 
 // fuses looks at the creepers that swell. One that swells at the commander is the next to hit: blows throw it back
-// until it is too far away from them. The bot hits another one first only when it still gets away from the others after it.
+// until it is too far away from them. The bot hits first only when it still gets away after it: one that swells in its reach
+// gets a blow too, which throws it out of there. But beside the commander the bot goes away from one that is after itself, so
+// that it does not explode there.
 func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
 	b, most := c.j.Bot, -1
 	isAtCommander := func(f foe) bool { return isNearCommander(b, f.Entity) && !c.isAngry(f) }
@@ -299,7 +310,8 @@ func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
 		return target, false
 	}
 	way := max(0, distanceBetween(b.Body.Eyes(), target.Entity, target.kind)-swordReach)
-	return target, !isAtCommander(target) || most+int(way/sprintPace) >= lastFuseTicks
+	drawsOff := isNearCommander(b, target.Entity) && !isAtCommander(target) // it comes after the bot, away from them
+	return target, drawsOff || most+int(way/sprintPace) >= lastFuseTicks
 }
 
 // isOpenWayTo is whether the bot can run straight at it.
@@ -355,7 +367,13 @@ func (c *combat) goTo(target foe) bool {
 		return true
 	}
 	c.place, c.lookAgain = here.cell, b.Ticks+lookAgainTicks
-	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: []geom.Cell{goal}, For: "to hit " + target.Name}
+	goals := []geom.Cell{goal}
+	if !isNearCommander(b, target.Entity) { // or beside it: one that presses itself against a fence is hit over that
+		for _, side := range [...]geom.Cell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+			goals = append(goals, goal.Offset(side.X, 0, side.Z))
+		}
+	}
+	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: goals, For: "to hit " + target.Name}
 	c.search = routine.Compute(c.j.Routine, func(ctx context.Context) []geom.Cell { return path.Find(ctx, view, query).Way })
 	return true
 }

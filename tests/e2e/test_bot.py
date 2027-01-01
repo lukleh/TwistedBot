@@ -765,12 +765,28 @@ def mobs_of(arena):
 
 
 @pytest.mark.alone
-@pytest.mark.parametrize("name", ["zombie", "skeleton"])
+@pytest.mark.parametrize("name", ["zombie", "skeleton", "creeper"])
 def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
     arena(f"clear {BOT}", f"give {BOT} oak_log", f"give {BOT} iron_sword")
     summon(arena, name, 6.5, 0.5)
     wait_until(lambda: mobs_of(arena) == 0, 25, "the mob is dead")
     assert arena.health() >= 10
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("behind,mobs,least", [
+    (10, "creeper", 14), (1, "creeper", 14), (10, "creeper creeper", 10), (1, "creeper creeper", 6),
+    (10, "zombie creeper", 8)])
+def test_kills_creepers_in_a_tunnel(bot, arena, commander, night, behind, mobs, least):
+    """One wide, with so many blocks behind the bot. To run from them was the worst: they explode when they are near,
+    and the bot stood at the end of the tunnel then. Each blow throws one back."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~{-behind - 1} {FLOOR} -1 ~16 {FLOOR + 2} 1 stone",
+          f"fill ~{-behind} {FLOOR} 0 ~15 {FLOOR + 1} 0 air")
+    for i, name in enumerate(mobs.split()):
+        summon(arena, name, 7.5 + 2 * i, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 60, "they are dead")
+    print(f"{mobs}, {behind} behind: health {arena.health()}, {bot.count('hit by creeper')} explosions")
+    assert arena.health() >= least and not bot.count("I am dead")
 
 
 @pytest.mark.alone
@@ -785,7 +801,9 @@ def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night,
         for i in range(count):
             summon(arena, name, 9.5, 2 * i - 2.5)
         wait_until(lambda: mobs_of(arena) == 0, 40, "they are dead")
-        assert arena.health(COMMANDER) == before and arena.health() >= 8
+        after = arena.health(COMMANDER)
+        print(f"{count} {name}: the commander has lost {before - after} bot {arena.health()}")
+        assert after >= before and arena.health() >= 8  # it can have got well in the meantime
     finally:
         arena(f"gamemode creative {COMMANDER}")
 
@@ -2752,6 +2770,83 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     bot.wait_for("I go on, health", 90)
     assert arena.health() >= 15
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
+
+
+@pytest.mark.alone
+def test_heals_fast_with_steaks(bot, arena, commander, morning):
+    """The server heals one point in half a second when nothing more fits into the stomach and saturation is left,
+    otherwise one in four seconds. A steak is eaten in 1.6 seconds and gives the saturation for 8 points: that is
+    6 seconds from 8 to 16. Who eats only with less than 18 food waits at least 8 seconds before that."""
+    arena(f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",
+          "difficulty easy", f"effect give {BOT} hunger 60 100 true")  # in peace it is never hungry
+    try:
+        wait_until(lambda: food_of(arena) <= 19, 40, "it has used up its saturation")
+        arena(f"effect clear {BOT} hunger", f"give {BOT} cooked_beef 5", f"damage {BOT} 12 minecraft:generic")
+        start, food = time.monotonic(), food_of(arena)
+        assert food >= 18, "it is not hungry"
+        wait_until(lambda: arena.health() >= 16, 90, "it is well")
+        took = time.monotonic() - start
+        wait_until(lambda: arena.health() >= 19, 90, "it is quite well")
+        print("TOOK", round(took, 1), round(time.monotonic() - start, 1), "STEAKS", 5 - held(arena, "cooked_beef"),
+              "FOOD", food)
+        assert took < 11 and held(arena, "cooked_beef") >= 2
+        arena(f"effect give {BOT} instant_health 1 4")
+        time.sleep(2)  # until it knows that, and a meal that it has begun is over
+        left = held(arena, "cooked_beef")
+        time.sleep(5)
+        assert held(arena, "cooked_beef") == left, "it wastes none when it is well"
+    finally:
+        arena("difficulty peaceful")
+
+
+@pytest.mark.alone
+def test_cooks_its_meat_beside_other_work(arena, commander, morning):
+    """It has raw meat, coal and a furnace. The server cooks a piece in 10 seconds, and the bot works meanwhile.
+    Five of seven, as it keeps two to eat meanwhile."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "beef 7", "oak_planks 10", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "furnace", "crafting_table", "coal 3")))
+        grow(arena, (8, 6), (-7, 7), (2, 13))
+        bot.wait_for("is under way for", 90)
+        # "done: fetch" is in the log also when it was there too early
+        wait_until(lambda: held(arena, "cooked_beef") >= 4, 120, "it has its meat")
+        meanwhile = bot.log.partition("is under way for")[2].partition("next: fetch cooked_beef")[0]
+        assert re.search(r"done: (?!smelt)", meanwhile), "it has done something else before it goes there"
+        wait_until(lambda: held(arena, "furnace") == 1, 20, "and its furnace")
+        assert held(arena, "beef") <= 2
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_gets_well_while_its_meat_cooks(arena, commander, morning):
+    """It is hit when its meat is in the furnace. With 18 food the server heals, and each point of health costs 1.5
+    food: so after a few it needs something to eat, and does not get well before that."""
+    bot = join(arena, options=())
+    arena("gamerule natural_health_regeneration true", "difficulty easy")
+    try:
+        arena(f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) <= 18, 40, "it is a little hungry")
+        arena(f"effect clear {BOT} hunger", *(f"give {BOT} {item}" for item in (
+            "white_bed", "oak_planks 10", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe", "torch 16",
+            "crafting_table", "coal 3", "furnace", "beef 5")))
+        bot.wait_for("is under way for", 60)
+        raw = held(arena, "beef")
+        arena(f"damage {BOT} 13 minecraft:generic")
+        start = time.monotonic()
+        wait_until(lambda: arena.health() >= 12, 90, "it gets well")
+        half = time.monotonic() - start
+        wait_until(lambda: arena.health() >= 16, 90, "it is well")
+        print("TOOK", round(half, 1), round(time.monotonic() - start, 1), "RAW", raw, "FOOD", food_of(arena))
+        assert raw >= 2, "it keeps something to eat"
+        assert half < 40, "it does not wait for its meat"
+    finally:
+        arena("difficulty peaceful")
+        print(bot.log)
+        bot.stop()
 
 
 @pytest.mark.alone

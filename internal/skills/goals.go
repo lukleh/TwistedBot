@@ -185,9 +185,9 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.isWeak && f.refused[step.Key] { // those here it does not get, so it looks for others
 			look := exploringStep()
 			look.LooksFor = []string{step.Key}
-			return append(grownWays(f, enoughFood-f.food), plan.Way{look})
+			step = look
 		}
-		return append(grownWays(f, enoughFood-f.food), plan.Way{step})
+		return append(grownWays(f, enoughFood-f.food), f.moreFood(step)...)
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
 		if f.isShutIn || f.hasLid { // it is made of them
@@ -201,7 +201,7 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.food >= enoughFood || f.isShortOfFood() { // then it is planned already
 			return isReached
 		}
-		return append(grownWays(f.around(), stockOfFood-f.food), plan.Way{moreMeat(f)})
+		return append(grownWays(f.around(), stockOfFood-f.food), f.moreFood(moreMeat(f))...)
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
 		if f.hasHome || f.hasBedThere {
@@ -286,23 +286,23 @@ func addGoals(p *plan.Planner[facts]) {
 	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
-		way := plan.Way{}
+		way, missing := plan.Way{}, stockOfFood-f.food
 		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
 			if f.carries(kept.Items) < kept.Count/2 {
 				way = append(way, kept)
 			}
 		}
-		foods, missing := grownWays(f.around(), stockOfFood-f.food), stockOfFood-f.food
+		ways := grownWays(f.around(), missing)
 		if missing > f.growsSoon() {
-			foods = append(foods, plan.Way{moreMeat(f)})
+			ways = append(ways, f.moreFood(moreMeat(f))...)
 		}
-		if len(foods) == 0 {
+		if len(ways) == 0 {
 			return []plan.Way{way}
 		}
-		for i, food := range foods {
-			foods[i] = append(food, way...)
+		for i := range ways {
+			ways[i] = append(ways[i], way...)
 		}
-		return foods
+		return ways
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -564,10 +564,15 @@ var fuels = sync.OnceValue(func() []fuel {
 })
 
 // smelting is two steps: the bot puts it to the furnace, and gets it from there later. The furnace is in use meanwhile.
-func smelting(f facts, _ *plan.Draft, item string, count int) (ways []plan.Way) {
+func smelting(f facts, _ *plan.Draft, item string, count int) []plan.Way {
 	if !slices.Contains(smeltedForGoals, item) {
 		return nil
 	}
+	return smeltingWays(f, item, count)
+}
+
+// smeltingWays are one for each fuel.
+func smeltingWays(f facts, item string, count int) (ways []plan.Way) {
 	from := smelted()[item]
 	for _, fuel := range fuels() {
 		furnace := plan.Have{Items: []string{"furnace"}, Count: 1}
