@@ -10,6 +10,8 @@ import (
 const (
 	tooHungryToSprint = 6
 	ordinaryFriction  = 0.6 // the body slides on blocks that have more
+	harmlessFall      = 3
+	mostSlideTicks    = 40
 )
 
 // CanSprint is whether it is good to sprint with these keys. The server does not check it. Not in water, where the body
@@ -31,6 +33,60 @@ func (b *Body) Hold(view *grid.View) Keys {
 		return Keys{Direction: b.Steer(view, geom.Vec2{}, false)}
 	}
 	return Keys{}
+}
+
+// Settle are the keys for when nobody steers, as after a job that has ended in a jump or in the run: those of Hold, and when
+// the speed would carry the body over a deep edge or into something that hurts, the first that keep it from there. Who
+// sneaks does not go over an edge, but that holds only from the tick after the landing on.
+func (b *Body) Settle(view *grid.View) Keys {
+	hold := b.Hold(view)
+	if hold.Jump || hold.Sneak || b.OnLadder(view) || along(b.Velocity) == 0 || !b.slidesIntoHarm(view, false, false) {
+		return hold
+	}
+	for _, way := range [...]struct{ sneaks, brakes bool }{{true, false}, {false, true}, {true, true}} {
+		if !b.slidesIntoHarm(view, way.sneaks, way.brakes) {
+			return b.settling(view, way.sneaks, way.brakes)
+		}
+	}
+	return hold
+}
+
+func (b *Body) settling(view *grid.View, sneaks, brakes bool) Keys {
+	keys := b.Hold(view)
+	if sneaks {
+		keys.Sneak = true
+	}
+	if brakes {
+		keys.Direction = b.Steer(view, geom.Vec2{}, false)
+	}
+	return keys
+}
+
+// slidesIntoHarm is whether a copy of the body falls too deep or touches something that hurts before it comes to rest.
+// What it touches already does not count, no keys help against that.
+func (b *Body) slidesIntoHarm(view *grid.View, sneaks, brakes bool) bool {
+	body := *b
+	isHurt := func() bool {
+		for _, block := range view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) { // also under it
+			if block.State.IsHarmful {
+				return true
+			}
+		}
+		return false
+	}
+	if isHurt() {
+		return false
+	}
+	for range mostSlideTicks {
+		body.Tick(view, body.settling(view, sneaks, brakes))
+		if body.FallDistance > harmlessFall || isHurt() {
+			return true
+		}
+		if body.OnGround && along(body.Velocity) == 0 { // a slow one can still go over the edge
+			return false
+		}
+	}
+	return false
 }
 
 // acceleration is how much the keys can change the velocity in one tick.
