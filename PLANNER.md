@@ -230,6 +230,9 @@ Known limits of this part:
 - What it has not seen counts as whole blocks. When it is mud, the way ends one step later and it looks for a new one, so
   it needs some more steps. When it knows no land around and none above, it only knows that it has to go up.
 - It does not foresee that water flows on through what it has opened.
+- In water its feet are hardly over the block that it places. About one time in ten the block comes when it has sunk again, and
+  the server lifts it. A player's game shows the block at once, the bot waits for the server.
+- From hidden ground it can end in a place that is no better, with its blocks used up, and wait there.
 
 - [x] first part: digging, and out of a tree, a pit and a cave
 - [ ] second: the rule for what may be dug in one place, `skills/changing.go`, with the walls of a room for the night. A block

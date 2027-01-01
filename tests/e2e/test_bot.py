@@ -2493,6 +2493,10 @@ def test_builds_its_way_out_of_a_well(bot, arena, commander, morning):
     commander.say("live")
     wait_until(lambda: arena.cell()[1] == y + 8, 60, "the bot is out")
     assert arena.health() == 20 and 14 <= held(arena, "dirt") <= 16
+    # In water its feet are hardly over the new block. When the answer comes late, it has sunk again and the server lifts it.
+    moved = bot.count("received location") - bot.teleports
+    assert moved <= 1
+    bot.teleports += moved
     assert is_whole(arena, "obsidian", (-4, y, -4), (5, y + 7, -1))
 
 
