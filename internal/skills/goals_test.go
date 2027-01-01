@@ -389,12 +389,12 @@ func TestKeepsTheBlocksForItsShelter(t *testing.T) {
 // From the log of a bot in a closed cave: it went for two logs for the stock for many minutes, with all that an iron pickaxe
 // needs in its bag.
 func TestMakesItsPickaxeBeforeItGoesForMoreLogs(t *testing.T) {
-	l := newLife(t, itemCounts{"oak_log": 30, "stick": 3, "crafting_table": 1, "iron_ingot": 3, "raw_iron": 12, "stone_pickaxe": 1,
+	l := newLife(t, itemCounts{"oak_log": 14, "stick": 3, "crafting_table": 1, "iron_ingot": 3, "raw_iron": 12, "stone_pickaxe": 1,
 		"iron_sword": 1, "stone_axe": 1, "stone_shovel": 1, "torch": 17, "cobblestone": 84, "oak_planks": 20, "furnace": 1})
 	l.hasHome, l.hasChest, l.food = true, true, 99
 	l.wants(nextOf(l.nextGoals()), "craft at my table iron_pickaxe 1")
 	l.has["iron_ingot"] = 2
-	l.wants(nextOf(l.nextGoals()), "get more logs 2")
+	l.wants(nextOf(l.nextGoals()), "get more logs 18")
 }
 
 // A chestplate needs 8 ingots, all four pieces 24.
@@ -451,6 +451,19 @@ func TestWaitsOnlyWhenNothingElseCanBeDone(t *testing.T) {
 	l.wants(nextOf(l.ask(plan.Question{Together: 4, Stays: true})), "fetch iron_ingot at <9 64 0>") // and not new land
 	l.underWay = nil
 	l.wants(nextOf(l.nextGoals()), "explore")
+}
+
+// Closed in, it takes the iron only when it reaches it from there. It does not dig itself out for it.
+func TestTakesInItsHutOnlyWhatItReaches(t *testing.T) {
+	for isHere, want := range map[bool]string{false: "", true: "fetch iron_ingot at <9 64 0>"} {
+		l := newLife(t, withItems(forIron, itemCounts{"oak_log": 5, "oak_planks": 0, "dirt": 0}))
+		l.smelts(8, 50, 0)
+		l.underWay[0].isIn, l.underWay[0].isHere, l.isInMine, l.isShutIn = true, isHere, true, true
+		l.wants(l.nightGoals(), want)
+		if l.isShutIn = false; !l.underWay[0].step(l.facts).Inside {
+			t.Error("it does not go there through its mine")
+		}
+	}
 }
 
 // The iron that comes is enough for one of the three tools, and there is no other now.
@@ -666,6 +679,28 @@ func TestIsNeverIdle(t *testing.T) {
 }
 
 // It has its first stock of all but the coal, and there is no coal. So it gets a second stock of the rest.
+// It was short of 8 cobblestone with a stack of cobbled deepslate in its bag.
+func TestBothKindsOfStoneAreOneStock(t *testing.T) {
+	for _, c := range []struct {
+		stones itemCounts
+		more   string
+	}{
+		{itemCounts{"cobblestone": 56, "cobbled_deepslate": 8}, ""},
+		{itemCounts{"cobbled_deepslate": 64}, ""},
+		{itemCounts{"cobblestone": 16, "cobbled_deepslate": 16}, ""},
+		{itemCounts{"cobblestone": 15, "cobbled_deepslate": 15}, "get more cobblestone 34"},
+	} {
+		l := newLife(t, withItems(settled, itemCounts{"oak_log": 32, "beef": 30, "stone_pickaxe": 1}, c.stones))
+		if got := nextOf(l.plan("stock")); got != c.more {
+			t.Errorf("%v: %q instead of %q", c.stones, got, c.more)
+		}
+	}
+	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "stick": 9, "cobblestone": 4, "cobbled_deepslate": 7}))
+	if got := textsOf(l.plan("stone tools")); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "get more") }) {
+		t.Errorf("it has enough stones of both kinds: %q", got)
+	}
+}
+
 func TestGetsMoreOfTheRest(t *testing.T) {
 	l := newLife(t, itemCounts{"oak_log": 32, "cobblestone": 64, "raw_iron": 16})
 	l.refused["get more coal"] = true
@@ -720,6 +755,16 @@ func TestPlacesAChestWhenItHasAHome(t *testing.T) {
 	l.needsHalf = true // it is full
 	if got := textsOf(l.plan("chest")); len(got) == 0 || got[len(got)-1] != "place my chest" {
 		t.Error("it makes no second one", got)
+	}
+}
+
+// On a server it went out 7 times for a single log, as it had made one into planks. Once that took more than 4 minutes.
+func TestFillsItsStockOnlyWhenHalfOfItIsGone(t *testing.T) {
+	for logs, want := range map[int]string{31: "", 16: "", 15: "get more logs 17", 0: "get more logs 32"} {
+		l := newLife(t, withItems(settled, itemCounts{"oak_log": logs, "cobblestone": 64, "beef": 30, "stone_pickaxe": 1}))
+		if got := nextOf(l.plan("stock")); got != want {
+			t.Errorf("with %d logs: %q instead of %q", logs, got, want)
+		}
 	}
 }
 
@@ -808,7 +853,7 @@ func TestWhatItDoesAtNight(t *testing.T) {
 		{"no table there", itemCounts{"torch": 16, "stone_sword": 0, "cobblestone": 60}, func(*life) {}, ""},
 		{"a table in its mine", itemCounts{"torch": 16, "stone_sword": 0, "cobblestone": 60},
 			func(l *life) { l.isInMine = true }, "craft at my table stone_sword"},
-		{"in its mine", itemCounts{"torch": 16, "cobblestone": 60}, func(l *life) { l.isInMine = true }, "get more cobblestone 4"},
+		{"in its mine", itemCounts{"torch": 16, "cobblestone": 30}, func(l *life) { l.isInMine = true }, "get more cobblestone 34"},
 		{"far from home it has a furnace with it", itemCounts{"torch": 16, "cobblestone": 90, "oak_log": 40, "furnace": 1},
 			func(l *life) { l.isInMine = true }, "smelt at my furnace iron_ingot"},
 		{"near home that waits", itemCounts{"torch": 16, "cobblestone": 90, "oak_log": 40, "furnace": 1},
@@ -821,6 +866,8 @@ func TestWhatItDoesAtNight(t *testing.T) {
 			l.livesAt(0)
 			l.hasInChest(nil)
 		}, "smelt at my furnace iron_ingot"},
+		{"under its hut, which it gets back", itemCounts{"torch": 16, "dirt": 0, "oak_planks": 3, "oak_log": 0, "stone_pickaxe": 0,
+			plan.Table: 1}, func(l *life) { l.isInMine, l.hasLid = true, true }, "craft at my table wooden_pickaxe"},
 		{"in its hut", itemCounts{"torch": 16, "dirt": 0, "oak_planks": 0, "oak_log": 5}, func(l *life) { l.isInMine, l.isShutIn = true, true }, ""},
 	} {
 		l := newLife(t, withItems(has, test.has))

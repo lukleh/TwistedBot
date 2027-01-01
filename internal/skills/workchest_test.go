@@ -1,10 +1,14 @@
 package skills
 
 import (
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
@@ -31,6 +35,32 @@ func TestWhereItPutsThingsAway(t *testing.T) {
 		l.isTooFull, l.chests, l.hasRubble = true, c.chests, c.hasRubble
 		if got := textsOf(l.plan("order")); len(got) == 0 || got[len(got)-1] != c.wants {
 			t.Errorf("%s: %q", c.what, got)
+		}
+	}
+}
+
+// Between walls it cannot throw away the stone. Then it goes to a chest, also to one far away, or does something else.
+func TestWhatItDoesWithStoneThatItCannotThrowAway(t *testing.T) {
+	const stone = "throw away earth and stone"
+	for _, c := range []struct {
+		what   string
+		chests chestWays
+		wants  string
+	}{
+		{"a chest far away", chestWays{hasRoom: true, toRoom: 2000}, "put away"},
+		{"no chest has room", chestWays{}, "get more "}, // whatever is next
+	} {
+		l := newLife(t, itemCounts{"oak_planks": 8, "crafting_table": 1})
+		l.livesAt(2000)
+		l.isAtHome = false
+		l.hasInChest(nil)
+		l.isTooFull, l.chests, l.hasRubble = true, c.chests, true
+		if got := nextOf(l.plan("order", "stock")); got != stone {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		l.refused = map[string]bool{stone: true}
+		if got := nextOf(l.plan("order", "stock")); !strings.HasPrefix(got, c.wants) {
+			t.Errorf("%s: %q when that is refused", c.what, got)
 		}
 	}
 }
@@ -120,6 +150,67 @@ func TestLeavesNoChestThatDoesNotOpen(t *testing.T) {
 		}
 	}
 	y.wants("remembers", len(thingsOf(y.Bot, aChest)), 0)
+}
+
+// The bag of the bot that threw away nothing seven times a second. It keeps 64 stones, and had 65 in three stacks.
+func TestThrowsStoneAwayOnlyWhenThereIsAWholeStack(t *testing.T) {
+	bag := []bagItem{{"raw_iron", 1}, {"birch_log", 17}, {"stone_sword", 1}, {"stone_pickaxe", 1}, {"oak_log", 14},
+		{"chicken", 4}, {"porkchop", 10}, {"oak_sapling", 2}, {"mutton", 2}, {"white_wool", 1}, {"crafting_table", 1},
+		{"dirt", 9}, {"cornflower", 1}, {"wooden_axe", 1}, {"cobblestone", 9}, {"jungle_log", 1},
+		{"cobbled_deepslate", 2}, {"feather", 3}, {"cobbled_deepslate", 54}, {"leather", 3}, {"furnace", 1},
+		{"birch_planks", 5}, {"jungle_planks", 3}, {"coal", 14}, {"iron_ingot", 5}, {"iron_pickaxe", 1}, {"torch", 16},
+		{"beef", 8}, {"oak_planks", 2}, {"stick", 6}, {"stone_axe", 1}, {"acacia_planks", 2}}
+	for _, c := range []struct {
+		name   string
+		more   []bagItem
+		throws bool
+	}{
+		{"one stone too much", nil, false},
+		{"a whole stack too much", []bagItem{{"cobbled_deepslate", 64}}, true},
+	} {
+		y, mine := withChest(t, map[string]int{}, 20, nil)
+		for i, item := range append(slices.Clone(bag), c.more...) {
+			y.Inventory.Slots[bot.MainSlot+i] = protocol.Stack{Item: protocol.ItemNamed(item.name), Count: item.count}
+		}
+		y.Body.Position = middle(mine.at(0, -12))
+		f := factsOf(y.Bot)
+		y.wants(c.name+": too full", f.isTooFull, true)
+		y.wants(c.name+": throws it away", f.hasRubble, c.throws)
+		var want routine.Reason // with nothing to throw it must not say that it is done
+		if !c.throws {
+			want = routine.NotFound
+		}
+		y.wants(c.name, y.ends(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, 600).Reason, want)
+		if f := factsOf(y.Bot); f.hasRubble {
+			t.Errorf("%s: it does the same again", c.name)
+		}
+	}
+}
+
+// In a shaft it had 309 stones back two seconds after it had thrown them away.
+func TestThrowsNothingAwayThatComesBack(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		free   int // cells from the bot to the one side
+		throws bool
+	}{
+		{"walls all around", 0, false}, {"a cell beside it", 1, false}, {"a tunnel", 4, true},
+	} {
+		y := withBag(t, fullBag)
+		testworld.Fill(y.Grid, origin.Offset(-6, 0, -6), origin.Offset(6, 3, 6), "stone")
+		testworld.Fill(y.Grid, origin, origin.Offset(c.free, 1, 0), "air")
+		y.wants(c.name+": a full bag", freeSlots(y.Bot), 0)
+		before := maps.Clone(y.Inventory.Counts())
+		y.Jobs.Give(alone())
+		y.ticks(1)
+		y.wants(c.name+": makes room", makeRoom(y.Bot) != nil || freeSlots(y.Bot) > 0, c.throws)
+		var want routine.Reason
+		if !c.throws {
+			want = routine.Blocked
+		}
+		y.wants(c.name, y.ends(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, 600).Reason, want)
+		y.wants(c.name+": still has all", maps.Equal(before, y.Inventory.Counts()), !c.throws)
+	}
 }
 
 func TestThrowsStoneAwayWhereItIs(t *testing.T) {

@@ -32,14 +32,27 @@ func healAlone(b *bot.Bot) func(*bot.Job) {
 	}
 	if hasHut {
 		return func(j *bot.Job) {
+			wasClosedIn := housingOf(b).isClosedIn(b)
 			heal(j, func() {
-				if !housingOf(b).isClosedIn(b) {
+				if !wasClosedIn {
 					takeShelter(j, hutDesign)
 				}
 			})
+			if !wasClosedIn && !isHurt(b) && isUnderGround(&b.Grid.View, feetOf(b)) {
+				leaveHut(j)
+			}
 		}
 	}
 	return nil
+}
+
+// leaveHut in which it has got well, also in the evening, when a hut stays closed otherwise: it went on with its trip in
+// there, and gave up its mine as it saw no way out. Under the ground the night changes nothing.
+func leaveHut(j *bot.Job) {
+	defer housingOf(j.Bot).use()() // or the alarm would open it as well
+	if failed := routine.Try(func() { openHut(j) }); failed != nil {
+		healingLog.Msg("%s", failed.Detail)
+	}
 }
 
 // isHurt is whether it has too little health to go on. In the dark that is earlier: a death began there with 10.5,
@@ -57,6 +70,12 @@ func isWhereMonstersAppear(b *bot.Bot) bool {
 
 // canHeal is whether it is not hungry, or has something to eat.
 func canHeal(b *bot.Bot) bool { return b.Status.Food >= healsFrom || hunger(b) != nil }
+
+// needsFoodToHeal is whether it is hurt and has nothing to get well with. Then only food counts: once it left its
+// hut with 5 health for two logs, and did not come far.
+func needsFoodToHeal(b *bot.Bot) bool {
+	return isMortal(b) && b.Status.IsKnown && isHurt(b) && !canHeal(b)
+}
 
 func heal(j *bot.Job, hide func()) {
 	defer j.Doing("get well")()

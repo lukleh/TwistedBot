@@ -319,6 +319,26 @@ func TestHutInTheOpen(t *testing.T) {
 	}
 }
 
+// Under the ground it had closed itself in with 6 health, wanted something from outside, and dug itself out through the
+// rock beside it for that.
+func TestDoesNotDigItselfOutOfItsHut(t *testing.T) {
+	y := onLot(t, rock(), cellAt(8, -12, 8), map[string]int{"dirt": 12, "stone_pickaxe": 1})
+	addGroundTags(y)
+	fill(y.Grid, 8, -12, 8, 12, -11, 8, "air")
+	fill(y.Grid, 11, -12, 11, 20, -11, 20, "air")
+	y.Body.Position = middle(cellAt(8, -12, 8))
+	y.setTime(midnight)
+	var failed *routine.Failed
+	y.wantsEnd(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) {
+		takeShelter(j, hutDesign)
+		defer housingOf(y.Bot).use()()
+		failed = routine.Try(func() { (&Trip{Goals: []geom.Cell{cellAt(15, -12, 15)}}).Go(j) })
+	}}, "", "")
+	if failed == nil || failed.Reason != routine.NoPath || !housingOf(y.Bot).isClosedIn(y.Bot) {
+		t.Errorf("%+v, it is at %v", failed, y.Body.Position)
+	}
+}
+
 // The trunk is a part of the wall and holds the roof. Exactly enough blocks are enough.
 func TestHutBesideATree(t *testing.T) {
 	world := testworld.Flat()

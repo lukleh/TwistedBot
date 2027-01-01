@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"math"
+	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -115,7 +116,9 @@ type combat struct {
 	shutAgain int    // tick at which it looks for a door again
 	leftOpen  string // why it has left one open
 
-	isUnderWay bool // whether the last step was one of the way, and not one aside
+	runsFrom   map[int]bool // all so far
+	hasSeen    map[int]bool // the others that it has seen meanwhile
+	isUnderWay bool         // whether the last step was one of the way, and not one aside
 
 	// for the debug log
 	what      string
@@ -127,7 +130,7 @@ type combat struct {
 
 func newCombat(j *bot.Job, what string) *combat {
 	d := dangersOf(j.Bot)
-	return &combat{j: j, d: d, hits: d.hits, what: what}
+	return &combat{j: j, d: d, hits: d.hits, what: what, runsFrom: map[int]bool{}, hasSeen: map[int]bool{}}
 }
 
 // whoCanCome leaves out who is behind a fence or has a long way. It looks at one of them in a tick. A spider climbs
@@ -362,8 +365,8 @@ func (c *combat) goTo(target foe) bool {
 // flee is one tick of it. The bot does not stop to look for the way: who is right behind it would have it then.
 func (c *combat) flee(foes []foe) {
 	b := c.j.Bot
-	if !c.isFlight || c.hits != c.d.hits { // a blow has thrown it off the way
-		c.dropWay("it was hit, or it begins to run")
+	if isNew := c.isNew(foes); isNew || !c.isFlight || c.hits != c.d.hits { // a blow has thrown it off the way, or that leads to the new one
+		c.dropWay("it was hit, somebody else comes, or it begins to run")
 		c.isFlight, c.hits, c.lookAgain = true, c.d.hits, 0
 	}
 	c.planFlight(foes)
@@ -388,6 +391,35 @@ func (c *combat) flee(foes []foe) {
 		c.noted.step = "run along the way"
 	}
 	c.tick(keys)
+}
+
+// isNew is whether the bot has not run from one of them before.
+func (c *combat) isNew(foes []foe) (is bool) {
+	for _, f := range foes {
+		if !c.runsFrom[f.ID] {
+			c.runsFrom[f.ID], is = true, true
+		}
+	}
+	return is
+}
+
+// withOthers are the foes and the monsters that are still too far away to be one. A way past a skeleton once led right up
+// to a creeper that the bot had seen all the time. It remembers them when they are out of sight, or it would turn back.
+func (c *combat) withOthers(foes []foe) []foe {
+	b, all := c.j.Bot, slices.Clone(foes)
+	for _, e := range b.Entities.All() {
+		kind, distance := mobKinds[e.Type], e.Position().Distance(b.Body.Position)
+		if kind == nil || kind.isNeutral || isDying(e) || distance > watchedRadius ||
+			slices.ContainsFunc(foes, func(f foe) bool { return f.ID == e.ID }) {
+			continue
+		}
+		known := c.d.about(e)
+		c.hasSeen[e.ID] = c.hasSeen[e.ID] || sees(&b.Grid.View, b.Body.Eyes(), e.Position(), kind)
+		if c.hasSeen[e.ID] && known.harmlessUntil <= b.Ticks && !known.isShutOut(b) {
+			all = append(all, foe{Entity: e, kind: kind, distance: distance})
+		}
+	}
+	return all
 }
 
 // hitsBack who is beside the bot when it does not get away from them: it has nowhere to go, its way leads past them, or
@@ -450,7 +482,7 @@ func (c *combat) planFlight(foes []foe) {
 		return
 	}
 	c.lookAgain = b.Ticks + lookAgainTicks
-	view, start, lurkers := b.Grid.Freeze(), c.place, lurkersOf(foes)
+	view, start, lurkers := b.Grid.Freeze(), c.place, lurkersOf(c.withOthers(foes))
 	c.search = routine.Compute(c.j.Routine,
 		func(ctx context.Context) []geom.Cell { return refuge(ctx, view, start, body, lurkers) })
 }

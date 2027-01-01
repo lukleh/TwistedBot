@@ -23,7 +23,7 @@ const (
 	fewFree    = 8 // slots; with fewer it puts things away
 	manyStacks = 6 // that the way would free, which are always worth it
 
-	enoughRubble = 256 // of one kind in the chest: more than the bot ever takes for its stock
+	enoughRubble = 256 // of one kind in the chest, or of all stones: more than the bot ever takes for its stock
 	uselessStone = 64  // of all kinds together that it never takes out again; there are more kinds than room in a chest
 	outside      = 3   // blocks before the entrance, from where on it throws the rest away
 )
@@ -37,7 +37,7 @@ var kept = func() []keptItems {
 		}
 	}
 	isLog := func(name string) bool { return ends("_log", "_stem")(name) && !strings.HasPrefix(name, "stripped_") }
-	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {[]string{"cobblestone"}, 64}, {[]string{"dirt"}, 32},
+	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {stones, 64}, {[]string{"dirt"}, 32},
 		{[]string{"torch"}, 32}, {[]string{"coal", "charcoal"}, 32}, {[]string{"stick"}, 8}, {[]string{"raw_iron"}, 32},
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
@@ -188,7 +188,7 @@ func putInto(j *bot.Job, c *landmark) {
 	thrown := map[string]int{}
 	if home, ok := chestAtHome(j.Bot); ok && home == c {
 		thrown = throwAway(j)
-	} else if slots := needlessRubble(j.Bot); len(slots) > 0 {
+	} else if len(needlessRubble(j.Bot)) > 0 && !comesBack(j.Bot) {
 		throwAwayHere(j)
 		return
 	}
@@ -213,11 +213,16 @@ func isRubble(name string) bool {
 // roomForRubble is how much more of the rubble the bot wants in the chest, where that is there already. Below zero it is
 // too much.
 func roomForRubble(there map[string]int, name string) int {
-	isUsed := func(name string) bool {
-		return slices.ContainsFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
+	groupOf := func(name string) int {
+		return slices.IndexFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
 	}
+	isUsed := func(name string) bool { return groupOf(name) >= 0 }
 	if isUsed(name) {
-		return enoughRubble - there[name]
+		room := enoughRubble
+		for _, same := range kept[groupOf(name)].names {
+			room -= there[same]
+		}
+		return room
 	}
 	room := uselessStone
 	for other, count := range there {
@@ -288,10 +293,9 @@ func throwAway(j *bot.Job) map[string]int {
 	return thrown
 }
 
-// throwTo the side where it flies the farthest, whole slots, and count them.
-func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) {
-	b := j.Bot
-	eyes, farthest, side, lies := b.Body.Eyes(), -1.0, sides[0], geom.Vec{}
+// farthestThrow is the side to which it flies the farthest, and where it lies then.
+func farthestThrow(b *bot.Bot, sides []geom.Cell) (side geom.Cell, lies geom.Vec) {
+	eyes, farthest := b.Body.Eyes(), -1.0
 	for _, at := range sides {
 		speed, rise := thrownAt(0)
 		lands := landing(&b.Grid.View, handOf(eyes), geom.Vec{X: float64(at.X) * speed, Y: rise, Z: float64(at.Z) * speed})
@@ -299,6 +303,21 @@ func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) 
 			farthest, side, lies = way, at, lands
 		}
 	}
+	return side, lies
+}
+
+// comesBack is whether the bot would take up again at once what it throws away here, as it lies at its feet: between
+// walls it threw away 309 stones, and had them all back after two seconds.
+func comesBack(b *bot.Bot) bool {
+	_, lies := farthestThrow(b, sidesOfCell[:])
+	return slices.Contains(cellsToPickUpFrom(&b.Grid.View, lies), feetOf(b))
+}
+
+// throwTo the side where it flies the farthest, whole slots, and count them.
+func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) {
+	b := j.Bot
+	eyes := b.Body.Eyes()
+	side, lies := farthestThrow(b, sides)
 	b.LookAt(eyes.Offset(float64(side.X), 0, float64(side.Z)))
 	j.Tick() // the server has to know where the bot looks
 	litterOf(b).add(b, lies)

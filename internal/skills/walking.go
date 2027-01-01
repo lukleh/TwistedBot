@@ -47,12 +47,12 @@ type Trip struct {
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
-	avoid   []path.Step
-	looked  []geom.Cell // where it went to see more
-	detour  float64     // blocks that it may still walk for that
-	reached int         // cells, by the last search
-	price   priceOfStep // of the last search
-	driven  drivenOff
+	avoid  []path.Step
+	looked []geom.Cell // where it went to see more
+	detour float64     // blocks that it may still walk for that
+	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
+	price  priceOfStep // of the last search
+	driven drivenOff
 }
 
 // drivenOff is how the trip gets on between dangers.
@@ -80,7 +80,9 @@ func (t *Trip) Go(j *bot.Job) {
 			t.driven = drivenOff{}
 			return
 		}
-		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
+		// To where it gets farther than now. Of a treetop, a pit or a cave.
+		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
+			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
 			hasGotOut = true
 			continue
 		}
@@ -162,7 +164,12 @@ func (t *Trip) once(j *bot.Job) {
 	query.Price, query.Forbids = priceOfDangers(j.Bot, j.Bot.Grid.Freeze())
 	t.price = query.Price
 	result := Search(j, query)
-	t.reached = result.Reached.Len()
+	t.caught = 0
+	if n := result.Reached.Len(); result.Outcome != path.Found && result.Reached.IsClosed() {
+		t.caught = n
+	} else if n < mostPocket { // the search has ended at the goals before it knew
+		t.caught = 1
+	}
 	if result.Outcome != path.Found {
 		if way := t.wayToLook(j, start); way != nil {
 			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])
@@ -436,7 +443,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 // step is false when the door there has closed before the bot.
 func (t *Trip) step(j *bot.Job, s stride) bool {
 	b := j.Bot
-	for range mostStepTicks {
+	for range s.mostTicks() {
 		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
 		if isThere {
 			return true
@@ -452,6 +459,9 @@ func (t *Trip) step(j *bot.Job, s stride) bool {
 		lookAhead(b, s.ahead)
 		j.Tick()
 	}
+	if why := s.whyNot(&b.Grid.View); why != path.Allowed { // it has not seen it, or somebody has changed it
+		t.stuck(j, s.from, s.to, "cannot go from %v to %v: %v", s.from, s.to, why)
+	}
 	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
 	return false
 }
@@ -464,10 +474,18 @@ type stride struct {
 	sprints  bool
 }
 
+// mostTicks it may take. In water the bot sinks slowly.
+func (s stride) mostTicks() int { return mostStepTicks + path.TicksToSink*max(0, s.from.Y-s.to.Y) }
+
 // isPossible is whether the blocks still let the bot go there.
-func (s stride) isPossible(view *grid.View) bool {
+func (s stride) isPossible(view *grid.View) bool { return s.whyNot(view) == path.Allowed }
+
+func (s stride) whyNot(view *grid.View) path.Refusal {
+	if s.from == s.to {
+		return path.Allowed
+	}
 	space := path.NewSpaceFrom(view, s.from)
-	return s.from == s.to || space.CanGo(space.At(s.from), space.At(s.to))
+	return space.WhyNot(space.At(s.from), space.At(s.to))
 }
 
 // goesDown here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it.
@@ -475,12 +493,16 @@ func (s stride) goesDown(space *path.Space, from, to *path.Place) bool {
 	return to.FloorY < from.FloorY || s.after != nil && space.At(*s.after).FloorY < to.FloorY
 }
 
-// keys for the next tick. Not ok when the bot is too far from there.
+// stillSlides is how far above the height at which it leaves a ladder the bot keeps in the middle. Nearer it goes up and
+// down a little while it crosses over, and must not turn back.
+const stillSlides = 0.25
+
+// keys for the next tick. Not ok when the bot is too far from there, or when the blocks do not let it go there any more.
 func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, isThere, ok bool) {
 	space := path.NewSpaceFrom(view, s.from)
 	from, to := space.At(s.from), space.At(s.to)
 	if s.from != s.to && !space.CanGo(from, to) {
-		routine.Fail(routine.Blocked, "cannot go from %v (%s) to %v (%s) any more", s.from, from.Block.Name, s.to, to.Block.Name)
+		return keys, false, false
 	}
 	target := to.Middle()
 	away := geom.Vec2{X: target.X - body.Position.X, Z: target.Z - body.Position.Z}
@@ -508,6 +530,9 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
 				} else if geom.Lte(body.Position.Y, from.FloorY) {
 					keys.Direction = s.direction(space, view, body, from, to, stops)
+				} else if from.IsUnder(body.Position.X, body.Position.Z) && body.Position.Y > from.FloorY+stillSlides {
+					// It may have come here with speed, and would drift out.
+					keys.Direction = body.SteerTo(view, from.Middle().X, from.Middle().Z, false)
 				}
 				return keys, false, true
 			}

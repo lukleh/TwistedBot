@@ -7,6 +7,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
@@ -133,6 +134,64 @@ func TestDoesNotGoToAFullChest(t *testing.T) {
 		if got := len(surplus(y.Bot)) > 0; got != c.isGood {
 			t.Error(c.what, got)
 		}
+	}
+}
+
+// It went to a chest in a closed cave for one kind of stone, and then again for the next one.
+func TestLeavesOutAChestToWhichThereIsNoWay(t *testing.T) {
+	for _, distance := range []int{6, 20} {
+		y := onLot(t, testworld.Flat(), origin, nil)
+		at := origin.Offset(distance, 0, 0)
+		y.hasChest(at, 5, map[string]int{"cobblestone": 64, "diorite": 9})
+		for _, way := range normals {
+			if y.Grid.At(at.Add(way)).Name == "air" {
+				testworld.Put(y.Grid, at.Add(way), "bricks")
+			}
+		}
+		other := origin.Offset(-8, 0, 0)
+		y.hasChest(other, 0, map[string]int{"cobblestone": 3})
+		y.wantsEnd(bot.Order{Skill: "take", Title: "take", Run: func(j *bot.Job) { takeOut(j, "diorite", 9) }}, routine.NoPath, "")
+
+		known := placesOf(y.Bot)
+		text, err := known.toJSON() // a restart changes nothing
+		if err == nil {
+			err = known.fromJSON(text)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if all := inChests(y.Bot); !maps.Equal(all, map[string]int{"cobblestone": 3}) {
+			t.Error(distance, "what it counts on", all)
+		}
+		if _, _, ok := chestWithRoom(y.Bot); ok {
+			t.Error(distance, "it would put things away there")
+		}
+		y.wants("it still knows both", len(known.all()), 2)
+
+		y.GameTime += dayTicks
+		y.wants("the next day", inChests(y.Bot)["diorite"], 9)
+		known.things[knownPlace{"overworld", at}].leaveOut(y.Bot)
+		y.wants("left out again", inChests(y.Bot)["diorite"], 0)
+		testworld.Put(y.Grid, at.Offset(-1, 0, 0), "air")
+		y.Body.Position = middle(at.Offset(-2, 0, 0))
+		y.wants("it stands before it", inChests(y.Bot)["diorite"], 9)
+	}
+}
+
+// Otherwise it would make another one in its home.
+func TestDoesNotLeaveOutTheChestOfItsHome(t *testing.T) {
+	y, mine := withChest(t, map[string]int{"diorite": 9}, 5, nil)
+	y.wantsEnd(trip(mine.at(0, -8)), "", "")
+	here := feetOf(y.Bot)
+	for _, side := range sidesOfCell {
+		for up := range 2 {
+			testworld.Put(y.Grid, here.Add(side).Offset(0, up, 0), "bricks")
+		}
+	}
+	testworld.Put(y.Grid, here.Offset(0, 2, 0), "bricks")
+	y.wantsEnd(bot.Order{Skill: "take", Title: "take", Run: func(j *bot.Job) { takeOut(j, "diorite", 9) }}, routine.NoPath, "")
+	if _, ok := chestAtHome(y.Bot); !ok {
+		t.Error("it has left out the chest of its home")
 	}
 }
 
