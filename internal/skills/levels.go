@@ -40,6 +40,8 @@ const (
 	stoneSpeed     = 4    // of a stone pickaxe
 	leastUses      = 48
 	manyUses       = 500 // two new pickaxes of iron
+	atTheHeight    = 2   // blocks from it
+	mostTriesThere = 3
 	leastTorches   = 8
 	deepRock       = 4  // below it is mostly deepslate
 	mostToCover    = 8  // blocks, from the open ground down to rock on all sides
@@ -400,10 +402,14 @@ func (p *places) endLevel(b *bot.Bot, to geom.Cell, why string) {
 	}
 }
 
+// triesInVain are the orders in a row that have dug no tunnel and have not come closer to one.
+type triesInVain struct{ count int }
+
 // lookUnderGround digs until it has so many more, or has dug for long and found nothing. That is no failure: the bot knows
 // more of the rock now, and the planner says what comes next. For ore that lies deep also anything else that stops it is none, such as
 // gravel or a broken pickaxe: for the time that the step is refused it would go up again, for other things. But only when it has
-// come closer to the height, or has dug there. Otherwise it would begin the same again and again.
+// come closer to the height, or has dug there. Otherwise it would begin the same again and again. Down at the height it tries a few
+// times more, because it has seen something new each time: once it went up 130 blocks from a bed of gravel, with seven diamonds.
 func lookUnderGround(item string, more int) bot.Order {
 	return bot.Order{Skill: "look under the ground", Title: fmt.Sprintf("look for %d %s under the ground", more, inWords(item)),
 		Run: func(j *bot.Job) {
@@ -417,8 +423,12 @@ func lookUnderGround(item string, more int) bot.Order {
 			failed := routine.Try(func() { collect(j, w, w.held(b)+more, from) })
 			// It is one way to look for it, so the other one, over the land, begins to wait anew.
 			livingOf(b).searchFor(b, "get more "+item).looked = b.Ticks
-			if failed != nil && !(failed.Reason == routine.NotFound && ground.vain > 0) &&
-				!(needsIron(item) && (ground.gains > 0 || away() < before)) {
+			inVain, isOn := bot.State[triesInVain](b), ground.gains > 0 || away() < before
+			if inVain.count++; failed == nil || isOn {
+				inVain.count = 0
+			}
+			triesAgain := failed != nil && failed.Reason == routine.Blocked && away() <= atTheHeight && inVain.count < mostTriesThere
+			if failed != nil && !(failed.Reason == routine.NotFound && ground.vain > 0) && !(needsIron(item) && (isOn || triesAgain)) {
 				panic(failed)
 			}
 			if failed != nil {

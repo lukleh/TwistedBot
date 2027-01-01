@@ -348,3 +348,23 @@ func TestKeepsWhatItNeedsForDiamonds(t *testing.T) {
 		t.Error(more)
 	}
 }
+
+// At the height it does not give up at the first bed of gravel: everything else is far above. But it does not dig there for ever.
+func TestTriesAgainInABedOfGravel(t *testing.T) {
+	const y = -9 // the lowest in this world, and the best
+	q := inRockAt(t, y, func(w *grid.Grid) {
+		fill(w, -40, -16, -40, 40, y-1, 40, "gravel")
+		fill(w, -1, y-1, -1, 1, y-1, 1, "stone")
+	}, "iron_pickaxe")
+	q.Dimension.MinY = -16
+	q.hideFrom(cellAt(-40, -16, -40), cellAt(40, y+7, 40))
+	done, last := 0, bot.Outcome{}
+	for ; done < 30; done++ {
+		if last = q.looksFor("diamond", 3, 6000); last.Detail != "" {
+			break
+		}
+	}
+	if done == 0 || done > 6 || q.Body.Position.Y > y+1 {
+		t.Error(done, last, q.Body.Position, q.broken)
+	}
+}
