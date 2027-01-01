@@ -206,7 +206,7 @@ func liveOn(j *bot.Job) bool {
 	}
 	ticks, fought, before, failed := j.Ticks, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
 	why, hasLeft := routine.Leaving(func() {
-		l.step = &underway{interruptions: interruptions, danger: now.danger, isWeak: now.isWeak}
+		l.step = newUnderway(j, interruptions, now)
 		defer func() { l.step = before }() // a step of the night is done within one of the day
 		failed = routine.Try(func() { doStep(j, step) })
 	})
@@ -251,7 +251,7 @@ func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 			return made
 		}
 	}
-	question.Table = now.hasWorkshop()
+	question.Table, question.Safer = now.hasWorkshop(), now.safer
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {

@@ -48,6 +48,7 @@ type facts struct {
 	stomach   int             // 20 is full
 	isWeak    bool            // hurt, and without food to get well with
 	danger    int             // what a way to where monsters are costs it as it is now, in ticks
+	safer     map[string]int  // how much of that goes away with each of these goals, for all the ways that it has ahead
 	outside   map[string]bool // ores that it can take under the open sky
 	freeSlots int
 	hasHome   bool
@@ -674,7 +675,7 @@ func factsOf(b *bot.Bot) facts {
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
 	if f.danger = dangerFor(b); f.danger > 0 {
-		f.outside = oresOutside(b)
+		f.safer, f.outside = saferWith(b), oresOutside(b)
 	}
 	f.underWay = arrivals(b)
 	f.below = looksBelow(b)

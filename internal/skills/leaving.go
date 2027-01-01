@@ -14,10 +14,30 @@ const mostRestUntilAgain = 600 // ticks; what drives it off the same step later 
 
 // underway is the step that the bot does now.
 type underway struct {
+	job           *bot.Job
+	isAtWork      bool // or it is a step of the night, in the middle of a need
 	interruptions int  // of the job, when the bot has looked around to plan it
 	unfinished    int  // things that must not stay as they are, see unfinished
-	danger        int  // what danger cost the bot in the state in which it was then, see condition
-	isWeak        bool // it was hurt without food to get well already
+
+	// How the bot was then.
+	danger int // what that costs it, see condition
+	health float64
+	isWeak bool // hurt, and without food to get well with
+	heals  bool // with what is in its stomach or in its bag
+}
+
+func newUnderway(j *bot.Job, interruptions int, now facts) *underway {
+	return &underway{job: j, isAtWork: j.IsAtWork(), interruptions: interruptions, danger: now.danger, health: j.Bot.Status.Health,
+		isWeak: now.isWeak, heals: canHeal(j.Bot)}
+}
+
+// isWorseNow is whether the bot is so much weaker that another step may be better. How much health is too little depends on
+// the place, so that alone is no reason: it would come back to the same step for nothing.
+func (u *underway) isWorseNow(b *bot.Bot) bool {
+	if needsFoodToHeal(b) && !u.isWeak && (b.Status.Health < u.health || u.heals) { // then only food counts
+		return true
+	}
+	return dangerFor(b) > u.danger+muchWorse // its food is gone, or its armor or its weapon is broken
 }
 
 // unfinished until the returned function is called: the bot does not leave its step meanwhile. For a house with half of its
@@ -35,16 +55,15 @@ func unfinished(b *bot.Bot) (done func()) {
 // the step has to be planned anew, see routine.Leave.
 func mayLeave(j *bot.Job) {
 	step := livingOf(j.Bot).step
-	if step == nil || step.unfinished > 0 || !j.IsAtWork() {
+	// A need or an alarm in the middle of it has its own ways.
+	if step == nil || step.unfinished > 0 || j != step.job || j.IsAtWork() != step.isAtWork {
 		return
 	}
-	// After an alarm the bot is somewhere else, hurt, or has used up what it had.
 	why := ""
 	switch {
-	case j.Interruptions > step.interruptions:
+	case j.Interruptions > step.interruptions && step.isAtWork: // it is somewhere else, hurt, or has used up what it had
 		why = "something has gone before it"
-	case needsFoodToHeal(j.Bot) && !step.isWeak, // then only food counts
-		dangerFor(j.Bot) > step.danger+muchWorse: // its food is gone, or its armor or its weapon is broken
+	case step.isWorseNow(j.Bot):
 		why = "I am not as well as when I began"
 	}
 	if why != "" && isOnFirmGround(j.Bot) {

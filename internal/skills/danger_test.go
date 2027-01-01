@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -27,7 +28,6 @@ func afterTheSecondDeath(t *testing.T) *life {
 	l.isInHome, l.isInMine, l.isBurning, l.seesMeat = true, true, true, false // there is rock over the house
 	l.smelts(8, 5, 1533)
 	l.underWay[0].isIn = true
-	l.danger = condition{fullHealth, fullFood, bareSkin, stoneSword}.price()
 	return l
 }
 
@@ -35,11 +35,29 @@ func (l *life) wellEquipped() {
 	l.has = withItems(l.has, itemCounts{"cooked_beef": 20, "iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
 		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1, "shield": 1, "raw_iron": 0})
 	l.underWay, l.isBurning = nil, false
-	l.danger = condition{fullHealth, fullFood + 160, inIron, ironSword}.price()
+}
+
+// weighsDanger as factsOf does, with what it has. It wears its armor.
+func (l *life) weighsDanger() {
+	b := bot.New("Boss")
+	b.Status.GameMode, b.Status.IsKnown, b.Status.Health, b.Status.Food = bot.Survival, true, fullHealth, l.stomach
+	slot := bot.MainSlot
+	for name, count := range l.has {
+		at := slot
+		if i := slices.IndexFunc(armorPieces[:], func(piece string) bool { return strings.HasSuffix(name, "_"+piece) }); i >= 0 {
+			at = firstArmorSlot + i
+		} else {
+			slot++
+		}
+		b.Inventory.Slots[at] = protocol.Stack{Item: protocol.ItemNamed(name), Count: count}
+	}
+	l.danger, l.safer = dangerFor(b), saferWith(b)
 }
 
 func (l *life) at(dark int) *plan.Plan {
-	return l.ask(plan.Question{Together: len(basicGoals), Stays: len(l.underWay) > 0, Dark: dark, Late: dark > 0, Table: l.hasWorkshop()})
+	l.weighsDanger()
+	return l.ask(plan.Question{Together: len(basicGoals), Stays: len(l.underWay) > 0, Dark: dark, Late: dark > 0, Table: l.hasWorkshop(),
+		Safer: l.safer})
 }
 
 // afterCrafting is what it does when it has prepared what it can.
@@ -117,10 +135,9 @@ func TestGoesMiningAsBeforeWhenWellEquipped(t *testing.T) {
 	for _, dark := range []int{0, stillNight} {
 		l := afterTheSecondDeath(t)
 		l.wellEquipped()
-		next, all := nextOf(l.at(dark)), textsOf(l.at(dark))
-		l.danger = 0
-		if got := textsOf(l.at(dark)); next != "get more raw_iron 8" || !slices.Equal(all, got) {
-			t.Errorf("%q, and %q instead of %q", next, all, got)
+		l.wants(nextOf(l.at(dark)), "get more raw_iron 8")
+		if l.danger != 0 {
+			t.Error(l.danger)
 		}
 	}
 }
@@ -150,6 +167,68 @@ func TestGoesIntoDangerWhenAllElseCostsMore(t *testing.T) {
 	}
 	if l.legs < 8 || l.legs > 24 {
 		t.Errorf("it goes for iron after %d legs: %q", l.legs, l.done)
+	}
+}
+
+// A weak bot went for all the iron that it will ever want at once, 32 instead of 8, and would have carried it home without
+// having made anything of it. To go later makes nothing safer.
+func TestTakesNoMoreAtOnceWhenItIsWeak(t *testing.T) {
+	for _, dark := range []int{0, stillNight} {
+		for _, hasHome := range []bool{true, false} {
+			l := newLife(t, withItems(forIron, itemCounts{"beef": 0, "cooked_beef": 8, "raw_iron": 0}))
+			l.isInMine = true
+			if hasHome {
+				l.livesAt(10)
+			}
+			l.has["chest"] = 0
+			l.hasInChest(nil)
+			l.wants(l.afterCrafting(dark), "get more raw_iron 8")
+			if l.danger == 0 {
+				t.Error("it is not weak")
+			}
+		}
+	}
+}
+
+// For who has food nothing but iron makes the way safer, so he gets it as soon as without any danger.
+func TestABeginnerGetsItsPickaxeAsSoonAsBefore(t *testing.T) {
+	for _, c := range []struct {
+		sheep   int // legs until it meets some
+		animals bool
+	}{{1, true}, {6, true}, {1000, true}, {1000, false}} {
+		took := map[bool]int{}
+		for _, isMortal := range []bool{true, false} {
+			l := newLife(t, nil)
+			l.canBuild, l.seesMeat = true, c.animals
+			l.meets = func(leg int) {
+				if leg%c.sheep == 0 {
+					l.sheep["white_wool"] = 3
+				}
+			}
+			for l.has["iron_pickaxe"] == 0 && took[isMortal] < 100000 {
+				made := l.at(0)
+				if !isMortal {
+					l.danger, l.safer = 0, nil
+					made = l.ask(plan.Question{Together: len(basicGoals)})
+				}
+				step := mustNext(made)
+				if step.Key == "build my home" {
+					l.livesAt(10)
+					l.isInHome = false
+					took[isMortal] += step.Ticks
+					continue
+				}
+				if step.Key == "place my chest" {
+					l.hasInChest(itemCounts{})
+					continue
+				}
+				took[isMortal] += max(1, step.Ticks)
+				l.do(step)
+			}
+		}
+		if longer := took[true] - took[false]; longer > 0 && c.animals || longer > ticksToFind {
+			t.Errorf("%+v: after %d ticks instead of %d", c, took[true], took[false])
+		}
 	}
 }
 
@@ -209,6 +288,43 @@ func TestPlansAnewWhenItHasLostItsSword(t *testing.T) {
 		w.livesUntil("there", w.passes(39))
 		if w.trips != trips {
 			t.Errorf("lost %v: begun %d times", isLost, w.trips)
+		}
+	}
+}
+
+// A step that it has begun from its bed is in the middle of a need. There it dug on with 9 health until it had its iron. And
+// with 12 health, which is enough in the light of its home but not in the dark, it turned back though nothing had happened.
+func TestLeavesAStepOfTheNightOnlyWhenItIsWorse(t *testing.T) {
+	for _, c := range []struct {
+		health, later float64
+		work          int // tick at which there is some
+		isThere       bool
+	}{{20, 9, 13000, false}, {20, 9, 14000, false}, {20, 20, 14000, true}, {12, 12, 13000, true}, {12, 12, 14000, true}} {
+		a := livesAtHome(t)
+		fill(a.Grid, -40, 8, -40, 40, 12, 40, "stone") // it lives under the ground
+		far, trips, isThere := origin.Offset(24, 0, 24), 0, false
+		a.planner.Goal("far", func(facts) []plan.Way {
+			if isThere || a.now < c.work {
+				return []plan.Way{{}}
+			}
+			step := simpleStep("go far", 100, func(j *bot.Job) {
+				trips++
+				(&Trip{Goals: []geom.Cell{far}}).Go(j)
+				isThere = true
+			})
+			step.Inside = true
+			return []plan.Way{{step}}
+		})
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, c.health, 15
+		a.Jobs.Give(Live())
+		a.until(13000, 13001)
+		for now := 13001; now < 16000; now += 20 {
+			if a.until(now, now+20); trips > 0 && far.Vec().Distance(a.Body.Position) < 18 {
+				a.Status.Health = c.later
+			}
+		}
+		if isThere != c.isThere || trips != 1 || !isInHome(a.Bot) {
+			t.Errorf("%+v: there %v, begun %d times, now at %v", c, isThere, trips, a.Body.Position)
 		}
 	}
 }

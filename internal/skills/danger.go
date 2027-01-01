@@ -3,11 +3,12 @@ package skills
 import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 )
 
 // What a way to where monsters are costs the bot, by the state in which it is: the time to get again what a death would
-// take from it, times how often one comes. No state is forbidden. What costs less than that comes first, and when there
-// is nothing of it the bot goes, see plan.Step.Danger.
+// take from it, times how often one comes. No state is forbidden. What makes it safer comes first when it takes less time
+// than it saves, and when there is nothing of that the bot goes, see plan.Question.Safer.
 
 const (
 	// Ticks until it has again what it had. In the logs of a day it had lost armor of iron three times, and had it back in none of
@@ -21,6 +22,7 @@ const (
 	goodBlows   = 6.0 / 13        // of an iron sword: damage in a tick
 	muchWorse   = costOfDeath / 8 // then it plans anew in the middle of a step
 	nearOutside = 24              // blocks to each side, and half of that up and down
+	waysAhead   = 2               // that count: for the iron of its tools, and for that of its first armor
 )
 
 // condition is what counts for it.
@@ -32,13 +34,18 @@ type condition struct {
 }
 
 func conditionOf(b *bot.Bot) condition {
-	c := condition{health: fullHealth, food: fullFood + foodOf(b), passes: afterArmour(b, usualHit) / usualHit}
+	c := condition{health: fullHealth, food: fullFood + foodOf(b), passes: passes(b), strikes: strikes(itemsCarried(b))}
 	if b.Status.IsKnown {
 		c.health, c.food = b.Status.Health, b.Status.Food+foodOf(b)
 	}
-	arm := bestWeapon(itemsCarried(b))
-	c.strikes = arm.damage / float64(max(arm.ticks, mobCooldown))
 	return c
+}
+
+func passes(b *bot.Bot) float64 { return afterArmour(b, usualHit) / usualHit }
+
+func strikes(items []protocol.Stack) float64 {
+	arm := bestWeapon(items)
+	return arm.damage / float64(max(arm.ticks, mobCooldown))
 }
 
 // price in ticks, 0 for who is well equipped. It gets well from what is over the food with which a player heals. Who
@@ -55,6 +62,31 @@ func dangerFor(b *bot.Bot) int {
 		return 0
 	}
 	return conditionOf(b).price()
+}
+
+// saferWith is how much the danger falls with each goal that can do that, on all the ways that it has ahead.
+func saferWith(b *bot.Bot) map[string]int {
+	now, out := conditionOf(b), map[string]int{}
+	with := func(goal string, change func(*condition)) {
+		then := now
+		change(&then)
+		out[goal] = waysAhead * (now.price() - then.price())
+	}
+	for _, goal := range []string{"hunger", "food"} {
+		with(goal, func(c *condition) { c.food = max(c.food, fullFood+enoughFood) })
+	}
+	iron := func(what string) protocol.Stack {
+		return protocol.Stack{Item: protocol.ItemNamed("iron_" + what), Count: 1}
+	}
+	for i, piece := range armorPieces {
+		if slot := firstArmorSlot + i; worthOfArmor(b.Inventory.Slots[slot], piece) < worthOfArmor(iron(piece), piece) {
+			wearing := *b.Inventory
+			wearing.Slots[slot] = iron(piece)
+			with(piece, func(c *condition) { c.passes = passes(&bot.Bot{Inventory: &wearing}) })
+		}
+	}
+	with("iron sword", func(c *condition) { c.strikes = strikes(append(itemsCarried(b), iron("sword"))) })
+	return out
 }
 
 // oresOutside are those that it sees under the open sky near it, such as coal in a cliff. They are no way into the dark.
