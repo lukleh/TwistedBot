@@ -72,9 +72,10 @@ func whyUnsafe(view *grid.View, cell geom.Cell) noDig {
 // digger knows through what the bot may get out, as values for other threads. The rest of what its hands can do is in
 // trade.
 type digger struct {
-	*layer                   // what is there by nature, and what the bot itself has placed
-	logs    grid.Places[int] // of trees
-	held    []hanging        // what hangs on other blocks
+	*layer                     // what is there by nature, and what the bot itself has placed
+	logs    grid.Places[int]   // of trees
+	held    []hanging          // what hangs on other blocks
+	walls   map[geom.Cell]bool // of its home, in which a tree can be
 	isAlone bool
 	hurts   int // points of health that a fall may cost
 
@@ -82,7 +83,7 @@ type digger struct {
 }
 
 func newDigger(b *bot.Bot, t *trade) digger {
-	d := digger{layer: layerOf(b, t), logs: knownLogs(b), held: hangingAround(b), isAlone: isAlone(b)}
+	d := digger{layer: layerOf(b, t), logs: knownLogs(b), held: hangingAround(b), walls: ownWalls(b), isAlone: isAlone(b)}
 	if d.isAlone {
 		d.hurts = int(healthOf(b) / 2)
 	}
@@ -96,6 +97,9 @@ func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
 	if isHeldBy(view, d.held, cell) {
 		return noDig{why: "something hangs on it", at: cell}
+	}
+	if d.walls[cell] {
+		return noDig{why: "it is a part of the home of the bot", at: cell}
 	}
 	state := view.At(cell)
 	if log, isLog := d.logs[cell]; isGrownLeaf(state) || isLog && log == state.ID ||

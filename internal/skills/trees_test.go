@@ -57,6 +57,19 @@ func TestWhatIsATree(t *testing.T) {
 				box(g, at[0], 1, at[1], at[0]+1, 5, at[1]+1, "dark_oak_log[axis=y]")
 			}
 			box(g, 7, 5, 6, 7, 5, 6, "dark_oak_log[axis=x]")
+		}, []int{41}},
+		"trees that touch each other": {func(g *grid.Grid) {
+			growTree(g, 5, 5, 5, "oak")
+			growTree(g, 6, 6, 4, "oak")
+			growTree(g, 8, 6, 5, "oak")
+			box(g, 5, 1, 5, 5, 5, 5, "oak_log[axis=y]")
+			box(g, 7, 4, 6, 7, 4, 6, "oak_log[axis=x]")
+		}, []int{15}},
+		"trees that touch a post": {func(g *grid.Grid) {
+			growTree(g, 5, 5, 5, "oak")
+			growTree(g, 6, 6, 4, "oak")
+			box(g, 7, 1, 7, 7, 3, 7, "oak_log[axis=y]")
+			box(g, 7, 4, 7, 7, 4, 7, "oak_planks")
 		}, nil},
 		"rafters of another wood on a tree": {func(g *grid.Grid) {
 			growTree(g, 4, 5, 6, "birch")
