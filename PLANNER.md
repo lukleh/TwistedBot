@@ -32,7 +32,13 @@ A goal gets only what the goals before it do not need.
 - [ ] diamond tools and armor
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
 - [ ] Nether, brewing, End
-- [ ] something to do when all is there: more of what is used up the fastest
+- [~] more stock, without an end (`internal/skills/stocks.go`): a little of each thing, then twice as much of each, and so on.
+      So it works for what it has the least of. What is in its chests counts, also in those far away. It has wood, stone,
+      coal, iron, ingots, meat, cooked food, torches, spare tools and armor of iron, and a chest to take along. Another
+      thing, such as gold or wheat, is one line there. What it does not get here it leaves out, until the rest is three
+      doublings ahead. Then it goes to new land for that. At night it goes on with what can be done inside
+- [ ] the night in its house: when nothing is left to make there it sleeps, also when somebody else is awake and the night
+      does not go by. It goes to its mine only in the evening, and when that is near
 
 ## Steps that get something from the world
 

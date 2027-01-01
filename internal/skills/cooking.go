@@ -38,9 +38,10 @@ var dishes = sync.OnceValue(func() (all []dish) {
 	return all
 })
 
-// moreFood are the ways to it: to hunt, to get what is in a furnace near by, or to cook what the bot carries.
+// moreFood are the ways to it: to hunt, to take it out of a chest, to get what is in a furnace near by, or to cook what the bot carries.
 func (f facts) moreFood(hunt plan.Step) []plan.Way {
-	ways := []plan.Way{{hunt}}
+	ways := append([]plan.Way{{hunt}}, f.takingFood()...)
+	here := len(ways)
 	for _, a := range f.underWay {
 		if a.way > nearHome*ticksForBlock { // what it has left far away stays there
 			continue
@@ -53,7 +54,7 @@ func (f facts) moreFood(hunt plan.Step) []plan.Way {
 			ways = append(ways, plan.Way{a.step(f)})
 		}
 	}
-	if len(ways) > 1 {
+	if len(ways) > here {
 		return ways
 	}
 	return append(ways, f.cooking()...)

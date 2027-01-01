@@ -26,8 +26,6 @@ const (
 	stockOfLogs    = 32
 	stockOfStone   = 64
 	stockOfFood    = 60
-	mostStocks     = 8 // times the stock, as long as there is nothing better to do
-	freeForStock   = 4 // slots; with fewer it gets no more than it needs
 	nearHome       = 64
 	ticksToBuild   = 2000 // guesses from here on
 	ticksAtChest   = 60
@@ -59,10 +57,12 @@ type facts struct {
 	hasLid    bool // it is under its hut, which it takes along in the morning
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
+	farChests map[string]int // what is in those to which it does not go now
 	hasChest  bool
 	isTooFull bool // there is something to put away
 	throws    bool // and the chest here does not want all of it
 	hasRubble bool // that is earth and stone, and few other things
+	stoneRoom int  // how much more of it the chest wants to which the bot goes
 	chests    chestWays
 	needsHalf bool           // the chest is full, and there is room to make a double chest of it
 	bed       string         // that the bot has placed somewhere, empty for none
@@ -106,14 +106,6 @@ var (
 	anyMaterial   = append([]string{"wooden", "golden"}, stoneOrBetter...)
 
 	miningTimes = []miningTime{{"cobblestone", 60}, {"coal", 200}, {"raw_iron", 200}}
-
-	// What the bot gets more of when all is done: a part of a stock, the smallest one that is worth the way.
-	stocks = []struct {
-		names []string // that count together
-		get   string
-		count int
-	}{{logNames, "logs", 16}, {stones, "cobblestone", 32}, {[]string{"coal", "charcoal"}, "coal", 8},
-		{[]string{"raw_iron", "iron_ingot"}, "raw_iron", 8}}
 
 	// Planned together, so that it gets the wood for all of them at once.
 	basicGoals = []string{"hunger", "hut", "tools", "food", "bed"}
@@ -266,8 +258,7 @@ func addGoals(p *plan.Planner[facts]) {
 			step.Inside = step.Inside && !f.throws // that goes before the house
 			ways = append(ways, plan.Way{step})
 		}
-		// A chest near its mine is as good as far away at night: it waited for the morning with a full bag.
-		if f.isInHome || !f.chests.isFar() && !(f.isLate && f.canDig()) {
+		if f.isInHome || !f.makesRoomHere() {
 			return ways
 		}
 		here, way := simpleStep("throw away earth and stone", ticksAtChest, throwAwayHere), plan.Way{}
@@ -299,7 +290,7 @@ func addGoals(p *plan.Planner[facts]) {
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
-	p.EndlessGoal("more stock", moreStock) // it is never idle, and more of this is always of use
+	addMoreStock(p, 0, mostAhead) // it is never idle, and more of this is always of use
 	p.EndlessGoal("what comes", func(f facts) []plan.Way {
 		way := plan.Way{}
 		for _, a := range f.underWay {
@@ -310,6 +301,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
+	addMoreStock(p, mostAhead, mostDoubling) // at night, or while something is under way here
 }
 
 func (f facts) carries(items []string) (count int) {
@@ -317,37 +309,6 @@ func (f facts) carries(items []string) (count int) {
 		count += f.has[item]
 	}
 	return count
-}
-
-// moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in
-// the chest counts, and what did not work just now is left out.
-func moreStock(f facts) (ways []plan.Way) {
-	if f.freeSlots < freeForStock {
-		return isReached
-	}
-	for times := 1; times <= mostStocks && ways == nil; times++ {
-		for _, stock := range stocks {
-			there := 0
-			for _, name := range stock.names {
-				there += f.has[name] + f.chest[name]
-			}
-			switch {
-			case there >= stock.count*times:
-			case f.refused["get more "+stock.get] || f.searches["get more "+stock.get].Missing:
-				if way := belowWay(f, stock.get, stock.count); way != nil && !f.refused[lookBelowFor+stock.get] {
-					ways = append(ways, way)
-				}
-			case stock.get == "logs":
-				ways = append(ways, plan.Way{gettingStep("logs", "", stock.count, ticksForLog)})
-			default:
-				ways = append(ways, diggingWay(f, stock.get, stock.count))
-			}
-		}
-	}
-	if ways == nil {
-		return isReached
-	}
-	return ways
 }
 
 // ---- steps
@@ -383,6 +344,10 @@ func (f facts) canDig() bool { return f.isInMine && !f.isShutIn }
 func (f facts) hasWorkshop() bool {
 	return !f.isShutIn && (f.isInHome || f.isInMine && !(f.hasHome && f.isAtHome))
 }
+
+// makesRoomHere is whether it does not go to a chest for that. One near its mine is as good as far away at night: it waited
+// for the morning with a full bag.
+func (f facts) makesRoomHere() bool { return f.chests.isFar() || f.isLate && f.canDig() }
 
 func (f facts) atChest(step plan.Step) plan.Step {
 	step.Ticks, step.Inside = ticksAtChest+f.toHome, f.isInHome
@@ -633,6 +598,8 @@ func factsOf(b *bot.Bot) facts {
 				f.chest, f.throws = maps.Clone(atHome.store.content), into != atHome
 				f.chests = onlyChest(b, atHome)
 			}
+			f.farChests = inFarChests(b, f.chest)
+			f.stoneRoom = max(0, roomForRubble(into.store.content, stones[0]))
 			for name, count := range notNeeded(b) {
 				f.throws = f.throws || isRubble(name) && count > roomForRubble(into.store.content, name)
 			}

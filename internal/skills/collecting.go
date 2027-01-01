@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -333,17 +334,7 @@ func takeAlong(j *bot.Job, w wanted, from source) {
 
 // isOfUse is whether the bot would get more of the item for its stock later, when it has nothing better to do.
 func isOfUse(b *bot.Bot, item string) bool {
-	now := factsOf(b)
-	for _, stock := range stocks {
-		if stock.get == item {
-			there := 0
-			for _, name := range stock.names {
-				there += now.has[name] + now.chest[name]
-			}
-			return there < stock.count*mostStocks
-		}
-	}
-	return false
+	return slices.ContainsFunc(stocks(), func(s stock) bool { return s.get == item && s.isOfUse(factsOf(b)) })
 }
 
 // Get so many of it for the bot itself, with those it had before.
