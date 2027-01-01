@@ -69,6 +69,8 @@ type State struct {
 	IsSeeThrough                                                                   bool // one sees what is behind it
 }
 
+const fullFluid = 8
+
 // UnseenID stands for Unseen where the grid keeps the numbers of the states.
 var UnseenID = gamedata.StateCount
 
@@ -85,6 +87,9 @@ var (
 
 // IsKnown is whether the bot has seen what is there. What it remembers of the other places still holds.
 func (s *State) IsKnown() bool { return s != Unknown && s != Unseen }
+
+// IsSource is whether a bucket can take its water or lava: what flows has less of it, or falls.
+func (s *State) IsSource() bool { return s.FluidAmount == fullFluid && !s.IsFallingFluid }
 
 // Of is the state with this number, which has to be lower than gamedata.StateCount.
 func Of(id int) *State { return &states[id] }
