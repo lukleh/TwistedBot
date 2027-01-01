@@ -386,6 +386,17 @@ func TestKeepsTheBlocksForItsShelter(t *testing.T) {
 	}
 }
 
+// From the log of a bot in a closed cave: it went for two logs for the stock for many minutes, with all that an iron pickaxe
+// needs in its bag.
+func TestMakesItsPickaxeBeforeItGoesForMoreLogs(t *testing.T) {
+	l := newLife(t, itemCounts{"oak_log": 30, "stick": 3, "crafting_table": 1, "iron_ingot": 3, "raw_iron": 12, "stone_pickaxe": 1,
+		"iron_sword": 1, "stone_axe": 1, "stone_shovel": 1, "torch": 17, "cobblestone": 84, "oak_planks": 20, "furnace": 1})
+	l.hasHome, l.hasChest, l.food = true, true, 99
+	l.wants(nextOf(l.nextGoals()), "craft at my table iron_pickaxe 1")
+	l.has["iron_ingot"] = 2
+	l.wants(nextOf(l.nextGoals()), "get more logs 2")
+}
+
 // A chestplate needs 8 ingots, all four pieces 24.
 func TestMakesArmorAsSoonAsThereIsIronForAPiece(t *testing.T) {
 	l := newLife(t, itemCounts{"iron_ingot": 10, "crafting_table": 1})

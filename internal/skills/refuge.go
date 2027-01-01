@@ -160,13 +160,16 @@ const (
 	costOfMob     = 8  // blocks of way rather than one step right beside it
 	costOfCreeper = 16 // the same
 	costOfArrows  = 2  // a step where an archer sees the bot
+	costOfHarm    = 8  // a step with lava or the like at its side, which the bot touches when it drifts
+	costOfHarmUp  = 24 // the same when it jumps, because in the air it cannot hold
 	mostToAir     = 5  // blocks to swim to the air: it sinks a block in 40 ticks, and has air for 300
 	farFromAir    = 1000
 	mostToCount   = 100 // blocks of water
 )
 
-// priceOfDangers is what a step costs more because of monsters, deep water and what the bot has thrown away. Search uses it for every way that the bot
-// goes. The mobs are where they are now; the view is that in which the search looks. Forbids says why it is infinite.
+// priceOfDangers is what a step costs more because of monsters, deep water, what hurts at its side and what the bot has
+// thrown away. Search uses it for every way that the bot goes. The mobs are where they are now; the view is that in
+// which the search looks. Forbids says why it is infinite.
 func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Place) float64, forbids func(from, to *path.Place) string) {
 	d, mobs := dangersOf(b), []lurker(nil)
 	for _, e := range b.Entities.All() {
@@ -197,11 +200,18 @@ func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Plac
 		}
 		return "it knows of no air near that water"
 	}
-	littered := cellsOfLitter(b, view)
+	littered, mortal, hot := cellsOfLitter(b, view), isMortal(b), isHot(b)
 	return func(from, to *path.Place) float64 {
 		price := 0.0
 		if littered[to.Cell] {
 			price = costOfLitter
+		}
+		if mortal && hasHarmBeside(view, from, to, hot) {
+			if to.FloorY > from.FloorY+path.StepHeight+geom.Tolerance || from.Cell.Distance(to.Cell) >= 2 {
+				price += costOfHarmUp
+			} else {
+				price += costOfHarm
+			}
 		}
 		// It would have to turn back for air before it gets anywhere. It may always go nearer to the air, and when it
 		// knows of none it has to look for some.
@@ -229,6 +239,22 @@ func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Plac
 		}
 		return price
 	}, forbids
+}
+
+// hasHarmBeside is whether something around the cell hurts who leaves its middle a little, at any height that the body
+// has on the way there.
+func hasHarmBeside(view *grid.View, from, to *path.Place, hot bool) bool {
+	top := max(from.Cell.Y, to.Cell.Y) + 2
+	for x := to.Cell.X - 1; x <= to.Cell.X+1; x++ {
+		for z := to.Cell.Z - 1; z <= to.Cell.Z+1; z++ {
+			for y := to.Cell.Y; y < top; y++ {
+				if state := view.State(x, y, z); state.IsHarmful && harmOf(state, hot) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // toAir is how far the bot has to swim from the cell until it can breathe, in blocks: up, or to the side under the ceiling
