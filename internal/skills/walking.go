@@ -420,6 +420,10 @@ func (s stride) goesDown(space *path.Space, from, to *path.Place) bool {
 	return to.FloorY < from.FloorY || s.after != nil && space.At(*s.after).FloorY < to.FloorY
 }
 
+// stillSlides is how far above the height at which it leaves a ladder the bot keeps in the middle. Nearer it goes up and
+// down a little while it crosses over, and must not turn back.
+const stillSlides = 0.25
+
 // keys for the next tick. Not ok when the bot is too far from there.
 func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, isThere, ok bool) {
 	space := path.NewSpaceFrom(view, s.from)
@@ -453,7 +457,8 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
 				} else if geom.Lte(body.Position.Y, from.FloorY) {
 					keys.Direction = s.direction(space, view, body, from, to, stops)
-				} else if from.IsUnder(body.Position.X, body.Position.Z) { // it may have come here with speed
+				} else if from.IsUnder(body.Position.X, body.Position.Z) && body.Position.Y > from.FloorY+stillSlides {
+					// It may have come here with speed, and would drift out.
 					keys.Direction = body.SteerTo(view, from.Middle().X, from.Middle().Z, false)
 				}
 				return keys, false, true
