@@ -65,6 +65,23 @@ A goal gets only what the goals before it do not need.
       light, armor and a safe place
 - [ ] orders, such as "bring 10 logs", as goals
 
+## All that there is in the game
+
+`internal/know` has every item, block, mob, effect, enchantment and place, and the ways to them, see KNOWLEDGE.md. It finds a
+plan over all of that, for whoever decides.
+
+- [x] nothing is missing: for everything there is a chain from empty hands, or a reason why there is none in survival
+- [x] what the bot has code for, and which action would open the most items next (`internal/skills/abilities.go`)
+- [x] in tests it is asked beside the methods here, and gets to the same goals with steps that the bot can do
+- [x] which pickaxe a block needs, what a furnace makes and what burns come from `know` and not from tables of the bot
+- [ ] the methods for stone, coal, iron, wood, earth, wool and food go away, and `know` says how
+- [ ] what the bot has seen goes into the question, so that iron in view beats iron to look for
+- [x] how deep something lies, in which land, in which light a mob comes and what waits at a place is told with the way.
+      Whoever decides has to look at it: only the danger is in the price
+- [ ] times from the logbook in place of guesses
+- [ ] danger on the way to a far land. Only that of the place, of a fight and of looking under the ground is counted
+- [ ] some of one wood and some of another count together for one need
+
 ## How it chooses
 
 - [x] the way that takes the least time, by guesses for each step

@@ -156,6 +156,7 @@ func run(args []string) int {
 	if !s.idle {
 		b.Jobs.Default = skills.Live
 	}
+	go skills.Prepare()
 	lines := make(chan string)
 	go readLines(ctx, os.Stdin, lines)
 	s.Log = logbook.Log("PROTOCOL").Structured()
