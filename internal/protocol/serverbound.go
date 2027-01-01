@@ -118,15 +118,17 @@ func (g *Game) AcceptTeleport(teleport int, position geom.Vec, yaw, pitch float6
 	g.send("accept_teleportation", place(wire.Write().VarInt(teleport), position, yaw, pitch))
 }
 
+// Move once in a tick at most, that is once before TickEnd: for a second one the server kicks the bot out.
 func (g *Game) Move(position geom.Vec, yaw, pitch float64, onGround, collided bool) {
 	g.send("move_player_pos_rot", place(wire.Write(), position, yaw, pitch).Bytes(bits(onGround, collided)))
 }
 
-// Input are the keys that are pressed. From them the server learns about sneaking.
-type Input struct{ Jump, Sneak, Sprint bool }
+// Input are the keys that are pressed. From them the server learns about sneaking. The first four steer a vehicle.
+type Input struct{ Forward, Backward, Left, Right, Jump, Sneak, Sprint bool }
 
 func (g *Game) Input(keys Input) {
-	g.send("player_input", wire.Write().Bytes(bits(keys.Jump, keys.Sneak, keys.Sprint)<<4))
+	g.send("player_input", wire.Write().Bytes(bits(keys.Forward, keys.Backward, keys.Left, keys.Right,
+		keys.Jump, keys.Sneak, keys.Sprint)))
 }
 
 func bits(flags ...bool) (out byte) {
@@ -138,18 +140,18 @@ func bits(flags ...bool) (out byte) {
 	return out
 }
 
-func (g *Game) playerCommand(bot, action int) {
-	g.send("player_command", wire.Write().VarInt(bot).VarInt(action).VarInt(0))
+func (g *Game) playerCommand(bot, action, data int) {
+	g.send("player_command", wire.Write().VarInt(bot).VarInt(action).VarInt(data))
 }
 
 // LeaveBed needs the number of the bot from Login, like the next one.
-func (g *Game) LeaveBed(bot int) { g.playerCommand(bot, 0) }
+func (g *Game) LeaveBed(bot int) { g.playerCommand(bot, 0, 0) }
 
 func (g *Game) Sprint(bot int, starts bool) {
 	if starts {
-		g.playerCommand(bot, 1)
+		g.playerCommand(bot, 1, 0)
 	} else {
-		g.playerCommand(bot, 2)
+		g.playerCommand(bot, 2, 0)
 	}
 }
 
@@ -181,17 +183,12 @@ func (g *Game) Dig(action DigAction, cell geom.Cell, face Face, sequence int) {
 
 // UseItemOn is a click with the main hand. The point is from the corner of the block. The answer is like to Dig.
 func (g *Game) UseItemOn(cell geom.Cell, face Face, point geom.Vec, sequence int) {
-	g.moves, g.touched = g.moves+1, cell
-	g.send("use_item_on", wire.Write().VarInt(0).Position(cell).VarInt(int(face)).
-		F32(float32(point.X)).F32(float32(point.Y)).F32(float32(point.Z)).
-		Bool(false).Bool(false). // not inside of the block, not at the border of the world
-		VarInt(sequence))
+	g.UseItemOnWith(MainHand, cell, face, point, sequence)
 }
 
 // UseItem in the main hand, for example to eat.
 func (g *Game) UseItem(sequence int, yaw, pitch float64) {
-	g.moves++
-	g.send("use_item", wire.Write().VarInt(0).VarInt(sequence).F32(float32(yaw)).F32(float32(pitch)))
+	g.UseItemWith(MainHand, sequence, yaw, pitch)
 }
 
 // Attack is refused when the bot is too far or something is between. Punch has to follow: a blow starts from nothing
