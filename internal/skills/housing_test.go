@@ -1114,7 +1114,7 @@ func TestPlacesAmongAllKindsOfShapes(t *testing.T) {
 		at := middle(here).Offset(random.Float64()*0.36-0.18, 0, random.Float64()*0.36-0.18)
 		y.Apply(protocol.PlayerPosition{Position: at}) // it does not stand in the middle to the millimetre
 		y.ticks(5)
-		cell, ok := roomForBlock(y.Bot)
+		cell, ok := roomForBlock(y.Bot, false)
 		if !ok {
 			continue
 		}

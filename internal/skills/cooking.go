@@ -59,9 +59,12 @@ func (f facts) moreFood(hunt plan.Step) []plan.Way {
 	return append(ways, f.cooking()...)
 }
 
-// hasFurnace for its food: one that it has with it, or the one at home when it is there. It makes none for that and does not
+// hasFurnace for its food: one that stands here or that it has with it, or the one at home when it is there. It makes none for that and does not
 // go for it.
 func (f facts) hasFurnace() bool {
+	if f.stands[aFurnace] {
+		return true
+	}
 	if f.isAtHome {
 		return !f.isBurning && (f.isInHome || f.toHome <= nearFurnace*ticksWayHome)
 	}

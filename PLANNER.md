@@ -50,6 +50,13 @@ A goal gets only what the goals before it do not need.
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
 - [x] smelt charcoal and iron
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
+- [~] what it has placed stays, and it uses it again when the way is shorter than what a new one costs
+      (`internal/skills/workshop.go`). It takes along only what is worth more than the time for that: a table where it has
+      found no trees. `worthOf` is the one place for this worth. Only what it has placed for its own work, after
+      it has emptied it, and nothing of its house or that somebody has told it to place. It fills some furnaces with all its
+      raw iron, and a plan waits only for the pieces that it needs
+- [ ] use a table or a furnace that it finds, such as in a village: it cannot tell them from those of a player
+- [ ] it goes home to its table and furnace from up to 64 blocks, also where a new one would cost less than the way
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
 - [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and a part at a time, so that
@@ -57,7 +64,8 @@ A goal gets only what the goals before it do not need.
       campfires are not used yet
 - [ ] fetch food that it has left in a furnace more than 64 blocks away when it is hungry and sees no animals
 - [ ] with an empty stomach hunt the animal in sight, and not wait for the meat in the furnace
-- [ ] the bot does not go to new land while meat is in the furnace, so it waits up to 80 s when there is nothing to do near
+- [ ] the bot does not go to new land while something is in the furnace, so it waits up to 80 s for meat
+      and 160 s for iron when there is nothing to do near
 - [~] gather plants, seeds, sugar cane; plant and harvest: wheat from the grass to the bread
 - [ ] shear, milk, breed, fish, trade, open chests that it finds
 
