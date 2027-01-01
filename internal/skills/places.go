@@ -125,11 +125,14 @@ func (p *places) mineNear(b *bot.Bot, most float64) (mine geom.Cell, ok bool) {
 
 func (p *places) look(b *bot.Bot) {
 	p.watch(b)
+	here := standsOn(b)
+	if here.found { // at each tick: while it runs it jumps, and can be in the air each time when it looks only now and then
+		p.trailsOf(b).step(here.cell)
+	}
 	if b.Ticks%lookEvery != 0 {
 		return
 	}
-	if here := standsOn(b); here.found {
-		p.trailsOf(b).step(here.cell)
+	if here.found {
 		if p.open[b.Dimension.Name] != here.cell && !isUnderGround(&b.Grid.View, here.cell) {
 			if p.open == nil {
 				p.open = map[string]geom.Cell{}
