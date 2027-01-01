@@ -160,7 +160,7 @@ func leastOf(levels map[string]int) int { return slices.Min(slices.Collect(maps.
 
 // lookingForStock is the way to all that the bot does not get here, when it has a lot more of the rest. It goes home before it
 // is so far away that it would live as if it had none, and from there to another side. Nil when there is nothing that it
-// could look for, or no way home.
+// could look for, or no way home. No goal needs it now, so the danger on the way counts like time.
 func lookingForStock(f facts) (way plan.Way) {
 	if f.isFull() {
 		return nil
@@ -170,6 +170,7 @@ func lookingForStock(f facts) (way plan.Way) {
 		step := gettingStep(s.get, "", s.first, ticksForLog)
 		if level, isUseful := levels[s.get]; isUseful && s.of == "" && level < leastOf(levels)+mostAhead && !f.refused[step.Key] {
 			step.Unseen = true
+			step.Elsewhere += f.danger // so who is weak first gets more of what is here
 			way = append(way, step)
 		}
 	}

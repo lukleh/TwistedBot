@@ -49,9 +49,12 @@ const (
 
 // facts are what the bot knows when it begins to plan.
 type facts struct {
-	food      int  // that it carries
-	stomach   int  // 20 is full
-	isWeak    bool // hurt, and without food to get well with
+	food      int             // that it carries
+	stomach   int             // 20 is full
+	isWeak    bool            // hurt, and without food to get well with
+	danger    int             // what a way to where monsters are costs it as it is now, in ticks
+	safer     map[string]int  // how much of that goes away with each of these goals, for all the ways that it has ahead
+	outside   map[string]bool // ores that it can take under the open sky
 	freeSlots int
 	hasHome   bool
 	toHome    int  // ticks
@@ -496,11 +499,19 @@ func diggingWay(f facts, item string, count int) plan.Way {
 	for _, m := range miningTimes {
 		if m.item == item && m.ticks != onlyBelow {
 			step := gettingStep(item, item, count, m.ticks)
-			step.Inside = f.canDig()
+			step.Inside, step.Danger = f.canDig(), f.dangerAt(item)
 			return plan.Way{toolOf("pickaxe", pickaxesFor(item)), step}
 		}
 	}
 	return nil
+}
+
+// dangerAt the place where it digs for this. Ore is in caves, or deep down; stone is everywhere, so it takes that beside it.
+func (f facts) dangerAt(item string) int {
+	if !minedOf(item).isOre() || f.outside[item] {
+		return 0
+	}
+	return f.danger
 }
 
 const lookBelowFor = "look under the ground for "
@@ -517,7 +528,7 @@ func belowWay(f facts, item string, count int) plan.Way {
 	pickaxe := toolOf("pickaxe", pickaxesFor(item))
 	pickaxe.Stays = !found.needsNew
 	return plan.Way{pickaxe, plan.Step{Key: lookBelowFor + item, Count: count, Ticks: found.start + found.each*count, Adds: true,
-		Gives: []plan.Amount{{Item: item, Count: count}}, Inside: f.canDig(),
+		Gives: []plan.Amount{{Item: item, Count: count}}, Inside: f.canDig(), Danger: f.danger,
 		Do: func(count int) bot.Order { return lookUnderGround(item, count) }}}
 }
 
@@ -768,6 +779,9 @@ func factsOf(b *bot.Bot) facts {
 		f.repair, f.canRepair = toRepair(b), livingOf(b).refused[repairKey].ticks < refusedTicks<<(mostRepairs-1)
 		f.inTime = isInTimeToRepair(b, f.repair)
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
+	}
+	if f.danger = dangerFor(b); f.danger > 0 {
+		f.safer, f.outside = saferWith(b), oresOutside(b)
 	}
 	f.trees.lying = len(lyingSaplings(b)) > 0
 	f.wayBack = wayBackHome(b)
