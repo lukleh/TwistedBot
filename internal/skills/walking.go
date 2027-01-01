@@ -57,11 +57,13 @@ type Trip struct {
 	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
 
 	avoid  []path.Step
-	looked []geom.Cell // where it went to see more
-	detour float64     // blocks that it may still walk for that
-	worked int         // times that it has asked for a way with digging
-	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
-	price  priceOfStep // of the last search
+	looked []geom.Cell        // where it went to see more
+	detour float64            // blocks that it may still walk for that
+	effort int                // ticks of work to make the way better
+	opened map[geom.Cell]bool // doors that it has not shut again yet. A way can end in one, and go on as another
+	worked int                // times that it has asked for a way with digging
+	caught int                // so many cells are all that it could walk to by the last search, 0 when there can be more
+	price  priceOfStep        // of the last search
 	driven drivenOff
 	moved  int // times one after the other that it was somewhere else when a search was done
 }
@@ -79,7 +81,7 @@ func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	mayLeave(j)
-	t.looked, t.worked = nil, 0
+	t.looked, t.worked, t.effort, t.opened = nil, 0, 0, nil
 	if !slices.Equal(t.Goals, t.driven.goals) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
@@ -92,6 +94,7 @@ func (t *Trip) Go(j *bot.Job) {
 			t.driven = drivenOff{}
 			return
 		}
+		t.opened = nil // it may be far from there now, and does not go back for that
 		// To where it gets farther than now. Of a treetop, a pit or a cave.
 		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
 			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
@@ -220,6 +223,11 @@ func (t *Trip) once(j *bot.Job) {
 	way := result.Way
 	if t.Near != nil {
 		way = path.Shorten(way, *t.Near)
+	}
+	if t.betters(j, way) {
+		t.avoid = nil
+		t.once(j)
+		return
 	}
 	t.walk(j, way)
 	t.avoid = nil
@@ -395,17 +403,37 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 	if j.IsAtWork() && leavesTheGroundAtNight(j.Bot, way) {
 		routine.Fail(routine.Refused, "the way to %v leads over the open ground, and it is night", way[len(way)-1])
 	}
-	walked := j.Walked()
-	if len(walked) > mostWalked {
+	if walked := j.Walked(); len(walked) > mostWalked {
 		clear(walked)
 	}
-	opened := map[geom.Cell]bool{}
-	for i := 0; i < len(way); {
-		if len(opened) == 0 {
+	if t.opened == nil {
+		t.opened = map[geom.Cell]bool{}
+	}
+	chores := t.choresOn(j.Bot, way)
+	for i := 0; ; {
+		for len(chores) > 0 && chores[0].at < i {
+			if c := chores[0]; c.at < i-1 || !t.does(j, way, c) { // or it is somewhere else
+				chores = nil
+			} else {
+				chores = chores[1:]
+			}
+		}
+		if i == len(way) {
+			break
+		}
+		if len(t.opened) == 0 {
 			mayLeave(j)
 		}
-		if len(t.avoid) == 0 {
-			if next := t.walkStraight(j, way, i); next > i {
+		if len(t.avoid) == 0 && len(t.opened) == 0 { // or it would run away from the door
+			clear := way
+			if len(chores) > 0 {
+				clear = way[:max(i, chores[0].at)+1]
+			}
+			if next := t.walkStraight(j, clear, i); next > i {
+				i = next
+				continue
+			}
+			if next := t.runDown(j, clear, i); next > i {
 				i = next
 				continue
 			}
@@ -424,24 +452,31 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 					t.stuck(j, s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
 				}
 				setOpen(j, cell, true)
-				opened[cell] = true
+				t.opened[cell] = true
 			}
 		}
 		if !t.step(j, s) {
 			continue
 		}
-		walked[s.to] = true
-		if opened[s.from] && s.from != s.to { // behind it, so that nothing comes after it
-			delete(opened, s.from)
-			if failed := routine.Try(func() { setOpen(j, s.from, false) }); failed != nil {
+		for cell := range t.opened { // behind it, so that nothing comes after it
+			if cell == s.to {
+				continue
+			}
+			delete(t.opened, cell)
+			if failed := routine.Try(func() { setOpen(j, cell, false) }); failed != nil {
 				movingLog.Msg("%s", failed.Detail) // it does not matter much
 			}
 		}
 		i++
-		placesOf(j.Bot).wears(j.Bot, s.from, s.to)
-		if t.GoesAgain && s.from != s.to && isAlone(j.Bot) { // in an order it may be the way of a player
-			lightsTheWay(j, digStep{s.from, s.to}, true)
-		}
+		t.passes(j, s.from, s.to)
+	}
+}
+
+// passes the cell after the other one.
+func (t *Trip) passes(j *bot.Job, from, to geom.Cell) {
+	j.Walked()[to] = true
+	if t.GoesAgain && from != to && isAlone(j.Bot) { // in an order it may be the way of a player
+		lightsTheWay(j, digStep{from, to}, true)
 	}
 }
 

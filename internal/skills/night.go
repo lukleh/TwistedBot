@@ -34,21 +34,23 @@ func feetOf(b *bot.Bot) geom.Cell { return b.Body.Position.Offset(0, geom.Tolera
 // isUnderGround is whether there is something over the cell and over those some blocks beside it. So it is not one right
 // behind the entrance of a mine or under a tree. What the bot has not seen is rock.
 func isUnderGround(view *grid.View, cell geom.Cell) bool {
-	isCovered := func(cell geom.Cell) bool {
-		for up := 1; up <= mostToRoof; up++ {
-			state := view.At(cell.Offset(0, up, 0))
-			if state == blocks.Unseen || state.IsFull && !strings.HasSuffix(state.Name, "_leaves") && !isPlainLog(state.Name) {
-				return true
-			}
-		}
-		return false
-	}
 	for _, side := range sidesOfCell {
-		if !isCovered(cell.Offset(roofAround*side.X, 0, roofAround*side.Z)) {
+		if !hasRoof(view, cell.Offset(roofAround*side.X, 0, roofAround*side.Z)) {
 			return false
 		}
 	}
-	return isCovered(cell)
+	return hasRoof(view, cell)
+}
+
+// hasRoof is whether there is something over the cell itself, other than a tree.
+func hasRoof(view *grid.View, cell geom.Cell) bool {
+	for up := 1; up <= mostToRoof; up++ {
+		state := view.At(cell.Offset(0, up, 0))
+		if state == blocks.Unseen || state.IsFull && !strings.HasSuffix(state.Name, "_leaves") && !isPlainLog(state.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 func isInHome(b *bot.Bot) bool {
@@ -107,7 +109,7 @@ func workInMine(j *bot.Job) {
 		return
 	}
 	for _, a := range readyNear(arrivals(b)) {
-		if failed := routine.Try(func() { a.fetch(1).Run(j) }); failed != nil {
+		if failed := routine.Try(func() { a.fetch(0).Run(j) }); failed != nil {
 			livingLog.Msg("%s: %s", a.key, failed.Detail)
 		}
 	}

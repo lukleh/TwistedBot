@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -117,6 +118,32 @@ func TestMakesArmorOfWhatIsThereBeforeItGoesNaked(t *testing.T) {
 			t.Errorf("no %s before %q", piece, l.done)
 		}
 	}
+}
+
+// Its iron is in two furnaces, and both of them count. Only then it goes for more.
+func TestWaitsForTheIronOfAllItsFurnacesBeforeItGoesNaked(t *testing.T) {
+	for _, burns := range []bool{true, false} {
+		l := afterTheSecondDeath(t)
+		l.has = withItems(l.has, itemCounts{"raw_iron": 0, "iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "shield": 1})
+		l.underWay, l.isBurning, l.stands = nil, false, map[string]bool{aTable: true}
+		for i, count := range []int{8, 7} {
+			l.smeltsToo(fmt.Sprintf("fetch iron_ingot at <%d 64 0>", i), count, 1500)
+		}
+		if !burns {
+			l.underWay = nil
+		}
+		next, steps := nextOf(l.at(stillNight)), strings.Join(textsOf(l.at(stillNight)), ",")
+		if !burns {
+			l.wants(next, "get more raw_iron 8")
+		} else if next != "" || !strings.Contains(steps, "iron_chestplate") || !strings.Contains(steps, "iron_leggings") {
+			t.Errorf("%q, %s", next, steps)
+		}
+	}
+}
+
+func (l *life) smeltsToo(key string, count, wait int) {
+	l.underWay = append(l.underWay, arriving{key: key, way: 5, wait: wait, isIn: true,
+		gives: []plan.Amount{{Item: "iron_ingot", Count: count}, {Item: "furnace", Count: 1}}})
 }
 
 func TestGetsFoodFirstByDay(t *testing.T) {

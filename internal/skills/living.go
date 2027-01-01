@@ -38,11 +38,11 @@ type living struct {
 
 // search for a place where the step can be done.
 type search struct {
-	isMissing bool // here
-	at        geom.Vec
-	since     int // ticks; when it was missing
-	failed    int // legs of a way after which it was not there, or that it has not even done
-	looked    int // when the last one has ended, or when the bot has wanted it for the first time
+	isMissing bool     // here
+	from, at  geom.Vec // where the bot has begun to try, and where it has given up
+	since     int      // ticks; when it was missing
+	failed    int      // legs of a way after which it was not there, or that it has not even done
+	looked    int      // when the last one has ended, or when the bot has wanted it for the first time
 }
 
 type refusedStep struct {
@@ -89,10 +89,11 @@ func (l *living) searchFor(b *bot.Bot, key string) *search {
 }
 
 // misses it: the place is what is wrong. There are no trees, or there is no room for a table. The planner knows that until
-// the bot has gone elsewhere, for this or for something else.
-func (l *living) misses(b *bot.Bot, key string) {
+// the bot has gone elsewhere, for this or for something else. Where it has begun is not elsewhere: once it gave up at the
+// end of its stairs, 40 blocks below its home, and at home it tried the same again, for 7 minutes.
+func (l *living) misses(b *bot.Bot, key string, from geom.Vec) {
 	s := l.searchFor(b, key)
-	s.isMissing, s.at, s.since = true, b.Body.Position, b.Ticks
+	s.isMissing, s.from, s.at, s.since = true, from, b.Body.Position, b.Ticks
 }
 
 // hasLooked for them, one leg of a way. Whether something is there now shows when the bot plans and tries again. A leg that
@@ -110,7 +111,8 @@ func (l *living) searchesNow(b *bot.Bot) map[string]plan.Search {
 	out := map[string]plan.Search{}
 	for key, s := range l.searches {
 		ticks := b.Ticks - s.since
-		isElsewhere := s.at.Distance(b.Body.Position) >= otherPlace && ticks >= min(refusedTicks<<min(s.failed, 4), mostRefused)
+		away := min(s.from.Distance(b.Body.Position), s.at.Distance(b.Body.Position))
+		isElsewhere := away >= otherPlace && ticks >= min(refusedTicks<<min(s.failed, 4), mostRefused)
 		out[key] = plan.Search{Missing: s.isMissing && !isElsewhere && ticks < mostRefused, Failed: s.failed,
 			Rested: b.Ticks - s.looked}
 	}
@@ -204,11 +206,16 @@ func liveOn(j *bot.Job) bool {
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
 		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
 	}
-	ticks, fought, before, failed := j.Ticks, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
+	ticks, from, fought, before, failed := j.Ticks, b.Body.Position, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
 	why, hasLeft := routine.Leaving(func() {
 		l.step = newUnderway(j, interruptions, now)
 		defer func() { l.step = before }() // a step of the night is done within one of the day
-		failed = routine.Try(func() { doStep(j, step) })
+		failed = routine.Try(func() {
+			if goesAway(step) {
+				takeWhatItPlaced(j)
+			}
+			doStep(j, step)
+		})
 	})
 	if hasLeft {
 		livingLog.Msg("left: %v, after %d ticks: %s", step, j.Ticks-ticks, why)
@@ -224,7 +231,7 @@ func liveOn(j *bot.Job) bool {
 		if len(step.LooksFor) > 0 { // the next leg goes to another side; without any, long work would begin, also in hunger
 			j.Wait(restTicks)
 		} else if step.Elsewhere > 0 && (failed.Reason == routine.NotFound || failed.Reason == routine.NoPath) {
-			l.misses(b, step.Key)
+			l.misses(b, step.Key, from)
 		} else {
 			l.refuse(b, step.Key)
 		}
@@ -251,7 +258,7 @@ func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 			return made
 		}
 	}
-	question.Table, question.Safer = now.hasWorkshop(), now.safer
+	question.Table, question.HasTable, question.Safer = now.hasWorkshop(), now.stands[aTable], now.safer
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {
