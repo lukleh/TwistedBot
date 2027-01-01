@@ -2624,6 +2624,35 @@ def test_takes_all_the_ore_that_is_right_beside(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_plans_anew_after_a_fight(arena, commander, morning):
+    """A monster comes on the way to the coal, and the bot finds coal in its bag after the fight. It went on with the old step."""
+    arena(f"fill ~17 {FLOOR} -4 ~19 {FLOOR + 3} 3 stone", f"fill ~17 {FLOOR + 1} -3 ~17 {FLOOR + 2} 2 coal_ore",
+          "difficulty easy")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "iron_sword", "stone_axe",
+            "crafting_table")))
+        commander.say("live")
+        bot.wait_for("next: get more coal 4", 30)
+        wait_until(lambda: arena.position()[0] > 2, 20, "it is on its way")
+        summon(arena, "husk", 9, 0.5)
+        bot.wait_for("before everything else: defend myself", 20)
+        arena(f"give {BOT} coal 12")
+        bot.wait_for("left: get more coal 4", 30)
+        bot.wait_for("next: ", 10)
+        assert "done: get more coal" not in bot.log
+        time.sleep(1)
+        after = bot.log.partition("left: get more coal 4")[2]
+        assert "next: " in after and "next: get more coal 4" not in after
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena("difficulty peaceful")
+
+
+@pytest.mark.alone
 def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
     """At the bottom of the stairs that it digs to ore no cell is free, and its pickaxe gets no iron any more. One hole
     is enough for the table and the furnace."""

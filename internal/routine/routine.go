@@ -65,6 +65,27 @@ func Try(do func()) (failed *Failed) {
 	return nil
 }
 
+// left is what ends a part of the work that is not worth it any more. Nothing has failed, so it goes on through Try.
+type left struct{ why string }
+
+// Leave ends what the bot does now, up to Leaving. Without that it is a bug.
+func Leave(why string) { panic(left{why}) }
+
+// Leaving returns why the function has been left in its middle, or not ok when it has come to its end.
+func Leaving(do func()) (why string, ok bool) {
+	defer func() {
+		switch p := recover().(type) {
+		case nil:
+		case left:
+			why, ok = p.why, true
+		default:
+			panic(p)
+		}
+	}()
+	do()
+	return "", false
+}
+
 type closed struct{}
 
 // bug keeps the place, which would be lost on the way to another goroutine.
