@@ -167,6 +167,21 @@ func (y *lot) uses(cell geom.Cell, face protocol.Face) {
 	way := mainDirection(geom.Direction(y.Body.Yaw, 0))
 	side := sideName(way)
 	switch name := held.Name(); {
+	case name == "chest": // ChestBlock.getStateForPlacement of one that sneaks
+		looks := sideName(geom.Cell{X: -way.X, Z: -way.Z})
+		beside := cell.Sub(normals[face])
+		if other := y.Grid.At(beside); y.isSneaking && normals[face].Y == 0 && other.Property("type") == "single" &&
+			(other.Property("facing") == "north" || other.Property("facing") == "south") == (normals[face].X != 0) {
+			looks = other.Property("facing")
+			types := []string{"left", "right"}
+			if half, _ := otherHalfOf(beside, blocks.Of(testworld.State("chest[facing="+looks+",type=left]"))); half != cell {
+				slices.Reverse(types)
+			}
+			testworld.Put(y.Grid, beside, "chest[facing="+looks+",type="+types[0]+"]")
+			testworld.Put(y.Grid, cell, "chest[facing="+looks+",type="+types[1]+"]")
+		} else {
+			testworld.Put(y.Grid, cell, "chest[facing="+looks+",type=single]")
+		}
 	case strings.HasSuffix(name, "_door"):
 		for up, half := range []string{"lower", "upper"} {
 			testworld.Put(y.Grid, cell.Offset(0, up, 0), name+"[facing="+side+",half="+half+",open=false]")

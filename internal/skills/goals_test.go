@@ -706,6 +706,10 @@ func TestPlacesAChestWhenItHasAHome(t *testing.T) {
 	l.wants(nextOf(l.plan("chest", "order")), "")
 	l.isTooFull = true
 	l.wants(nextOf(l.plan("chest", "order")), "put away")
+	l.needsHalf = true // it is full
+	if got := textsOf(l.plan("chest")); len(got) == 0 || got[len(got)-1] != "place my chest" {
+		t.Error("it makes no second one", got)
+	}
 }
 
 func TestTakesItOutRatherThanToDig(t *testing.T) {

@@ -115,8 +115,12 @@ func surplus(b *bot.Bot) map[string]int {
 	return nil
 }
 
-// placeChest at home. The bot has one.
+// placeChest at home, or the other half to the one that is there. The bot has one.
 func placeChest(j *bot.Job) {
+	if c, ok := chestAtHome(j.Bot); ok {
+		placeHalf(j, c)
+		return
+	}
 	mine, ok := homeOf(j.Bot)
 	if !ok {
 		routine.Fail(routine.NotFound, "I have no home")
