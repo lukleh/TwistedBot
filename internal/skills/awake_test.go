@@ -413,6 +413,50 @@ func TestEatsAndStaysHiddenUntilItIsWell(t *testing.T) {
 	a.wants("does not begin again", healAlone(a.Bot) == nil, true)
 }
 
+// It went on with its trip in the closed hut, and gave up its mine because it saw no way out.
+func TestOpensItsHutWhenItIsWell(t *testing.T) {
+	const evening = duskTicks + 300
+	for _, c := range []struct {
+		because      string
+		underGround  bool
+		wasThereThen bool // in its hut before it was hurt
+		opens        bool
+	}{
+		{"under the ground", true, false, true},
+		{"on open ground", false, false, false},
+		{"it was in there already", true, true, false},
+	} {
+		a := &awake{lot: onLot(t, rock(), origin, map[string]int{"cobblestone": 40, "stone_pickaxe": 1, "cooked_beef": 3})}
+		addGroundTags(a.lot)
+		if c.underGround {
+			a.goesTo(a.hasMine(12, 9))
+		}
+		a.setTime(evening)
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, 20, 20
+		a.wants(c.because+": under the ground", isUnderGround(&a.Grid.View, feetOf(a.Bot)), c.underGround)
+		isClosedIn := func() bool { return housingOf(a.Bot).isClosedIn(a.Bot) }
+		runs := func(ticks int, until bool) bool {
+			for range ticks {
+				if a.ticks(1); isClosedIn() == until {
+					return true
+				}
+			}
+			return false
+		}
+		if c.wasThereThen {
+			a.wantsEnd(TakeShelter(), "", "")
+		}
+		a.Jobs.Give(alone())
+		a.wants(c.because+": closed in before", isClosedIn(), c.wasThereThen)
+		a.Status.Health = 8
+		a.wants(c.because+": hides", runs(900, true), true)
+		a.ticks(20)
+		a.wants(c.because+": stays until it is well", isClosedIn(), true)
+		a.Status.Health = healedAt
+		a.wants(c.because+": opens it", runs(200, false), c.opens)
+	}
+}
+
 // The stone in the wall of a shaft that is open to the sky is left for the day.
 func TestDigsAtNightOnlyUnderTheGround(t *testing.T) {
 	y := onLot(t, rock(), origin, map[string]int{"stone_pickaxe": 1})
