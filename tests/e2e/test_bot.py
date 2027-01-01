@@ -1762,6 +1762,25 @@ def test_works_under_the_ground_at_night(bot, arena, commander, hill):
     assert arena.health() == 20 and "Traceback" not in bot.log
 
 
+@pytest.mark.alone
+def test_digs_down_from_its_hut_to_work_at_night(bot, arena, commander, hill):
+    """It has no pickaxe, and in its hut only its hands. Below the earth it makes one and goes on to stone. By day it is
+    in the open again, with the planks of its hut."""
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in (
+        "cooked_beef 20", "oak_planks 16", "stick 8", "crafting_table", "wooden_sword", "wooden_axe")),
+          "time set 13000")
+    commander.say("live")
+    bot.wait_for("closed in at", 60)
+    wait_until(lambda: held(arena, "stone_pickaxe"), 240, "it has a pickaxe of stone")
+    assert int(re.search(r"at (\d+) tick", arena("time query day"))[1]) % 24000 < 23000, "before the morning"
+    assert arena.cell()[1] < hill - 1, "it is under the ground"
+    wait_until(lambda: held(arena, "cobblestone") >= 8, 120, "it digs on")
+    arena("time set 0")
+    wait_until(lambda: arena.cell()[1] >= hill, 90, lambda: f"it comes up, it is at {arena.cell()}")
+    wait_until(lambda: held(arena, "oak_planks") >= 10, 60, lambda: f"it has {held(arena, 'oak_planks')} planks")
+    assert "Test passed" in arena(f"execute if entity {BOT}") and not bot.count("I am dead") and arena.health() == 20
+
+
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, options=options)

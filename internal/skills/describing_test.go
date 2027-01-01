@@ -349,7 +349,7 @@ func TestLogSaysWhyThereIsNoWayThroughTheWalls(t *testing.T) {
 	}
 	d := newDigger(b)
 	d.isAlone = true
-	if found := d.wayOut(t.Context(), &world.View, cellAt(0, 1, 0), mostPocket, nil, ticksToCut(b)); found.Outcome != path.GaveUp {
+	if found := d.wayOut(t.Context(), &world.View, path.Query{Start: cellAt(0, 1, 0), Out: mostPocket}, ticksToCut(b)); found.Outcome != path.GaveUp {
 		t.Error(found.Outcome, found.Way)
 	}
 	plans := ofKind(entries(), "dig_plan")

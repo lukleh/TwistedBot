@@ -158,11 +158,13 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 	return out
 }
 
-// wayOut to where there are at least so many cells. The way has only the start when the bot is not caught.
-func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell, size int, avoid []path.Step, ticks map[int]float64) path.Result {
+// wayOut to where the query wants to be, such as where there are at least so many cells. The way has only the start when
+// the bot is there already.
+func (d digger) wayOut(ctx context.Context, view *grid.View, q path.Query, ticks map[int]float64) path.Result {
 	const what = "a way out of the pit or the tree"
 	d.notes = newDigNotes()
-	found := path.Find(ctx, view, path.Query{Start: start, Out: size, Avoid: avoid, Hands: d.hands(ticks), For: what})
+	q.Hands, q.For = d.hands(ticks), what
+	found := path.Find(ctx, view, q)
 	if found.Outcome == path.Found && len(found.Way) == 1 {
 		return found
 	}
@@ -170,7 +172,7 @@ func (d digger) wayOut(ctx context.Context, view *grid.View, start geom.Cell, si
 	for _, w := range found.Work {
 		steps = append(steps, dugStep{found.Way[w.At], w.Dig})
 	}
-	d.notes.writeWayOut(what, start, found.Reached.Len(), 0, steps) // the search says itself how large the place is
+	d.notes.writeWayOut(what, q.Start, found.Reached.Len(), 0, steps) // the search says itself how large the place is
 	return found
 }
 
@@ -187,7 +189,10 @@ type caughtAt struct {
 func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket) }
 
 // getOutOf a place with fewer cells than that, to where there are at least as many.
-func getOutOf(j *bot.Job, size int) bool {
+func getOutOf(j *bot.Job, size int) bool { return getOutBy(j, path.Query{Out: size}) }
+
+// getOutBy a way that the query describes, with its Goals or Out.
+func getOutBy(j *bot.Job, q path.Query) bool {
 	b, start := j.Bot, standsOn(j.Bot)
 	last := bot.State[caughtAt](b)
 	if !start.found || last.cell == start.cell && b.Ticks < last.until {
@@ -204,7 +209,8 @@ func getOutOf(j *bot.Job, size int) bool {
 		d, view := newDigger(b), b.Grid.Freeze()
 		d.logs = maps.Clone(d.logs)
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result {
-			return d.wayOut(ctx, view, here.cell, size, t.avoid, ticks)
+			q.Start, q.Avoid = here.cell, t.avoid
+			return d.wayOut(ctx, view, q, ticks)
 		}).Result()
 		if found.Outcome == path.Found && len(found.Way) == 1 { // it is not caught
 			return here != start
