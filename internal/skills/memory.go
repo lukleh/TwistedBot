@@ -306,6 +306,15 @@ type remembered struct {
 	Home    *homeInFile              `json:"home"`
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
+	Losses  []lossInFile             `json:"losses,omitempty"`
+}
+
+// lossInFile is where things of the bot lie. Only the ticks count in which the place was loaded.
+type lossInFile struct {
+	At     placeInFile `json:"at"`
+	Loaded int         `json:"loaded"`
+	Tries  int         `json:"tries"`
+	Deaths int         `json:"deaths"`
 }
 
 type thingInFile struct {
@@ -389,11 +398,14 @@ func (p *places) toJSON() ([]byte, error) {
 		out.Burning.Furnaces = append(out.Burning.Furnaces,
 			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready, s.isOwn})
 	}
+	for _, l := range p.losses {
+		out.Losses = append(out.Losses, lossInFile{placeInFile(l.at), l.loaded, l.tries, l.deaths})
+	}
 	return json.Marshal(out)
 }
 
-// fromJSON changes nothing when there is an error. Mines, the chest and the furnaces came later than the rest, so
-// they can be missing.
+// fromJSON changes nothing when there is an error. Mines, the chest, the furnaces and the losses came later than the
+// rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -466,6 +478,10 @@ func (p *places) fromJSON(text []byte) error {
 		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready, f.IsOwn)
 		s.dimension = f.Dimension
 		burning.all = append(burning.all, s)
+	}
+	p.losses = nil
+	for _, l := range in.Losses {
+		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
