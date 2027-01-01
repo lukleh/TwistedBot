@@ -36,15 +36,15 @@ This is the game, and not what the bot can do: that stands under Actions. `go ru
 ## Actions
 
 What there is to do in the game, and for how many of the ways with it the bot has code (`internal/skills/abilities.go`).
-With all that, from empty hands, the bot can get 589 of the 1561 items that can be had. The other table is what to write next: each
+With all that, from empty hands, the bot can get 891 of the 1561 items that can be had. The other table is what to write next: each
 time the action that opens the most items, when all those above it are done for the whole game.
 
 | action | ways | the bot can do |
 |---|---:|---:|
 | none | 199 | 199 |
-| find | 1435 | 91 |
+| find | 1435 | 199 |
 | mine | 72 | 28 |
-| dig | 1319 | 38 |
+| dig | 1319 | 1282 |
 | place | 1223 | 146 |
 | craft | 1325 | 1206 |
 | cut stone | 382 | 0 |
@@ -81,22 +81,22 @@ time the action that opens the most items, when all those above it are done for 
 
 | next action | items that can be had then | more |
 |---|---:|---:|
-| dig | 678 | 89 |
-| find | 1054 | 376 |
-| open | 1171 | 117 |
-| enter portal | 1266 | 95 |
-| anvil | 1318 | 52 |
-| place | 1358 | 40 |
-| kill | 1391 | 33 |
-| wait | 1424 | 33 |
-| brush | 1452 | 28 |
-| follow eyes | 1471 | 19 |
-| craft | 1505 | 34 |
-| smith | 1517 | 12 |
-| lure | 1529 | 12 |
-| trade | 1538 | 9 |
-| drink | 1544 | 6 |
-| breed | 1549 | 5 |
+| find | 1051 | 160 |
+| open | 1168 | 117 |
+| enter portal | 1263 | 95 |
+| anvil | 1315 | 52 |
+| place | 1355 | 40 |
+| kill | 1388 | 33 |
+| wait | 1421 | 33 |
+| brush | 1449 | 28 |
+| follow eyes | 1468 | 19 |
+| craft | 1502 | 34 |
+| smith | 1514 | 12 |
+| lure | 1526 | 12 |
+| trade | 1535 | 9 |
+| drink | 1541 | 6 |
+| breed | 1546 | 5 |
+| dig | 1549 | 3 |
 | build mob | 1552 | 3 |
 | use item | 1554 | 2 |
 | throw | 1556 | 2 |

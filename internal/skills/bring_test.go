@@ -18,6 +18,7 @@ func TestWhatCanBeBrought(t *testing.T) {
 	for words, want := range map[string]string{
 		"logs": "logs", "log": "logs", "oak logs": "oak_log", "oak log": "oak_log", "dark oak logs": "dark_oak_log",
 		"minecraft:birch_log": "birch_log", "stripped oak log": "", "oak wood": "", "chairs": "", "oak planks": "",
+		"poppy": "poppy", "flint": "flint", "wheat seeds": "wheat_seeds", "glass": "", "chest": "",
 	} {
 		what, ok := whatToBring(y.Bot, strings.Fields(words))
 		if ok != (want != "") || ok && what != want {

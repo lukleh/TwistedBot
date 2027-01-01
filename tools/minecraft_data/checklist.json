@@ -5,6 +5,11 @@
    "test_breaks"
   ]
  },
+ "break: any tool, drops nothing without it": {
+  "tests": [
+   "test_takes_the_tool_that_the_block_asks_for"
+  ]
+ },
  "break: at once": {
   "first": true,
   "tests": [
@@ -27,7 +32,25 @@
   ]
  },
  "break: pickaxe": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_gets_what_falls_out"
+  ]
+ },
+ "break: pickaxe of diamond or better, drops nothing without it": {
+  "tests": [
+   "test_takes_the_tool_that_the_block_asks_for"
+  ]
+ },
+ "break: pickaxe of iron or better, drops nothing without it": {
+  "tests": [
+   "test_takes_the_tool_that_the_block_asks_for"
+  ]
+ },
+ "break: pickaxe of stone or better, drops nothing without it": {
+  "tests": [
+   "test_takes_the_tool_that_the_block_asks_for"
+  ]
  },
  "break: pickaxe, drops nothing without it": {
   "first": true,
@@ -39,6 +62,11 @@
   "first": true,
   "tests": [
    "test_breaks"
+  ]
+ },
+ "break: shovel, drops nothing without it": {
+  "tests": [
+   "test_takes_the_tool_that_the_block_asks_for"
   ]
  },
  "item with: block_transformer": {

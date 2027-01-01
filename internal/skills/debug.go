@@ -92,7 +92,7 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	case "use":
 		return UseBlock(cell), ""
 	case "break":
-		return Break(cell), ""
+		return Break(cell, slices.Contains(args, "drop")), ""
 	case "open", "close":
 		return SetOpen(cell, what == "open"), ""
 	case "set":
@@ -158,6 +158,9 @@ func makeOrder(b *bot.Bot, what string, args []string) (order bot.Order, problem
 		}
 		if f, ok := takingFrom(w); ok && f.gives == name && f.hand().has(b.Inventory) && len(seenMobs(b, f.isRight)) > 0 {
 			return fromMobs(f, count), ""
+		}
+		if w.Action.String() == "place" && canPlace(w) && b.Inventory.Counts()[nameOf(w.Needs[0].Of[0])] > 0 {
+			return PlaceNear(nameOf(w.Needs[0].Of[0])), ""
 		}
 	}
 	return order, "I do not know how to make " + name + " with what I have"
