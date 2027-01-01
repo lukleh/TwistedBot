@@ -2034,17 +2034,18 @@ def test_uses_a_chest_at_home(arena, commander, morning):
 
 @pytest.mark.alone
 def test_counts_both_kinds_of_stone_together(bot, arena, commander, morning):
-    """It wants only what is missing. It cannot dig here, so near to the bottom of the world."""
+    """More than half of its stone is gone, and it wants only what is missing. It cannot dig here, so near to the
+    bottom of the world."""
     arena(*(f"give {BOT} {item}" for item in (
         "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
         "torch 20", "oak_log 64", "cobblestone 40", "cobbled_deepslate 24", "furnace", "crafting_table", "oak_door",
         "iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots")))
     commander.say("live")
     bot.wait_for("my home is at", 100)
-    arena(f"clear {BOT} cobbled_deepslate 8")
+    arena(f"clear {BOT} cobbled_deepslate 12", f"clear {BOT} cobblestone 24")
     bot.wait_for("next: get more cobblestone", 60)
-    assert "next: get more cobblestone 8," in bot.log
-    assert held(arena, "cobblestone") == 40 and held(arena, "cobbled_deepslate") == 16
+    assert "next: get more cobblestone 36," in bot.log
+    assert held(arena, "cobblestone") == 16 and held(arena, "cobbled_deepslate") == 12
 
 
 @pytest.mark.alone
@@ -2099,8 +2100,8 @@ def test_goes_back_and_repairs_its_home(arena, commander, morning):
 @pytest.mark.alone
 @pytest.mark.parametrize("thing", ["crafting_table", "white_bed[part=foot]"])
 def test_repairs_its_home_behind_the_furniture(arena, commander, morning, thing):
-    """The walls and the roof around the table or the bed are gone. Some it can place only from outside, and it builds no
-    second home. On its bed its head is in the cell of the roof, where the server places nothing."""
+    """The walls and the roof around the table or the bed are gone. Some it can place only from outside, and it builds
+    no second home. On its bed its head is in the cell of the roof, where the server places nothing."""
     bot = join(arena, options=())
     try:
         arena(*(f"give {BOT} {item}" for item in (
