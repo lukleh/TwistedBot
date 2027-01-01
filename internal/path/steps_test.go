@@ -44,6 +44,12 @@ func bit(value int, conditions ...bool) (out int) {
 	return out
 }
 
+// losesItsHold is the other one: from one vine or ladder to another over a corner, with no floor in either.
+func losesItsHold(space *path.Space, from, to geom.Cell) bool {
+	hangs := func(p *path.Place) bool { return p.CanHold && !p.CanStand && !p.Block.IsWater }
+	return from.X != to.X && from.Z != to.Z && hangs(space.At(from)) && hangs(space.At(to))
+}
+
 // fallsIntoADoor: the Python bot took such a step, and could not open the door from there.
 func fallsIntoADoor(space *path.Space, from, to geom.Cell) bool {
 	return space.At(to).Block.IsClosedDoor && space.At(from).FloorY-space.At(to).FloorY > 1
@@ -90,7 +96,7 @@ func TestStepsAreThoseOfThePythonBot(t *testing.T) {
 					bit(1, space.IsDangerBehind(place, to), path.SpoilsFarmland(place, to))})
 			}
 			want.next = slices.DeleteFunc(want.next, func(to [4]int) bool {
-				return fallsIntoADoor(space, place.Cell, cell(to[0], to[1], to[2]))
+				return fallsIntoADoor(space, place.Cell, cell(to[0], to[1], to[2])) || losesItsHold(space, place.Cell, cell(to[0], to[1], to[2]))
 			})
 			if !slices.Equal(next, want.next) {
 				t.Fatalf("world %d, start %v: from %v to %v instead of %v", n, start, place.Cell, next, want.next)
@@ -102,7 +108,7 @@ func TestStepsAreThoseOfThePythonBot(t *testing.T) {
 				}
 			}
 			want.before = slices.DeleteFunc(want.before, func(from [3]int) bool {
-				return fallsIntoADoor(space, cell(from[0], from[1], from[2]), place.Cell)
+				return fallsIntoADoor(space, cell(from[0], from[1], from[2]), place.Cell) || losesItsHold(space, cell(from[0], from[1], from[2]), place.Cell)
 			})
 			if !slices.Equal(before, want.before) {
 				t.Fatalf("world %d, start %v: to %v from %v instead of %v", n, start, place.Cell, before, want.before)

@@ -216,3 +216,24 @@ func TestBodyMakesTheStepsOfTheSearch(t *testing.T) {
 		t.Logf("one of the worst, %v, also with these blocks alone on testworld.New(1, \"stone\"):\n%v", m, m.smallest())
 	}
 }
+
+// It died like this on 2027-01-01: it came from the leaves onto a vine with speed, waited to slide down, and drifted out.
+func TestStaysInTheVineWhileItSlides(t *testing.T) {
+	g := testworld.New(2, "stone")
+	testworld.Fill(g, geom.Cell{Y: 2}, geom.Cell{Y: 13}, "vine[north=true]")
+	testworld.Fill(g, geom.Cell{X: 1, Y: 2}, geom.Cell{X: 1, Y: 13}, "vine[east=true]")
+	body := physics.New(geom.Vec{X: 0.5, Y: 13.77, Z: 0.76})
+	body.Velocity = geom.Vec{Y: -0.225, Z: 0.107}
+	s := stride{from: geom.Cell{Y: 13}, to: geom.Cell{X: 1, Y: 13}}
+	for range mostStepTicks {
+		keys, isThere, ok := s.keys(&g.View, &body)
+		if isThere {
+			return
+		}
+		if !ok || !body.OnLadder(&g.View) {
+			break
+		}
+		body.Tick(&g.View, keys)
+	}
+	t.Errorf("it is at %v", body.Position)
+}
