@@ -55,6 +55,7 @@ type facts struct {
 	isInHome  bool // in the house
 	isInMine  bool // so deep under the ground that the night changes nothing
 	isShutIn  bool // in its hut or room, where it has only its hands
+	isLate    bool // it does not go out any more before the morning
 	hasLid    bool // it is under its hut, which it takes along in the morning
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
@@ -265,7 +266,8 @@ func addGoals(p *plan.Planner[facts]) {
 			step.Inside = step.Inside && !f.throws // that goes before the house
 			ways = append(ways, plan.Way{step})
 		}
-		if !f.chests.isFar() || f.isInHome {
+		// A chest near its mine is as good as far away at night: it waited for the morning with a full bag.
+		if f.isInHome || !f.chests.isFar() && !(f.isLate && f.canDig()) {
 			return ways
 		}
 		here, way := simpleStep("throw away earth and stone", ticksAtChest, throwAwayHere), plan.Way{}
@@ -590,7 +592,7 @@ func factsOf(b *bot.Bot) facts {
 	f := facts{food: foodOf(b), stomach: fullFood, isWeak: needsFoodToHeal(b),
 		has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
 		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
-		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b),
+		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b), isLate: isTimeToGoIn(b),
 		hasLid: housingOf(b).lid != nil}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {
