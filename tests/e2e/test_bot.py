@@ -1951,6 +1951,60 @@ def test_lays_a_floor_over_a_hole_in_its_tunnel(arena, commander, morning, tmp_p
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("room", [3, 4])
+def test_runs_down_steps(arena, commander, morning, tmp_path, room):
+    """16 steps in the rock, with so many blocks of room over each. With 4 the head of a
+    player who runs does not hit the ceiling, and he flies over some of the steps. The server must agree with each tick.
+    The upper end is a big room, otherwise the bot would be shut in there."""
+    low, high, steps = 6, 22, 16
+    try:
+        for y in range(4, 32, 9):
+            arena(f"fill ~-12 {y} -8 ~25 {y + 8} 8 stone")
+        arena(f"fill ~-10 {high} -5 ~0 {high + 2} 5 air", f"fill ~{steps} {low} -1 ~{steps + 2} {low + 2} 1 air",
+              *(f"fill ~{n} {high - n} 0 ~{n} {high - n + room - 1} 0 air" for n in range(1, steps + 1)))
+        bot = join(arena, y=high, options=("--idle", "--memory", str(tmp_path)))
+        try:
+            def walk(name):
+                done = f"done: go to {name} after "
+                before = bot.count(done)
+                commander.say(f"go {name}")
+                wait_until(lambda: bot.count(done) > before, 40, lambda: f"{arena.position()}")
+                return int(re.findall(done + r"(\d+) ticks", bot.log)[-1])
+
+            commander.say("remember attic")
+            bot.wait_for("this is attic now", 10)
+            arena(f"tp {BOT} ~{steps + 1}.5 {low} 0.5")
+            bot.teleports += 1
+            time.sleep(1)
+            commander.say("remember cellar")
+            bot.wait_for("this is cellar now", 10)
+            walk("attic")
+            ways = [(walk("cellar"), walk("attic")) for _ in range(3)]
+            print(f"room {room}: down and up {ways}")
+            assert min(down for down, _ in ways) < {3: 170, 4: 115}[room]
+            # A door at the head of the steps. It shuts that behind itself each time, and does not run away from it.
+            arena(f"tp {BOT} ~-3.5 {high} 0.5")
+            bot.teleports += 1
+            time.sleep(1)
+            commander.say("remember loft")
+            bot.wait_for("this is loft now", 10)
+            arena(f"fill ~0 {high} -5 ~0 {high + 2} 5 stone", f"setblock ~0 {high} 0 oak_door[facing=east,half=lower]",
+                  f"setblock ~0 {high + 1} 0 oak_door[facing=east,half=upper]")
+            time.sleep(1)
+            for name in ("cellar", "loft"):
+                walk(name)
+                assert "passed" in arena(f"execute if block ~0 {high} 0 oak_door[open=false]"), name
+            assert arena.health() == 20 and "I am dead" not in bot.log
+            assert bot.count("received location") == bot.teleports, "the server corrected the position"
+        finally:
+            print(bot.log)
+            bot.stop()
+    finally:
+        for y in range(4, 32, 9):
+            arena(f"fill ~-12 {y} -8 ~25 {y + 8} 8 air strict")
+
+
+@pytest.mark.alone
 def test_lays_stairs_where_it_often_goes(arena, commander, morning, tmp_path):
     """It digs stairs in the rock for iron, and is sent up and down there. After some walks it has paid to lay stairs,
     and the bot walks over them instead of jumping. Recorded for 12 steps with both level ends: up 66 ticks instead of
