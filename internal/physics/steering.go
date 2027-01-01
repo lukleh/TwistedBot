@@ -24,7 +24,9 @@ func (b *Body) Hold(view *grid.View) Keys {
 	case b.InWater(view):
 		return Keys{Jump: true}
 	case !b.OnGround:
-		return Keys{Sneak: b.OnLadder(view)}
+		// With the ground right below it lets go. To sneak takes away all of the fall, so it would never stand there, and
+		// what needs the ground, such as to dig, would wait for ever.
+		return Keys{Sneak: b.OnLadder(view) && view.IsFree(b.Box().Offset(0, -climbMax, 0))}
 	case b.Ground(view).Friction > ordinaryFriction:
 		return Keys{Direction: b.Steer(view, geom.Vec2{}, false)}
 	}
