@@ -124,3 +124,47 @@ func TestRepairsItsHomeAlsoLateInTheDay(t *testing.T) {
 		}
 	}
 }
+
+// It went away to look for wool, though its bed stood in the home with a hole. And from afar, where it does not see the
+// hole, it believed that all was well.
+func TestKnowsFromAfarThatItsHomeIsBroken(t *testing.T) {
+	y, h, gone := furnished(t, func(h home, c geom.Cell) bool { return c == h.table().Offset(0, 2, 0) })
+	plans := func(y *lot, goals ...string) string {
+		made := newPlanner().Make(t.Context(), factsOf(y.Bot), plan.Question{Has: y.Inventory.Counts(), Goals: goals})
+		return strings.Join(textsOf(made), ", ")
+	}
+	y.wants("near", plans(y, "bed", "home"), repairKey)
+	seen := map[geom.Cell]int{}
+	for dx := -8; dx <= 8; dx++ {
+		for dz := -8; dz <= 8; dz++ {
+			for dy := -1; dy <= 5; dy++ {
+				cell := h.Entrance.Offset(dx, dy, dz)
+				seen[cell] = y.Grid.At(cell).ID
+				y.Grid.Change(cell, blocks.UnseenID)
+			}
+		}
+	}
+	y.Body.Position = middle(h.Entrance.Offset(100, 0, 0))
+	y.wants("from afar", plans(y, "bed", "home"), repairKey)
+
+	text, err := placesOf(y.Bot).toJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	placesOf(y.Bot).broken = nil
+	if err := placesOf(y.Bot).fromJSON(text); err != nil {
+		t.Fatal(err)
+	}
+	y.wants("after a restart", plans(y, "bed", "home"), repairKey)
+
+	for cell, was := range seen {
+		y.Grid.Change(cell, was)
+	}
+	y.Grid.Change(gone[0], testworld.State("stone")) // somebody else has mended it
+	y.wants("mended", plans(y, "bed", "home"), "")
+	y.Grid.Change(h.bed(), 0)
+	y.Grid.Change(h.bed().Add(h.Inwards), 0)
+	if got := plans(y, "bed"); !strings.Contains(got, "bed") {
+		t.Error("without a bed there it needs one:", got)
+	}
+}
