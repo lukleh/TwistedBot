@@ -188,7 +188,7 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
-	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
+	b, l, interruptions, begun := j.Bot, livingOf(j.Bot), j.Interruptions, newUnderway(j)
 	step, gain := l.finds.take(j)
 	if gain > 0 {
 		livingLog.Msg("next: %v, the first of 1 steps, %d ticks there and back", step, step.Ticks)
@@ -215,7 +215,8 @@ func liveOn(j *bot.Job) bool {
 	}
 	ticks, from, fought, before, failed := j.Ticks, b.Body.Position, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
 	why, hasLeft := routine.Leaving(func() {
-		l.step = &underway{interruptions: interruptions, gives: step.Gives, gain: gain}
+		begun.gives, begun.gain, begun.leadsToDanger = step.Gives, gain, step.Danger > 0
+		l.step = begun
 		defer func() { l.step = before }() // a step of the night is done within one of the day
 		failed = routine.Try(func() {
 			if gain == 0 && goesAway(step) { // from a find it comes back, and only that is in its price
@@ -265,7 +266,7 @@ func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 			return made
 		}
 	}
-	question.Table, question.HasTable = now.hasWorkshop(), now.stands[aTable]
+	question.Table, question.HasTable, question.Safer = now.hasWorkshop(), now.stands[aTable], now.safer
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {

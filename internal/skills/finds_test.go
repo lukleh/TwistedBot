@@ -446,7 +446,7 @@ func inAFloor() *grid.Grid {
 func TestTakesAFindInTheFloor(t *testing.T) {
 	t.Parallel()
 	for _, hasAlarm := range []bool{false, true} {
-		m, fights, isOpen := startMiner(t, inAFloor(), "iron_pickaxe"), 0, 0
+		m, fights, isOpen := startMiner(t, inAFloor(), "iron_pickaxe", "iron_sword"), 0, 0
 		m.has("cobblestone", 20)
 		wins(m.Bot, func() bool { return hasAlarm && len(m.broken) > 0 && fights == 0 }, func() {
 			fights++
@@ -493,7 +493,7 @@ func TestLeavesOutAFindWhereItHasDied(t *testing.T) {
 	for _, hasDied := range []bool{false, true} {
 		world := cave(2)
 		fill(world, 24, 1, 4, 26, 1, 4, "diamond_ore")
-		m := startMiner(t, world, "iron_pickaxe")
+		m := startMiner(t, world, "iron_pickaxe", "iron_sword")
 		if hasDied {
 			hasDiedAt(m.Bot, cellAt(30, 1, 4))
 		}
