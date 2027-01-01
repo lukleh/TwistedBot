@@ -257,17 +257,13 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	}
 	isNear := isNearCommander(b, target.Entity)
 	mayGo := target.kind.shoots || target.kind.explodes && !isNear || isNear && !c.isAngry(target)
-	arm := bestWeapon(itemsCarried(b))
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
-	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
-	if c.shot = c.findShot(target, foes); c.shot == nil {
+	if c.shot = c.findShot(c.targets(target, foes), foes); c.shot == nil {
 		c.lowerBow()
 		takeWeapon(c.j, nil)
-		readyIn = max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
-	} else if held := b.Inventory.Held(); arm.name != "" && (held.IsEmpty() || held.Name() != arm.name) { // it would take it first
-		readyIn = max(arm.ticks, mobCooldown)
 	}
-	if mayGo && !target.kind.shoots && !target.kind.explodes { // a weak blow makes it go for the bot too
+	readyIn := c.readyIn()
+	if isNear && !c.isAngry(target) && !target.kind.explodes { // a weak blow makes it go for the bot too
 		readyIn = 0
 		if c.shot != nil {
 			c.shot.isLess = true
@@ -432,18 +428,18 @@ func (c *combat) flee(foes []foe) {
 	if c.run != nil {
 		c.openDoor()
 	}
+	if !c.getsAway() && c.hasTimeToShoot(foes) {
+		c.shot = c.findShot(foes[:min(len(foes), mostFoes)], foes)
+	}
 	near, isNear := inReach(b, foes)
-	target := -1
-	if canBlock(b) && isNear && b.Ticks-c.d.lastBlow >= max(bestWeapon(itemsCarried(b)).ticks, mobCooldown) {
+	target, readyIn := -1, c.readyIn()
+	if isNear && (c.shot != nil || readyIn == 0 && canBlock(b)) { // then the blow is weighed against the shot and the shield
 		target = near.ID
 	}
-	if !c.getsAway() && c.hasTimeToShoot(foes) {
-		c.shot = c.findShot(foes[0], foes)
-	}
-	keys := c.footwork(foes, target, 0, true)
-	if target >= 0 && c.hands.waits {
+	keys := c.footwork(foes, target, readyIn, true)
+	if c.hands.waits {
 		c.heldBack++
-	} else if isNear && c.hitsBack(near, keys) {
+	} else if isNear && !c.hands.draws && c.hitsBack(near, keys) {
 		return
 	}
 	if c.getsAway() {
@@ -512,6 +508,17 @@ func inReach(b *bot.Bot, foes []foe) (near foe, ok bool) {
 		}
 	}
 	return near, ok
+}
+
+// readyIn so many ticks the next blow has its full strength. With something else in the hand, such as the bow, the bot has to
+// take its weapon first, and then that begins from nothing.
+func (c *combat) readyIn() int {
+	b, arm := c.j.Bot, bestWeapon(itemsCarried(c.j.Bot))
+	full, held := max(arm.ticks, mobCooldown), b.Inventory.Held()
+	if arm.name != "" && (held.IsEmpty() || held.Name() != arm.name) {
+		return full
+	}
+	return max(0, c.d.lastBlow+full-b.Ticks)
 }
 
 // hitsBack who is beside the bot. Its feet do what they would do anyway: a blow costs nothing, and throws back who is after

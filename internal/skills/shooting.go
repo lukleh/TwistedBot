@@ -146,13 +146,22 @@ func (c *combat) walksOn(f foe) (at, walks geom.Vec) {
 	return f.Position().Add(walks.Mul(float64(now - known.stillSince + serverLater))), walks
 }
 
-// findShot at the one that the bot goes for, or else at the nearest one that it could hit. Nil when there is none.
-func (c *combat) findShot(target foe, foes []foe) *shot {
+// targets of its bow in a fight: the one that the bot goes for, or else the nearest one that it could hit. As long as that one
+// goes for the commander, an arrow at somebody else helps nobody.
+func (c *combat) targets(target foe, foes []foe) []foe {
+	if isNearCommander(c.j.Bot, target.Entity) && !c.isAngry(target) {
+		return []foe{target}
+	}
+	return append([]foe{target}, foes[:min(len(foes), mostFoes)]...)
+}
+
+// findShot at the first of the targets that it could hit. Nil when there is none.
+func (c *combat) findShot(targets, foes []foe) *shot {
 	if _, ok := bowSlot(c.j.Bot); !ok {
 		return nil
 	}
 	c.spares = sparedFrom(c.j.Bot, foes)
-	for _, f := range append([]foe{target}, foes[:min(len(foes), mostFoes)]...) {
+	for _, f := range targets {
 		if s := c.shotAt(f); s != nil {
 			return s
 		}

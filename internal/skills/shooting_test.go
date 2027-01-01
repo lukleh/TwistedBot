@@ -233,7 +233,7 @@ func TestDoesNotShootAtOthers(t *testing.T) {
 		co := newCombat(&bot.Job{Bot: f.Bot}, "test")
 		co.wasAt = f.Body.Position
 		target := foe{Entity: e, kind: mobKinds[e.Type], distance: 10}
-		if got := co.findShot(target, []foe{target}) != nil; got != c.may {
+		if got := co.findShot([]foe{target}, []foe{target}) != nil; got != c.may {
 			t.Errorf("%s at %v %v: it can shoot: %v", c.name, c.x, c.z, got)
 		}
 	}
@@ -249,7 +249,7 @@ func TestDoesNotShootThroughAWall(t *testing.T) {
 		c := newCombat(&bot.Job{Bot: f.Bot}, "test")
 		c.wasAt = f.Body.Position
 		target := foe{Entity: e, kind: mobKinds[e.Type], distance: 10}
-		if got := c.findShot(target, []foe{target}) != nil; got != may {
+		if got := c.findShot([]foe{target}, []foe{target}) != nil; got != may {
 			t.Errorf("a wall of %d: it can shoot: %v", height, got)
 		}
 	}
@@ -338,6 +338,28 @@ func TestShootsWhereItDoesNotGetAway(t *testing.T) {
 	}
 }
 
+// An archer or a witch right before it at the end of a tunnel, and it cannot win. It took its sword and its bow in turns there, and
+// did nothing with either of them. Without a bow it hits 14 times in 200 ticks.
+func TestHitsOrShootsWhoIsBeforeItInACorner(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		health float64
+	}{{"witch", 20}, {"skeleton", 4}} {
+		for _, hasShield := range []bool{false, true} {
+			f := archer(t)
+			f.boxedIn()
+			if f.Status.Health = c.health; hasShield {
+				f.has(bot.OffhandSlot, aShield)
+			}
+			f.mob(2, c.name, 2.8, 0.5)
+			f.mob(3, c.name, 6.5, 0.5)
+			if f.looseIn(200); len(f.attacks)+len(f.looses) < 9 {
+				t.Errorf("%s, shield %v: %d blows and %d shots in 200 ticks", c.name, hasShield, len(f.attacks), len(f.looses))
+			}
+		}
+	}
+}
+
 // It looks for a way again and again. With its bow drawn it goes on meanwhile.
 func TestGoesOnToDrawWhileItLooksForAWay(t *testing.T) {
 	f := archer(t)
@@ -361,6 +383,45 @@ func TestGoesToWhoIsAtTheCommander(t *testing.T) {
 	f.mob(2, "zombie", 9.5, 0.5)
 	if f.looseIn(4); f.drawnFor > 0 || f.Body.Position.X < 0.6 {
 		t.Error("it draws its bow, at", f.Body.Position)
+	}
+}
+
+// The player stands before the one that is after them, so the bot has no shot at that one. It shot at another one meanwhile, that
+// was after the bot itself.
+func TestShootsAtNobodyElseWhenSomebodyGoesForTheCommander(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		hasBoss, isAngry  bool
+		isNearestTheOther bool
+		shoots            bool
+	}{{"it goes for the commander", true, false, true, false}, {"it goes for the bot", true, true, true, true}, {"no commander", false, false, false, true}} {
+		f := archer(t)
+		if c.hasBoss {
+			f.boss(5.5, 0.5)
+		}
+		co := newCombat(&bot.Job{Bot: f.Bot}, "test")
+		co.wasAt = f.Body.Position
+		e, other := f.mob(2, "skeleton", 9.5, 0.5), f.mob(3, "skeleton", 0.5, 8.5)
+		target, near := foe{Entity: e, kind: mobKinds[e.Type], distance: 9}, foe{Entity: other, kind: mobKinds[other.Type], distance: 8}
+		if c.isAngry {
+			co.d.of(e).isAngryUntil = f.Ticks + 99
+		}
+		got := co.findShot(co.targets(target, []foe{near, target}), []foe{near, target})
+		if (got != nil) != c.shoots || got != nil && (got.foe.ID == 3) != c.isNearestTheOther {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+}
+
+// An archer at the commander turns round with the first blow as with the first arrow, and from up to 10 blocks away the blow comes sooner.
+func TestHitsAnArcherAtTheCommanderWhenThatIsSooner(t *testing.T) {
+	for distance, draws := range map[float64]bool{8: false, 14: true} {
+		f := archer(t)
+		f.boss(distance, 3.5)
+		f.mob(2, "skeleton", 0.5+distance, 0.5)
+		if f.looseIn(12); f.drawnFor > 0 != draws {
+			t.Errorf("%.1f blocks away: it draws its bow: %v", distance, f.drawnFor > 0)
+		}
 	}
 }
 
@@ -488,7 +549,7 @@ func BenchmarkFootworkWithABow(b *testing.B) {
 	c.wasAt = f.Body.Position
 	foes := threats(f.Bot, 2, nil)
 	for b.Loop() {
-		c.shot = c.findShot(foes[0], foes)
+		c.shot = c.findShot(c.targets(foes[0], foes), foes)
 		c.footwork(foes, foes[0].ID, 0, false)
 	}
 }
