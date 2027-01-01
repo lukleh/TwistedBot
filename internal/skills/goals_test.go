@@ -866,6 +866,8 @@ func TestWhatItDoesAtNight(t *testing.T) {
 			l.livesAt(0)
 			l.hasInChest(nil)
 		}, "smelt at my furnace iron_ingot"},
+		{"under its hut, which it gets back", itemCounts{"torch": 16, "dirt": 0, "oak_planks": 3, "oak_log": 0, "stone_pickaxe": 0,
+			plan.Table: 1}, func(l *life) { l.isInMine, l.hasLid = true, true }, "craft at my table wooden_pickaxe"},
 		{"in its hut", itemCounts{"torch": 16, "dirt": 0, "oak_planks": 0, "oak_log": 5}, func(l *life) { l.isInMine, l.isShutIn = true, true }, ""},
 	} {
 		l := newLife(t, withItems(has, test.has))

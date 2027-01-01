@@ -22,9 +22,11 @@ const (
 
 // housing is what the bot knows of its buildings, besides its home, which is one of its places.
 type housing struct {
-	hut        *building // around it, or what is left of one
-	isInUse    bool      // something runs that looks after the hut
-	unfinished *building // the home that it was building
+	hut        *building  // around it, or what is left of one
+	isInUse    bool       // something runs that looks after the hut
+	unfinished *building  // the home that it was building
+	lid        *building  // the hut from which it has dug down for the night, see cellar.go
+	badGround  *geom.Cell // where it has looked for that, and there was a cave or lava below
 
 	// meanwhile is what the bot does while it waits for the morning, closed in. It is called again and again in a hut or
 	// room, does one small thing and leaves the bot inside. Nothing by default. When it fails, it is tried again later.
@@ -228,16 +230,19 @@ func (h *housing) doesSomething(j *bot.Job) bool {
 	return failed == nil
 }
 
-// stayInHut until the morning, or under the ground until it can go on with its work. What has opened it, such as a creeper,
-// does not leave it open.
+// stayInHut until the morning, or until it can go on with its work under the ground. When it is not there yet it digs down
+// for that. What has opened the hut, such as a creeper, does not leave it open.
 func stayInHut(j *bot.Job) {
 	b, h := j.Bot, housingOf(j.Bot)
 	defer h.use()()
 	next, canWork := b.Ticks+lookForWork, false
 	isOver := func() bool {
-		if isDark(b) && !canWork && b.Ticks >= next && isUnderGround(&b.Grid.View, feetOf(b)) {
+		if isDark(b) && !canWork && b.Ticks >= next {
 			next = b.Ticks + lookForWork
-			canWork = hasWork(j, func(f *facts) { f.isShutIn = false })
+			canWork = hasWork(j, func(f *facts) {
+				f.hasLid = f.hasLid || !f.isInMine
+				f.isShutIn, f.isInMine = false, true
+			}) && goesUnderGround(j)
 		}
 		return canWork || !isDark(b)
 	}

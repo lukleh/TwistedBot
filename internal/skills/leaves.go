@@ -222,9 +222,15 @@ type priceRule func(*bot.Bot, *grid.View) (price func(from, to *path.Place) floa
 // getOut when the bot is caught in a small place. It returns whether it is somewhere else now.
 func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket, priceOfDangers) }
 
-// getOutOf a place with fewer cells than that, to where there are at least as many. The price is that with which the bot
-// walks: what it does not walk to for that does not count.
+// getOutOf a place with fewer cells than that, to where there are at least as many.
 func getOutOf(j *bot.Job, size int, price priceRule) bool {
+	return getOutBy(j, path.Query{Out: size}, price, false)
+}
+
+// getOutBy a way that the query describes, with its Goals or Out. The price is that with which the bot walks: what it does
+// not walk to for that does not count. Who lives alone digs through earth and stone, others only where the bot has dug
+// itself in.
+func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool) bool {
 	b := j.Bot
 	last := bot.State[caughtAt](b)
 	for waited := 0; !standsOn(b).found && waited < mostLandingTicks; waited++ { // the head of a swimmer goes up and down
@@ -237,7 +243,11 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 	defer j.Doing("get out of %v", start.cell)()
 	t, trade := &Trip{avoid: last.avoid}, tradeOf(b)
 	last.avoid = nil // when they leave no way, the next call tries them again: the world can have changed
-	hands := func() *path.Hands { return handsOf(b, trade) }
+	digger := func() digger {
+		d := newDigger(b, trade)
+		d.isAlone = d.isAlone || isItsHole
+		return d
+	}
 	for range mostWaysOut {
 		for waited := 0; waited < breathingTicks && !isUnderWater(b) && b.Status.Air() < fullBreath; waited++ {
 			j.Tick()
@@ -247,9 +257,9 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 			break
 		}
 		view := b.Grid.Freeze()
-		d := newDigger(b, trade)
+		d := digger()
 		d.notes = newDigNotes()
-		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: d.hands(b, trade), For: "to get out"}
+		query.Start, query.Avoid, query.Hands, query.For = here.cell, t.avoid, d.hands(b, trade), "to get out"
 		query.WalkPrice, _ = price(b, view)
 		t.price = query.WalkPrice
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return d.wayOut(ctx, view, query) }).Result()
@@ -270,7 +280,9 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 		}
 		leavesLog.Msg("get out from %v to %v, through %s, with %d blocks of mine", here.cell, found.Way[len(found.Way)-1],
 			whatIsCut(view, found.Work), blocksToPut(found.Work))
-		failed := routine.Try(func() { t.walkAndWork(j, hands, found.Way, found.Work) })
+		failed := routine.Try(func() {
+			t.walkAndWork(j, func() *path.Hands { return digger().hands(b, trade) }, found.Way, found.Work)
+		})
 		if failed == nil {
 			last.avoid = nil
 			break
