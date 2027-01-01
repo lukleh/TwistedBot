@@ -765,7 +765,7 @@ def mobs_of(arena):
 
 
 @pytest.mark.alone
-@pytest.mark.parametrize("name", ["zombie", "skeleton"])
+@pytest.mark.parametrize("name", ["zombie", "skeleton", "creeper"])
 def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
     arena(f"clear {BOT}", f"give {BOT} oak_log", f"give {BOT} iron_sword")
     summon(arena, name, 6.5, 0.5)
@@ -779,7 +779,9 @@ def test_blocks_with_its_shield_in_a_tunnel(bot, arena, commander, night, name):
     """There is no way aside. It takes the shield into the other hand, and that wears out instead of the bot."""
     arena(*[f"fill ~-4 {FLOOR} {z} ~18 {FLOOR + 3} {z} stone" for z in (-1, 1)],
           f"fill ~-4 {FLOOR + 2} 0 ~18 {FLOOR + 3} 0 stone", f"fill ~-4 {FLOOR} 0 ~-3 {FLOOR + 1} 0 stone",
-          f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
+          f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} shield")
+    if name == "skeleton":  # with a sword it would kill the creeper before that explodes
+        arena(f"give {BOT} iron_sword")
     wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
     # The first arrow may be late, and the archer is dead by then. After an explosion there is no tunnel any more.
     for _ in range(3 if name == "skeleton" else 1):
@@ -789,6 +791,35 @@ def test_blocks_with_its_shield_in_a_tunnel(bot, arena, commander, night, name):
         wait_until(lambda: mobs_of(arena) == 0, 25, "the mob is dead")
     assert "damage" in arena.data(BOT, "equipment.offhand")
     assert arena.health() >= 10
+
+
+@pytest.mark.alone
+def test_does_not_wait_behind_its_shield(bot, arena, commander, night):
+    """In a corner one of two zombies can always hit it. Once it blocked them for up to 48 seconds instead of hitting."""
+    arena(*[f"fill ~-3 {FLOOR} {z} ~18 {FLOOR + 3} {z} stone" for z in (-1, 1)],
+          f"fill ~-3 {FLOOR + 2} 0 ~18 {FLOOR + 3} 0 stone", f"fill ~-3 {FLOOR} 0 ~-2 {FLOOR + 1} 0 stone",
+          f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
+    wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
+    for x in (9.5, 10.7):
+        arena(f"summon zombie ~{x} {FLOOR} 0.5 {{PersistenceRequired:1b,IsBaby:0b,Tags:[mob]}}")
+    wait_until(lambda: mobs_of(arena) == 0, 16, "they are dead")
+    assert arena.health() >= 10
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("behind,mobs,least", [
+    (10, "creeper", 14), (1, "creeper", 14), (10, "creeper creeper", 10), (1, "creeper creeper", 6),
+    (10, "zombie creeper", 8)])
+def test_kills_creepers_in_a_tunnel(bot, arena, commander, night, behind, mobs, least):
+    """One wide, with so many blocks behind the bot. To run from them was the worst: they explode when they are near,
+    and the bot stood at the end of the tunnel then. Each blow throws one back."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~{-behind - 1} {FLOOR} -1 ~16 {FLOOR + 2} 1 stone",
+          f"fill ~{-behind} {FLOOR} 0 ~15 {FLOOR + 1} 0 air")
+    for i, name in enumerate(mobs.split()):
+        summon(arena, name, 7.5 + 2 * i, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 60, "they are dead")
+    print(f"{mobs}, {behind} behind: health {arena.health()}, {bot.count('hit by creeper')} explosions")
+    assert arena.health() >= least and not bot.count("I am dead")
 
 
 @pytest.mark.alone
@@ -803,7 +834,9 @@ def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night,
         for i in range(count):
             summon(arena, name, 9.5, 2 * i - 2.5)
         wait_until(lambda: mobs_of(arena) == 0, 40, "they are dead")
-        assert arena.health(COMMANDER) == before and arena.health() >= 8
+        after = arena.health(COMMANDER)
+        print(f"{count} {name}: the commander has lost {before - after} bot {arena.health()}")
+        assert after >= before and arena.health() >= 8  # it can have got well in the meantime
     finally:
         arena(f"gamemode creative {COMMANDER}")
 

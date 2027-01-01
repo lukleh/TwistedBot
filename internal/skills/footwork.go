@@ -47,7 +47,7 @@ const (
 
 	// For each tick in which the bot could hit, and only holds its shield. So much more with each tick that it has held back
 	// already, because a mob that is not hit never goes away.
-	blowWaits, blowWaitsMore = 0.1, 0.01
+	blowWaits, blowWaitsMore = 0.1, 0.03
 
 	// For each block and tick that the bot is too far away to hit. Who has a shield takes the time to raise it on the way.
 	farFromTarget, farBehindShield = 0.3, 0.1

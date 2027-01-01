@@ -37,7 +37,6 @@ const (
 	boldDistance     = 6
 	keepsOff         = 7.5  // blocks: an archer that sees somebody so near goes back from them [RangedBowAttackGoal]
 	goesBack         = 0.06 // blocks in a tick, as in the logs of a night
-	creeperFlights   = 2    // from one creeper; after that the bot fights it, when it is strong enough
 )
 
 // mobKind says how dangerous a mob is. From notice on it is a danger, and safe is how far the bot goes away from it.
@@ -52,7 +51,7 @@ type mobKind struct {
 	canFight      bool
 	isNeutral     bool // until somebody hits it, or in the light
 	shoots        bool
-	explodes      bool // the bot fights it only for the commander, or when it is in the way, and steps back after each blow
+	explodes      bool // the bot steps back after each blow
 	passesShield  bool // what it throws is magic
 	followsFar    bool // the bot has to go on when it is further away than it would notice it
 }
@@ -245,13 +244,6 @@ func sees(view *grid.View, eyes, feet geom.Vec, kind *mobKind) bool {
 	}
 	_, isHidden := view.Ray(eyes, way, 1, true)
 	return !isHidden
-}
-
-// isInTheWay is whether the bot has run from the same creeper often enough. It stays where the bot has to go. One near the
-// commander is another matter.
-func isInTheWay(b *bot.Bot, f foe) bool {
-	known := dangersOf(b).about(f.Entity)
-	return f.kind.explodes && known.flights >= creeperFlights && known.flightsUntil > b.Ticks && !isNearCommander(b, f.Entity)
 }
 
 func isMortal(b *bot.Bot) bool {

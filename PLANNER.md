@@ -281,7 +281,8 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [x] the price of that step is the ticks until the bot is at a good height, and for each block of ore the steps until a wall
       shows one, by the height, times the ticks of a step with its tools. Tunnels near there that gave less make it dearer
 - [x] rock that it has seen from a tunnel counts as searched. A new level tunnel starts where most of the rock is still unseen,
-      and 4 blocks or more beside old ones. It ends after 64 steps without ore. Both hold after a restart
+      and 4 blocks or more beside old ones. It goes on with the same tunnel until the rock lets it go no
+      farther. Both hold after a restart
 - [ ] a mine that has ended is used up with all ends of the same tunnels, and stays so. No new stairs run into old ones
 - [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
 - [ ] remembered iron without a known way costs more after each failure

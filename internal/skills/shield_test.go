@@ -17,9 +17,9 @@ import (
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
-// arena is the server of a fight: monsters that do what the official ones do, and a shield that does what was recorded
+// ring is the server of a fight: monsters that do what the official ones do, and a shield that does what was recorded
 // there. It is down for the first 5 ticks, it blocks what comes from the front, and what it has blocked does nothing.
-type arena struct {
+type ring struct {
 	*field
 	random *rand.Rand
 	mobs   []*fighter
@@ -54,8 +54,8 @@ const (
 	lifeOfBot    = 20.0
 )
 
-func newArena(t *testing.T, seed uint64, hasShield, isTunnel bool, names ...string) *arena {
-	a := &arena{field: newField(t), random: rand.New(rand.NewPCG(seed, 11)), lastBlow: -100}
+func newRing(t *testing.T, seed uint64, hasShield, isTunnel bool, names ...string) *ring {
+	a := &ring{field: newField(t), random: rand.New(rand.NewPCG(seed, 11)), lastBlow: -100}
 	a.has(bot.FirstRowSlot, "iron_sword")
 	if hasShield {
 		a.has(bot.OffhandSlot, aShield)
@@ -88,7 +88,7 @@ func newArena(t *testing.T, seed uint64, hasShield, isTunnel bool, names ...stri
 }
 
 // hurt the bot, or its shield, from there.
-func (a *arena) hurt(from geom.Vec, damage float64, by *bot.Entity, throws bool) {
+func (a *ring) hurt(from geom.Vec, damage float64, by *bot.Entity, throws bool) {
 	way := geom.Vec2{X: from.X - a.Body.Position.X, Z: from.Z - a.Body.Position.Z}.Normalized()
 	looks := geom.Direction(a.yaw, 0)
 	if a.raisedFor > 5 && way.X*looks.X+way.Z*looks.Z > 0.01 {
@@ -109,7 +109,7 @@ func (a *arena) hurt(from geom.Vec, damage float64, by *bot.Entity, throws bool)
 }
 
 // step is one tick of the server.
-func (a *arena) step() {
+func (a *ring) step() {
 	attacks := len(a.attacks)
 	sprints := a.Body.IsSprinting
 	a.yaw = a.Body.Yaw
@@ -170,7 +170,7 @@ func (a *arena) step() {
 }
 
 // act is what one monster does in a tick.
-func (a *arena) act(m *fighter) {
+func (a *ring) act(m *fighter) {
 	at := m.Position()
 	way := a.Body.Position.Sub(at)
 	far, isSeen := way.Size(), sees(&a.Grid.View, a.Body.Eyes(), at, m.kind)
@@ -241,7 +241,7 @@ func (a *arena) act(m *fighter) {
 	}
 }
 
-func (a *arena) shoot(m *fighter) {
+func (a *ring) shoot(m *fighter) {
 	m.draws, m.waits = 0, 40
 	at := m.Position().Offset(0, 1.64, 0)
 	way := a.Body.Position.Offset(0, 0.6, 0).Sub(at)
@@ -256,23 +256,29 @@ func (a *arena) shoot(m *fighter) {
 type tally struct {
 	fights, deaths, won, hits, blocked int
 	lost, ticks                        float64
-	up                                 int
+	up, longest                        int // ticks with the shield up, in all and without a break
 }
 
 func (r tally) String() string {
 	n := float64(r.fights)
-	return fmt.Sprintf("%3d fights, %3d deaths, %3d won, %5.2f health lost, %4.2f hits, %4.2f blocked, %4.0f ticks until all are dead, shield up in %3.0f",
-		r.fights, r.deaths, r.won, r.lost/n, float64(r.hits)/n, float64(r.blocked)/n, r.ticks/float64(max(1, r.won)), float64(r.up)/n)
+	return fmt.Sprintf("%3d fights, %3d deaths, %3d won, %5.2f health lost, %4.2f hits, %4.2f blocked, %4.0f ticks until all are dead, shield up in %3.0f, %d without a break",
+		r.fights, r.deaths, r.won, r.lost/n, float64(r.hits)/n, float64(r.blocked)/n, r.ticks/float64(max(1, r.won)), float64(r.up)/n, r.longest)
 }
 
-const longestFight = 1200 // ticks
+const (
+	longestFight = 1200 // ticks
+	longestUp    = 40   // for the next blow that comes, and not for all of them
+)
 
-func fights(t *testing.T, count int, hasShield, isTunnel bool, names ...string) (sum tally) {
+func shieldFights(t *testing.T, count int, hasShield, isTunnel bool, names ...string) (sum tally) {
 	for seed := range count {
-		a := newArena(t, uint64(seed), hasShield, isTunnel, names...)
-		for a.tick < longestFight && len(a.mobs) > 0 && a.lost < lifeOfBot {
+		a := newRing(t, uint64(seed), hasShield, isTunnel, names...)
+		for up := 0; a.tick < longestFight && len(a.mobs) > 0 && a.lost < lifeOfBot; {
 			if a.step(); a.holdsShield {
-				sum.up++
+				up++
+				sum.up, sum.longest = sum.up+1, max(sum.longest, up)
+			} else {
+				up = 0
 			}
 		}
 		sum.fights++
@@ -302,13 +308,14 @@ var fightsToTry = []struct {
 }{{[]string{"skeleton"}, false}, {[]string{"skeleton", "skeleton"}, false}, {[]string{"zombie"}, false},
 	{[]string{"zombie", "zombie"}, false}, {[]string{"creeper"}, false}, {[]string{"zombie", "skeleton"}, false},
 	{[]string{"zombie", "creeper", "skeleton"}, false}, {[]string{"skeleton"}, true}, {[]string{"zombie"}, true},
-	{[]string{"creeper"}, true}, {[]string{"zombie", "skeleton"}, true}}
+	{[]string{"creeper"}, true}, {[]string{"zombie", "skeleton"}, true}, {[]string{"zombie", "zombie"}, true},
+	{[]string{"zombie", "zombie", "zombie"}, true}}
 
 // With a shield it loses much less to archers and explosions, and the others are dead as soon.
 func TestShieldInFights(t *testing.T) {
 	for _, c := range fightsToTry {
-		without := fights(t, worldsOfFights(), false, c.isTunnel, c.names...)
-		with := fights(t, worldsOfFights(), true, c.isTunnel, c.names...)
+		without := shieldFights(t, worldsOfFights(), false, c.isTunnel, c.names...)
+		with := shieldFights(t, worldsOfFights(), true, c.isTunnel, c.names...)
 		t.Logf("%v, in a tunnel %v\n  without %v\n  with    %v", c.names, c.isTunnel, without, with)
 		isShot := slices.Contains(c.names, "skeleton") || c.isTunnel && slices.Contains(c.names, "creeper")
 		switch {
@@ -316,9 +323,11 @@ func TestShieldInFights(t *testing.T) {
 			t.Errorf("%v: it loses %.0f health with a shield, and %.0f without", c.names, with.lost, without.lost)
 		case with.deaths > without.deaths, with.lost > without.lost:
 			t.Errorf("%v: the shield does harm: %v", c.names, with)
-		case with.won < without.won-worldsOfFights()/10:
+		case with.won < without.won-max(1, worldsOfFights()/10): // in one of them a zombie gets stuck behind a trunk, far away
 			t.Errorf("%v: it waits behind its shield: %v", c.names, with)
-		case !isShot && with.up > without.fights:
+		case with.longest > longestUp:
+			t.Errorf("%v: it stands behind its shield for %d ticks", c.names, with.longest)
+		case !isShot && !c.isTunnel && with.up > without.fights:
 			t.Errorf("%v: its shield is up in %d ticks, and nothing can hurt it", c.names, with.up)
 		}
 	}
@@ -460,6 +469,22 @@ func TestBlocksTheArrowThatComesJustWhenItCouldHit(t *testing.T) {
 	}
 }
 
+// Two zombies in a corner: one of them can always hit the bot while it has its shield down. So it blocks the next blow, but
+// then it hits. Before, it stood there for up to 25 seconds, on the server too.
+func TestHitsAlsoWhenThatCostsABlow(t *testing.T) {
+	f := newField(t)
+	zombie := ghost{kind: mobKinds[gamedata.EntityIDs["zombie"]], at: geom.Vec{X: 1.5, Y: 1, Z: 0.5}}
+	o := outlook{view: &f.Grid.View, food: 20, hasShield: true, raised: 20, foes: []ghost{zombie, zombie}}
+	stands := func(*physics.Body) physics.Keys { return physics.Keys{} }
+	for heldBack, isBetter := range map[int]bool{0: false, 30: true} {
+		o.heldBack = heldBack
+		hits, waits := o.cost(f.Body, stands, stance{}), o.cost(f.Body, stands, stance{raises: true, facing: geom.Vec2{X: 1}, waits: true})
+		if hits.sum() < waits.sum() != isBetter {
+			t.Errorf("it has held back for %d ticks, and to hit costs %.1f, to wait %.1f", heldBack, hits.sum(), waits.sum())
+		}
+	}
+}
+
 // In live fights it lowered the shield one tick before the arrow was there.
 func TestHoldsItsShieldUntilTheArrowIsThere(t *testing.T) {
 	f := newField(t)
@@ -508,7 +533,7 @@ func TestBlocksAnExplosionThatItCannotGetAwayFrom(t *testing.T) {
 
 // It lowers the shield for a blow, and when the fight is over.
 func TestHitsWithItsShieldDown(t *testing.T) {
-	a := newArena(t, 3, true, true, "skeleton")
+	a := newRing(t, 3, true, true, "skeleton")
 	for a.tick < 400 && len(a.mobs) > 0 {
 		a.step() // it says when a blow comes with the shield up
 	}
