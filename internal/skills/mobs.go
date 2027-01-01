@@ -150,6 +150,7 @@ type dangers struct {
 	hits     int // that the bot has got
 	blows    int // of the bot
 	fought   int // times that it has hit somebody and has not run
+	killed   int
 	lastBlow int // tick
 	held     string
 }
@@ -192,6 +193,12 @@ func watchDangers(b *bot.Bot) {
 		delete(d.known, e.Entity)
 		if name := gamedata.Entities[e.Type]; name == "arrow" || name == "spectral_arrow" {
 			d.arrows = append(d.arrows, arrow{id: e.Entity, at: e.Position, velocity: e.Velocity})
+		}
+	})
+	bot.On(b, func(e protocol.SetEntityData) {
+		if o := b.Entities.Get(e.Entity); o != nil && isDying(o) && d.about(o).isAngryUntil > b.Ticks {
+			d.killed++
+			d.of(o).isAngryUntil = 0 // more about the same one can come
 		}
 	})
 	bot.On(b, func(e protocol.DamageEvent) {

@@ -60,7 +60,7 @@ type drivenOff struct {
 	goals   []geom.Cell
 	nearest float64 // to a goal, that the bot has been
 	before  float64 // the same when it had got nearer the last time
-	times   int     // without getting nearer
+	times   int     // without getting nearer, and without a kill
 }
 
 // Go returns when the bot is there.
@@ -73,7 +73,8 @@ func (t *Trip) Go(j *bot.Job) {
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
 	}
 	for hasGotOut := false; ; {
-		interruptions, fought, start := j.Interruptions, dangersOf(j.Bot).fought, standsOn(j.Bot)
+		d := dangersOf(j.Bot)
+		interruptions, fought, killed, start := j.Interruptions, d.fought, d.killed, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
 		if failed == nil {
 			t.driven = drivenOff{}
@@ -89,7 +90,10 @@ func (t *Trip) Go(j *bot.Job) {
 			failed.Reason == routine.NoPath && start == standsOn(j.Bot) { // another search would find the same
 			panic(failed)
 		}
-		if j.Interruptions-interruptions > dangersOf(j.Bot).fought-fought { // who has won is not driven off
+		if d.killed > killed { // that danger is gone, and the next one is another
+			t.driven.times = 0
+		}
+		if j.Interruptions-interruptions > d.fought-fought { // who has won is not driven off
 			t.countDrivenOff(j, failed)
 		}
 		movingLog.Msg("on the way again after a danger: %s", failed.Detail)
