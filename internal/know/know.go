@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lukleh/TwistedBot/twistedbot/data"
+	"github.com/lukleh/TwistedBot/internal/data"
 )
 
 // Thing is the number of a name.

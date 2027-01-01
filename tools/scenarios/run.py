@@ -37,7 +37,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "tests" / "e2e")]
+sys.path.insert(0, str(ROOT / "tests" / "e2e"))
 
 SEED = 103
 MORNING, DUSK, NIGHT = 0, 11000, 13500
@@ -131,7 +131,7 @@ def play(scenario, folder):
         bot.stop()
         (folder / f"{scenario.name}.log").write_text(bot.log)
     c.wait_until(lambda: c.BOT not in rcon("list"), 30, "the bot has left")  # the server has written what it counted
-    found["errors"] = bot.log.count("Traceback") + bot.log.count("Unhandled")
+    found["errors"] = bot.log.count("goroutine ")
     found |= of_server(folder, rcon, c.BOT)
     if "filled" in answer:
         found["broken"] += max(0, HOUSE_LOGS - int(re.search(r"filled (\d+)", answer)[1]))

@@ -3,12 +3,14 @@
 What the bot does is checked on the server through RCON, not by what the bot believes.
 """
 
+import atexit
 import fcntl
+import functools
 import math
 import os
 import re
+import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -28,8 +30,7 @@ BOT, COMMANDER, STRANGER = (f"{name}_{WORKER}" for name in ("e2e_bot", "e2e_comm
 BASE, TOUR = f"base{WORKER}", f"tour{WORKER}"
 MIDDLE = 64 * WORKER  # x of the middle; the commands in the tests count from it with ~
 
-# The bot to test, for example a compiled one
-PROGRAM = os.environ.get("TWISTEDBOT_TEST_PROGRAM", f"{sys.executable} bot.py").split()
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 ATTEMPTS = os.path.join(tempfile.gettempdir(), f"twistedbot_test_attempts_{WORKER}.jsonl")
 
@@ -93,14 +94,25 @@ class Server:
         time.sleep(0.2)  # until the players get it
 
 
-class Process:
-    """The bot or the proxy, started the way a user does it."""
+@functools.cache
+def program():
+    """The bot to test, with its options. When nothing else is said, it is built from the code here."""
+    if given := os.environ.get("TWISTEDBOT_TEST_PROGRAM"):
+        return given.split()
+    folder = tempfile.mkdtemp(prefix="twistedbot_test_")
+    atexit.register(shutil.rmtree, folder)
+    subprocess.run(["go", "build", "-o", folder, "./cmd/twistedbot"], check=True, cwd=ROOT)
+    return [os.path.join(folder, "twistedbot")]
 
-    def __init__(self, script, *args):
+
+class Process:
+    """The bot, started the way a user does it."""
+
+    def __init__(self, program, *args):
         self.lines = []
         self.process = subprocess.Popen(
-            [*script, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, bufsize=1, cwd=os.path.join(os.path.dirname(__file__), "..", ".."))
+            [*program, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1, cwd=ROOT)
         threading.Thread(target=lambda: self.lines.extend(iter(self.process.stdout.readline, "")), daemon=True).start()
 
     def write(self, line):
@@ -132,7 +144,7 @@ class Bot(Process):
         """Idle, otherwise it cuts the trees of the tests as soon as it has no order."""
         self.name = name
         self.teleports = 0  # how many times the server is expected to say where the bot is
-        super().__init__(PROGRAM, "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
+        super().__init__(program(), "--serverport", str(port), "--botname", name, "--commandername", COMMANDER,
                          "--attempts", ATTEMPTS, *([] if "--memory" in options else ["--forgets"]), *options, *args)
 
 
@@ -218,8 +230,6 @@ def bot(arena, commander, request):
     print(bot.log)  # shown when the test fails
     bot.stop()
     wait_until(lambda: BOT not in arena.players(), what="the bot left")
-    assert "Traceback" not in bot.log, bot.log
-    assert "Unhandled" not in bot.log, bot.log
     assert "goroutine " not in bot.log, bot.log
     # The server moves a player back when it does not agree with the physics.
     assert bot.count("received location") == bot.teleports, "the server corrected the position:\n" + bot.log

@@ -18,8 +18,6 @@
 //	longer    how much longer than the best way those are that it has found, on average, in percent
 //	median    seconds for a way, in which the bot stands; 95% and most are for the slow ones
 //	cells     how many the search has looked at, at most
-//
-// The results of tools/evaluate/search.py can be compared too: the ways are the same.
 package main
 
 import (

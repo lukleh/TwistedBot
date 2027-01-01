@@ -503,7 +503,7 @@ def test_gets_out_of_a_hill(arena, commander, morning, ground):
     try:
         wait_until(lambda: arena.position()[1] >= y + 4.8 or max(map(abs, arena.position()[::2])) > 8, 90,
                    "the bot is out")
-        assert "get out from" in bot.log and arena.health() == 20 and "Traceback" not in bot.log
+        assert "get out from" in bot.log and arena.health() == 20 and "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -1915,7 +1915,7 @@ def test_works_under_the_ground_at_night(bot, arena, commander, hill):
         wait_until(lambda count=count: held(arena, "cobblestone") >= count, 90, f"it has {count} cobblestone")
         assert not is_closed_in(arena) and not bot.count("sleep in the bed")
         assert arena.cell()[1] < hill - 2, "it is still under the ground"
-    assert arena.health() == 20 and "Traceback" not in bot.log
+    assert arena.health() == 20 and "goroutine " not in bot.log
 
 
 @pytest.mark.alone
@@ -2278,7 +2278,7 @@ def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
         wait_until(lambda: arena.position()[0] > 10, 20, "it comes")
     finally:
         bot.stop()
-    assert "Traceback" not in bot.log
+    assert "goroutine " not in bot.log
     bot = Bot(options=options)
     try:
         bot.wait_for("I remember 1 places", 10)
@@ -2286,7 +2286,7 @@ def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
         wait_until(lambda: arena.position()[0] > 10, 10, "where it was")
         commander.say("go camp")
         wait_until(lambda: math.dist(arena.position()[::2], (0, 0)) < 3, 20, "it goes back")
-        assert "Traceback" not in bot.log
+        assert "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -2345,7 +2345,7 @@ def test_builds_a_home_and_stays_there(arena, commander, morning):
         assert there() == whole and held(arena, "white_bed") == 0
         arena(f"give {BOT} raw_iron 3", f"give {BOT} coal 3")
         wait_until(lambda: held(arena, "iron_ingot") == 3, 60, "it has smelted it")
-        assert there() == whole and "Traceback" not in bot.log
+        assert there() == whole and "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -2369,7 +2369,7 @@ def test_uses_a_chest_at_home(arena, commander, morning):
         assert "granite" in there and there.count("cobblestone") == 4, there
         arena(f"clear {BOT} cobblestone")
         wait_until(lambda: held(arena, "cobblestone") == 64, 60, "it takes them out again")
-        assert bot.count("next: take out cobblestone 64") == 1 and "Traceback" not in bot.log
+        assert bot.count("next: take out cobblestone 64") == 1 and "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -2909,7 +2909,7 @@ def test_grows_wheat_from_the_grass_to_the_bread(farm, commander):
         wait_until(lambda: held(farm, "bread") > 0, 60, "it has baked")
         wait_until(lambda: blocks_around(farm, "wheat", x, z) > planted, 60, "the field gets bigger from its own seeds")
         assert "Test passed" in farm(f"execute if block ~{x} {FLOOR} {z + 9} wheat[age=7]")
-        assert "next: wait for my field" not in bot.log and "Traceback" not in bot.log
+        assert "next: wait for my field" not in bot.log and "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -3017,7 +3017,7 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
             "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
         wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has made it")
-        assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
+        assert held(arena, "raw_iron") == 0 and "goroutine " not in bot.log
         if not bot.count("my home is at"):  # which it has built with them
             assert takes_away(arena, "furnace") == takes_away(arena, "crafting_table") == 1, "they stay where they are"
     finally:
@@ -3168,7 +3168,7 @@ def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
         arena("time set 0")  # the commander is awake, so the night would go on
         wait_until(lambda: held(arena, "white_bed") == 1, 30, "it has taken its bed")
         wait_until(lambda: held(arena, "dirt") >= 22, 90, lambda: held(arena, "dirt"))
-        assert "Traceback" not in bot.log
+        assert "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()

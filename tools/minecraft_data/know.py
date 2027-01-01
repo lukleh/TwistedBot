@@ -1,4 +1,4 @@
-"""Write twistedbot/data/know.json.gz: all ways to get the things of the game, for internal/know.
+"""Write internal/data/know.json.gz: all ways to get the things of the game, for internal/know.
 
     uv run tools/minecraft_data/know.py WORK
 
@@ -29,7 +29,7 @@ from knowledge import (
 from knowledge.book import Book
 from knowledge.game import Game
 
-OUTPUT = Path(__file__).resolve().parent.parent.parent / "twistedbot" / "data" / "know.json.gz"
+OUTPUT = Path(__file__).resolve().parent.parent.parent / "internal" / "data" / "know.json.gz"
 
 
 def make(work):
