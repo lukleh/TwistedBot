@@ -281,7 +281,7 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 		g.begun = nil
 	}
 	l := look{
-		soil: soilOf(b, b.Grid.Freeze(), g.item), mined: g.mined, start: start, refused: g.refused(),
+		soil: g.soilToDig(b.Grid.Freeze()), mined: g.mined, start: start, refused: g.refused(),
 		useless: maps.Clone(g.useless), ore: g.ore, looksEverywhere: g.isOre() &&
 			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun, onlyHere: onlyHere}
 	isForMore := !g.isOre() || !isAlone(b) || g.looks // alone it looks for ore at the height where that is common
@@ -755,9 +755,28 @@ func (g *groundSource) mayMineNow(s *soil, cell geom.Cell) bool {
 	return s.mayMine(cell) && isDroppedWith(g.bot, s.At(cell))
 }
 
+// soilToDig also knows whether the bot may lay the floor of a step: as all that it places on its ways, only alone. Not beside
+// something of its own, such as the furnace at the end of its stairs: it did not get there any more.
+func (g *groundSource) soilToDig(view *grid.View) *soil {
+	b := g.bot
+	s := soilOf(b, view, g.item)
+	if _, s.blocks = toLay(b); s.blocks > 0 && isAlone(b) {
+		l := layerOf(b, &trade{soil: s, replaces: replaceableBlocks(b)})
+		s.mayLay = func(view *grid.View, cell geom.Cell) bool {
+			for thing := range l.things {
+				if away := thing.Sub(cell); max(away.X, -away.X, away.Y, -away.Y, away.Z, -away.Z) <= 1 {
+					return false
+				}
+			}
+			return l.mayLay(view, cell)
+		}
+	}
+	return s
+}
+
 func (g *groundSource) isStillGood(step digStep) bool {
 	view := &g.bot.Grid.View
-	blocks, no := soilOf(g.bot, view, g.item).toDig(step)
+	blocks, no := g.soilToDig(view).toDig(step)
 	if no.isAllowed() && closesAWay(view, blocks) {
 		no = noDig{why: wouldClose, at: step.to}
 	}
@@ -789,7 +808,6 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 		if g.level = placesOf(b).dugLevel(b, g.item, step); falls > 0 {
 			g.foundOre(falls)
 		}
-		lightLevel(j, step.from, step.direction())
 	} else if falls > 0 {
 		g.foundOre(falls)
 	}
@@ -800,6 +818,7 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 			placesOf(b).dugStairs(b, step.from, step.to)
 		}
 	}
+	lightsTheWay(j, step, now.isStairs)
 	return falls
 }
 
@@ -812,7 +831,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	if standsOn(b) != (spot{step.from, true}) {
 		routine.Fail(routine.Moved, "not at the end of my stairs")
 	}
-	soil := soilOf(b, &b.Grid.View, g.item)
+	soil := g.soilToDig(&b.Grid.View)
 	todo, no := soil.toDig(step)
 	if !no.isAllowed() {
 		routine.Fail(routine.Blocked, "I must not dig from %v to %v any more, because of %s at %v: %v", step.from, step.to,
@@ -824,6 +843,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 			return soil.At(c) != blocks.Unseen && !isDroppedWith(b, soil.At(c)) && !soil.has(soil.At(c), isPlant)
 		})
 	}
+	isNew := false // nobody could stand there before
 	for _, cell := range todo {
 		state := b.Grid.At(cell)
 		if isNothing(state) { // that it did not see before
@@ -834,6 +854,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 			routine.Fail(routine.Blocked, "I do not see %s at %v", state.Name, cell)
 		}
 		dig(j, cell, point, isGood)
+		isNew = isNew || cell == step.to
 		if soil.has(state, isWanted) {
 			falls += g.atOnce
 		}
@@ -841,8 +862,16 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 			routine.Fail(routine.Blocked, "%s", why)
 		}
 	}
+	if soil.lacksFloor(step) {
+		lay(j, func() *path.Hands {
+			return &path.Hands{MayPut: func(*grid.View, geom.Cell) bool { _, no := soil.toDig(step); return no.isAllowed() }}
+		}, step.from, step.to, step.to.Offset(0, -1, 0))
+	}
 	if _, no := soil.toDig(step); !no.isAllowed() { // what was hidden under it is no floor. A trip there would look for a way out
 		routine.Fail(routine.Blocked, "I do not go on to %v, because of %s at %v: %v", step.to, soil.At(no.at).Name, no.at, no)
+	}
+	if isNew {
+		placesOf(b).dugStep(b, step)
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
 	return falls

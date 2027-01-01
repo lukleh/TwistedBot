@@ -2,6 +2,7 @@ package skills
 
 import (
 	"cmp"
+	"math"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -25,6 +26,7 @@ const (
 	aroundPlace  = 2 // blocks
 	loadingTicks = 100
 	mostBroken   = 10 // parts of the trails that it finds broken on one way
+	mendsAhead   = 3  // points of a trail, to one of which it mends the way
 )
 
 // knownPlace is in a dimension.
@@ -42,6 +44,7 @@ type places struct {
 
 	named  map[string]knownPlace
 	trails map[string]*trails     // by the dimension
+	worn   map[string][]wornStep  // steps that it has dug, by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 	levels map[string][]*level    // the level tunnels that it has dug, by the dimension
 	laid   map[string][]geom.Cell // blocks that it has placed on its ways, the oldest first, by the dimension
@@ -192,7 +195,7 @@ func goFar(j *bot.Job, cell geom.Cell) {
 		switch done := followTrail(j, trails, route); {
 		case done < len(route)-1:
 			trails.forget(route[done], route[done+1])
-		case goBeside(j, cell):
+		case goBeside(j, cell) || mends(j, cellsNearIt(j, cell)):
 			return
 		default:
 			closed.last[route[done]] = true
@@ -216,10 +219,38 @@ func followTrail(j *bot.Job, t *trails, route []int) (done int) {
 		case goBeside(j, t.points[route[done+1]]):
 			done++
 		default:
-			return done
+			next := slices.IndexFunc(route[done+1:min(done+1+mendsAhead, len(route))],
+				func(point int) bool { return mends(j, cellsNearIt(j, t.points[point])) })
+			if next < 0 {
+				return done
+			}
+			done += 1 + next
 		}
 	}
 	return done
+}
+
+// cellsNearIt are those that the bot can get to, when the server shows them.
+func cellsNearIt(j *bot.Job, cell geom.Cell) []geom.Cell {
+	if !j.Bot.Grid.IsLoaded(cell.X, cell.Z) {
+		return nil
+	}
+	return cellsAround(&j.Bot.Grid.View, cell, aroundPlace)
+}
+
+// mends the way to one of the cells, which the bot has walked before and which is broken now, such as its stairs after a
+// creeper. It lays and digs what is missing, by the rules for getting out of a pit, but so that the bot can go there and
+// back from now on. It returns whether the bot is there.
+func mends(j *bot.Job, goals []geom.Cell) bool {
+	b := j.Bot
+	if _, count := toLay(b); count == 0 || !isAlone(b) || len(goals) == 0 {
+		return false
+	}
+	defer j.Doing("mend the way to %s", oneOf(goals))()
+	getOutBy(j, path.Query{Goals: goals, Return: path.ByEachStep}, priceOfDangers, false, math.Inf(1))
+	bot.State[caughtAt](b).until = 0 // it can still get out to somewhere else
+	here := standsOn(b)
+	return here.found && slices.Contains(goals, here.cell)
 }
 
 // goBeside is whether it has got there. Blocks may have changed at the place itself.
@@ -230,7 +261,7 @@ func goBeside(j *bot.Job, cell geom.Cell) bool {
 	if len(goals) == 0 {
 		return false
 	}
-	failed := routine.Try(func() { (&Trip{Goals: goals}).Go(j) })
+	failed := routine.Try(func() { (&Trip{Goals: goals, GoesAgain: true}).Go(j) })
 	if failed != nil && failed.Reason != routine.NoPath && failed.Reason != routine.Stuck {
 		panic(failed)
 	}

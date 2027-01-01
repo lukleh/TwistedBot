@@ -316,6 +316,7 @@ type remembered struct {
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Levels  map[string][]levelInFile `json:"levels,omitempty"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
+	Worn    map[string][]wornInFile  `json:"worn,omitempty"`
 	Made    map[string][]madeBlock   `json:"made,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
@@ -326,6 +327,13 @@ type remembered struct {
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
 	Field   *fieldInFile             `json:"field,omitempty"`
+}
+
+// wornInFile is a step that the bot has dug, with how often it has gone over it.
+type wornInFile struct {
+	Low   cellInFile `json:"low"`
+	High  cellInFile `json:"high"`
+	Walks int        `json:"walks"`
 }
 
 // levelInFile is a level tunnel that the bot has dug to look for ore.
@@ -420,6 +428,14 @@ func (p *places) toJSON() ([]byte, error) {
 		for _, l := range levels {
 			out.Levels[dimension] = append(out.Levels[dimension],
 				levelInFile{l.item, cellInFile(l.from), cellInFile(l.to), l.steps, l.ore, l.isEnded})
+		}
+	}
+	for dimension, steps := range p.worn {
+		if out.Worn == nil {
+			out.Worn = map[string][]wornInFile{}
+		}
+		for _, w := range steps {
+			out.Worn[dimension] = append(out.Worn[dimension], wornInFile{cellInFile(w.Low), cellInFile(w.High), w.Walks})
 		}
 	}
 	for dimension, cell := range p.open {
@@ -517,6 +533,15 @@ func (p *places) fromJSON(text []byte) error {
 				&level{l.Item, geom.Cell(l.From), geom.Cell(l.To), l.Steps, l.Ore, l.IsEnded})
 		}
 	}
+	var worn map[string][]wornStep
+	for dimension, steps := range in.Worn {
+		if worn == nil {
+			worn = map[string][]wornStep{}
+		}
+		for _, w := range steps {
+			worn[dimension] = append(worn[dimension], wornStep{geom.Cell(w.Low), geom.Cell(w.High), w.Walks})
+		}
+	}
 	open := map[string]geom.Cell{}
 	for dimension, cell := range in.Open {
 		open[dimension] = geom.Cell(cell)
@@ -560,7 +585,7 @@ func (p *places) fromJSON(text []byte) error {
 	}
 	p.field = in.Field.toField()
 	p.underWay.all, p.underWay.last = burning.all, burning.last
-	p.laid, p.made, p.levels = allFromFile(in.Laid), in.Made, levels
+	p.laid, p.made, p.levels, p.worn = allFromFile(in.Laid), in.Made, levels, worn
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
 	p.respawn, p.open, p.broken = (*knownPlace)(in.Respawn), open, nil
 	for _, cell := range in.Broken {
