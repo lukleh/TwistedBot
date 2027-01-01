@@ -177,7 +177,7 @@ func lookThen(j *bot.Job, find finder, sneaks bool, send func(now touch, number 
 	}
 	hold := func() {
 		keys := b.Body.Hold(&b.Grid.View)
-		keys.Sneak = keys.Sneak || sneaks
+		keys.Sneak = sneaks // also on a ladder: no door opens for who sneaks with something in the hand
 		b.Press(keys)
 	}
 	var now touch
