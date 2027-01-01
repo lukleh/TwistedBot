@@ -3,6 +3,7 @@ package skills
 import (
 	"cmp"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -178,6 +179,18 @@ func (c *combat) describeEnd(why string) {
 	r := logbook.Debug("fight").Text("what", c.what).Text("step", "ends: "+why).Point("at", b.Body.Position).Num("health", healthOf(b))
 	c.listMobs(r)
 	r.End()
+}
+
+// describe that a danger has driven the bot off its way, and whether it had got nearer to the goal than before.
+func (d *drivenOff) describe(most int, failed *routine.Failed) {
+	if !logbook.IsDebugging() {
+		return
+	}
+	r := logbook.Debug("driven_off").Int("times", d.times).Int("most", most).Num("nearest", d.nearest)
+	if !math.IsInf(d.before, 1) {
+		r.Num("before", d.before)
+	}
+	r.Text("why", failed.Detail).End()
 }
 
 // describeWork is for work with the hands on a block. The returned function is for defer.

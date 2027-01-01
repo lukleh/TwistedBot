@@ -35,6 +35,7 @@ const (
 	mostFlights      = 3 // from one archer; after that the bot goes on under its arrows, as long as it is well
 	boldHealth       = 14
 	boldDistance     = 6
+	creeperFlights   = 2 // from one creeper; after that the bot fights it, when it is strong enough
 )
 
 // mobKind says how dangerous a mob is. From notice on it is a danger, and safe is how far the bot goes away from it.
@@ -49,7 +50,7 @@ type mobKind struct {
 	canFight      bool
 	isNeutral     bool // until somebody hits it, or in the light
 	shoots        bool
-	explodes      bool // the bot fights it only for the commander, with a blow each time that it comes
+	explodes      bool // the bot fights it only for the commander, or when it is in the way, and steps back after each blow
 	followsFar    bool // the bot has to go on when it is further away than it would notice it
 }
 
@@ -147,6 +148,8 @@ type dangers struct {
 	known    map[int]*acquaintance
 	arrows   []arrow
 	hits     int // that the bot has got
+	blows    int // of the bot
+	fought   int // times that it has hit somebody and has not run
 	lastBlow int // tick
 	held     string
 }
@@ -232,6 +235,13 @@ func sees(view *grid.View, eyes, feet geom.Vec, kind *mobKind) bool {
 	}
 	_, isHidden := view.Ray(eyes, way, 1, true)
 	return !isHidden
+}
+
+// isInTheWay is whether the bot has run from the same creeper often enough. It stays where the bot has to go. One near the
+// commander is another matter.
+func isInTheWay(b *bot.Bot, f foe) bool {
+	known := dangersOf(b).about(f.Entity)
+	return f.kind.explodes && known.flights >= creeperFlights && known.flightsUntil > b.Ticks && !isNearCommander(b, f.Entity)
 }
 
 func isMortal(b *bot.Bot) bool {
