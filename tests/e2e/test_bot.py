@@ -779,15 +779,15 @@ def test_blocks_with_its_shield_in_a_tunnel(bot, arena, commander, night, name):
     """There is no way aside. It takes the shield into the other hand, and that wears out instead of the bot."""
     arena(*[f"fill ~-4 {FLOOR} {z} ~18 {FLOOR + 3} {z} stone" for z in (-1, 1)],
           f"fill ~-4 {FLOOR + 2} 0 ~18 {FLOOR + 3} 0 stone", f"fill ~-4 {FLOOR} 0 ~-3 {FLOOR + 1} 0 stone",
-          f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} shield")
-    if name == "skeleton":  # with a sword it would kill the creeper before that explodes
-        arena(f"give {BOT} iron_sword")
+          f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
     wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
-    # The first arrow may be late, and the archer is dead by then. After an explosion there is no tunnel any more.
-    for _ in range(3 if name == "skeleton" else 1):
+    if name == "creeper":  # it is lit already, or the bot would kill it before it explodes
+        arena(f"summon creeper ~3.5 {FLOOR} 0.5 {{ignited:1b,Tags:[mob]}}")
+        wait_until(lambda: mobs_of(arena) == 0, 25, "it has exploded")
+    for _ in range(3 if name == "skeleton" else 0):  # the first arrow may be late, and the archer is dead by then
         # without these data it would have no bow
-        arena(f"summon {name} ~11.5 {FLOOR} 0.5 {{PersistenceRequired:1b,Tags:[mob]"
-              + (',equipment:{mainhand:{id:"bow",count:1}}}' if name == "skeleton" else "}"))
+        arena(f"summon skeleton ~11.5 {FLOOR} 0.5 {{PersistenceRequired:1b,Tags:[mob],"
+              'equipment:{mainhand:{id:"bow",count:1}}}')
         wait_until(lambda: mobs_of(arena) == 0, 25, "the mob is dead")
     assert "damage" in arena.data(BOT, "equipment.offhand")
     assert arena.health() >= 10
@@ -795,7 +795,7 @@ def test_blocks_with_its_shield_in_a_tunnel(bot, arena, commander, night, name):
 
 @pytest.mark.alone
 def test_does_not_wait_behind_its_shield(bot, arena, commander, night):
-    """In a corner one of two zombies can always hit it. Once it blocked them for up to 48 seconds instead of hitting."""
+    """In a corner one of two zombies can always hit it. Once it only blocked them, for up to 48 seconds."""
     arena(*[f"fill ~-3 {FLOOR} {z} ~18 {FLOOR + 3} {z} stone" for z in (-1, 1)],
           f"fill ~-3 {FLOOR + 2} 0 ~18 {FLOOR + 3} 0 stone", f"fill ~-3 {FLOOR} 0 ~-2 {FLOOR + 1} 0 stone",
           f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
