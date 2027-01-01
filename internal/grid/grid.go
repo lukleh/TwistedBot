@@ -28,7 +28,8 @@ func (b Block) String() string { return b.Name() + " at " + b.Cell.String() }
 type View struct {
 	chunks  map[Column]*Chunk
 	instead map[geom.Cell]*blocks.State
-	table   *table // of a frozen view, nil when it has none
+	table   *table                      // of a frozen view, nil when it has none
+	over    map[geom.Cell]*blocks.State // before all others; it belongs to somebody else, see Over
 }
 
 // table has the chunks once more, because a search asks for millions of blocks and a map is slow.
@@ -65,8 +66,18 @@ func (v *View) With(instead map[geom.Cell]*blocks.State) *View {
 	if all == nil {
 		all = map[geom.Cell]*blocks.State{}
 	}
+	maps.Copy(all, v.over)
 	maps.Copy(all, instead)
-	return &View{v.chunks, all, v.table}
+	return &View{chunks: v.chunks, instead: all, table: v.table}
+}
+
+// Over is With for somebody who tries many changes, one after another. It does not copy the map: what its owner puts in
+// or takes out later is so in the view at once. It is for the goroutine of the owner only.
+func (v *View) Over(instead map[geom.Cell]*blocks.State) *View {
+	if v.over != nil {
+		v = v.With(nil)
+	}
+	return &View{v.chunks, v.instead, v.table, instead}
 }
 
 func (v *View) IsLoaded(x, z int) bool { return v.Chunk(ColumnOf(x, z)) != nil }
@@ -96,6 +107,11 @@ func (v *View) Columns() []Column {
 func (v *View) At(c geom.Cell) *blocks.State { return v.State(c.X, c.Y, c.Z) }
 
 func (v *View) State(x, y, z int) *blocks.State {
+	if len(v.over) > 0 {
+		if state := v.over[geom.Cell{X: x, Y: y, Z: z}]; state != nil {
+			return state
+		}
+	}
 	if len(v.instead) > 0 {
 		if state := v.instead[geom.Cell{X: x, Y: y, Z: z}]; state != nil {
 			return state
@@ -270,7 +286,7 @@ func New() *Grid { return &Grid{chunks: map[Column]*Chunk{}} }
 // Freeze returns the world as it is now, for other threads. It costs little: what changes later is copied before that.
 func (g *Grid) Freeze() *View {
 	g.edit++
-	return &View{maps.Clone(g.chunks), maps.Clone(g.instead), newTable(g.chunks)}
+	return &View{chunks: maps.Clone(g.chunks), instead: maps.Clone(g.instead), table: newTable(g.chunks)}
 }
 
 // Observe until the returned function is called.

@@ -14,6 +14,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -346,9 +347,10 @@ func TestLogSaysWhyThereIsNoWayThroughTheWalls(t *testing.T) {
 	if way := wayThroughWalls(t.Context(), &world.View, cellAt(0, 1, 0), diggableWalls(b)); way != nil {
 		t.Error(way)
 	}
-	d := digger{isAlone: true}
-	if way, isCaught := d.wayOut(t.Context(), &world.View, cellAt(0, 1, 0), mostPocket); !isCaught || way != nil {
-		t.Error(way, isCaught)
+	d := newDigger(b)
+	d.isAlone = true
+	if found := d.wayOut(t.Context(), &world.View, cellAt(0, 1, 0), mostPocket, nil, ticksToCut(b)); found.Outcome != path.GaveUp {
+		t.Error(found.Outcome, found.Way)
 	}
 	plans := ofKind(entries(), "dig_plan")
 	if len(plans) != 2 {
