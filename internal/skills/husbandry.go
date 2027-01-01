@@ -28,16 +28,16 @@ import (
 var animalsLog = logbook.Log("ANIMALS")
 
 const (
-	isTamed       = 7         // entity event
-	loveTicks     = 600       // as long as it has hearts
-	loveRestTicks = 6000      // after a young one
-	mateDistance  = 8         // blocks; farther away they do not find each other
-	matingTicks   = loveTicks // for them to come together, and for the young one. A fox sits down on its way
-	mostMeals     = 20        // until an animal that is hurt is well and gets its hearts
-	mostTreats    = 60        // to tame one. The smallest chance is that of a parrot, 1 of 10
-	mostAnimals   = 8         // that the bot goes to for one thing
-	tameBit       = 4         // of the flags of cats, wolves and parrots
-	sitsBit       = 1         // the same
+	isTamed       = 7    // entity event
+	loveTicks     = 600  // as long as it has hearts
+	loveRestTicks = 6000 // after a young one
+	mateDistance  = 8    // blocks; farther away they do not find each other
+	matingTicks   = 400  // for them to come together, and for the young one
+	mostMeals     = 20   // until an animal that is hurt is well and gets its hearts
+	mostTreats    = 60   // to tame one. The smallest chance is that of a parrot, 1 of 10
+	mostAnimals   = 8    // that the bot goes to for one thing
+	tameBit       = 4    // of the flags of cats, wolves and parrots
+	sitsBit       = 1    // the same
 	tameHorseBit  = 2
 	wellGolem     = 100 // health
 	barterTicks   = 160 // a piglin looks at its gold for 120

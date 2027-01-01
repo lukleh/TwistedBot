@@ -131,6 +131,8 @@ def test_breeds_two(bot, arena, commander, kind):
         tame = {}
         if kind in TAME:
             tame = {"Owner": owner(arena)} | ({"Tame": "1b"} if kind not in ("wolf", "cat") else {})
+        if kind == "fox":  # the others run from a player who does not sneak, sometimes too far from each other
+            tame = {"Trusted": f"[{owner(arena)}]"}
         summon(arena, kind, x, z, **tame)
     arena(f"give {BOT} {food} 5")
     ask(commander, f"debug animal breed {kind.replace('_', ' ')}", "breed 1 of .* finished", timeout=90)
