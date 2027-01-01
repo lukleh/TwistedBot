@@ -202,7 +202,7 @@ func liveOn(j *bot.Job) bool {
 		if step, ok = made.Next(); !ok {
 			return false
 		}
-		step = waitsInstead(b, now, step)
+		step = waitsInstead(b, now, step, made.Steps())
 		livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
 		for _, wanted := range made.Steps() {
 			if wanted.Search > 0 {

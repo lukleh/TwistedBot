@@ -373,23 +373,30 @@ func TestWaitsForWhatIsReadySoon(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, key string
-		wait      int
+		wait      int // for both pieces, the first one is ready 200 ticks sooner
+		plans     int // pieces
 		change    func(*facts)
 		waits     bool
 	}{
-		{"before it goes to the mine", "get more raw_iron", 216, func(*facts) {}, true},
-		{"before it looks for more", lookBelowFor + "raw_iron", 216, func(*facts) {}, true},
-		{"it grows, and that takes days", "get more raw_iron", 216, func(f *facts) { f.underWay[0].grows = true }, false},
-		{"80 s are too long", "get more raw_iron", 1600, func(*facts) {}, false},
-		{"what it does here goes first", "craft at my table shield", 216, func(*facts) {}, false},
-		{"there is stone beside it", "get more cobblestone", 216, func(f *facts) { f.isInMine = true }, false},
-		{"the furnace is far away", "get more raw_iron", 216, func(f *facts) { f.underWay[0].way = 300 }, false},
-		{"it did not work just now", "get more raw_iron", 216, func(f *facts) { f.refused = map[string]bool{"fetch iron_ingot": true} }, false},
+		{"before it goes to the mine", "get more raw_iron", 216, 0, func(*facts) {}, true},
+		{"before it looks for more", lookBelowFor + "raw_iron", 216, 0, func(*facts) {}, true},
+		{"it grows, and that takes days", "get more raw_iron", 216, 0, func(f *facts) { f.underWay[0].grows = true }, false},
+		{"the piece that it needs is ready sooner", "get more raw_iron", 416, 1, func(*facts) {}, true},
+		{"it needs all of it", "get more raw_iron", 416, 2, func(*facts) {}, false},
+		{"80 s are too long", "get more raw_iron", 1600, 0, func(*facts) {}, false},
+		{"what it does here goes first", "craft at my table shield", 216, 0, func(*facts) {}, false},
+		{"there is stone beside it", "get more cobblestone", 216, 0, func(f *facts) { f.isInMine = true }, false},
+		{"the furnace is far away", "get more raw_iron", 216, 0, func(f *facts) { f.underWay[0].way = 300 }, false},
+		{"it did not work just now", "get more raw_iron", 216, 0, func(f *facts) { f.refused = map[string]bool{"fetch iron_ingot": true} }, false},
 	} {
 		m := startMiner(t, meadow())
-		now := facts{underWay: []arriving{{key: "fetch iron_ingot", wait: c.wait, way: 5}}}
+		now := facts{underWay: []arriving{{key: "fetch iron_ingot", wait: c.wait, way: 5, gives: []plan.Amount{{Item: "iron_ingot", Count: 2}}}}}
 		c.change(&now)
-		if got := waitsInstead(m.Bot, now, plan.Step{Key: c.key}); (got.Key == "fetch iron_ingot") != c.waits {
+		planned := []plan.Step{{Key: c.key}}
+		if c.plans > 0 {
+			planned = append(planned, now.underWay[0].part(0, c.plans).step(now))
+		}
+		if got := waitsInstead(m.Bot, now, plan.Step{Key: c.key}, planned); (got.Key == "fetch iron_ingot") != c.waits {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}

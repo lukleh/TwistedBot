@@ -3106,15 +3106,16 @@ def test_takes_diamonds_beside_its_way(arena, commander, morning):
 
 
 @pytest.mark.alone
-def test_waits_for_the_iron_of_its_shield(arena, commander, morning):
-    """That is ready in 10 s. It went for more iron, and made the shield when it came back."""
+@pytest.mark.parametrize("iron", [1, 13])
+def test_waits_for_the_iron_of_its_shield(arena, commander, morning, iron):
+    """That is ready in 10 s, also when the furnace is full. It went for more iron, and made the shield when it came back."""
     arena(f"fill ~17 {FLOOR} -4 ~19 {FLOOR + 3} 3 stone", f"fill ~17 {FLOOR + 1} -3 ~17 {FLOOR + 2} 2 iron_ore",
           f"fill ~12 {FLOOR} -4 ~12 {FLOOR + 3} 3 bricks", "time set 10200")
     bot = join(arena)
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 20", "oak_log 32", "cobblestone 64", "dirt 24", "iron_pickaxe",
-            "iron_sword", "stone_axe", "crafting_table", "furnace", "torch 16", "raw_iron 1", "coal 4")))
+            "iron_sword", "stone_axe", "crafting_table", "furnace", "torch 16", f"raw_iron {iron}", "coal 4")))
         commander.say("live")
         bot.wait_for("is under way for", 40)
         bot.wait_for("next: craft at my table shield", 40)

@@ -338,14 +338,19 @@ const usualWayToWork = 35 // blocks; 37 is the median of 37 times that the bot l
 
 // waitsInstead of going to work when something is ready so soon that to come back for it would take longer. What takes
 // it nowhere it does first. It left for its mine with the iron for its shield ready in 11 s, and made that ten minutes later.
-func waitsInstead(b *bot.Bot, now facts, step plan.Step) plan.Step {
+// Of a full furnace it waits only for the pieces that the plan needs.
+func waitsInstead(b *bot.Bot, now facts, step plan.Step, planned []plan.Step) plan.Step {
 	if step.Urgent || now.isShutIn {
 		return step
 	}
 	back := ticksThereAndBack(livingOf(b).finds.wayToWork(now, step))
 	for _, a := range now.underWay {
-		if a.wait > 0 && !a.grows && a.way+a.wait <= back && (a.isIn || !now.isLate) && !now.refused[a.key] {
-			return a.step(now)
+		fetch := a.step(now)
+		if i := slices.IndexFunc(planned, func(s plan.Step) bool { return s.Key == a.key }); i >= 0 {
+			fetch = planned[i]
+		}
+		if fetch.Wait > 0 && !a.grows && a.way+fetch.Wait <= back && (a.isIn || !now.isLate) && !now.refused[a.key] {
+			return fetch
 		}
 	}
 	return step
