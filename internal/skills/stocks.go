@@ -17,7 +17,6 @@ import (
 
 const (
 	mostAhead    = 3  // doublings that the rest may be ahead of what it does not get here, before it looks at new land for that
-	mostMade     = 2  // the same for what is made of the rest: more and more of that would only use the rest up
 	mostDoubling = 10 // and when it cannot do that, such as at night
 	mostParts    = 4  // of the first stock that it gets at once
 	usedEvery    = 4  // when it has so much more than that it gets a part of it, so that it is worth the way
@@ -127,7 +126,7 @@ func moreStock(f facts, ahead int) (ways []plan.Way) {
 	useful := slices.DeleteFunc(stocks(), func(s stock) bool { return !s.isOfUse(f) })
 	least := slices.MinFunc(useful, func(a, b stock) int { return a.level(f) - b.level(f) }).level(f)
 	for _, s := range useful {
-		if s.level(f) == least+ahead && !(s.isMade && ahead >= mostMade) {
+		if s.level(f) == least+ahead && !(s.isMade && ahead >= mostAhead) {
 			part := max(s.first, min(mostParts*s.first, f.owns(s.names)/usedEvery))
 			ways = append(ways, s.how(f, s, min(part, s.room(f)))...)
 		}
@@ -180,14 +179,23 @@ func craftingMore(_ facts, s stock, count int) []plan.Way {
 	return []plan.Way{{plan.More{Item: s.get, Count: count}}}
 }
 
+// isSmelting is whether a furnace near by is in use. For a stock one is enough: it had seven of them in its house.
+func (f facts) isSmelting() bool {
+	return slices.ContainsFunc(f.underWay, func(a arriving) bool { return a.way <= nearHome*ticksForBlock })
+}
+
 func smeltingMore(f facts, s stock, count int) []plan.Way {
-	if count = min(count, f.has["raw_iron"]+f.chest["raw_iron"]); count == 0 {
-		return nil // to get more of it is a stock of its own
+	count = min(count, f.has["raw_iron"]+f.chest["raw_iron"]) // to get more of it is a stock of its own
+	if count == 0 || f.isSmelting() {
+		return nil
 	}
 	return smeltingWays(f, s.get, count)
 }
 
 func cookingMore(f facts, _ stock, count int) (ways []plan.Way) {
+	if f.isSmelting() {
+		return nil
+	}
 	for _, d := range dishes() {
 		if count := min(count, f.has[d.raw]+f.chest[d.raw]); count*d.more >= worthCooking {
 			ways = append(ways, smeltingWays(f, d.cooked, count)...)

@@ -328,18 +328,17 @@ func TestWorksAtNightWhereverItCan(t *testing.T) {
 		t.Errorf("at home: %v", step)
 	}
 	h.isHome = false
-	homeChest(h.lot).store.content = itemCounts{"raw_iron": 256, "coal": 256, "cooked_beef": 256, "torch": 256}
+	homeChest(h.lot).store.content = itemCounts{"raw_iron": 192, "iron_ingot": 192, "coal": 192, "cooked_beef": 192, "torch": 192}
 	for name := range ofIron {
 		homeChest(h.lot).store.content[name] = 1
 	}
 	h.carries(withItems(hasEverything, itemCounts{"oak_log": 20})) // it is short of these, and there are no trees at night
 	h.countRoom(homeChest(h.lot).store)
 	h.refused["get more cobblestone"] = true
-	if step, ok := h.next(); !ok || !strings.HasPrefix(step.Key, "get more") {
+	if step, ok := h.next(); !ok || !strings.HasPrefix(step.Key, "get more") || !step.Inside {
 		t.Errorf("far ahead with the rest: %v", step)
 	}
 	h.now = 1000
-	homeChest(h.lot).store.content["iron_ingot"] = 256
 	h.refused["get more logs"] = true // by day it goes where there may be some
 	if step, _ := h.next(); step.Key != "explore" {
 		t.Errorf("without trees: %v", step)
@@ -386,6 +385,13 @@ func TestPutsAwayMoreFoodThanItCarries(t *testing.T) {
 	}
 }
 
+func TestKeepsAChestForItsMine(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, itemCounts{aChest: 3})
+	if more := notNeeded(y.Bot); !maps.Equal(more, itemCounts{aChest: 2}) {
+		t.Error(more)
+	}
+}
+
 func TestPutsAwayTheArmorThatItDoesNotWear(t *testing.T) {
 	y := onLot(t, testworld.Flat(), origin, itemCounts{"iron_helmet": 1, "iron_sword": 1})
 	if more := notNeeded(y.Bot); len(more) > 0 {
@@ -428,7 +434,8 @@ func TestGetsOnlyTheStoneThatItKeeps(t *testing.T) {
 }
 
 func TestCountsWhatIsInFarChests(t *testing.T) {
-	y, _ := withChest(t, itemCounts{"coal": 5}, singleChest, itemCounts{"coal": 2})
+	y, mine := withChest(t, itemCounts{"coal": 5}, singleChest, itemCounts{"coal": 2})
+	y.Body.Position = middle(mine.at(0, 1)) // in the house, which it does not leave at night
 	y.hasChest(geom.Cell{X: 30, Y: 1, Z: 30}, singleChest, itemCounts{"coal": 40})
 	for _, now := range []int{1000, 18000} {
 		y.setTime(now)
@@ -440,18 +447,42 @@ func TestCountsWhatIsInFarChests(t *testing.T) {
 
 // The step for more of a made thing makes it, and does not take it out of the chest.
 func TestMakesNewOnesAndTakesNoneOut(t *testing.T) {
-	l := newLife(t, withItems(hasEverything, itemCounts{"iron_ingot": 9, "coal": 64, "raw_iron": 60}))
+	l := newLife(t, withItems(hasEverything, itemCounts{"iron_ingot": 60, "coal": 64, "raw_iron": 60}))
 	l.livesAt(10)
-	l.hasInChest(itemCounts{"torch": 9, "iron_pickaxe": 1, "oak_log": 999, "cobblestone": 999, "coal": 999, "raw_iron": 999, "iron_ingot": 999,
+	l.hasInChest(itemCounts{"torch": 99, "iron_pickaxe": 1, "oak_log": 999, "cobblestone": 999, "coal": 999, "raw_iron": 999, "iron_ingot": 999,
 		"cooked_beef": 999})
-	for range 20 {
+	for range 40 {
 		step := mustNext(l.nextGoals())
-		if strings.HasPrefix(step.Key, "take out") {
-			t.Fatal(step, l.done)
+		if what, isOut := strings.CutPrefix(step.Key, "take out "); isOut { // what it makes them of
+			if what == "torch" || ofIron[what] > 0 {
+				t.Fatal(step, l.done)
+			}
+			l.has[what] += step.Count
+			continue
 		}
 		if l.do(step); l.has["torch"] > 16 {
 			return
 		}
 	}
 	t.Errorf("no torches: %q", l.done)
+}
+
+// On a server it put seven furnaces into its house, and at night it did not get at what was in them.
+func TestSmeltsItsStocksInOneFurnace(t *testing.T) {
+	for _, item := range []string{"raw_iron", "beef"} {
+		for wait, want := range map[int]bool{0: true, 900: false} {
+			l := newLife(t, withItems(hasEverything, itemCounts{item: 32, "cobblestone": 64}))
+			smelts := func() bool {
+				return slices.ContainsFunc(allMoreStock(l.look()), func(way plan.Way) bool {
+					return slices.ContainsFunc(way, func(p plan.Part) bool { s, ok := p.(plan.Step); return ok && strings.HasPrefix(s.Key, "smelt") })
+				})
+			}
+			if wait > 0 {
+				l.smelts(8, 50, wait)
+			}
+			if got := smelts(); got != want {
+				t.Errorf("%s, %d ticks left of another one: %v", item, wait, got)
+			}
+		}
+	}
 }

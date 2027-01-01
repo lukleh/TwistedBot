@@ -2313,6 +2313,57 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 
 @pytest.mark.alone
+def test_never_has_enough(arena, commander, morning, tmp_path):
+    """It has all of iron, and 8 times each stock in its chest: with that it once had nothing to do, day and night. It
+    makes spare tools, gets more, and puts it away. At night it goes on with that in its house."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+    finally:
+        print(bot.log)
+        bot.stop()
+    chest, file = f"~{x - MIDDLE} {y} {z}", next(tmp_path.glob("*.json"))
+    there = {"oak_log": 128, "cobblestone": 256, "coal": 64, "raw_iron": 64, "iron_ingot": 32}
+    stacks = [(name, min(64, count - n)) for name, count in there.items() for n in range(0, count, 64)]
+    arena(f"data merge block {chest} {{Items:[]}}",
+          *(f"item replace block {chest} container.{slot} with {name} {n}" for slot, (name, n) in enumerate(stacks)))
+    memory = json.loads(file.read_text())
+    own, = (thing for thing in memory["things"] if thing["kind"] == "chest")
+    own["chest"] |= {"content": there, "free": own["chest"]["slots"] - len(stacks)}
+    file.write_text(json.dumps(memory))
+    side = -1 if x > MIDDLE else 1
+    grow(arena, (side * 12, side * 15), (-9, -5))
+    arena(f"fill ~{side * 12} {FLOOR} 4 ~{side * 15} {FLOOR + 2} 9 stone",
+          f"fill ~{side * 12} {FLOOR} 5 ~{side * 12} {FLOOR + 1} 6 coal_ore",
+          f"fill ~{side * 12} {FLOOR} 7 ~{side * 12} {FLOOR + 1} 8 iron_ore")
+    bot = Bot(options=options)
+    try:
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        spares = "iron_pickaxe", "iron_sword", "iron_axe"
+        wait_until(lambda: all(bot.count(f"done: craft at my table {name}") for name in spares), 200,
+                   "it has spare tools")
+        wait_until(lambda: re.search("done: get more (logs|coal|raw_iron)", bot.log), 200, "it gets more")
+        assert not bot.count("next: explore") and not bot.count("rest, there is nothing"), "it has enough"
+        assert held(arena, "furnace") + bot.count("is under way for") < 4, "one furnace is enough"
+        begin = len(bot.log)
+        arena("time set 12600")
+        wait_until(lambda: len(re.findall("LIVING.*done: (smelt|craft|take out|fetch)", bot.log[begin:])) >= 5, 300,
+                   "it works at night")
+        assert not bot.count("I am dead") and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, tmp_path):
     """Stone and logs are in a walled-in chest. It tries once, not for each, and gets stone elsewhere."""
     options = "--memory", str(tmp_path)
