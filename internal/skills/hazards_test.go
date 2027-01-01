@@ -214,7 +214,7 @@ func TestLooksForAirWhenItKnowsOfNone(t *testing.T) {
 	testworld.Fill(world, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 12, Y: 4, Z: 1}, "stone")
 	testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{X: 11, Y: 2}, "water")
 	f := start(t, world, geom.Cell{Y: 1})
-	price := priceOfDangers(f.Bot, &f.Grid.View)
+	price, _ := priceOfDangers(f.Bot, &f.Grid.View)
 	space := path.NewSpace(&f.Grid.View)
 	if from := space.At(geom.Cell{Y: 1}); price(from, space.At(geom.Cell{X: 1, Y: 1})) != 0 {
 		t.Error("it must not move")

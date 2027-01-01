@@ -115,7 +115,7 @@ func Follow(b *bot.Bot) bot.Order {
 				if failed := routine.Try(func() { trip.Go(j) }); failed != nil {
 					skillsLog.Msg("%s", failed.Detail)
 					reached = nil
-					j.Wait(pauseAfterFailure)
+					j.WaitAfter(pauseAfterFailure, "%s", failed.Detail)
 				} else {
 					reached = &cell
 				}
@@ -151,7 +151,7 @@ func GoToSign(name string) bot.Order {
 							routine.Fail(routine.NoPath, "cannot get to %s", name)
 						}
 					}
-					j.Wait(pauseAfterFailure)
+					j.WaitAfter(pauseAfterFailure, "%s", failed.Detail)
 				}
 			}
 		}}
@@ -184,7 +184,7 @@ func WalkSigns(group string, circulates bool) bot.Order {
 				trip.Goals = []geom.Cell{path.CellAtSign(&j.Bot.Grid.View, sign.Cell)}
 				if failed = routine.Try(func() { trip.Go(j) }); failed != nil {
 					skillsLog.Msg("%s", failed.Detail)
-					j.Wait(pauseAfterFailure)
+					j.WaitAfter(pauseAfterFailure, "%s", failed.Detail)
 				}
 				if j.Ticks == ticks { // more signs may belong to the place where the bot is
 					j.Tick()

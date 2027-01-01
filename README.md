@@ -148,3 +148,13 @@ How good the search for a way is shows without a server, on the ground of the sa
 What happened in a run is in its log. This makes one line of numbers out of each: deaths, how long the bot stood, slow searches, steps that did not work, and when it had its first tools and a house. `--compare` puts earlier logs beside them.
 
 	uv run tools/evaluate/logs.py bot_log.*.txt --why
+
+`-log2file` of the Go bot writes a second file beside it, `bot_debug.<time>.jsonl.gz`, with everything that is needed to find out why the bot did something: what it does and waits for, each search with its answer and the steps that it refused, why it must not dig somewhere, each tick of a fight with who counts as a danger and why, who hurt it, each block that it dug or placed, its plans with their prices, and the blocks around it when something went wrong. It is one JSON object per line. When all these files together have more than 2 GB, the bot deletes the oldest ones and says so in the readable log. This reads them, also while the bot runs or after it was killed:
+
+	go run ./cmd/debuglog explain -at 21:21:36 bot_debug.<time>.jsonl.gz
+	go run ./cmd/debuglog show -from 21:21:30 -to 21:21:40 -kind search,dig bot_debug.<time>.jsonl.gz
+	go run ./cmd/debuglog scenes bot_debug.<time>.jsonl.gz
+	go run ./cmd/debuglog scene -number 1 bot_debug.<time>.jsonl.gz
+	go run ./cmd/debuglog test -number 1 bot_debug.<time>.jsonl.gz > internal/path/scene_test.go
+
+`explain` is the first to look at: it says in words what the bot did around that time and why. `scene` draws the blocks around the bot, and `test` writes them as a unit test with the same question to the search; when that test would pass, because the reason was something else than the blocks, it says so. The comment at the top of cmd/debuglog/main.go lists the kinds of lines.

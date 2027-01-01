@@ -26,6 +26,7 @@ const (
 
 // UseItemOnWith is a click on a block with one of the hands. See UseItemOn.
 func (g *Game) UseItemOnWith(hand Hand, cell geom.Cell, face Face, point geom.Vec, sequence int) {
+	g.moves, g.touched = g.moves+1, cell
 	g.send("use_item_on", wire.Write().VarInt(int(hand)).Position(cell).VarInt(int(face)).
 		F32(float32(point.X)).F32(float32(point.Y)).F32(float32(point.Z)).
 		Bool(false).Bool(false). // not inside of the block, not at the border of the world
@@ -34,12 +35,14 @@ func (g *Game) UseItemOnWith(hand Hand, cell geom.Cell, face Face, point geom.Ve
 
 // UseItemWith is a click to the air with one of the hands.
 func (g *Game) UseItemWith(hand Hand, sequence int, yaw, pitch float64) {
+	g.moves++
 	g.send("use_item", wire.Write().VarInt(int(hand)).VarInt(sequence).F32(float32(yaw)).F32(float32(pitch)))
 }
 
 // Interact is a click on an entity: feed, milk, shear, trade, get in. The point is from the place of the entity. The
 // server learns from this also whether the bot sneaks. It does not say whether anything happened.
 func (g *Game) Interact(entity int, hand Hand, point geom.Vec, sneaks bool) {
+	g.moves++
 	g.send("interact", smallVec(wire.Write().VarInt(entity).VarInt(int(hand)), point).Bool(sneaks))
 }
 
@@ -75,6 +78,7 @@ func smallVec(w *wire.Writer, v geom.Vec) *wire.Writer {
 
 // heldAction has the packet of digging, but no block.
 func (g *Game) heldAction(action int) {
+	g.moves++
 	g.send("player_action", wire.Write().VarInt(action).Position(geom.Cell{}).Bytes(0).VarInt(0))
 }
 
@@ -104,6 +108,7 @@ func (g *Game) Stab() { g.heldAction(9) }
 // PressButton is for a window that has more than slots: which enchantment, which recipe of the stonecutter, which
 // pattern of the loom, or the pages and taking the book of a lectern.
 func (g *Game) PressButton(window, button int) {
+	g.moves++
 	g.send("container_button_click", wire.Write().VarInt(window).VarInt(button))
 }
 
@@ -117,7 +122,10 @@ func (g *Game) Rename(name string) error {
 }
 
 // SelectTrade is the index in MerchantOffers.
-func (g *Game) SelectTrade(index int) { g.send("select_trade", wire.Write().VarInt(index)) }
+func (g *Game) SelectTrade(index int) {
+	g.moves++
+	g.send("select_trade", wire.Write().VarInt(index))
+}
 
 // SetBeacon chooses the effects by name. The second one can be empty. The server disconnects who chooses what the beacon
 // does not offer, and who has not put the payment into its slot.

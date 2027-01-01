@@ -94,14 +94,24 @@ func afterArmour(b *bot.Bot, damage float64) float64 {
 // canWin is whether the bot would have enough health left after killing all of them, one after another. For the
 // commander it begins also when that is not sure, as long as it is well itself. When it has to run then, they come after
 // it and not after them.
-func canWin(b *bot.Bot, foes []foe) bool {
+func canWin(b *bot.Bot, foes []foe) bool { return chanceOf(b, foes).wins }
+
+// chance is what the bot thinks of a fight: how much health it would cost, how much has to be left, and why it would
+// not begin it at all.
+type chance struct {
+	wins          bool
+	loss, reserve float64
+	why           string
+}
+
+func chanceOf(b *bot.Bot, foes []foe) chance {
 	health, hasCreeper, isBesideArcher, isForCommander := healthOf(b), false, false, false
 	for _, f := range foes {
 		isNear := isNearCommander(b, f.Entity)
 		// A creeper only for the commander, and then to the end, also when it has followed the bot far away.
 		mayExplode := f.kind.explodes && (isNear || dangersOf(b).about(f.Entity).isAngryUntil > b.Ticks)
 		if !f.kind.canFight && !mayExplode {
-			return false
+			return chance{why: "it does not fight with a " + f.Name}
 		}
 		hasCreeper = hasCreeper || f.kind.explodes
 		isBesideArcher = isBesideArcher || f.kind.shoots && f.distance < nearArcher
@@ -110,7 +120,7 @@ func canWin(b *bot.Bot, foes []foe) bool {
 	arm := bestWeapon(itemsCarried(b))
 	canStepBack := arm.name != "" && hasRoomToFight(b)
 	if hasCreeper && (!canStepBack || health <= wellHealth) {
-		return false
+		return chance{why: "for a creeper it needs a weapon, room and health"}
 	}
 	loss, time := 0.0, 0.0
 	for _, f := range foes {
@@ -137,7 +147,8 @@ func canWin(b *bot.Bot, foes []foe) bool {
 	if isBesideArcher {
 		reserve = desperate
 	}
-	return health-loss >= reserve || isForCommander && arm.name != "" && health > wellHealth
+	return chance{wins: health-loss >= reserve || isForCommander && arm.name != "" && health > wellHealth, loss: loss,
+		reserve: reserve}
 }
 
 // hasRoomToFight is whether there is room for steps back.

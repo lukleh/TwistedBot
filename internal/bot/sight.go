@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"fmt"
 	"math"
 	"slices"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/sight"
 )
 
@@ -188,22 +190,27 @@ func (b *Bot) lookAround() {
 		}
 		return
 	}
-	eyes := b.Body.Eyes()
-	wait := b.stare
-	if b.changed {
-		wait = min(wait, ticksOfChange)
-	}
-	if eyes.Distance(b.from) > movedALittle {
-		wait = min(wait, ticksOfLook)
-	}
-	if b.done > 0 && b.Ticks < b.lookedAt+wait {
+	if b.done > 0 && b.Ticks < b.nextLook() {
 		return
 	}
+	eyes := b.Body.Eyes()
 	news, world, known := make(chan []geom.Cell, 1), b.sent.Freeze(), b.known.Freeze()
 	b.count++
 	seed := b.count
 	b.news, b.from, b.changed, b.lookedAt = news, eyes, false, b.Ticks
 	go func() { news <- sight.Look(world, known, eyes, seed) }()
+}
+
+// nextLook is the tick in which it begins, as long as nothing changes.
+func (b *Bot) nextLook() int {
+	wait := b.stare
+	if b.changed {
+		wait = min(wait, ticksOfChange)
+	}
+	if b.Body.Eyes().Distance(b.from) > movedALittle {
+		wait = min(wait, ticksOfLook)
+	}
+	return b.eyesight.lookedAt + wait
 }
 
 // Looks is how many times it has looked around in this dimension.
@@ -212,7 +219,14 @@ func (b *Bot) Looks() int { return b.done }
 // LookAround waits until the bot knows what it sees from where it stands.
 func (b *Bot) LookAround(j *Job) {
 	b.changed = true
-	for end := b.done + 2; b.done < end && b.Grid == b.known; { // one can have begun elsewhere
+	end := b.done + 2 // one can have begun elsewhere
+	defer j.WaitingFor(0, "%v", routine.Changing(func() string {
+		if b.news != nil {
+			return fmt.Sprintf("%d looks around, the next one is under way since tick %d", end-b.done, b.eyesight.lookedAt)
+		}
+		return fmt.Sprintf("%d looks around, the next one begins in tick %d", end-b.done, b.nextLook())
+	}))()
+	for b.done < end && b.Grid == b.known {
 		j.Wait(1)
 	}
 }

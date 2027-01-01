@@ -144,6 +144,7 @@ type Bot struct {
 	states   map[reflect.Type]any
 	eyesight
 	Around
+	debugging debugging
 }
 
 // New makes a bot that is not connected yet.

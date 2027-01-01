@@ -55,7 +55,9 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 		case waited >= mostPickUpTicks:
 			routine.Fail(routine.Refused, "cannot pick up %v", stack)
 		default:
+			done := j.WaitingFor(mostPickUpTicks, "%v to get to the bot, or to say where it is", stack)
 			j.Tick()
+			done()
 			waited++
 		}
 	}

@@ -22,6 +22,8 @@ const (
 	resultSlot = 2
 
 	burning       = 0 // number of the window: ticks until the fuel is burnt
+	cooked        = 2 // ticks of the piece that is in the fire now, only for the debug log
+	toCook        = 3 // and how many it needs
 	fuelReserve   = 8 // pieces in the furnace; the worst, bamboo in a smoker, burns 25 ticks
 	smeltingTicks = 200
 	checkTicks    = 20
@@ -377,6 +379,10 @@ func smelt(j *bot.Job, item string, count int, fuel string, cell geom.Cell) {
 func (w *window) smelt(item string, count int, fuel string) {
 	inventory := w.inventory()
 	done, waited, seen, toDo := 0, 0, 0, count // seen: results in the furnace
+	defer w.j.WaitingFor(0, "%v", routine.Changing(func() string {
+		return fmt.Sprintf("%d of %d results from %s at %s; %s; nothing new for %d of %d ticks", done+seen, count, item, w.title,
+			w.fire(), waited, 2*smeltingTicks)
+	}))()
 	for done < count {
 		content := w.content()
 		if result := content[resultSlot]; !result.IsEmpty() && content[inputSlot].IsEmpty() {
@@ -420,6 +426,25 @@ func (w *window) smelt(item string, count int, fuel string) {
 			routine.Fail(routine.Refused, "nothing comes from %s in %s", item, w.title)
 		}
 	}
+}
+
+// fire is what is in the furnace, and how far it is.
+func (w *window) fire() string {
+	if w.inventory().Window != w.opened {
+		return "it is not open any more"
+	}
+	content, _, _ := w.slots()
+	if len(content) <= resultSlot {
+		return "the server has not said what is in it"
+	}
+	fire := "no fire"
+	if w.opened.Data[burning] > 0 {
+		fire = "it burns"
+	}
+	if all := w.opened.Data[toCook]; all > 0 { // in tenths, else there would be something new in each tick
+		fire += fmt.Sprintf(", the next one is done to %d%%", 10*(10*w.opened.Data[cooked]/all))
+	}
+	return fmt.Sprintf("in it %v, fuel %v, results %v, %s", content[inputSlot], content[fuelSlot], content[resultSlot], fire)
 }
 
 // addFuel keeps a reserve in the furnace, so that the fire does not go out before the bot sees it: then what is half

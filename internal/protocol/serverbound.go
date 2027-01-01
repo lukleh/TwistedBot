@@ -20,7 +20,14 @@ type Game struct {
 	mutex  sync.Mutex
 	isOver bool
 	unsaid int // signed messages received since the server heard about them
+
+	moves   int // of the hands
+	touched geom.Cell
 }
+
+// Hands is how many times the bot has moved its hands, whatever for, and the last block on which they were. While it digs
+// they move in every tick.
+func (g *Game) Hands() (moves int, touched geom.Cell) { return g.moves, g.touched }
 
 // NewGame gives what the bot tells to the functions. For tests; a real one comes with GameStarted.
 func NewGame(write func(name string, body []byte), fail func(event Event, err error)) *Game {
@@ -170,6 +177,7 @@ const (
 
 // Dig is answered by BlockChangedAck with the sequence.
 func (g *Game) Dig(action DigAction, cell geom.Cell, face Face, sequence int) {
+	g.moves, g.touched = g.moves+1, cell
 	g.send("player_action", wire.Write().VarInt(int(action)).Position(cell).Bytes(byte(face)).VarInt(sequence))
 }
 
@@ -188,7 +196,10 @@ func (g *Game) UseItem(sequence int, yaw, pitch float64) {
 func (g *Game) Attack(entity int) { g.send("attack", wire.Write().VarInt(entity)) }
 
 // Punch moves the arm.
-func (g *Game) Punch() { g.send("punch", wire.Write()) }
+func (g *Game) Punch() {
+	g.moves++
+	g.send("punch", wire.Write())
+}
 
 // noState is bigger than any that the server counts to.
 const noState = 1 << 15
@@ -196,6 +207,7 @@ const noState = 1 << 15
 // Click in a window. It has another state than the server and says that nothing changed and nothing is held, so the
 // server answers every click with ContainerSetContent.
 func (g *Game) Click(window, slot, button, mode int) {
+	g.moves++
 	g.send("container_click", wire.Write().VarInt(window).VarInt(noState).U16(uint16(int16(slot))).
 		Bytes(byte(button)).VarInt(mode).Bytes(0, 0))
 }

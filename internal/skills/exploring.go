@@ -151,7 +151,8 @@ func (q *legSearch) find(ctx context.Context) leg {
 	}
 	look()
 	flood := func(how path.Return) *path.Reach {
-		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth, MaxCells: cellsOfLeg})
+		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth,
+			Forbids: because("there is nothing to see under water"), MaxCells: cellsOfLeg, For: "where to explore"})
 	}
 	andBack := flood(path.ByEachStep)
 	var anyhow *path.Reach

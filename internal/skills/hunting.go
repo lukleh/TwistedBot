@@ -150,6 +150,12 @@ func (h *herd) hasRoom(item string) bool {
 	return h.lying[item] < room[item]
 }
 
+// animalsNear are those that the bot could go for now, with meat.
+func animalsNear(b *bot.Bot) []*bot.Entity {
+	h := &herd{bot: b, item: meat}
+	return slices.DeleteFunc(h.wild(), h.isUnreachable)
+}
+
 func (h *herd) isUnreachable(animal *bot.Entity) bool {
 	return h.unreachable[animal.ID] == animal || dangersOf(h.bot).about(animal).outOfReachUntil > h.bot.Ticks
 }
@@ -214,7 +220,8 @@ func (h *herd) isPenned(j *bot.Job, animal *bot.Entity, kind *mobKind, mayBeFree
 		view := h.bot.Grid.Freeze()
 		if start, ok := cellOfMob(view, animal, kind); ok {
 			return routine.Compute(j.Routine, func(ctx context.Context) bool {
-				reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal})
+				reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: penCells, Price: asAnAnimal,
+					Forbids: because(noAnimalOpens), For: "whether an animal can get away"})
 				if reach.Len() >= penCells {
 					return false
 				}
@@ -279,7 +286,8 @@ func (h *herd) goNearer(j *bot.Job, trip *Trip, animal *bot.Entity, kind *mobKin
 		return true
 	}
 	view := b.Grid.Freeze()
-	query := path.Query{Start: here.cell, Goals: []geom.Cell{goal}, MaxCells: huntCells, Price: priceOfDangers(b, view)}
+	query := path.Query{Start: here.cell, Goals: []geom.Cell{goal}, MaxCells: huntCells, For: "to the " + animal.Name}
+	query.Price, query.Forbids = priceOfDangers(b, view)
 	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
 		way := path.Find(ctx, view, query).Way
 		if len(way) == 0 {

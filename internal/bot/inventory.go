@@ -63,6 +63,16 @@ type Inventory struct {
 
 func newInventory(b *Bot) *Inventory { return &Inventory{bot: b, PickedUp: map[string]int{}} }
 
+// sum is another number when something in the slots has changed, but not when a tool or armor has only worn off.
+func (v *Inventory) sum() (out uint64) {
+	for slot := range v.Slots {
+		if stack := &v.Slots[slot]; !stack.IsEmpty() {
+			out = out*31 + uint64(slot)<<32 + uint64(stack.ID)<<16 + uint64(stack.Count)
+		}
+	}
+	return out
+}
+
 // ---- from the server
 
 func (v *Inventory) opened(id int, menu string) {

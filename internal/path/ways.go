@@ -121,8 +121,9 @@ func (s *Space) IsOpenWay(from geom.Vec, to geom.Cell, near float64) bool {
 }
 
 // CouldHide is whether there can be a way to one of the cells that the bot has not seen: one of the places that lead
-// there, or the cell itself, is beside something unseen. When not, there is none, and nothing to look for.
-func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
+// there, or the cell itself, is beside something unseen. When not, there is none, and nothing to look for. The cell is
+// that one, if the search knows of one.
+func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) (beside geom.Cell, could bool) {
 	space := NewSpace(view)
 	var waiting []*Place
 	known := map[int32]bool{}
@@ -132,7 +133,7 @@ func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
 			continue
 		}
 		if isBesideUnseen(view, goal) {
-			return true
+			return goal, true
 		}
 		if p != nil && !known[p.id] {
 			known[p.id] = true
@@ -142,7 +143,7 @@ func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
 	var before []*Place
 	for ; len(waiting) > 0; waiting = waiting[1:] {
 		if len(known) > UsualCells || ctx.Err() != nil {
-			return true // nobody knows
+			return beside, true // nobody knows
 		}
 		before = space.appendBefore(before[:0], waiting[0])
 		for _, p := range before {
@@ -150,13 +151,13 @@ func CouldHide(ctx context.Context, view *grid.View, goals []geom.Cell) bool {
 				continue
 			}
 			if isBesideUnseen(view, p.Cell) {
-				return true
+				return p.Cell, true
 			}
 			known[p.id] = true
 			waiting = append(waiting, p)
 		}
 	}
-	return false
+	return beside, false
 }
 
 // isSeen is whether the bot has seen all that decides whether it can be there: the floor, and what its body touches.

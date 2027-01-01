@@ -2,11 +2,13 @@ package skills
 
 import (
 	"context"
+	"fmt"
 	"math"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
 )
 
@@ -24,6 +26,7 @@ const (
 
 // lurker is a mob as a search on another thread needs it.
 type lurker struct {
+	name    string
 	kind    *mobKind
 	at      geom.Vec
 	flights int
@@ -31,10 +34,12 @@ type lurker struct {
 
 func lurkersOf(foes []foe) (out []lurker) {
 	for _, f := range foes {
-		out = append(out, lurker{kind: f.kind, at: f.Position()})
+		out = append(out, lurker{name: f.Name, kind: f.kind, at: f.Position()})
 	}
 	return out
 }
+
+func (l *lurker) String() string { return fmt.Sprintf("%s at %v", l.name, l.at) }
 
 // seesCell is whether somebody who stands there would be seen.
 func (l *lurker) seesCell(view *grid.View, place *path.Place) bool {
@@ -75,29 +80,44 @@ func (f *fears) at(place *path.Place) float64 {
 // the bot is when it is in the first cell now, or nil.
 func refuge(ctx context.Context, view *grid.View, start geom.Cell, body *geom.Vec, foes []lurker) []geom.Cell {
 	fears := &fears{view, foes, map[geom.Cell]float64{}}
-	reach := path.Flood(ctx, view, path.Query{Start: start, MaxCells: refugeCells, Price: func(from, to *path.Place) float64 {
+	inTheWay := func(from, to *path.Place) *lurker {
 		at := from.Middle()
 		if from.Cell == start && body != nil {
 			at = *body
 		}
 		for i := range foes {
 			if leadsPast(&foes[i], at, to.Middle()) {
-				return math.Inf(1)
+				return &foes[i]
 			}
+		}
+		return nil
+	}
+	query := path.Query{Start: start, MaxCells: refugeCells, For: "to run from the mobs"}
+	query.Forbids = func(from, to *path.Place) string { return "it leads past the " + inTheWay(from, to).String() }
+	query.Price = func(from, to *path.Place) float64 {
+		if inTheWay(from, to) != nil {
+			return math.Inf(1)
 		}
 		price := 10*max(0, fears.at(to)-fears.at(from)) + 0.5*fears.at(to)
 		if to.Block.IsClosedDoor {
 			price += costOfDoor
 		}
 		return price
-	}})
+	}
+	reach := path.Flood(ctx, view, query)
 	best, least := start, math.Inf(1)
 	for place, cost := range reach.All() {
 		if bad := fears.at(place) + cost/farForNothing; bad < least { // near enough is better than far
 			best, least = place.Cell, bad
 		}
 	}
-	return reach.WayTo(best)
+	way := reach.WayTo(best)
+	if logbook.IsDebugging() {
+		space := path.NewSpaceFrom(view, start)
+		logbook.Debug("refuge").Cell("from", start).Num("fear_there", fears.at(space.At(start))).Cell("to", best).
+			Num("fear", fears.at(space.At(best))).Int("length", len(way)).Int("cells", reach.Len()).End()
+	}
+	return way
 }
 
 // leadsPast is whether the straight way ends nearer to a mob that is already near, or goes through it: less than 45
@@ -126,6 +146,13 @@ func asAnAnimal(_, to *path.Place) float64 {
 	return 0
 }
 
+// because is for a price with one rule only.
+func because(why string) func(from, to *path.Place) string {
+	return func(_, _ *path.Place) string { return why }
+}
+
+const noAnimalOpens = "no animal opens a closed door"
+
 // ---- all other ways
 
 const (
@@ -138,9 +165,9 @@ const (
 	mostToCount   = 100 // blocks of water
 )
 
-// priceOfDangers is what a step costs more because of monsters and deep water. Search uses it for every way that the bot
-// goes. The mobs are where they are now; the view is that in which the search looks.
-func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) float64 {
+// priceOfDangers is what a step costs more because of monsters, deep water and what the bot has thrown away. Search uses it for every way that the bot
+// goes. The mobs are where they are now; the view is that in which the search looks. Forbids says why it is infinite.
+func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Place) float64, forbids func(from, to *path.Place) string) {
 	d, mobs := dangersOf(b), []lurker(nil)
 	for _, e := range b.Entities.All() {
 		kind := mobKinds[e.Type]
@@ -149,7 +176,7 @@ func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) floa
 			continue
 		}
 		known := d.about(e)
-		l := lurker{kind: kind, at: e.Position()}
+		l := lurker{name: e.Name, kind: kind, at: e.Position()}
 		if known.flightsUntil > b.Ticks {
 			l.flights = known.flights
 		}
@@ -164,8 +191,18 @@ func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) floa
 		}
 		return far
 	}
+	forbids = func(_, to *path.Place) string {
+		if far := air(to.Cell); far != farFromAir {
+			return fmt.Sprintf("from there it is %d blocks to the air, and %d are too many", far, mostToAir+1)
+		}
+		return "it knows of no air near that water"
+	}
+	littered := cellsOfLitter(b, view)
 	return func(from, to *path.Place) float64 {
 		price := 0.0
+		if littered[to.Cell] {
+			price = costOfLitter
+		}
 		// It would have to turn back for air before it gets anywhere. It may always go nearer to the air, and when it
 		// knows of none it has to look for some.
 		if to.Block.IsWater {
@@ -191,7 +228,7 @@ func priceOfDangers(b *bot.Bot, view *grid.View) func(from, to *path.Place) floa
 			}
 		}
 		return price
-	}
+	}, forbids
 }
 
 // toAir is how far the bot has to swim from the cell until it can breathe, in blocks: up, or to the side under the ceiling
