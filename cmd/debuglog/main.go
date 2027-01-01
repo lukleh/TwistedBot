@@ -21,6 +21,7 @@
 //	search   a search for a way: the question, the answer, and why there is none: the steps that were refused, by which
 //	         rule, with the blocks there
 //	ground   a look for something in the ground: what it has decided, and why the blocks that it leaves out are no good
+//	left_out a step or a thing that the bot leaves out because it has died around there, once after each death
 //	dig_plan the search for a tunnel, for stairs, for a way out: the steps that it must not dig, by which rule and block
 //	look     where it goes to see more when it knows no way, and why there
 //	refuge   where it runs to
