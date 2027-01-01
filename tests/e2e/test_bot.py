@@ -2717,8 +2717,8 @@ def test_brings_the_water_for_its_field(farm, commander):
 def test_makes_a_bucket_for_its_field(farm, commander):
     """There is water only where no field can be. It has all of iron that it needs, and three more."""
     farm(f"fill ~10 {FLOOR - 1} -4 ~20 {FLOOR - 1} 4 stone", f"setblock ~16 {FLOOR - 1} 0 water")
-    bot = farmer(farm, "wheat_seeds 12", "stick 8", "iron_ingot 3", "shield", "iron_pickaxe", "iron_sword", "iron_axe", "iron_helmet",
-                 "iron_chestplate", "iron_leggings", "iron_boots")
+    bot = farmer(farm, "wheat_seeds 12", "stick 8", "iron_ingot 3", "shield", "iron_pickaxe", "iron_sword", "iron_axe",
+                 "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots")
     try:
         bot.wait_for("I make no field: there is no water beside level earth", 150)
         bot.wait_for("done: craft at my table bucket 1", 120)
