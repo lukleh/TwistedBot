@@ -159,6 +159,7 @@ func TestFinishesWhatIsQuickFirst(t *testing.T) {
 	quick, slow := Way{Step{Key: "quick", Ticks: 150}}, Way{Step{Key: "slow", Ticks: 250}}
 	iron := func(count int) Part { return Have{Items: []string{"iron_ingot"}, Count: count} }
 	pickaxe := Way{iron(3), Step{Key: "pickaxe", Ticks: 60}}
+	table := Have{Items: []string{"crafting_table"}, Count: 1}
 	for name, test := range map[string]struct {
 		ways []Way
 		q    Question
@@ -175,6 +176,8 @@ func TestFinishesWhatIsQuickFirst(t *testing.T) {
 		"the other needs it": {[]Way{long(iron(1)), pickaxe}, Question{Has: map[string]int{"iron_ingot": 3}}, "long; 500 ticks"},
 		"it comes of the other": {[]Way{{Step{Key: "long", Ticks: 500, Gives: []Amount{{"iron_ingot", 3}}}}, pickaxe}, Question{},
 			"long; 500 ticks"},
+		"with a tool that the other needs": {[]Way{long(table), {Tool("crafting_table"), Step{Key: "pickaxe", Ticks: 60}}},
+			Question{Has: map[string]int{"crafting_table": 1}}, "pickaxe; 60 ticks"},
 		"refused":          {[]Way{long(), quick}, Question{Refused: map[string]bool{"quick": true}}, "long; 500 ticks"},
 		"to look for":      {[]Way{long(), {Step{Key: "wool", Ticks: 9, Unseen: true, Elsewhere: 80}}}, Question{}, "long; 500 ticks"},
 		"to wait for":      {[]Way{long(), {Step{Key: "iron", Ticks: 9, Wait: 900}}}, Question{}, "long; 500 ticks"},
