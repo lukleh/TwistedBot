@@ -37,6 +37,7 @@ const (
 	ticksToFindNow = 60   // the same when it cannot wait: only what takes a moment comes first
 	ticksForBlock  = 5    // on the way
 	waitingCosts   = 4    // it is a fourth of the same time at work
+	atTheDoor      = 70   // when it has put things away it often stands before its house and plans there
 	ticksWayHome   = 7    // for a block of the way home, which is not straight
 )
 
@@ -314,7 +315,7 @@ func addGoals(p *plan.Planner[facts]) {
 	// with stone that it has anyway, so that it does not go for more.
 	p.Goal("stairs", func(f facts) []plan.Way {
 		count := stairsToMake(f.stairs, f.has["cobblestone"], f.walks, 0)
-		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 && !f.stands[aTable] && !f.isInHome {
+		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 && !f.stands[aTable] && !(f.hasHome && f.toHome <= atTheDoor) {
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: []string{stairBlock}, Count: count}}}
