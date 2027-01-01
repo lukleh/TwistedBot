@@ -24,6 +24,7 @@ const (
 	touchReach     = 3.0 // blocks, from the eyes to the body
 	touchFrom      = 2.3 // to where the bot goes for it: the animal walks on meanwhile
 	mostApproaches = 12
+	walksWithin    = 10 // an armadillo hides from who runs within 7 blocks of it, and takes nothing then. [Armadillo.isScaredBy]
 	mostHeard      = 50
 	ticksToSit     = 6
 	hearts         = 18 // entity event: the animal wants to mate, and a second time when a young one has come
@@ -120,7 +121,8 @@ func canTouch(b *bot.Bot, e *bot.Entity) bool {
 // comeTo where the bot can click on the entity. It walks on meanwhile, so that can take a few ways.
 func comeTo(j *bot.Job, e *bot.Entity) {
 	defer j.Doing("get to the %s", e.Name)()
-	b, trip := j.Bot, &Trip{}
+	b := j.Bot
+	trip := &Trip{MustWalk: func() bool { at, _ := e.LastSeen(); return at.Distance(b.Body.Position) < walksWithin }}
 	for range mostApproaches {
 		standStill(j)
 		orGone(b, e)

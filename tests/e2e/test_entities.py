@@ -127,12 +127,12 @@ TAME = {"wolf": "beef", "cat": "cod", "horse": "golden_carrot", "donkey": "golde
 def test_breeds_two(bot, arena, commander, kind):
     """A third one beside them gets nothing, and after that two of them rest."""
     food = (KINDS | TAME)[kind]
+    if kind == "fox":  # they run from players who do not sneak, sometimes too far from each other to meet
+        arena(f"fill ~-2 {FLOOR} -3 ~9 {FLOOR} 5 oak_fence", f"fill ~-1 {FLOOR} -2 ~8 {FLOOR} 4 air")
     for x, z in [(5.5, 2.5), (7.5, 0.5)]:
         tame = {}
         if kind in TAME:
             tame = {"Owner": owner(arena)} | ({"Tame": "1b"} if kind not in ("wolf", "cat") else {})
-        if kind == "fox":  # the others run from a player who does not sneak, sometimes too far from each other
-            tame = {"Trusted": f"[{owner(arena)}]"}
         summon(arena, kind, x, z, **tame)
     arena(f"give {BOT} {food} 5")
     ask(commander, f"debug animal breed {kind.replace('_', ' ')}", "breed 1 of .* finished", timeout=90)
@@ -142,8 +142,8 @@ def test_breeds_two(bot, arena, commander, kind):
     assert has(arena, food, 3) and count(arena, kind) == 3
 
 
-def owner(arena):
-    return re.search(r"\[I;[^\]]*\]", arena(f"data get entity {BOT} UUID"))[0]
+def owner(arena, name=BOT):
+    return re.search(r"\[I;[^\]]*\]", arena(f"data get entity {name} UUID"))[0]
 
 
 def test_breeds_those_that_can(bot, arena, commander):
@@ -266,8 +266,7 @@ def test_breeds_two_that_can_meet(bot, arena, commander):
 
 
 def test_tames_no_wolf_of_somebody_else(bot, arena, commander):
-    other = re.search(r"\[I;[^\]]*\]", arena(f"data get entity {COMMANDER} UUID"))[0]
-    summon(arena, "wolf", 4.5, 2.5, Owner=other)
+    summon(arena, "wolf", 4.5, 2.5, Owner=owner(arena, COMMANDER))
     arena(f"give {BOT} bone 5")
     ask(commander, "debug animal tame wolf", "belongs to somebody else")
     assert has(arena, "bone", 5)

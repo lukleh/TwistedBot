@@ -288,3 +288,24 @@ func TestOwnAnimalDoesNotStaySitting(t *testing.T) {
 		}
 	}
 }
+
+// It runs to an animal that is far away, and walks the last blocks: an armadillo that somebody runs to rolls up.
+func TestDoesNotRunAtAnAnimal(t *testing.T) {
+	f := onFarm(t, some(1, "spider_eye"))
+	f.Status.Food = 20
+	e := f.animal(30, "armadillo", 30.5, 0.5)
+	hasRun := false
+	for i := range 400 {
+		f.later[f.Ticks+i] = func() {
+			away := e.Position().Distance(f.Body.Position)
+			hasRun = hasRun || f.Body.IsSprinting
+			if f.Body.IsSprinting && away < 9 {
+				t.Errorf("it runs %.1f blocks from it", away)
+			}
+		}
+	}
+	f.run(func(j *bot.Job) { onEntity{item: itemNamed("spider_eye"), entity: e}.do(j) })
+	if !hasRun || len(f.clicks) != 1 {
+		t.Error("has run:", hasRun, "clicks:", f.clicks)
+	}
+}
