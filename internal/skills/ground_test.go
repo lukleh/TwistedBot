@@ -415,6 +415,31 @@ func TestRefusedOreIsNotTriedAgain(t *testing.T) {
 	}
 }
 
+// In the deep there is only deepslate. It dug 40 blocks of it for 8 cobblestone, and did not count what fell.
+func TestTakesTheStoneThatIsThere(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		ground, want string
+		order        bot.Order
+		reason       routine.Reason
+	}{
+		{"deepslate", "cobbled_deepslate", getMore("cobblestone", 3), ""},
+		{"stone", "cobblestone", getMore("cobblestone", 3), ""},
+		{"stone", "cobblestone", Get("cobblestone", 3), ""},
+		{"deepslate", "cobblestone", Get("cobblestone", 3), routine.NotFound}, // somebody wants just that
+	} {
+		world := testworld.New(2, "grass_block")
+		fill(world, -32, -16, -32, 31, -4, 31, c.ground)
+		fill(world, -32, -3, -32, 31, -1, 31, "dirt")
+		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+		outcome := q.ends(c.order, 6000)
+		q.wants(outcome, c.reason)
+		if got := q.Inventory.CountShared(c.want); got < 3 && c.reason == "" {
+			t.Errorf("%s in %s: it got %d %s", c.order.Title, c.ground, got, c.want)
+		}
+	}
+}
+
 func TestSourceHasNoRoom(t *testing.T) {
 	t.Parallel()
 	q := openQuarry(t, meadow(), cellAt(0, 1, 0), "wooden_pickaxe")

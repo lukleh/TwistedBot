@@ -62,7 +62,8 @@ func (t *Trip) Go(j *bot.Job) {
 			return
 		}
 		// To where it gets farther than now. Of a treetop, a pit or a cave.
-		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && getOutOf(j, t.caught+mostPocket, priceOfDangers) {
+		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
+			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
 			hasGotOut = true
 			continue
 		}

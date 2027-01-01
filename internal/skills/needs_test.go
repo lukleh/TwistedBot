@@ -45,7 +45,14 @@ func TestWhatItEats(t *testing.T) {
 		{17, 10, []string{"cooked_beef", "bread"}, "bread"},             // wastes less
 		{6, 20, []string{"rotten_flesh"}, "rotten_flesh"},
 		{6, 20, []string{"rotten_flesh", "cookie"}, "cookie"},
-		{7, 1, []string{"rotten_flesh", "chicken"}, ""},
+		{7, 20, []string{"rotten_flesh", "chicken"}, ""},
+		{7, 16, []string{"rotten_flesh"}, ""}, // well enough to go on
+		{17, 15.5, []string{"rotten_flesh"}, "rotten_flesh"},
+		{18, 1, []string{"rotten_flesh"}, ""},
+		{12, 8, []string{"rotten_flesh", "chicken"}, "rotten_flesh"},
+		{12, 8, []string{"rotten_flesh", "cookie"}, "cookie"},
+		{12, 8, []string{"rotten_flesh", "spider_eye"}, "rotten_flesh"},
+		{12, 8, []string{"spider_eye"}, ""},
 		{0, 1, []string{"spider_eye", "poisonous_potato", "pufferfish", "suspicious_stew", "chorus_fruit", "golden_apple",
 			"enchanted_golden_apple", "honey_bottle", "salmon_bucket", "oak_log"}, ""},
 		{0, 1, nil, ""},
@@ -347,6 +354,14 @@ func TestKeepsWhatItNeeds(t *testing.T) {
 		t.Error(more)
 	}
 	y.wants("worth the way", len(surplus(y.Bot)) > 0, false)
+	y = onLot(t, testworld.Flat(), origin, map[string]int{"cobblestone": 20, "cobbled_deepslate": 34})
+	if more := notNeeded(y.Bot); len(more) > 0 {
+		t.Error("stones of two kinds are one stock", more)
+	}
+	y = onLot(t, testworld.Flat(), origin, map[string]int{"cobblestone": 64, "cobbled_deepslate": 34})
+	if more := notNeeded(y.Bot); !maps.Equal(more, map[string]int{"cobbled_deepslate": 34}) {
+		t.Error("more than the stock", more)
+	}
 	y = onLot(t, testworld.Flat(), origin, map[string]int{"cobblestone": 64*7 + 1})
 	y.wants("worth the way", surplus(y.Bot)["cobblestone"], 64*6+1)
 }

@@ -324,6 +324,19 @@ func TestHidesSoonerWhereMonstersAppear(t *testing.T) {
 	a.wants("without boots it is not in iron", wearsIron(a.Bot), false)
 }
 
+// It had nothing else, and ran about with 9 health until a creeper got it.
+func TestHidesWithRottenFleshOnly(t *testing.T) {
+	for food, hides := range map[string]bool{"rotten_flesh": true, "spider_eye": false} {
+		a := livesAtHome(t)
+		a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed("cobblestone"), Count: 30}
+		a.Inventory.Slots[bot.OffhandSlot-2] = protocol.Stack{Item: protocol.ItemNamed(food), Count: 10}
+		a.goesTo(a.hasMine(12, 9))
+		a.Jobs.Give(alone())
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, 8, 12
+		a.wants("hides with "+food, healAlone(a.Bot) != nil, hides)
+	}
+}
+
 // Hungry it eats first, because without that it does not heal. Then it stays until it is well, and does not begin again.
 func TestEatsAndStaysHiddenUntilItIsWell(t *testing.T) {
 	a := livesAtHome(t)

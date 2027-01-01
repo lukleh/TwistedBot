@@ -116,8 +116,9 @@ func arrivals(b *bot.Bot) (out []arriving) {
 			continue
 		}
 		way := ticksToWalk(b, s.cell)
+		_, isHere := onBlock(s.cell)(&b.Grid.View, b.Body.Eyes())
 		out = append(out, arriving{key: "fetch " + s.String(), gives: slices.Clone(s.gives), way: way, isIn: s.isInside(b),
-			wait: max(0, s.ready-b.GameTime-way), fetch: func(int) bot.Order {
+			isHere: isHere, wait: max(0, s.ready-b.GameTime-way), fetch: func(int) bot.Order {
 				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: s.get}
 			}})
 	}

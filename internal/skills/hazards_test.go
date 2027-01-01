@@ -103,6 +103,35 @@ func TestLavaThatComes(t *testing.T) {
 	}
 }
 
+// It had dug into lava that it could not see, had 23 stones, and nowhere to go. Also with a way out it shuts it, or the lava
+// fills what it has dug.
+func TestShutsOutTheLavaThatComes(t *testing.T) {
+	for _, c := range []struct {
+		name, item   string
+		length       int // of the tunnel behind the bot
+		isShut, runs bool
+	}{
+		{"in a dead end", "cobblestone", 0, true, false}, {"in a tunnel", "cobblestone", 9, true, false},
+		{"planks burn", "oak_planks", 9, false, true}, {"with nothing", "", 9, false, true},
+	} {
+		world := testworld.New(2, "stone")
+		testworld.Fill(world, geom.Cell{X: -12, Y: 1, Z: -12}, geom.Cell{X: 12, Y: 9, Z: 12}, "stone")
+		testworld.Fill(world, geom.Cell{X: -c.length, Y: 1}, geom.Cell{X: 1, Y: 2}, "air")
+		items := map[string]int{}
+		if c.item != "" {
+			items[c.item] = 3
+		}
+		y := onLot(t, world, geom.Cell{Y: 1}, items)
+		Safety(y.Bot)
+		y.ticks(5)
+		testworld.Put(world, geom.Cell{X: 1, Y: 1}, "lava[level=2]")
+		y.ticks(30) // then it would come to the bot
+		if isShut := world.At(geom.Cell{X: 1, Y: 1}).Name == c.item; isShut != c.isShut || (y.Body.Position.X < -1) != c.runs {
+			t.Errorf("%s: %s there, the bot is at %v", c.name, world.At(geom.Cell{X: 1, Y: 1}).Name, y.Body.Position)
+		}
+	}
+}
+
 func (f *field) burns() {
 	f.Status.Data["shared_flags"] = onFire
 }
