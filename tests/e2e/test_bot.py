@@ -774,6 +774,22 @@ def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("behind,mobs,least", [
+    (10, "creeper", 14), (1, "creeper", 14), (10, "creeper creeper", 10), (1, "creeper creeper", 6),
+    (10, "zombie creeper", 8)])
+def test_kills_creepers_in_a_tunnel(bot, arena, commander, night, behind, mobs, least):
+    """One wide, with so many blocks behind the bot. To run from them was the worst: they explode when they are near,
+    and the bot stood at the end of the tunnel then. Each blow throws one back."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~{-behind - 1} {FLOOR} -1 ~16 {FLOOR + 2} 1 stone",
+          f"fill ~{-behind} {FLOOR} 0 ~15 {FLOOR + 1} 0 air")
+    for i, name in enumerate(mobs.split()):
+        summon(arena, name, 7.5 + 2 * i, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 60, "they are dead")
+    print(f"{mobs}, {behind} behind: health {arena.health()}, {bot.count('hit by creeper')} explosions")
+    assert arena.health() >= least and not bot.count("I am dead")
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name,count", [("zombie", 3), ("skeleton", 2), ("creeper", 1), ("creeper", 2)])
 def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night, name, count):
     """They come for the commander, who does nothing. It draws them away with a blow for each."""
