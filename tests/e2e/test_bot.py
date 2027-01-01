@@ -2416,6 +2416,21 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
+    """It has nothing else to eat. The flesh makes it hungrier for a while, and fills more than that costs."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true", f"effect give {BOT} hunger 60 100 true")
+    wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+    arena(f"effect clear {BOT} hunger", f"give {BOT} rotten_flesh 10", f"damage {BOT} 12 minecraft:generic")
+    commander.say("live")
+    wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
+    assert arena.health() < 14
+    wait_until(lambda: arena.health() >= 16, 120, "it is well")
+    print("FLESH", 10 - held(arena, "rotten_flesh"), "FOOD", food_of(arena), "HEALTH", arena.health())
+    assert is_closed_in(arena) and held(arena, "rotten_flesh") > 0
+
+
+@pytest.mark.alone
 def test_leaves_a_hut_of_stone_without_a_pickaxe(bot, arena, commander, morning):
     """A block takes 10 seconds by hand and gives nothing. It digs two, and leaves the others."""
     arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with cobblestone 20", f"effect clear {BOT}",
