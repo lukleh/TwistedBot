@@ -36,7 +36,9 @@ type lot struct {
 	bites      int              // begun
 	changes    int              // clicks on slots
 	gotUp      int
-	isSilent   bool // does what it is told, but the answer gets lost
+	usesItem   func(cell geom.Cell)               // what is no block
+	dropsFrom  func(state *blocks.State) []string // nil for the block itself
+	isSilent   bool                               // does what it is told, but the answer gets lost
 	broken     []string
 	clicked    []geom.Cell
 }
@@ -155,6 +157,9 @@ func (y *lot) uses(cell geom.Cell, face protocol.Face) {
 		return
 	}
 	if held.IsEmpty() || !blockNames[held.Name()] {
+		if y.usesItem != nil && !held.IsEmpty() {
+			y.usesItem(cell)
+		}
 		return
 	}
 	replaces := replaceableBlocks(y.Bot)
@@ -210,6 +215,12 @@ func (y *lot) breaks(cell geom.Cell, state *blocks.State) {
 				testworld.Put(y.Grid, cell.Add(side), "air")
 			}
 		}
+	}
+	if y.dropsFrom != nil {
+		for _, name := range y.dropsFrom(state) {
+			y.gets(name)
+		}
+		return
 	}
 	name := state.Name
 	if name == "grass_block" {

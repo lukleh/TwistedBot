@@ -42,7 +42,7 @@ var dishes = sync.OnceValue(func() (all []dish) {
 func (f facts) moreFood(hunt plan.Step) []plan.Way {
 	ways := []plan.Way{{hunt}}
 	for _, a := range f.underWay {
-		if a.way > nearHome*ticksForBlock { // what it has left far away stays there
+		if a.grows || a.way > nearHome*ticksForBlock { // the field is a way of its own, and what it has left far away stays there
 			continue
 		}
 		// Only the food, or iron would wait for this furnace when the bot has the stone for another one.

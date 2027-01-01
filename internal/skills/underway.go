@@ -138,13 +138,13 @@ func arrivals(b *bot.Bot) (out []arriving) {
 				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: func(j *bot.Job) { s.get(j, count) }}
 			}})
 	}
-	return out
+	return append(out, grownAt(b)...)
 }
 
 // readyNear is what the bot can take with it before it goes away.
 func readyNear(all []arriving) (near []arriving) {
 	for _, a := range all {
-		if a.wait <= 0 && a.way <= nearHome*ticksForBlock {
+		if a.wait <= 0 && !a.isLittle && a.way <= nearHome*ticksForBlock {
 			near = append(near, a)
 		}
 	}
