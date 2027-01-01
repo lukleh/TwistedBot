@@ -45,6 +45,7 @@ const (
 	farDown        = 1000 // ticks of digging
 	wayPickaxe     = "stone_pickaxe"
 	mostForWay     = 3
+	mostDiamonds   = 8 // for a chestplate
 )
 
 // facts are what the bot knows when it begins to plan.

@@ -335,8 +335,10 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       came down on its head, and it did not dig that away and suffocated, with a pickaxe in its bag
 - [ ] with the bag full deep down it throws rubble away in its tunnel, takes it up again on its way back, and then has to stop
       looking for ore for some seconds
-- [ ] on stairs it finds no place to throw rubble away, because all of it would fall back to its feet. When its work ends there
-      with a full bag it goes home with that by day
+- [ ] on long stairs there is no place near to throw rubble away, because all of it would fall back to its feet. When its work
+      ends there with a full bag it goes home with that by day
+- [ ] cinnabar and sulfur are rock like the others, but it takes them for what somebody has built: in caves of sulfur its stairs
+      came down only 15 blocks in 25 minutes
 - [ ] the last tunnels at one height can be cut off by caves. Then it digs at the nearest height where there is rock, and not
       farther to the side
 - [ ] in the dark many skeletons at once are still too much for it in full iron, and the price of a height knows nothing of monsters

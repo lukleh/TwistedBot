@@ -332,8 +332,8 @@ func TestLooksNoMoreWhereItComesNoCloser(t *testing.T) {
 	}
 }
 
-// Otherwise it would put them into its chest, and make new ones.
-func TestKeepsThePickaxesForTheWay(t *testing.T) {
+// Otherwise it would put them into its chest, and make new ones or take them out again.
+func TestKeepsWhatItNeedsForDiamonds(t *testing.T) {
 	q := inRock(t, asItIs, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe", "iron_pickaxe")
 	if more := notNeeded(q.Bot); more["stone_pickaxe"] != 2 { // as before
 		t.Error(more)
@@ -343,7 +343,8 @@ func TestKeepsThePickaxesForTheWay(t *testing.T) {
 			q.Inventory.Slots[bot.MainSlot+i] = protocol.Stack{Item: protocol.ItemNamed(name), Count: 1}
 		}
 	}
-	if more := notNeeded(q.Bot); len(more) > 0 {
+	q.Inventory.Slots[bot.MainSlot+20] = protocol.Stack{Item: protocol.ItemNamed("diamond"), Count: 10}
+	if more := notNeeded(q.Bot); !maps.Equal(more, map[string]int{"diamond": 2}) { // eight are for the chestplate
 		t.Error(more)
 	}
 }

@@ -1,15 +1,21 @@
 package skills
 
 import (
+	"context"
+
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
 // Far from a chest with room the bot does not carry everything home: it makes a chest where it is, such as at its mine.
 // Earth and stone are not worth one, also with a few other things: those it throws away there.
 
-const fewThings = 5 // kinds of them that it goes on carrying
+const (
+	fewThings    = 5   // kinds of them that it goes on carrying
+	cellsToThrow = 400 // to look at for a place to throw from
+)
 
 // chestWays are what the planner has to know of its chests.
 type chestWays struct {
@@ -94,6 +100,24 @@ func openLid(j *bot.Job, chest geom.Cell) {
 	dig(j, above, lid.point, mayDig)
 }
 
+// placeToThrow is the nearest place from where it does not come back. In the hole of a vein there is none, and with its bag full
+// the bot went home from there, over 117 blocks up.
+func placeToThrow(j *bot.Job) (to geom.Cell, ok bool) {
+	view, start := j.Bot.Grid.Freeze(), lands(j)
+	routine.Compute(j.Routine, func(ctx context.Context) struct{} {
+		near := path.Flood(ctx, view, path.Query{Start: start, Return: path.ByEachStep, MaxCells: cellsToThrow, For: "where to throw"})
+		for _, cell := range standsIn(near).inOrderOfCost {
+			feet := middle(cell)
+			if ok = !fallsBack(view, cell, feet, feet.Offset(0, eyeLevel, 0)); ok {
+				to = cell
+				break
+			}
+		}
+		return struct{}{}
+	}).Result()
+	return to, ok
+}
+
 // throwAwayHere the earth and stone that the bot does not need.
 func throwAwayHere(j *bot.Job) {
 	slots, thrown := needlessRubble(j.Bot), map[string]int{}
@@ -101,6 +125,12 @@ func throwAwayHere(j *bot.Job) {
 		routine.Fail(routine.NotFound, "there is no whole stack of it that I do not need")
 	}
 	standStill(j)
+	if comesBack(j.Bot) {
+		if to, ok := placeToThrow(j); ok {
+			(&Trip{Goals: []geom.Cell{to}, Return: path.ByEachStep}).Go(j)
+			standStill(j)
+		}
+	}
 	if comesBack(j.Bot) {
 		routine.Fail(routine.Blocked, "there is no room here to throw it away")
 	}
