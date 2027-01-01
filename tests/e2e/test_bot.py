@@ -2558,6 +2558,28 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_eats_and_gets_well_in_cover(healthy, arena, commander, night):
+    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry, and
+    the flight never ended."""
+    y = FLOOR
+    healthy.teleports += 1
+    arena("time set noon", f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",
+          f"tp {BOT} ~-2.5 {y} 0.5", f"fill ~-2 {y} -6 ~4 {y + 3} 9 stone", f"fill ~-2 {y} 0 ~-2 {y + 1} 0 air",
+          f"fill ~-6 {y} 7 ~-4 {y} 9 oak_fence", f"setblock ~-5 {y} 8 air", f"effect give {BOT} hunger 60 100 true")
+    wait_until(lambda: food_of(arena) <= 11, 40, "it is hungry")
+    arena(f"effect clear {BOT} hunger", f"damage {BOT} 12 minecraft:generic",
+          f"summon skeleton ~-4.5 {y} 8.5 {{PersistenceRequired:1b,Tags:[mob],"
+          'equipment:{mainhand:{id:"bow"},head:{id:"netherite_helmet"}}}',
+          f"item replace entity {BOT} inventory.5 with dirt 20", f"give {BOT} porkchop 8")
+    commander.say("live")
+    wait_until(lambda: held(arena, "porkchop") < 8, 30, "it eats")
+    wait_until(lambda: is_closed_in(arena), 30, "it is closed in")
+    assert arena.distance(-1.5, 0.5) < 1, "where it is"
+    wait_until(lambda: arena.health() >= 16, 90, "it is well")
+    assert is_closed_in(arena) and mobs_of(arena) == 1 and "I am dead" not in healthy.log
+
+
+@pytest.mark.alone
 def test_looks_only_for_food_when_it_cannot_heal(bot, arena, commander, morning):
     """It is hurt and has only spider eyes, which are poison. The tree beside it has to wait until it has a meal."""
     grow(arena, (6, 5))
