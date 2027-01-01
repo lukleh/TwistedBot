@@ -22,6 +22,7 @@ const (
 	scarceFood     = 18 // with what is in its stomach. With 6 it cannot run any more, and in a day it uses about 10
 	enoughFood     = 24 // what it fills, of the 20 that a player has
 	meatAtOnce     = 3
+	woolForBed     = 3
 	wantedTorches  = 16
 	stockOfLogs    = 32
 	stockOfStone   = 64
@@ -51,6 +52,7 @@ type facts struct {
 	outside   map[string]bool // ores that it can take under the open sky
 	freeSlots int
 	hasHome   bool
+	lacksBed  bool // that home, and its place is free
 	toHome    int  // ticks
 	isAtHome  bool // near enough to make things there
 	isBurning bool // the furnace at home is in use
@@ -122,7 +124,7 @@ var (
 	miningTimes = []miningTime{{"cobblestone", 60}, {"coal", 200}, {"raw_iron", 200}}
 
 	// Planned together, so that it gets the wood for all of them at once.
-	basicGoals = []string{"hunger", "hut", "tools", "food", "bed"}
+	basicGoals = []string{"hunger", "pickaxe", "hut", "bed in sight", "tools", "food"}
 	armors     = []string{"chestplate", "leggings", "helmet", "boots"}
 )
 
@@ -191,11 +193,32 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return append(grownWays(f, enoughFood-f.goodFood()), f.moreFood(step)...)
 	})
+	// Before the planks of the hut: with a pickaxe it gets the rest also where there are no more trees, and it can work under
+	// the ground at night. One bot kept its only planks for the hut, and had no pickaxe for 76 minutes.
+	wants("pickaxe", toolOf("pickaxe", append(slices.Clone(stoneOrBetter), "wooden", "golden")))
 	p.Goal("hut", func(f facts) []plan.Way {
 		if f.isShutIn || f.hasLid { // it is made of them
 			return isReached
 		}
-		return []plan.Way{{plan.Have{Items: plankNames, Count: planksForHut}}}
+		return []plan.Way{{plan.Have{Items: plankNames, Count: planksForHut}}, {plan.Have{Items: stones, Count: planksForHut}}}
+	})
+	bed := func(f facts) []plan.Way {
+		if f.hasHome && !f.lacksBed || f.hasBedThere || f.goesBack() {
+			return isReached
+		}
+		way := plan.Way{plan.Tool(beds...)}
+		if f.lacksBed && f.isAtHome { // from farther away it takes it along when it comes home anyway
+			step := simpleStep("put my bed into my home", f.toHome+ticksForPart, putBedIn)
+			step.Inside = f.isInHome
+			way = append(way, step)
+		}
+		return []plan.Way{way}
+	}
+	p.Goal("bed in sight", func(f facts) []plan.Way { // the sheep would be gone later; to look for some can wait
+		if !f.seesWoolForBed() {
+			return isReached
+		}
+		return bed(f)
 	})
 	wants("tools", plan.Tool(swords...), plan.Tool(axes...))
 	p.Goal("food", func(f facts) []plan.Way {
@@ -204,12 +227,6 @@ func addGoals(p *plan.Planner[facts]) {
 			return isReached
 		}
 		return append(grownWays(f.around(), stockOfFood-f.goodFood()), f.moreFood(moreMeat(f))...)
-	})
-	p.Goal("bed", func(f facts) []plan.Way {
-		if f.hasHome || f.hasBedThere || f.goesBack() {
-			return isReached
-		}
-		return []plan.Way{{plan.Tool(beds...)}}
 	})
 	p.Goal("fetch", func(f facts) []plan.Way { // what is ready and near, before the bot goes away from there
 		way := plan.Way{}
@@ -252,10 +269,11 @@ func addGoals(p *plan.Planner[facts]) {
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doorStuff.items, Count: 1},
-			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1}, plan.Tool(beds...),
+			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1},
 			plan.Have{Items: []string{"torch"}, Count: torchesInHome},
 			simpleStep("build my home", ticksToBuild, buildHome)}}
 	})
+	p.Goal("bed", bed)
 	p.Goal("chest", func(f facts) []plan.Way {
 		if !f.hasHome || f.hasChest && !f.needsHalf {
 			return isReached
@@ -512,6 +530,16 @@ func wool(f facts, d *plan.Draft, item string, count int) []plan.Way {
 	return []plan.Way{{step}}
 }
 
+// seesWoolForBed is whether there is enough of one colour, or some of the most common one.
+func (f facts) seesWoolForBed() bool {
+	for name, count := range f.sheep {
+		if (name == "white_wool" || count+f.has[name] >= woolForBed) && !f.searches["get more "+name].Missing {
+			return true
+		}
+	}
+	return false
+}
+
 // bedAgain is the one that the bot has placed, also when a mob has driven it away from there.
 func bedAgain(f facts, d *plan.Draft, item string, _ int) []plan.Way {
 	step := simpleStep("take my bed", f.toBed, takeBed)
@@ -679,7 +707,7 @@ func factsOf(b *bot.Bot) facts {
 	if home, ok := homeOf(b); ok {
 		distance := home.Entrance.Vec().Distance(b.Body.Position)
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
-		f.isBurning = isInUse(b, home.furnace())
+		f.isBurning, f.lacksBed = isInUse(b, home.furnace()), !hasBedIn(b, home)
 		if f.isAtHome {
 			f.field, f.trees = growingNear(b, home), treesNear(b, home)
 		}
@@ -702,7 +730,7 @@ func factsOf(b *bot.Bot) facts {
 	} else {
 		f.repair, f.canRepair = toRepair(b), livingOf(b).refused[repairKey].ticks < refusedTicks<<(mostRepairs-1)
 		f.inTime = isInTimeToRepair(b, f.repair)
-		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
+		f.hasBedThere = f.canRepair && len(f.repair) > 0 && hasBedIn(b, *placesOf(b).home)
 	}
 	if f.danger = dangerFor(b); f.danger > 0 {
 		f.safer, f.outside = saferWith(b), oresOutside(b)

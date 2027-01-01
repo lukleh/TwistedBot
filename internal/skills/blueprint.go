@@ -462,11 +462,11 @@ func (p *blueprint) isLit(view *grid.View) bool {
 	return !slices.ContainsFunc(p.inside, func(cell geom.Cell) bool { return light[cell] == 0 && !view.At(cell).IsFull })
 }
 
-// isReachable is whether the bot can come to a place from which it can use each thing in it.
+// isReachable is whether the bot can come to a place from which it can use each thing in it, also what may come later.
 func (p *blueprint) isReachable(view *grid.View) bool {
 	stands := placesAt(view, p.stands(view, p.inside[0]))
 	for _, part := range p.parts {
-		if !part.isInner || part.isExtra {
+		if !part.isInner {
 			continue
 		}
 		canUse := func(from *path.Place) bool {

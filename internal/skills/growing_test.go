@@ -537,8 +537,8 @@ func TestMakesNoBucketOfTheIronForItsTools(t *testing.T) {
 		logs int
 		want string
 	}{
-		{"no pickaxe, few logs", nil, 3, "get more logs 29"},
-		{"no pickaxe, no logs", nil, 0, "get more logs 32"},
+		{"no pickaxe, few logs", nil, 3, "craft stick 2"}, // that is for the pickaxe
+		{"no pickaxe, no logs", nil, 0, "craft stick 2"},
 		{"no armor", iron, 3, "get more logs 29"},
 		{"nothing else to make of iron", append(iron, armor...), 3, "craft at my table bucket 1"},
 	} {

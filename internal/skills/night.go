@@ -8,6 +8,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -58,13 +59,27 @@ func isInHome(b *bot.Bot) bool {
 	return ok && homePlan(mine).isInterior(feetOf(b))
 }
 
+// homeForNight is its home when it goes there for the night. Without a bed there it does as without a home: it works
+// under the ground, when it has a pickaxe and a hut for that. Who has not, or is in its house already, is safe there.
+func homeForNight(b *bot.Bot) (mine home, ok bool) {
+	mine, ok = homeOf(b)
+	if !ok || hasBedIn(b, mine) || itemFor(b, bedStuff) != "" {
+		return mine, ok
+	}
+	return mine, isInHome(b) || !hasPickaxe(b) || amountOf(b, hutStuff) < blocksForHut
+}
+
+func hasPickaxe(b *bot.Bot) bool {
+	return slices.ContainsFunc(itemsCarried(b), func(s protocol.Stack) bool { return strings.HasSuffix(s.Name(), "_pickaxe") })
+}
+
 // isTimeToGoIn is whether it is night, or so late that the bot has to go now to be at home before the monsters come.
 func isTimeToGoIn(b *bot.Bot) bool {
 	now, isKnown := timeOfDay(b)
 	if b.Dimension.Name != overworld || !isKnown {
 		return false
 	}
-	if mine, ok := homeOf(b); ok {
+	if mine, ok := homeForNight(b); ok {
 		return float64(now) >= comesHome-ticksTo(b, mine) && now < lightTicks
 	}
 	return isDark(b) || isEvening(b) && canBuildRoom(b)
@@ -122,13 +137,12 @@ func goesToMine(j *bot.Job) bool {
 	if isDark(b) {
 		most = atItsMine
 	}
-	_, hasHome := homeOf(b)
-	if isDark(b) && isInHome(b) || isLongAwake(b) && (hasHome || canBuildRoom(b)) {
+	home, hasHome := homeOf(b)
+	if isDark(b) && isInHome(b) || isLongAwake(b) && (hasHome && hasBedIn(b, home) || canBuildRoom(b)) {
 		return false
 	}
 	mine, ok := placesOf(b).mineNear(b, most)
-	hasPickaxe := slices.ContainsFunc(itemsEnding("_pickaxe"), func(name string) bool { return b.Inventory.Counts()[name] > 0 })
-	if !ok || !hasPickaxe || !hasWork(j, func(f *facts) { f.isInHome, f.isInMine = false, true }) {
+	if !ok || !hasPickaxe(b) || !hasWork(j, func(f *facts) { f.isInHome, f.isInMine = false, true }) {
 		return false
 	}
 	sleepingLog.Msg("I go to my mine at %v for the night", mine)
@@ -154,7 +168,7 @@ func spendNight(j *bot.Job) {
 		}
 		return failed == nil
 	}
-	mine, hasHome := homeOf(b)
+	mine, hasHome := homeForNight(b)
 	if hasHome && (!isDark(b) || mine.Entrance.Vec().Distance(b.Body.Position) <= walkInTheDark) {
 		if try("no night at home", func() { sleepUntilMorning(j, mine.bed(), func() { goHome(j, mine) }) }) || !isEvening(b) {
 			return
@@ -192,7 +206,8 @@ func sleepInARoom(j *bot.Job) {
 	openHut(j) // with the bed
 }
 
-// sleepUntilMorning in a closed room, but first it does all that it can do there. GoIn closes it again after that.
+// sleepUntilMorning in a closed room, but first it does all that it can do there. GoIn closes it again after that. In its
+// home it also waits without a bed, as long as that is whole.
 func sleepUntilMorning(j *bot.Job, foot geom.Cell, goIn func()) {
 	b, h := j.Bot, housingOf(j.Bot)
 	for goIn(); isEvening(b); goIn() {
@@ -201,6 +216,12 @@ func sleepUntilMorning(j *bot.Job, foot geom.Cell, goIn func()) {
 			continue
 		}
 		if !isLongAwake(b) && h.doesSomething(j) {
+			continue
+		}
+		if isInHome(b) && !isBed(b.Grid.At(foot).Name) {
+			passTime(j, dayTicks, "the morning, without a bed", func() bool {
+				return !isEvening(b) || !isInHome(b) || isBed(b.Grid.At(foot).Name)
+			})
 			continue
 		}
 		wakes := func() bool { return hasWork(j, func(*facts) {}) }

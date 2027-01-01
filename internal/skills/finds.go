@@ -286,7 +286,7 @@ func ticksUntilNight(b *bot.Bot) int {
 		return math.MaxInt
 	}
 	until := float64(duskTicks)
-	if mine, ok := homeOf(b); ok {
+	if mine, ok := homeForNight(b); ok {
 		until = comesHome - ticksTo(b, mine)
 	}
 	if now >= lightTicks { // the next one

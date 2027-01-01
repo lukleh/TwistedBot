@@ -35,11 +35,11 @@ func watchRespawn(b *bot.Bot) {
 	})
 }
 
-// respawnAtHome is a need: when the bot is at home and would not come back there, it clicks on its bed. By day too, then
-// it only cannot sleep.
+// respawnAtHome is a need: when the bot is at home, has its bed there and would not come back there, it clicks on it. By day
+// too, then it only cannot sleep.
 func respawnAtHome(b *bot.Bot) func(*bot.Job) {
 	mine, ok := homeOf(b)
-	if !ok || !isAlone(b) || b.Dimension.Name != overworld || isEvening(b) || comesBackHome(b, mine) ||
+	if !ok || !isAlone(b) || b.Dimension.Name != overworld || isEvening(b) || !hasBedIn(b, mine) || comesBackHome(b, mine) ||
 		mine.Entrance.Vec().Distance(b.Body.Position) > yardOfHome || housingOf(b).respawnRetryAt > b.Ticks {
 		return nil
 	}

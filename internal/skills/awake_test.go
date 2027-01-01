@@ -189,6 +189,27 @@ func (a *awake) worksAllNight(until int) {
 	}
 }
 
+// A house without a bed does not make the night longer: with a pickaxe it works under the ground as without a home.
+func TestWorksAtNightWhenItsHomeHasNoBed(t *testing.T) {
+	a := startAwake(t, func() *awake {
+		items := maps.Clone(withoutBed)
+		items["stone_pickaxe"], items["dirt"] = 1, 14
+		y := onLot(t, meadow(), origin, items)
+		addGroundTags(y)
+		y.setTime(1000)
+		y.wantsEnd(BuildHome(), "", "")
+		return &awake{lot: y}
+	})
+	mine, _ := homeOf(a.Bot)
+	a.goesTo(mine.at(0, -12))
+	a.work("dig", 100, facts.canDig, func() bool { return true })
+	a.Jobs.Give(Live())
+	a.until(13000, lightTicks)
+	if a.partAtWork() < 0.7 {
+		t.Errorf("it works %.2f of the night", a.partAtWork())
+	}
+}
+
 // At home it does all that can be done there, then it sleeps. What comes later gets it out of its bed, and what is outside
 // does not.
 func TestSleepsWhenNothingIsLeftToDo(t *testing.T) {
