@@ -107,10 +107,14 @@ def test_fire_beside_a_campfire_that_burns(bot, arena, commander):
 
 
 def test_bone_meal_until_it_is_ripe(bot, arena, commander):
-    """It looks for the wheat itself, and uses no more when it is ripe."""
-    arena(f"setblock ~6 {Y - 1} 3 farmland[moisture=7]", f"setblock ~6 {Y} 3 wheat[age=0]", f"give {BOT} bone_meal 12")
+    """It looks for the wheat itself, on the field that it has made, and uses no more when it is ripe. The field of
+    somebody else is nearer."""
+    arena(f"fill ~-20 {Y - 1} -20 ~20 {Y - 1} 20 stone", f"setblock ~6 {Y - 1} 3 dirt", f"give {BOT} iron_hoe")
+    ask(commander, "debug make 1 block:farmland")
+    arena(f"setblock ~6 {Y - 1} 3 farmland[moisture=7]", f"setblock ~6 {Y} 3 wheat[age=0]", f"give {BOT} bone_meal 12",
+          f"setblock ~3 {Y - 1} -3 farmland[moisture=7]", f"setblock ~3 {Y} -3 wheat[age=0]")
     ask(commander, "debug make 1 block:wheat{age=7}")
-    assert is_block(arena, 6, Y, 3, "wheat[age=7]")
+    assert is_block(arena, 6, Y, 3, "wheat[age=7]") and is_block(arena, 3, Y, -3, "wheat[age=0]")
     assert not has(arena, "bone_meal", 12) and not has(arena, "bone_meal", 0)
     ask(commander, f"debug useon bone meal {at(6, Y, 3)}", "did not let me")
 
@@ -153,10 +157,12 @@ def test_makes_obsidian_of_lava(bot, arena, commander):
 
 
 def test_makes_bone_meal_in_a_composter(bot, arena, commander):
-    """Some seeds are used up without luck, and it is ready a second after the last."""
-    arena(f"setblock ~4 {Y} 3 composter", f"give {BOT} wheat_seeds 64")
+    """Some seeds are used up without luck, and it is ready a second after the last. It takes its own, and not the
+    one of somebody else."""
+    arena(f"setblock ~4 {Y} 3 composter", f"give {BOT} wheat_seeds 64", f"give {BOT} composter")
+    ask(commander, "debug make 1 block:composter{level=8}", "only where somebody has built")
+    ask(commander, "debug make 1 block:composter")
     ask(commander, "debug make 1 block:composter{level=8}", timeout=90)
-    assert is_block(arena, 4, Y, 3, "composter[level=8]")
     ask(commander, "debug make 1 bone meal")
     assert is_block(arena, 4, Y, 3, "composter[level=0]") and has(arena, "bone_meal")
 
@@ -227,8 +233,7 @@ def test_does_not_light_itself(bot, arena, commander):
 def test_uses_it_on_what_opens(bot, arena, commander, item, before, after):
     """A plain click would open it."""
     arena(f"setblock ~4 {Y} 3 {before}", f"give {BOT} {item} {2 if item == 'honeycomb' else 1}")
-    made = after.split("[")[0]
-    ask(commander, f"debug make 1 block:{made}" if item == "honeycomb" else f"debug useon iron axe {at(4, Y, 3)}")
+    ask(commander, f"debug useon {item} {at(4, Y, 3)}")
     assert is_block(arena, 4, Y, 3, after)
     assert has(arena, item, 1, "" if item == "honeycomb" else "[damage=1]")
 

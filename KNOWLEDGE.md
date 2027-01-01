@@ -36,15 +36,15 @@ This is the game, and not what the bot can do: that stands under Actions. `go ru
 ## Actions
 
 What there is to do in the game, and for how many of the ways with it the bot has code (`internal/skills/abilities.go`).
-With all that, from empty hands, the bot can get 578 of the 1561 items that can be had. The other table is what to write next: each
+With all that, from empty hands, the bot can get 891 of the 1561 items that can be had. The other table is what to write next: each
 time the action that opens the most items, when all those above it are done for the whole game.
 
 | action | ways | the bot can do |
 |---|---:|---:|
 | none | 199 | 199 |
-| find | 1435 | 74 |
+| find | 1435 | 199 |
 | mine | 72 | 28 |
-| dig | 1319 | 38 |
+| dig | 1319 | 1282 |
 | place | 1223 | 146 |
 | craft | 1325 | 1206 |
 | cut stone | 382 | 0 |
@@ -56,20 +56,20 @@ time the action that opens the most items, when all those above it are done for 
 | grind | 1 | 0 |
 | enchant | 544 | 0 |
 | kill | 121 | 22 |
-| shear | 20 | 0 |
+| shear | 20 | 19 |
 | use on block | 489 | 453 |
-| use on mob | 32 | 0 |
+| use on mob | 32 | 26 |
 | use item | 2 | 0 |
 | throw | 98 | 0 |
 | open | 75 | 0 |
 | brush | 6 | 0 |
 | fish | 2 | 0 |
-| barter | 1 | 0 |
+| barter | 1 | 1 |
 | trade | 1271 | 0 |
 | hit back | 1 | 0 |
 | plant | 27 | 0 |
-| breed | 28 | 0 |
-| tame | 8 | 0 |
+| breed | 28 | 17 |
+| tame | 8 | 3 |
 | build mob | 4 | 0 |
 | enter portal | 3 | 0 |
 | follow eyes | 1 | 0 |
@@ -81,31 +81,31 @@ time the action that opens the most items, when all those above it are done for 
 
 | next action | items that can be had then | more |
 |---|---:|---:|
-| dig | 669 | 91 |
-| find | 1045 | 376 |
-| open | 1163 | 118 |
-| enter portal | 1258 | 95 |
-| anvil | 1310 | 52 |
-| place | 1350 | 40 |
-| kill | 1383 | 33 |
-| wait | 1418 | 35 |
-| brush | 1446 | 28 |
-| follow eyes | 1465 | 19 |
-| craft | 1499 | 34 |
-| smith | 1511 | 12 |
-| trade | 1523 | 12 |
-| lure | 1535 | 12 |
+| find | 1051 | 160 |
+| open | 1168 | 117 |
+| enter portal | 1263 | 95 |
+| anvil | 1315 | 52 |
+| place | 1355 | 40 |
+| kill | 1388 | 33 |
+| wait | 1421 | 33 |
+| brush | 1449 | 28 |
+| follow eyes | 1468 | 19 |
+| craft | 1502 | 34 |
+| smith | 1514 | 12 |
+| lure | 1526 | 12 |
+| trade | 1535 | 9 |
 | drink | 1541 | 6 |
-| use on mob | 1545 | 4 |
-| breed | 1550 | 5 |
-| build mob | 1553 | 3 |
-| use item | 1555 | 2 |
-| throw | 1557 | 2 |
-| plant | 1559 | 2 |
-| use on block | 1560 | 1 |
+| breed | 1546 | 5 |
+| dig | 1549 | 3 |
+| build mob | 1552 | 3 |
+| use item | 1554 | 2 |
+| throw | 1556 | 2 |
+| plant | 1558 | 2 |
+| use on block | 1559 | 1 |
+| use on mob | 1560 | 1 |
 | hit back | 1561 | 1 |
 
-These open no more items: mine, cut stone, smelt, brew, grind, enchant, shear, fish, barter, tame, eat, sleep.
+These open no more items: mine, cut stone, smelt, brew, grind, enchant, shear, fish, tame, eat, sleep.
 
 ## Left out
 

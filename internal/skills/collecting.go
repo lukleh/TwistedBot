@@ -110,6 +110,8 @@ func sourceOf(b *bot.Bot, what string) (w wanted, from source, ok bool) {
 		w, from = newHunt(b, what)
 	case what == "logs" || isPlainLog(what):
 		w, from = newTrees(b, what)
+	case isDugOut(what):
+		w, from = newAnyBlocks(b, what)
 	default:
 		return w, nil, false
 	}
@@ -158,6 +160,19 @@ func giveUpDrop(b *bot.Bot, drop *bot.Entity, why *routine.Failed) {
 func isGivenUp(b *bot.Bot, drop *bot.Entity) (is, noPath bool) {
 	g, ok := givenUpBy(b).drops[drop]
 	return ok && b.Ticks < g.until && g.at == drop.Position().Cell(), g.noPath
+}
+
+// triesAgainIn so many ticks to pick up one of those that the bot did not get because something was in the way, 0 when
+// there is none. Each of these that fails again counts as a failure.
+func (w wanted) triesAgainIn(b *bot.Bot) (ticks int) {
+	for drop, g := range givenUpBy(b).drops {
+		left := g.until - b.Ticks
+		if stack, ok := drop.Item(); ok && w.isItem(stack) && b.Entities.Get(drop.ID) == drop && left > 0 && left <= tryAgainTicks &&
+			(ticks == 0 || left < ticks) {
+			ticks = left
+		}
+	}
+	return ticks
 }
 
 // ---- the loop
@@ -255,6 +270,10 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 			continue
 		}
 		if hasDone {
+			continue
+		}
+		if ticks := w.triesAgainIn(b); ticks > 0 && !isTooMuch && !isAlone(b) { // one of them lies there, and was only missed
+			j.WaitAfter(ticks, "I try again to pick up %s", w.name)
 			continue
 		}
 		where := ""

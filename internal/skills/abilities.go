@@ -50,7 +50,7 @@ var abilities = map[string]ability{
 		return plan.Step{Key: "cook on fire " + item, Count: count, Ticks: cookingTicks, Elsewhere: ticksToFind,
 			Do: func(count int) bot.Order { return CookOnFire(item, count) }}
 	}},
-	"dig":  {can: canDig, step: getsMore},
+	"dig":  {can: canDigFor, step: getsMore},
 	"kill": {can: canKill, step: getsMore},
 	"craft": {can: canCraft, step: func(w *know.Way, item string, count int) plan.Step {
 		if needsAny(w, "block:"+plan.Table) {
@@ -59,6 +59,21 @@ var abilities = map[string]ability{
 		}
 		return plan.Step{Key: "craft " + item, Count: count, Ticks: int(w.Ticks),
 			Do: func(count int) bot.Order { return Craft(item, count, nil) }}
+	}},
+	"shear":      {can: canTakeFromMob, step: takeFromMob},
+	"use on mob": {can: canTakeFromMob, step: takeFromMob},
+	"breed": {can: func(w *know.Way) bool { return w.Itself == twoParents && isBred(mobOf(w.Gives[0].Thing)) }, step: func(w *know.Way, _ string, count int) plan.Step {
+		kind := mobOf(w.Gives[0].Thing)
+		return plan.Step{Key: "breed " + kind, Count: count, Ticks: int(w.Ticks) * count, Elsewhere: ticksToFind,
+			Do: func(count int) bot.Order { return BreedNear(kind, count) }}
+	}},
+	"tame": {can: func(w *know.Way) bool { return isTamedOnLand(mobOf(w.Gives[0].Thing)) }, step: func(w *know.Way, _ string, _ int) plan.Step {
+		kind := mobOf(w.Gives[0].Thing)
+		return plan.Step{Key: "tame " + kind, Ticks: int(w.Ticks), Elsewhere: ticksToFind, Do: func(int) bot.Order { return TameNear(kind) }}
+	}},
+	"barter": {can: func(*know.Way) bool { return true }, step: func(w *know.Way, item string, count int) plan.Step {
+		return plan.Step{Key: "barter for " + item, Count: count, Ticks: int(w.Ticks), Elsewhere: ticksToFind,
+			Do: func(count int) bot.Order { return BarterFor(item, count) }}
 	}},
 	"smelt": {can: canSmelt, step: func(_ *know.Way, item string, count int) plan.Step { // and it is fetched when it is ready
 		return plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace,
@@ -111,7 +126,7 @@ var smelted = sync.OnceValue(func() map[string][]string {
 func pickaxesFor(item string) []string {
 	return slices.DeleteFunc(slices.Clone(anyMaterial), func(material string) bool {
 		return !slices.ContainsFunc(know.To(named("item:"+item)), func(w *know.Way) bool {
-			return canDig(w) && needsAny(w, "item:"+material+"_pickaxe")
+			return canDigFor(w) && needsAny(w, "item:"+material+"_pickaxe")
 		})
 	})
 }
@@ -155,7 +170,10 @@ func allGives(w *know.Way, is func(item string) bool) bool {
 // canFind is for what it looks for when it gets something: trees, animals, what is in the ground, and what it uses something
 // on. It does not go to other dimensions, nor into buildings.
 func canFind(w *know.Way) bool {
-	return findsOnly(w, func(block string) bool { return isDug(block) || usedBlocks()[block] })
+	return findsOnly(w, func(block string) bool {
+		block, _, _ = strings.Cut(block, "{")
+		return isDug(block) || usedBlocks()[block] || growsWild()[block] && len(digWays()[block]) > 0
+	})
 }
 
 // canMine is for what it digs stairs for. What it uses something on it does not look for under the ground.
@@ -164,7 +182,7 @@ func canMine(w *know.Way) bool { return findsOnly(w, isDug) }
 func findsOnly(w *know.Way, isWanted func(block string) bool) bool {
 	return needsAny(w, "place:overworld") && !needsAny(w, "other:dark") && !slices.ContainsFunc(w.Gives, func(g know.Gift) bool {
 		kind, name, _ := strings.Cut(g.Thing.String(), ":")
-		return !(kind == "block" && isWanted(name) || kind == "mob" && isHunted(name))
+		return !(kind == "block" && isWanted(name) || kind == "mob" && (isHunted(name) || usedMobs()[name]))
 	})
 }
 
@@ -197,12 +215,25 @@ func isHunted(mob string) bool {
 	return false
 }
 
-func canDig(w *know.Way) bool {
-	return !needsTouch(w) && allGives(w, func(item string) bool {
-		return isPlainLog(item) && needsAny(w, "block:"+item) || slices.ContainsFunc(minedItems[item].from, func(block string) bool {
-			return needsAny(w, "block:"+block)
-		})
-	})
+// canTakeFromMob does not go to a monster for that.
+func canTakeFromMob(w *know.Way) bool {
+	f, ok := takingFrom(w)
+	return ok && !slices.ContainsFunc(w.Needs, func(n know.Need) bool {
+		id, isMob := gamedata.EntityIDs[mobOf(n.Of[0])]
+		return isMob && strings.HasPrefix(n.Of[0].String(), "mob:") && mobKinds[id] != nil
+	}) && len(f.mobs) > 0
+}
+
+func takeFromMob(w *know.Way, _ string, count int) plan.Step {
+	f, _ := takingFrom(w)
+	return plan.Step{Key: "get " + f.gives + " with " + f.item, Count: count, Ticks: int(w.Ticks) * count, Elsewhere: ticksToFind,
+		Do: func(count int) bot.Order { return fromMobs(f, count) }}
+}
+
+// mobOf is the kind of a mob, without what it is like.
+func mobOf(t know.Thing) string {
+	kind, _, _ := strings.Cut(nameOf(t), "{")
+	return kind
 }
 
 // needsTouch is whether it takes something enchanted: the bot does not look at that.
@@ -245,10 +276,15 @@ func canEat(w *know.Way) bool {
 	return isEaten && !needsTouch(w)
 }
 
-func getsMore(_ *know.Way, item string, count int) plan.Step {
+func getsMore(w *know.Way, item string, count int) plan.Step {
 	ticks := ticksForAnimal
-	if isPlainLog(item) || isMined(item) {
+	if w.Action.String() == "dig" {
 		ticks = ticksForLog
+		for _, g := range w.Gives {
+			if nameOf(g.Thing) == item && !isMined(item) { // what falls only sometimes takes many blocks
+				ticks = max(ticks, int(w.Ticks/g.Mean))
+			}
+		}
 	}
 	return gettingStep(item, item, count, ticks)
 }

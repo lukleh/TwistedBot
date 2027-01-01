@@ -201,7 +201,7 @@ func TestComesOutOfALargeMine(t *testing.T) {
 	a.wants("planks", a.held("oak_planks"), 10)
 }
 
-// Somebody calls it in the middle of the night: it gets out of there for that.
+// Somebody calls it in the middle of the night: it gets out of there for that, and leaves its hut where it is.
 func TestComesOutForAnOrderAtNight(t *testing.T) {
 	a := onMeadow(t, hideTheGround(func(*grid.Grid) {}), map[string]int{"oak_planks": 10})
 	a.work("dig", 100, facts.canDig, func() bool { return true })
@@ -213,7 +213,7 @@ func TestComesOutForAnOrderAtNight(t *testing.T) {
 		j.LookAfterItself()
 		(&Trip{Goals: []geom.Cell{there}}).Go(j)
 	}})
-	a.until(14500, 16500)
+	a.until(14500, 14900)
 	a.wants("where it is", standsOn(a.Bot).cell, there)
-	a.wants("planks", a.held("oak_planks"), 10)
+	a.wants("planks of the hut", a.placed("oak_planks"), 10)
 }
