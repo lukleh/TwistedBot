@@ -446,6 +446,9 @@ func (c *combat) flee(foes []foe) {
 	} else if isNear && c.hitsBack(near, keys) {
 		return
 	}
+	if c.getsAway() {
+		c.d.lastAway = b.Ticks
+	}
 	if c.run != nil && !c.run.isAtEnd() {
 		lookAhead(b, ahead(c.run.way, c.run.next))
 	}

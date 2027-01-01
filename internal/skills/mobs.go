@@ -164,6 +164,7 @@ type dangers struct {
 	killed   int
 	lastBlow int // tick
 	lastShot int // tick
+	lastAway int // tick; in which it was on its way to get away
 	held     string
 
 	shots       int
@@ -335,7 +336,7 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, false, "the bot has shut the door on it"
 	}
 	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
-	if distance > kind.fromAfar && !hasHit && min(known.staysFor(b, at), b.Ticks-max(d.lastBlow, d.lastShot)) > stuckTicks {
+	if distance > kind.fromAfar && !hasHit && min(known.staysFor(b, at), b.Ticks-max(d.lastBlow, d.lastShot, d.lastAway)) > stuckTicks {
 		return f, false, "it stays where it is and does not come"
 	}
 	isThere := func() bool { // or was right now, and has only gone behind something
@@ -356,6 +357,7 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 	}
 	switch {
 	case distance > notice+extra:
+		known.staysSince = 0 // when the bot comes back, it may come
 		return f, false, "too far"
 	case isCalm(b, e, kind) && !isAngry:
 		return f, false, "it does nothing as long as nobody hits it"
