@@ -8,6 +8,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/sight"
@@ -27,6 +28,8 @@ const (
 	movedALittle  = 0.3
 	rememberMob   = 100  // ticks after it has gone out of sight
 	rememberItem  = 6000 // it stays where it lies, for as long as it exists
+	ticksOfFall   = 40   // then it has come to rest
+	carriedAway   = 1.0  // blocks
 	nameTagRange  = 64   // blocks, one sees the name of a player through a wall
 	sneakingFlag  = 2
 	mobLookPeriod = 4 // ticks between two looks at the same entity
@@ -238,20 +241,45 @@ func (b *Bot) lookAtEntities() {
 	es := b.Entities
 	for _, e := range es.all {
 		if b.Grid != b.known || (b.Ticks+e.ID)%mobLookPeriod == 0 && b.sees(e) {
+			if e.fallsTill > 0 && e.isTold {
+				tellOfDrop(e, "seen")
+			}
+			e.isSeen(b.Ticks)
+			e.fallsTill = 0
+		} else if b.Ticks <= e.fallsTill {
 			e.isSeen(b.Ticks)
 		}
 	}
 	es.refresh(b.Ticks)
+	for _, e := range es.seen {
+		if _, ok := e.Item(); ok && e.Name == "item" && !e.isTold {
+			e.isTold = true
+			if e.fallsTill > 0 {
+				tellOfDrop(e, "falls out of sight")
+			} else {
+				tellOfDrop(e, "seen")
+			}
+		}
+	}
 }
 
-// Breaks is for who breaks a block: the bot knows then that something falls out of it, also where it does not see that,
-// such as behind a trunk.
+// Breaks is for who breaks a block: the bot knows then that something falls out of it and where that comes to rest, also
+// when it does not see it, such as behind a trunk.
 func (b *Bot) Breaks(cell geom.Cell) { b.breaks = &cell }
 
 // fallsOutOfMine is whether it has come out of the block that the bot breaks. The server sends it before it says that the
 // block is gone, and the bot breaks no other one until then.
 func (b *Bot) fallsOutOfMine(e *Entity) bool {
 	return e.Name == "item" && b.breaks != nil && e.Position().Cell() == *b.breaks
+}
+
+// tellOfDrop to the debug log what the bot knows of a thing on the ground.
+func tellOfDrop(e *Entity, what string) {
+	if logbook.IsDebugging() {
+		stack, _ := e.Item()
+		logbook.Debug("drop").Text("what", what).Int("id", e.ID).Text("item", stack.Name()).Int("count", stack.Count).
+			Point("at", e.Position()).End()
+	}
 }
 
 // noticed: it has just appeared, or it has hit the bot.
@@ -288,7 +316,8 @@ func (es *Entities) refresh(now int) {
 		if e.Name == "item" {
 			most = rememberItem
 		}
-		if now-e.seenAt <= most {
+		isAway := e.fallsTill > 0 && now > e.fallsTill && e.Position().Distance(e.seenIn) > carriedAway // nobody has seen where
+		if now-e.seenAt <= most && !isAway {
 			es.seen = append(es.seen, e)
 		}
 	}

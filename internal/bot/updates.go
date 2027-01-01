@@ -165,7 +165,11 @@ func (b *Bot) change(event protocol.Event) {
 	// ---- entities
 	case protocol.AddEntity:
 		entity := b.Entities.add(e, b.players)
-		b.noticed(entity, b.fallsOutOfMine(entity))
+		b.noticed(entity, false)
+		if b.fallsOutOfMine(entity) && b.Entities.Get(entity.ID) == nil {
+			entity.fallsTill = b.Ticks + ticksOfFall
+			b.noticed(entity, true)
+		}
 		b.vehicleCame(entity)
 	case protocol.RemoveEntities:
 		b.Entities.remove(e.Entities)
@@ -364,6 +368,11 @@ func (b *Bot) taken(e protocol.TakeItemEntity) {
 	stack, ok := entity.Item()
 	if !ok {
 		return
+	}
+	if entity.isTold && e.Taker == b.ID {
+		tellOfDrop(entity, "picked up")
+	} else if entity.isTold {
+		tellOfDrop(entity, "somebody else takes it")
 	}
 	if e.Taker == b.ID {
 		b.Inventory.PickedUp[stack.Name()] += e.Count

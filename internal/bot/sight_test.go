@@ -213,10 +213,18 @@ func TestKnowsWhatFallsOutOfTheBlockThatItBreaks(t *testing.T) {
 	add(72, "zombie", 8.6)
 	lies := geom.Vec{X: 8.6, Y: float64(y), Z: 13.4}
 	s.Apply(protocol.EntityPositionSync{Entity: 70, Position: lies})
-	for range rememberMob + 10 {
-		s.Tick()
+	wait := func() {
+		for range rememberMob + 10 {
+			s.Tick()
+		}
 	}
+	wait()
 	if it := s.Entities.Get(70); it == nil || it.Position() != lies || s.Entities.Get(71) != nil || s.Entities.Get(72) != nil {
 		t.Error(s.Entities.Get(70), s.Entities.Get(71), s.Entities.Get(72))
+	}
+	s.Apply(protocol.EntityPositionSync{Entity: 70, Position: lies.Offset(4, 0, 0)}) // a current carries it away
+	wait()
+	if s.Entities.Get(70) != nil {
+		t.Error("it knows where that is, and has not seen it")
 	}
 }
