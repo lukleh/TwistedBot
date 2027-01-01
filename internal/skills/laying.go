@@ -68,13 +68,13 @@ func toLay(b *bot.Bot) (names []string, count int) {
 type layer struct {
 	*soil
 	replaces replaceable
-	laid     map[geom.Cell]bool // rubble on its ways
 	things   map[geom.Cell]bool // such as its table
 }
 
 func layerOf(b *bot.Bot, t *trade) *layer {
-	known := placesOf(b)
-	l := &layer{t.soil, t.replaces, known.laidIn(b.Dimension.Name), map[geom.Cell]bool{}}
+	known, s := placesOf(b), *t.soil
+	s.laid = known.laidIn(b.Dimension.Name) // with those since the trade began
+	l := &layer{&s, t.replaces, map[geom.Cell]bool{}}
 	for at, thing := range known.things {
 		if thing.isOwn && at.Dimension == b.Dimension.Name {
 			l.things[at.Cell] = true
@@ -84,8 +84,8 @@ func layerOf(b *bot.Bot, t *trade) *layer {
 }
 
 // hasLaid is whether the block is one that the bot has placed on its ways.
-func (l *layer) hasLaid(view *grid.View, cell geom.Cell) bool {
-	return l.laid[cell] && isRubble(view.At(cell).Name)
+func (s *soil) hasLaid(view *grid.View, cell geom.Cell) bool {
+	return s.laid[cell] && isRubble(view.At(cell).Name)
 }
 
 // isBuilt is whether somebody else has placed the block. It can only tell that of one that is not there by nature.

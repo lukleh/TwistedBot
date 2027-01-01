@@ -1870,6 +1870,36 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
 
 
 @pytest.mark.alone
+def test_lays_a_floor_over_a_hole_in_its_tunnel(arena, commander, morning, tmp_path):
+    """Like the one before, but on each side there is a deep gap of two blocks before the iron. A player lays a block
+    and goes on."""
+    y = 16
+    bottom = y - 8
+    arena(f"fill ~-20 {bottom} -20 ~20 {y + 8} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
+          *(f"fill ~{x} {bottom + 1} {z} ~{to_x} {y + 1} {to_z} air" for x, z, to_x, to_z in (
+              (5, -6, 6, 6), (-6, -6, -5, 6), (-6, 5, 6, 6), (-6, -6, 6, -5))),
+          *(f"fill ~{x} {y} {z} ~{to_x} {y + 1} {to_z} iron_ore" for x, z, to_x, to_z in (
+              (12, 1, 12, 2), (12, -2, 12, -1), (-12, 1, -12, 2), (-12, -2, -12, -1),
+              (1, 12, 2, 12), (-2, 12, -1, 12), (1, -12, 2, -12), (-2, -12, -1, -12))), "time set midnight")
+    bot = join(arena, y=y, options=("--idle", "--memory", str(tmp_path)))
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+            "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "raw_iron") + held(arena, "iron_ingot") >= 2, 150, "it has found the iron")
+        assert arena.cell()[1] in (y - 1, y, y + 1), "the tunnel is level"
+        assert arena.health() == 20 and "I am dead" not in bot.log
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {bottom} -20 ~20 {y + 8} 20 air strict")
+    file, = tmp_path.glob("*.json")
+    assert len(json.loads(file.read_text())["laid"]["overworld"]) >= 2, "it has laid the floor"
+
+
+@pytest.mark.alone
 def test_digs_down_from_its_hut_to_work_at_night(bot, arena, commander, hill):
     """It has no pickaxe, and in its hut only its hands. Below the earth it makes one and goes on to stone. By day it is
     in the open again, with the planks of its hut."""

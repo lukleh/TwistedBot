@@ -285,6 +285,8 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
 - [ ] remembered iron without a known way costs more after each failure
 - [ ] the time to be home, dusk without the way home, is a deadline that each search and each step gets
+- [x] stairs and tunnels go on over a hole: the bot lays the floor, `whyNotLay` in `tunnel.go`. At most 4 blocks wide, because on
+      a bridge nothing is beside it, never over lava or beside water, and only while it lives alone
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
       pickaxe before it goes down
