@@ -60,6 +60,7 @@ The bot knows what a player would know: what was in view from where it has been.
 | Package | What |
 |---|---|
 | `geom`, `gamedata`, `blocks`, `wire`, `grid` | points, facts of the version, states, primitive types, the blocks around |
+| `know` | what there is in the game and how to get it, for whoever decides |
 | `protocol` | packets, components, the connection |
 | `physics` | the body, one tick at a time |
 | `logbook`, `routine` | the log to read and the one for debugging, a skill as a coroutine |
@@ -67,6 +68,6 @@ The bot knows what a player would know: what was in view from where it has been.
 | `path` | steps between cells and the search for a way |
 | `bot` | the world, the tick, jobs, needs, alarms, the chat, plugins |
 | `plan` | the planner: goals taken apart into steps, which knows only the recipes |
-| `skills` | what the bot can do, its goals and the methods to reach them |
+| `skills` | what the bot can do, its goals and the methods to reach them; `abilities.go` says which ways of `know` it has code for |
 
 A package uses only those above it in this table.

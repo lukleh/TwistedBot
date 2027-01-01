@@ -115,7 +115,7 @@ func (l *life) do(step plan.Step) {
 		l.sheep[what] -= step.Count
 		l.has[what] += step.Count
 	case strings.HasPrefix(step.Key, "smelt at my furnace"): // it is ready at once
-		l.has[smelted[what][0]] -= step.Count
+		l.has[smelted()[what][0]] -= step.Count
 		l.has["coal"] -= (step.Count*smeltingTicks + 1599) / 1600
 		l.has[what] += step.Count
 	case strings.HasPrefix(step.Key, "get more"):
