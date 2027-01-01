@@ -14,7 +14,10 @@ def one(kind, more=""):
 
 
 def summon(arena, kind, x, z, **data):
-    arena(f"summon {kind} ~{x} {FLOOR} {z} {{{','.join(f'{k}:{v}' for k, v in data.items())}}}")
+    """Without data the server makes it as in nature. With any, a goat does not get the time until its first big jump,
+    and can stand still to prepare for that instead of going to its mate."""
+    what = ",".join(f"{k}:{v}" for k, v in data.items())
+    arena(f"summon {kind} ~{x} {FLOOR} {z}" + (f" {{{what}}}" if what else ""))
 
 
 def count(arena, kind, more=""):
@@ -332,7 +335,7 @@ def easy(arena):
 def test_cures_one_behind_a_fence(bot, arena, commander, easy):
     """It cannot get to the bot there. One that is not weak takes no apple."""
     arena(f"fill ~4 {FLOOR} 1 ~6 {FLOOR} 3 oak_fence", f"setblock ~5 {FLOOR} 2 air", f"give {BOT} golden_apple 2")
-    summon(arena, "zombie_villager", 5.5, 2.5)
+    summon(arena, "zombie_villager", 5.5, 2.5, IsBaby="0b")
     ask(commander, "debug animal cure zombie villager", "did not take")
     assert has(arena, "golden_apple", 2)
     arena(f"effect give {one('zombie_villager')} weakness 100")

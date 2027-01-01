@@ -56,21 +56,42 @@ func TestSparesTheLastTwo(t *testing.T) {
 	}
 }
 
-// Another one dies while the bot is on its way: the rule holds for each blow.
+// Another one dies while the bot is on its way, and it leaves the last two. But it goes on when it only does not see the
+// others any more.
 func TestSparesTheLastTwoOnItsWay(t *testing.T) {
-	f := newField(t)
-	cow := f.mob(20, "cow", 5.5, 0.5)
-	f.mob(21, "cow", 6.5, 0.5)
-	f.mob(22, "cow", 7.5, 0.5)
-	_, from := newHunt(f.Bot, "beef")
-	h := from.(*herd)
-	h.spares = true
-	if !h.mayHunt(cow) {
-		t.Error("there are three")
-	}
-	f.Apply(protocol.RemoveEntities{Entities: []int{22}})
-	if h.mayHunt(cow) {
-		t.Error("only two are left")
+	for what, c := range map[string]struct {
+		dies, hides bool
+		spares      bool
+	}{"one dies": {dies: true, spares: true}, "nothing": {}, "they are out of sight": {hides: true}} {
+		f := pasture(t)
+		cow := f.mob(20, "cow", 44.5, 0.5)
+		others := []*bot.Entity{f.mob(21, "cow", 0.5, -12.5), f.mob(22, "cow", 3.5, -12.5)}
+		for _, e := range others {
+			f.Apply(now(e, "custom_name", "Berta")) // it never goes for these
+		}
+		f.tick()
+		h := f.herd("beef")
+		h.spares = true
+		done := f.startsToHunt(h)
+		f.until(60, func() bool { return f.Body.Position.X > 3 })
+		switch {
+		case c.dies:
+			f.Apply(now(others[0], "health", 0.0))
+			f.until(20, func() bool { return false })
+			f.Apply(protocol.RemoveEntities{Entities: []int{21}})
+		case c.hides:
+			for _, e := range others {
+				f.put(e, geom.Vec{X: -30.5, Y: 1, Z: 8.5}) // behind the wall
+			}
+		}
+		hasForgotten := false
+		f.until(900, func() bool {
+			hasForgotten = hasForgotten || f.Entities.Get(21) == nil
+			return len(f.attacks) > 0 || len(done) > 0
+		})
+		if len(f.attacks) == 0 != c.spares || hasForgotten != (c.dies || c.hides) || h.isUnreachable(cow) {
+			t.Errorf("%s: %d blows, at %v, forgotten: %v", what, len(f.attacks), f.Body.Position, hasForgotten)
+		}
 	}
 }
 

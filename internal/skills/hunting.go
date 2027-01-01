@@ -92,7 +92,8 @@ type herd struct {
 	item        string
 	unreachable map[int]*bot.Entity // by the number, which another one can get later
 	lying       map[string]int
-	spares      bool // the last two grown ones of a kind
+	spares      bool          // the last two grown ones of a kind
+	others      []*bot.Entity // of the kind of the one that it hunts now, as it began
 }
 
 func newHunt(b *bot.Bot, item string) (wanted, source) {
@@ -160,15 +161,22 @@ func (h *herd) isOutOfSight(animal *bot.Entity) bool {
 // isSpared is whether it is one of the last two grown ones of its kind that the bot sees. Whoever orders meat wants
 // more of it later. When it lives alone, its plans still reckon with all of them, such as three sheep for a bed.
 func (h *herd) isSpared(animal *bot.Entity) bool {
-	return h.spares && len(seenMobs(h.bot, func(e *bot.Entity) bool {
-		return e.Type == animal.Type && e.Data["baby"] != true
-	})) <= leftToBreed
+	return h.spares && len(h.othersOf(animal)) < leftToBreed
 }
 
-// mayHunt is the rule for the choice and for every blow: another one can die while the bot is on its way. What it drops
-// has to have room beside what lies there.
+func (h *herd) othersOf(animal *bot.Entity) []*bot.Entity {
+	return seenMobs(h.bot, func(e *bot.Entity) bool { return e != animal && e.Type == animal.Type && e.Data["baby"] != true })
+}
+
+// isOneOfTheLast is whether so many of the others have died since the hunt began that the bot has to spare this one.
+// Those that it only does not see any more are still there.
+func (h *herd) isOneOfTheLast() bool {
+	return h.spares && len(slices.DeleteFunc(slices.Clone(h.others), isDying)) < leftToBreed
+}
+
+// mayHunt is the rule for the choice and for every blow. What it drops has to have room beside what lies there.
 func (h *herd) mayHunt(animal *bot.Entity) bool {
-	return isWild(animal) && !h.isSpared(animal) && slices.ContainsFunc(h.itemsFrom(animal), h.hasRoom)
+	return isWild(animal) && slices.ContainsFunc(h.itemsFrom(animal), h.hasRoom)
 }
 
 // hasRoom for one more of the item, when the bot still has to pick up those lying. Of a new stack only the first one:
@@ -213,7 +221,7 @@ func (h *herd) isWorthIt(animal *bot.Entity) bool {
 // next is the animal to hunt now, or nil.
 func (h *herd) next() *bot.Entity {
 	for _, animal := range h.wild() {
-		if h.mayHunt(animal) && !h.isUnreachable(animal) && h.isWorthIt(animal) {
+		if h.mayHunt(animal) && !h.isUnreachable(animal) && h.isWorthIt(animal) && !h.isSpared(animal) {
 			return animal
 		}
 	}
@@ -263,10 +271,11 @@ func (h *herd) get(j *bot.Job) (falls int, ok bool) {
 	}
 	defer j.Doing("hunt the %s", animal.Name)()
 	kind := animalKinds[animal.Type]
+	h.others = h.othersOf(animal)
 	if !h.isPenned(j, animal, kind, true) && h.hunt(j, animal, kind) {
 		return 0, true
 	}
-	if !h.mayHunt(animal) || h.hasBetter(animal) { // it is not the fault of the way
+	if !h.mayHunt(animal) || h.isOneOfTheLast() || h.hasBetter(animal) { // it is not the fault of the way
 		return 0, false
 	}
 	at, _ := animal.LastSeen()
@@ -359,13 +368,13 @@ func (h *herd) hunt(j *bot.Job, animal *bot.Entity, kind *mobKind) bool {
 	mayHold := func(item protocol.Stack) bool {
 		return item.IsEmpty() || !strings.HasSuffix(item.Name(), "_sword") || !isAnybodyBeside(b, animal, kind)
 	}
-	mayHit := func() bool { return h.mayHunt(animal) && mayHold(b.Inventory.Held()) }
+	mayHit := func() bool { return h.mayHunt(animal) && !h.isOneOfTheLast() && mayHold(b.Inventory.Held()) }
 	for {
 		isInSight := !h.isOutOfSight(animal)
 		if isInSight && (b.Entities.Get(animal.ID) != animal || isDying(animal)) {
 			return true
 		}
-		if b.Ticks > ends || !h.mayHunt(animal) || h.hasBetter(animal) {
+		if b.Ticks > ends || !h.mayHunt(animal) || h.isOneOfTheLast() || h.hasBetter(animal) {
 			return false
 		}
 		if isInSight && !isFree && h.distanceTo(animal) < closeToIt {
