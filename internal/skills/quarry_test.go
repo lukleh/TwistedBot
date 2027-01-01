@@ -23,7 +23,8 @@ type quarry struct {
 	broken  []brokenBlock
 	aborted []geom.Cell
 	started []geom.Cell
-	next    int // number of an item
+	next    int  // number of an item
+	isAsked bool // for the content of the inventory
 }
 
 type brokenBlock struct {
@@ -81,6 +82,7 @@ func openQuarry(t *testing.T, world *grid.Grid, at geom.Cell, tools ...string) *
 		q.Inventory.Slots[bot.FirstRowSlot+i] = protocol.Stack{Item: protocol.ItemNamed(tool), Count: 1}
 	}
 	q.Game = protocol.NewGame(func(name string, body []byte) {
+		q.isAsked = q.isAsked || name == "container_click"
 		if name != "player_action" {
 			return
 		}
@@ -98,6 +100,12 @@ func openQuarry(t *testing.T, world *grid.Grid, at geom.Cell, tools ...string) *
 		}
 	}, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
 	q.EachTick(q.giveWhatIsNear)
+	q.EachTick(func() {
+		if q.isAsked {
+			q.isAsked = false
+			q.Apply(protocol.ContainerSetContent{Slots: slices.Clone(q.Inventory.Slots[:]), Carried: q.Inventory.Cursor})
+		}
+	})
 	return q
 }
 

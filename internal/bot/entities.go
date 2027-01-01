@@ -37,7 +37,8 @@ type Entity struct {
 	Pitch     float64
 	Yaw       float64 // where it looks
 	position  geom.Vec
-	seenAt    int // tick
+	seenAt    int      // tick
+	seenIn    geom.Vec // the position then
 }
 
 func (e *Entity) IsPlayer() bool { return e.Name == "player" }
@@ -55,6 +56,12 @@ func (e *Entity) Position() geom.Vec {
 	}
 	return e.Vehicle.Position().Offset(0, height, 0)
 }
+
+// LastSeen is where the bot has seen it last, and in which tick. When it is out of sight now, Position is more than the
+// bot can know.
+func (e *Entity) LastSeen() (at geom.Vec, tick int) { return e.seenIn, e.seenAt }
+
+func (e *Entity) isSeen(now int) { e.seenIn, e.seenAt = e.Position(), now }
 
 // Item is what lies there, for an item on the ground.
 func (e *Entity) Item() (protocol.Stack, bool) {

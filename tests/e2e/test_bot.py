@@ -2063,6 +2063,28 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_takes_all_the_ore_that_is_right_beside(arena, commander, morning):
+    """It needs four for its torches, and sees twelve in one wall."""
+    ore = f"~6 {FLOOR + 1} -3 ~6 {FLOOR + 2} 2"
+    arena(f"fill ~6 {FLOOR} -4 ~8 {FLOOR + 3} 3 stone", f"fill {ore} coal_ore")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "crafting_table")))
+        commander.say("live")
+        bot.wait_for("next: get more coal 4", 30)
+        bot.wait_for("done: get more coal", 60)
+        left = arena.rcon(f"execute positioned {MIDDLE} 0 0 run fill {ore} stone replace coal_ore")
+        assert "No blocks" in left, f"it has left some: {left}"
+        assert held(arena, "coal") == 12
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
     """At the bottom of the stairs that it digs to ore no cell is free, and its pickaxe gets no iron any more. One hole
     is enough for the table and the furnace."""
@@ -2296,6 +2318,21 @@ def test_hunts(bot, arena, commander, name, item, sword):
 
 
 @pytest.mark.alone
+def test_goes_on_after_an_animal_behind_a_wall(bot, arena, commander):
+    """It goes round the end of the wall after the bot has seen it, and the way there takes longer than the five seconds
+    for which the bot remembers it."""
+    y = FLOOR
+    arena(f"fill ~-20 {y} 4 ~14 {y + 4} 4 stone", f"tp {BOT} ~-17.5 {y} 0.5")
+    bot.teleports += 1
+    animal(arena, "cow", 17.5, 2.5, ",NoAI:1b")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    wait_until(lambda: arena.position()[0] > -15, 10, "it goes to the cow")
+    arena(f"tp @e[tag=mob] ~13.5 {y} 8.5")
+    answer(commander, before, "get 1 beef finished", 40)
+
+
+@pytest.mark.alone
 def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
@@ -2307,6 +2344,28 @@ def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     before = commander.say("debug get 1 beef")
     answer(commander, before, "cannot get to the other beef", 60)
     assert mobs_of(arena) == 4
+
+
+@pytest.mark.alone
+def test_opens_no_barn_to_hunt(arena, commander):
+    """It sees the cow through a window and not all of the barn, and on the way round to the door it does not see it."""
+    y = FLOOR
+    arena(f"fill ~10 {y} -4 ~18 {y + 3} 4 stone", f"fill ~11 {y} -3 ~17 {y + 2} 3 air",
+          f"fill ~11 {y} 0 ~13 {y + 2} 0 stone",
+          f"setblock ~10 {y + 1} -2 glass", f"fill ~13 {y} 4 ~15 {y + 1} 4 glass",
+          f"setblock ~14 {y} 4 oak_door[facing=south,half=lower]",
+          f"setblock ~14 {y + 1} 4 oak_door[facing=south,half=upper]")
+    animal(arena, "cow", 12.5, -1.8, ",NoAI:1b")
+    bot = join(arena, x=-7)  # now: it would remember an open field there
+    try:
+        before = commander.say("debug get 1 beef")
+        answer(commander, before, "I have 0 and ", 60)
+        assert healths(arena) == ["10.0"]
+        door = arena.rcon(f"execute if block {MIDDLE + 14} {y} 4 oak_door[open=false]")
+        assert "passed" in door, f"it has opened the barn: {door}"
+    finally:
+        print(bot.log)
+        bot.stop()
 
 
 def healths(arena):
