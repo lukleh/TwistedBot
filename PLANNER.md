@@ -293,7 +293,8 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
       it does not go again 8. None on a way in an order, and none beside what somebody has built
 - [x] stairs of stair blocks where it often goes under the ground: a goal of the planner, `stairs` before the iron tools, and
-      `stairs.go`. It counts how often it has gone over each step, and after 14 times, when a stair has paid, it lays one.
+      `stairs.go`. It counts how often it has gone over each step that it has dug itself, and after 14 times, when
+      a stair has paid, it lays one. It leaves the stairs of a player as they are.
       Only with a table that it carries and with more than half of its stock of stone left
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare

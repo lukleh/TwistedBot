@@ -31,7 +31,8 @@ const (
 
 var stairsLog = logbook.Log("STAIRS")
 
-// wornStep is one under the ground, up by a block, with how often the bot has gone over it, up or down.
+// wornStep is one up by a block that the bot has dug itself, with how often it has gone over it under the ground, up or down.
+// Of one that it finds it does not know whose it is: a staircase that a player has dug looks the same.
 type wornStep struct {
 	Low   geom.Cell
 	High  geom.Cell
@@ -41,18 +42,31 @@ type wornStep struct {
 // block is the one on which who stands on the higher cell stands.
 func (w wornStep) block() geom.Cell { return w.High.Offset(0, -1, 0) }
 
+// findWorn is the index of the one between the two cells, -1 when the bot has not dug it.
+func (p *places) findWorn(b *bot.Bot, low, high geom.Cell) int {
+	return slices.IndexFunc(p.worn[b.Dimension.Name], func(w wornStep) bool { return w.Low == low && w.High == high })
+}
+
+func lowFirst(a, b geom.Cell) (low, high geom.Cell) {
+	if a.Y > b.Y {
+		return b, a
+	}
+	return a, b
+}
+
 // wears the step that the bot has just taken.
 func (p *places) wears(b *bot.Bot, from, to geom.Cell) {
-	low, high := from, to
-	if low.Y > high.Y {
-		low, high = to, from
+	low, high := lowFirst(from, to)
+	if i := p.findWorn(b, low, high); i >= 0 && isUnderGround(&b.Grid.View, low) {
+		p.worn[b.Dimension.Name][i].Walks++
 	}
-	if way := high.Sub(low); way.Y != 1 || way.X*way.X+way.Z*way.Z != 1 || !isUnderGround(&b.Grid.View, low) {
-		return
-	}
+}
+
+// dugStep remembers it as its own.
+func (p *places) dugStep(b *bot.Bot, step digStep) {
+	low, high := lowFirst(step.from, step.to)
 	name := b.Dimension.Name
-	if i := slices.IndexFunc(p.worn[name], func(w wornStep) bool { return w.Low == low && w.High == high }); i >= 0 {
-		p.worn[name][i].Walks++
+	if high.Y == low.Y || p.findWorn(b, low, high) >= 0 {
 		return
 	}
 	if p.worn == nil {
@@ -62,7 +76,7 @@ func (p *places) wears(b *bot.Bot, from, to geom.Cell) {
 		least := slices.MinFunc(p.worn[name], func(a, b wornStep) int { return cmp.Compare(a.Walks, b.Walks) })
 		p.worn[name] = slices.DeleteFunc(p.worn[name], func(w wornStep) bool { return w == least })
 	}
-	p.worn[name] = append(p.worn[name], wornStep{low, high, 1})
+	p.worn[name] = append(p.worn[name], wornStep{low, high, 0})
 }
 
 // stepsForStairs are those near the bot that are worth a stair, one after another from the lowest on, as it lays them.

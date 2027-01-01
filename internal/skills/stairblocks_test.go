@@ -2,6 +2,7 @@ package skills
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -71,6 +72,36 @@ func TestLaysStairsWhereItOftenGoes(t *testing.T) {
 		t.Error("down", down, "then", downNow, "up", up, "then", upNow)
 	} else {
 		t.Log("now", downNow, upNow)
+	}
+}
+
+// Stairs that somebody has dug in the rock look like its own. It knows the ones that it has dug itself, in an order too, and
+// lays no stair on others, however often it goes there.
+func TestKeepsTheStairsOfAPlayer(t *testing.T) {
+	t.Parallel()
+	q, top, bottom := onItsStairs(t, 9)
+	placesOf(q.Bot).worn = nil
+	for walks := 0; walks < walksForStair; walks += 2 {
+		q.goes(bottom)
+		q.goes(top)
+	}
+	if steps := stepsForStairs(q.Bot); len(steps) > 0 {
+		t.Error("it would lay stairs at", steps)
+	}
+
+	// It digs on from the end of them.
+	q.Body.Position = middle(bottom)
+	testworld.Fill(q.Grid, bottom.Offset(-10, -5, -10), bottom.Offset(10, -5, 10), "coal_ore")
+	q.hideFrom(bottom.Offset(-10, -5, -10), bottom.Offset(10, -1, 10))
+	q.wants(q.gets("coal", 1, 20000), "")
+	own := placesOf(q.Bot).worn[q.Dimension.Name]
+	if len(own) < 3 {
+		t.Error("it knows only", own, "of its own")
+	}
+	for _, w := range own {
+		if w.Walks > 1 || !slices.Contains(q.cells(), w.Low) {
+			t.Error(w, "is not its own")
+		}
 	}
 }
 

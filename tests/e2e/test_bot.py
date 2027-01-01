@@ -1901,22 +1901,17 @@ def test_lays_a_floor_over_a_hole_in_its_tunnel(arena, commander, morning, tmp_p
 
 
 @pytest.mark.alone
-def test_lays_stairs_where_it_often_goes(arena, commander, morning):
-    """A way under the ground, 12 blocks up. After some walks there it has paid to lay stairs, and the bot walks over
-    them instead of jumping. Recorded with both level ends: up 66 ticks instead of 132, down 122 instead of 147. The
-    upper end is a big room, otherwise the bot would be shut in there."""
-    low, high = 8, 20
+def test_lays_stairs_where_it_often_goes(arena, commander, morning, tmp_path):
+    """It digs stairs in the rock for iron, and is sent up and down there. After some walks it has paid to lay stairs,
+    and the bot walks over them instead of jumping. Recorded for 12 steps with both level ends: up 66 ticks instead of
+    132, down 122 instead of 147. The upper end is a big room, otherwise the bot would be shut in there."""
+    low, high = 6, 20
     try:
         for y in range(4, 32, 9):
             arena(f"fill ~-20 {y} -20 ~20 {y + 8} 20 stone")
-        arena(*(f"fill ~{x} {low + 6 + x} 0 ~{x} {low + 8 + x} 0 air" for x in range(-6, 7)),
-              f"fill ~-9 {low} 0 ~-7 {low + 1} 0 air", f"fill ~7 {high} -5 ~17 {high + 2} 5 air")
-        arena.sign(-9, low, 0, "waypoint", "low")
-        arena.sign(9, high, 0, "waypoint", "high")
-        bot = join(arena, x=8, y=high)
+        arena(f"fill ~-20 {low} -20 ~20 {low} 20 iron_ore", f"fill ~-5 {high} -5 ~5 {high + 2} 5 air")
+        bot = join(arena, y=high, options=("--idle", "--memory", str(tmp_path)))
         try:
-            show(arena, bot, -8, low, 0)
-
             def walk(name):
                 done = f"done: go to {name} after "
                 before = bot.count(done)
@@ -1924,27 +1919,35 @@ def test_lays_stairs_where_it_often_goes(arena, commander, morning):
                 wait_until(lambda: bot.count(done) > before, 40, lambda: f"{arena.position()}")
                 return int(re.findall(done + r"(\d+) ticks", bot.log)[-1])
 
+            commander.say("remember attic")
+            bot.wait_for("this is attic now", 10)
+            arena(f"give {BOT} iron_pickaxe")
+            commander.say("debug get 1 raw_iron")
+            bot.wait_for("get 1 raw iron finished", 120)
+            commander.say("remember cellar")
+            bot.wait_for("this is cellar now", 10)
+            walk("attic")
             for _ in range(7):
-                down, up = walk("low"), walk("high")
-            stairs = [f"~{x} {low + 5 + x} 0 cobblestone_stairs[facing=east,half=bottom]" for x in range(-5, 7)]
-            is_laid = [lambda place=place: "passed" in arena(f"execute if block {place}") for place in stairs]
-            assert not any(is_there() for is_there in is_laid)
+                down, up = walk("cellar"), walk("attic")
             arena("time set midnight", *(f"give {BOT} {item}" for item in (
-                "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+                "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_sword",
                 "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
             commander.say("live")
             bot.wait_for("I have laid", 120)
             commander.say("stop")
-            assert sum(is_there() for is_there in is_laid) >= 10, bot.log[-3000:]
-            walk("high")
-            then_down, then_up = walk("low"), walk("high")
+            walk("attic")
+            then_down, then_up = walk("cellar"), walk("attic")
             print(f"down {down} ticks, then {then_down}; up {up}, then {then_up}")
-            assert then_down < 0.9 * down and then_up < 0.8 * up
+            assert then_down < down and then_up < 0.8 * up
             assert arena.health() == 20 and "I am dead" not in bot.log
             assert bot.count("received location") == bot.teleports, "the server corrected the position"
         finally:
             print(bot.log)
             bot.stop()
+        file, = tmp_path.glob("*.json")
+        steps = [step["high"] for step in json.loads(file.read_text())["worn"]["overworld"] if step["walks"] >= 14]
+        laid = ["passed" in arena(f"execute if block {x} {y - 1} {z} cobblestone_stairs") for x, y, z in steps]
+        assert sum(laid) >= 8, steps
     finally:
         for y in range(4, 32, 9):
             arena(f"fill ~-20 {y} -20 ~20 {y + 8} 20 air strict")

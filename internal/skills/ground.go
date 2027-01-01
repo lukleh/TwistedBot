@@ -846,6 +846,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 			return soil.At(c) != blocks.Unseen && !isDroppedWith(b, soil.At(c)) && !soil.has(soil.At(c), isPlant)
 		})
 	}
+	isNew := false // nobody could stand there before
 	for _, cell := range todo {
 		state := b.Grid.At(cell)
 		if isNothing(state) { // that it did not see before
@@ -856,6 +857,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 			routine.Fail(routine.Blocked, "I do not see %s at %v", state.Name, cell)
 		}
 		dig(j, cell, point, isGood)
+		isNew = isNew || cell == step.to
 		if soil.has(state, isWanted) {
 			falls += g.atOnce
 		}
@@ -870,6 +872,9 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	}
 	if _, no := soil.toDig(step); !no.isAllowed() { // what was hidden under it is no floor. A trip there would look for a way out
 		routine.Fail(routine.Blocked, "I do not go on to %v, because of %s at %v: %v", step.to, soil.At(no.at).Name, no.at, no)
+	}
+	if isNew {
+		placesOf(b).dugStep(b, step)
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
 	return falls

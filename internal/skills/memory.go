@@ -315,7 +315,7 @@ type remembered struct {
 	Losses  []lossInFile             `json:"losses,omitempty"`
 }
 
-// wornInFile is a step under the ground that the bot has gone over.
+// wornInFile is a step that the bot has dug, with how often it has gone over it.
 type wornInFile struct {
 	Low   cellInFile `json:"low"`
 	High  cellInFile `json:"high"`
