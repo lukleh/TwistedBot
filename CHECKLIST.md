@@ -136,8 +136,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] sponge soaks up water
 - [ ] concrete powder gets hard in water
 - [ ] water freezes, ice and snow melt
-- [ ] farmland: wet near water, dries out, trampled by a fall
-- [ ] crops: need light, grow in stages, harvest when ripe, plant again
+- [~] farmland: wet near water, dries out, trampled by a fall
+- [~] crops: need light, grow in stages, harvest when ripe, plant again
 - [ ] melon and pumpkin grow beside their stem
 - [ ] saplings grow to trees with light and room, some only as four
 - [ ] leaves decay without a log and drop saplings

@@ -47,6 +47,7 @@ type places struct {
 	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
 	underWay underWay
+	field    *ownField
 
 	watched *grid.Grid
 	unwatch func()

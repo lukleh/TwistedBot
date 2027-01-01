@@ -23,7 +23,9 @@ A goal gets only what the goals before it do not need.
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [ ] shield, bucket, shears, bow and arrows
-- [ ] cooked food, a field with wheat, animals to breed
+- [~] cooked food, a field with wheat, animals to breed. The field is there (`internal/skills/growing.go`): near its home, by
+      water or with a bucket. It goes on with other work, takes what is ripe when it is around anyway, plants again, bakes
+      bread and puts what is too much into its chest. It hunts for its stock only what the field does not give
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [ ] a chest at home for what it does not carry, a mine to come back to
 - [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there
@@ -45,7 +47,7 @@ A goal gets only what the goals before it do not need.
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
 - [ ] cook meat
-- [ ] gather plants, seeds, sugar cane; plant and harvest
+- [~] gather plants, seeds, sugar cane; plant and harvest: wheat from the grass to the bread
 - [ ] shear, milk, breed, fish, trade, open chests that it finds
 
 ## From recipes, without a method

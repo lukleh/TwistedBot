@@ -311,6 +311,7 @@ type remembered struct {
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
+	Field   *fieldInFile             `json:"field,omitempty"`
 }
 
 // lossInFile is where things of the bot lie. Only the ticks count in which the place was loaded.
@@ -357,7 +358,7 @@ type furnaceInFile struct {
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
-		Respawn: (*placeInFile)(p.respawn),
+		Respawn: (*placeInFile)(p.respawn), Field: p.field.toFile(),
 		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
 		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
@@ -508,6 +509,7 @@ func (p *places) fromJSON(text []byte) error {
 	for _, l := range in.Losses {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
+	p.field = in.Field.toField()
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.laid = laid
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
