@@ -86,6 +86,7 @@ func guardCommander(b *bot.Bot) *bot.Order {
 func protect(j *bot.Job) {
 	getUp(j.Bot)
 	c := newCombat(j, "protect the commander")
+	defer c.lowerShield()
 	blows := c.d.blows
 	defer func() {
 		if c.d.blows > blows {

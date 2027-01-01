@@ -32,9 +32,25 @@ const (
 	arrowSpeed     = 1.6  // blocks in a tick
 	arrowMisses    = 0.8  // blocks beside where it was aimed at
 	drawTicks      = 20   // to draw the bow
+	dodgesFrom     = 10   // blocks: from there on it gets out of the way of every arrow
+	hitsAnyway     = 0.7  // of the arrows from right beside it, whatever it does; 32 of 48 in the logs of a night
 	arrowWidth     = 0.3  // it also hits who is so near to it [ProjectileUtil.getEntityHitResult]
 	knockedBack    = 1.5  // blocks, by a blow of the bot [LivingEntity.knockback]
 	aStep          = 0.01 // better none than one that is not worth it
+
+	raisingTicks = 5    // before the shield blocks anything, as recorded on the server
+	raisedSooner = 3    // ticks: the server hears of it later than the bot does it, and an arrow may come sooner than foreseen
+	arrivesLater = 2    // ticks: so late an arrow was still blocked or not in live fights, when the bot thought that it was past
+	behindShield = 0.2  // of the speed, as the game slows down a player who holds one up
+	besideShield = 0.05 // of the cosine: it blocks up to 90 degrees to each side, and the bot does not count on the last of them
+	shieldIsUp   = 0.02 // for each tick: it is down when it is of no use
+
+	// For each tick in which the bot could hit, and only holds its shield. So much more with each tick that it has held back
+	// already, because a mob that is not hit never goes away.
+	blowWaits, blowWaitsMore = 0.1, 0.03
+
+	// For each block and tick that the bot is too far away to hit. Who has a shield takes the time to raise it on the way.
+	farFromTarget, farBehindShield = 0.3, 0.1
 )
 
 // around are the directions, and no step at all as the first of them.
@@ -54,10 +70,38 @@ type ghost struct {
 	swelling int
 	isSwell  bool
 	hits     bool // it has got to the bot already
-	shootsIn int  // ticks, -1 for not soon
+	shootsIn int  // ticks, or as soon as it sees the bot after that; -1 for not soon
 	aim      geom.Vec
 	arrives  int
 	isStruck bool // the bot has hit it
+	isSeen   bool // now, and not only when it has moved on
+}
+
+// stance is what the hands do in the next ticks. The empty one has the shield down.
+type stance struct {
+	raises bool
+	from   int       // tick, until then the shield is down
+	facing geom.Vec2 // to where the bot holds it
+	waits  bool      // it does not lower the shield for a blow
+}
+
+// outcome is what something would cost: the health that the bot expects to lose, and a little for each thing that it does
+// not like. What a shield could block has more: in which tick it comes first and from where, and from where most of it comes.
+type outcome struct {
+	harm, unease float64
+	blockable    bool
+	first        int
+	from, most   geom.Vec2
+}
+
+func (o outcome) sum() float64 { return o.harm + o.unease }
+
+// comes from there.
+func (o *outcome) comes(t int, from geom.Vec2, harm float64) {
+	if from = from.Normalized(); !o.blockable {
+		o.blockable, o.first, o.from = true, t, from
+	}
+	o.most.X, o.most.Z = o.most.X+from.X*harm, o.most.Z+from.Z*harm
 }
 
 // outlook is what the bot knows when it chooses a step.
@@ -72,6 +116,9 @@ type outlook struct {
 	flees     bool
 	commander *geom.Vec // whom the bot does not want to draw the mobs to
 	shields   bool      // it wants to stand between the commander and the target, to throw that back from there
+	hasShield bool      // in the other hand, and it can use it
+	raised    int       // ticks since it has raised the shield, 0 when that is down
+	heldBack  int       // ticks since its last blow in which it could have hit, and held its shield
 }
 
 // press is what the bot does in the next ticks, as a function of where it is then.
@@ -85,8 +132,8 @@ func (o *outlook) step(body *physics.Body, keys physics.Keys) {
 	body.Tick(o.view, keys)
 }
 
-// cost of what the bot would do: the health that it expects to lose, and a little for each thing that it does not like.
-func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
+// cost of what the bot would do with its feet and hands.
+func (o *outlook) cost(body physics.Body, next press, hands stance) (out outcome) {
 	var enough [mostFoes]ghost
 	foes := append(enough[:0], o.foes...)
 	fallen := 0.0
@@ -96,37 +143,69 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 		y := body.Position.Y
 		o.step(&body, keys)
 		if body.OnGround {
-			harm += max(0, before+max(0, y-body.Position.Y)-safeFallHeight)
+			out.harm += max(0, before+max(0, y-body.Position.Y)-safeFallHeight)
 		}
 		fallen = body.FallDistance
-		harm += 5 * harmAt(o.view, body.Box(), o.isHot) // there it goes on
+		out.harm += 5 * harmAt(o.view, body.Box(), o.isHot) // there it goes on
+	}
+	raised, late := o.raised, 0
+	if o.hasShield { // it stays up until the arrow is there on the server too
+		late = arrivesLater
+	}
+	blow := func(t int, from geom.Vec2, harm float64) {
+		if from.X*hands.facing.X+from.Z*hands.facing.Z > besideShield*from.Size() {
+			harm *= getsThrough(raised)
+		}
+		if harm <= 0 {
+			return
+		}
+		out.harm += harm
+		out.comes(t, from, harm)
 	}
 	for t := range foreseenTicks {
 		keys := next(&body)
-		if o.target >= 0 && foes[o.target].isStruck { // then it steps back
+		if o.target >= 0 && foes[o.target].isStruck && !o.flees { // then it steps back
 			keys.Direction, keys.Sprint = geom.Vec2{X: -keys.Direction.X, Z: -keys.Direction.Z}, false
+		}
+		if hands.raises && t >= hands.from {
+			raised++
+			out.unease += shieldIsUp
+			keys = slowedDown(keys)
+		} else {
+			raised = 0
+		}
+		if o.hitsIn(t, foes, &body) && !hands.waits { // it lowers the shield first, and an arrow can come just then
+			raised = 0
 		}
 		tick(keys)
 		for i := range fly {
-			if fly[i].hitsNow(body.Box()) {
-				harm += 4
+			if fly[i].hitsNow(body.Box(), late) {
+				blow(t, geom.Vec2{X: -fly[i].velocity.X, Z: -fly[i].velocity.Z}, 4)
 				fly[i].at.Y = math.Inf(-1)
 			}
 			fly[i] = fly[i].next()
 		}
 		for i := range foes {
-			h, u := o.meet(&foes[i], &body, t, i == o.target)
-			harm, unease = harm+h, unease+u
+			f := &foes[i]
+			h, other, u := o.meet(f, &body, t)
+			if f.kind.passesShield {
+				h, other = 0, other+h
+			}
+			blow(t, geom.Vec2{X: f.at.X - body.Position.X, Z: f.at.Z - body.Position.Z}, h)
+			out.harm, out.unease = out.harm+other, out.unease+u
+			if i == o.target && !f.isStruck && t >= o.readyIn {
+				out.unease += o.strike(f, &body, hands.waits)
+			}
 		}
 		if o.commander != nil && o.shields {
 			toBot, toFoe := body.Position.Sub(*o.commander), foes[o.target].at.Sub(*o.commander)
 			toBot, toFoe = toBot.Normalized(), toFoe.Normalized()
-			unease += 0.15 * (1 - float64(toBot.X*toFoe.X) - float64(toBot.Z*toFoe.Z))
+			out.unease += 0.15 * (1 - float64(toBot.X*toFoe.X) - float64(toBot.Z*toFoe.Z))
 		} else if o.commander != nil {
-			unease += 0.1 * max(0, 2.5-body.Position.Distance(*o.commander))
+			out.unease += 0.1 * max(0, 2.5-body.Position.Distance(*o.commander))
 		}
-		if harm > 40 {
-			return harm, unease
+		if out.harm > 40 {
+			return out
 		}
 	}
 	for t := 0; t < foreseenLater && !body.OnGround && fallen > 1; t++ {
@@ -136,7 +215,7 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 		}
 	}
 	if !body.OnGround && fallen > safeFallHeight { // it does not see where that ends
-		harm += 40
+		out.harm += 40
 	}
 	if o.flees {
 		for i := range foes {
@@ -144,17 +223,58 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 			if f.pace == 0 && !sees(o.view, body.Eyes(), f.at, f.kind) { // cover is better than to be further away
 				continue
 			}
-			unease += 6 * max(0, 1-f.at.Distance(body.Position)/(f.kind.notice+4))
+			out.unease += 6 * max(0, 1-f.at.Distance(body.Position)/(f.kind.notice+4))
 		}
 		if body.InWater(o.view) {
-			unease += 2
+			out.unease += 2
 		}
 	}
-	return harm, unease
+	return out
 }
 
-// meet is one tick with a mob, which goes for the bot.
-func (o *outlook) meet(f *ghost, body *physics.Body, t int, isTarget bool) (harm, unease float64) {
+// getsThrough is the part of a blow that the bot expects to get from the front, so many ticks after it has raised its shield.
+// The ticks are not exact, so sooner is better, and it does not give up the shield just before it blocks.
+func getsThrough(raised int) float64 {
+	if raised <= raisingTicks {
+		return 1 - 0.02*float64(raised)
+	}
+	return max(0, 1-float64(raised-raisingTicks)/(raisedSooner+1))
+}
+
+// slowedDown are the keys of who holds up a shield.
+func slowedDown(keys physics.Keys) physics.Keys {
+	keys.Direction = geom.Vec2{X: keys.Direction.X * behindShield, Z: keys.Direction.Z * behindShield}
+	keys.Sprint = false
+	return keys
+}
+
+// hitsIn is whether the blow comes in that tick.
+func (o *outlook) hitsIn(t int, foes []ghost, body *physics.Body) bool {
+	return o.target >= 0 && t >= o.readyIn && !foes[o.target].isStruck &&
+		distanceToBody(body.Eyes(), foes[o.target].at, foes[o.target].kind) <= swordReach
+}
+
+// strike the mob when it is near enough, which throws it back. It returns what the bot does not like when it does not.
+func (o *outlook) strike(f *ghost, body *physics.Body, waits bool) (unease float64) {
+	way := body.Position.Sub(f.at)
+	if far := distanceToBody(body.Eyes(), f.at, f.kind) - swordReach; far > 0 {
+		if o.hasShield {
+			return farBehindShield * (far + 0.1)
+		}
+		return farFromTarget * (far + 0.1)
+	}
+	if waits {
+		return blowWaits + blowWaitsMore*float64(o.heldBack)
+	}
+	if across := math.Hypot(way.X, way.Z); across > 0 {
+		f.isStruck = true
+		f.at.X, f.at.Z = f.at.X-way.X/across*knockedBack, f.at.Z-way.Z/across*knockedBack
+	}
+	return 0
+}
+
+// meet is one tick with a mob, which goes for the bot. What it does to the bot, and what the bot loses by being where it is.
+func (o *outlook) meet(f *ghost, body *physics.Body, t int) (harm, touches, unease float64) {
 	way := body.Position.Sub(f.at)
 	distance, across := way.Size(), math.Hypot(way.X, way.Z)
 	if apart := across - f.kind.width/2 - geom.PlayerRadius; !f.isSwell && apart > 0 {
@@ -164,7 +284,7 @@ func (o *outlook) meet(f *ghost, body *physics.Body, t int, isTarget bool) (harm
 	gap := max(math.Abs(way.X), math.Abs(way.Z)) - f.kind.width/2 - geom.PlayerRadius
 	isLevel := way.Y < f.kind.height && way.Y > -geom.PlayerHeight
 	if gap < -0.1 && isLevel { // through its body, where it pushes the bot back
-		harm += 1
+		touches = 1
 	}
 	switch {
 	case f.kind.explodes:
@@ -181,13 +301,17 @@ func (o *outlook) meet(f *ghost, body *physics.Body, t int, isTarget bool) (harm
 	case f.kind.shoots:
 		// It draws its bow behind a wall too, but shoots only when it sees the bot. [RangedBowAttackGoal.tick]
 		// It aims at where the bot is then, and takes no account of where the bot goes.
-		if t == f.shootsIn && sees(o.view, body.Eyes(), f.at, f.kind) {
-			f.aim, f.arrives = body.Position, t+int(distance/arrowSpeed)
+		if 0 <= f.shootsIn && f.shootsIn <= t {
+			if sees(o.view, body.Eyes(), f.at, f.kind) {
+				f.aim, f.arrives, f.shootsIn = body.Position, max(1, t+int(distance/arrowSpeed)), -1
+			} else if f.isSeen && t == f.shootsIn { // the bot may not be behind that in time
+				harm += f.kind.damage * o.hitsAnyway(distance)
+			}
 		}
 		if t == f.arrives && t > 0 {
 			line := geom.Vec2{X: f.aim.X - f.at.X, Z: f.aim.Z - f.at.Z}.Normalized()
 			beside := math.Abs((body.Position.X-f.aim.X)*line.Z - (body.Position.Z-f.aim.Z)*line.X)
-			harm += f.kind.damage * max(0, 1-beside/arrowMisses)
+			harm += f.kind.damage * max(o.hitsAnyway(distance), 1-beside/arrowMisses)
 		}
 	case gap < clawReach && isLevel:
 		if !f.hits { // the first one comes at once
@@ -198,42 +322,73 @@ func (o *outlook) meet(f *ghost, body *physics.Body, t int, isTarget bool) (harm
 	default:
 		unease += 0.05 * f.kind.damage * max(0, clawReach+1-gap)
 	}
-	if isTarget && !f.isStruck && t >= o.readyIn {
-		if far := distanceToBody(body.Eyes(), f.at, f.kind) - swordReach; far > 0 {
-			unease += 0.3 * (far + 0.1)
-		} else if across > 0 {
-			f.isStruck = true
-			f.at.X, f.at.Z = f.at.X-way.X/across*knockedBack, f.at.Z-way.Z/across*knockedBack
-		}
+	return harm, touches, unease
+}
+
+// hitsAnyway is the part of the arrows from there that the bot does not get away from although it thinks so. Without a shield
+// it cannot do anything about them, so they do not count.
+func (o *outlook) hitsAnyway(distance float64) float64 {
+	if !o.hasShield {
+		return 0
 	}
-	return harm, unease
+	return hitsAnyway * max(0, 1-distance/dodgesFrom)
 }
 
-// hitsNow is whether it goes through the body in this tick.
-func (a arrow) hitsNow(body geom.Box) bool {
-	return body.Expand(arrowWidth, arrowWidth, arrowWidth).Hits(a.at, a.velocity) &&
-		a.at.Distance(geom.Vec{X: body.MiddleX(), Y: (body.MinY + body.MaxY) / 2, Z: body.MiddleZ()}) <= a.velocity.Size()+1
+// hitsNow is whether it goes through the body in this tick, or has done that in the last ones, when it can come so late.
+func (a arrow) hitsNow(body geom.Box, late int) bool {
+	back := float64(min(late, a.age))
+	from := a.at.Sub(a.velocity.Mul(back))
+	return body.Expand(arrowWidth, arrowWidth, arrowWidth).Hits(from, a.velocity) &&
+		from.Distance(geom.Vec{X: body.MiddleX(), Y: (body.MinY + body.MaxY) / 2, Z: body.MiddleZ()}) <= (back+1)*a.velocity.Size()+1
 }
 
-// bestStep in a straight line, with what it costs.
-func (o *outlook) bestStep(body physics.Body, sprints bool) (best press, harm, unease float64) {
-	least := math.Inf(1)
-	for i, way := range around {
-		keys := physics.Keys{Direction: way, Sprint: sprints && i > 0}
+// bestStep in a straight line, with what it costs. Every is how many of the directions it leaves out.
+func (o *outlook) bestStep(body physics.Body, sprints bool, hands stance, every int) (best press, least outcome) {
+	least.unease = math.Inf(1)
+	for i := 0; i < len(around); i++ {
+		if i > 0 && (i-1)%every != 0 {
+			continue
+		}
+		keys := physics.Keys{Direction: around[i], Sprint: sprints && i > 0}
 		next := func(body *physics.Body) physics.Keys {
 			keys := keys
 			keys.Jump = body.InWater(o.view)
 			return keys
 		}
-		h, u := o.cost(body, next)
+		cost := o.cost(body, next, hands)
 		if i > 0 {
-			u += aStep
+			cost.unease += aStep
 		}
-		if h+u < least {
-			best, harm, unease, least = next, h, u, h+u
+		if cost.sum() < least.sum() {
+			best, least = next, cost
 		}
 	}
-	return best, harm, unease
+	return best, least
+}
+
+// stances with the shield up that are worth a thought, when this is what comes with the shield down: from now on, or so late
+// that it just blocks that. Until then the bot goes on as if it had none. Nothing when a shield would block nothing.
+func (o *outlook) stances(down outcome) (all []stance) {
+	if !o.hasShield || !down.blockable {
+		return nil
+	}
+	sides, most := []geom.Vec2{down.from}, down.most.Normalized()
+	if most.X*down.from.X+most.Z*down.from.Z < straightAt && most != (geom.Vec2{}) { // between two of them
+		sides = append(sides, most)
+	}
+	begins := []int{0}
+	if late := down.first - raisingTicks - raisedSooner; late > 0 {
+		begins = append(begins, late)
+	}
+	for _, side := range sides {
+		for _, from := range begins {
+			all = append(all, stance{raises: true, from: from, facing: side})
+			if o.target >= 0 {
+				all = append(all, stance{raises: true, from: from, facing: side, waits: true})
+			}
+		}
+	}
+	return all
 }
 
 // ---- what hurts who touches it

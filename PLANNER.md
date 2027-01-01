@@ -22,7 +22,8 @@ A goal gets only what the goals before it do not need.
 - [~] stock: food that fills 60, 32 logs, 64 cobblestone. It fills up logs or stone when half of them are gone
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
-- [ ] shield, bucket, shears, bow and arrows
+- [x] shield, right after the iron pickaxe; a new one when it breaks
+- [ ] bucket, shears, bow and arrows
 - [~] cooked food: cooking is one more way to it, compared by time with hunting
 - [ ] a field with wheat, animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
@@ -298,6 +299,17 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
 - [ ] remembered iron without a known way costs more after each failure
 - [ ] the time to be home, dusk without the way home, is a deadline that each search and each step gets
+- [x] stairs and tunnels go on over a hole: the bot lays the floor, `whyNotLay` in `tunnel.go`. At most 4 blocks wide, because on
+      a bridge nothing is beside it, never over lava or beside water, and only while it lives alone
+- [x] a way that it has walked before, such as its stairs, and that is broken now, it mends when it goes there (`mends` in
+      `places.go`), so that it can go there and back from then on
+- [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
+      with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
+      it does not go again 8. None on a way in an order, and none beside what somebody has built
+- [x] stairs of stair blocks where it often goes under the ground: a goal of the planner, `stairs` before the iron tools, and
+      `stairs.go`. It counts how often it has gone over each step that it has dug itself, and after 14 times, when
+      a stair has paid, it lays one. It leaves the stairs of a player as they are.
+      Only with a table that it carries and with more than half of its stock of stone left
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
       pickaxe before it goes down

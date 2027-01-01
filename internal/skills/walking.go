@@ -52,6 +52,7 @@ type Trip struct {
 	Goals         []geom.Cell // it goes to the one that is the easiest to get to
 	Near          *geom.Vec   // somebody to go to: the bot stops a little before the end, but close to them
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
+	GoesAgain     bool        // it knows the way and will need it again: when it lives alone, it mends and lights it
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
 
@@ -186,7 +187,8 @@ func (t *Trip) once(j *bot.Job) {
 			// Nobody gets there from here on foot, as far as it has seen. A few blocks can be all that is in the way, and
 			// that is nearer than to look at every corner of a cave.
 			t.worked++
-			if getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
+			if t.GoesAgain && mends(j, t.Goals) || t.getToKnownWay(j, start, result.Reached) ||
+				getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
 				t.avoid = nil
 				t.once(j)
 				return
@@ -272,6 +274,30 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 		t.detour -= float64(len(way))
 	}
 	return way, cost
+}
+
+// getToKnownWay digs to where a way begins that the bot has walked before and that leads to the goal, such as its stairs
+// above a cave into which it has fallen. Only for a goal that is too far away to dig there.
+func (t *Trip) getToKnownWay(j *bot.Job, from geom.Cell, reached *path.Reach) bool {
+	if distanceToNearest(from, t.Goals) <= nearTrail {
+		return false
+	}
+	trails, view := placesOf(j.Bot).trailsOf(j.Bot), &j.Bot.Grid.View
+	canWalkTo := map[int]bool{}
+	for _, n := range trails.near(from, nearTrail) {
+		canWalkTo[n] = slices.ContainsFunc(cellsAround(view, trails.points[n], aroundPlace), reached.Has)
+	}
+	route := trails.route(from, t.Goals[0], closedEnds{first: canWalkTo})
+	if len(route) == 0 {
+		return false
+	}
+	begin := trails.points[route[0]]
+	query := path.Query{Goals: cellsAround(view, begin, aroundPlace), Return: t.Return, MaxCells: cellsToWorkIn}
+	if len(query.Goals) == 0 || !getOutBy(j, query, priceOfDangers, false, mostExtra+extraPerBlock*from.Distance(begin)) {
+		return false
+	}
+	movingLog.Msg("I am at %v again, from where I know the way to %s", begin, oneOf(t.Goals))
+	return true
 }
 
 func (t *Trip) isGoalLoaded(b *bot.Bot) bool {
@@ -406,6 +432,10 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			}
 		}
 		i++
+		placesOf(j.Bot).wears(j.Bot, s.from, s.to)
+		if t.GoesAgain && s.from != s.to && isAlone(j.Bot) { // in an order it may be the way of a player
+			lightsTheWay(j, digStep{s.from, s.to}, true)
+		}
 	}
 }
 

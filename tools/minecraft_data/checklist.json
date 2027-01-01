@@ -75,6 +75,11 @@
    "test_uses_a_tool_on_a_block"
   ]
  },
+ "item with: blocks_attacks": {
+  "tests": [
+   "test_blocks_arrows_with_its_shield"
+  ]
+ },
  "item with: compostable": {
   "tests": [
    "test_makes_bone_meal_in_a_composter"
