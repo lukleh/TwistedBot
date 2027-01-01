@@ -34,7 +34,9 @@ def held(arena, item, rest=""):
 
 
 def test_shears_a_sheep(bot, arena, commander):
-    """It takes the wool, and the sheep is alive. A sheared one and a lamb get no click."""
+    """It takes the wool, and the sheep is alive. A sheared one and a lamb get no click. On stone: a sheep that eats
+    grass has its wool again at once."""
+    arena(f"fill ~-20 {FLOOR - 1} -20 ~20 {FLOOR - 1} 20 stone")
     summon(arena, "sheep", 6.5, 3.5, Color="14b")
     arena(f"give {BOT} shears")
     ask(commander, "debug animal shear sheep")
