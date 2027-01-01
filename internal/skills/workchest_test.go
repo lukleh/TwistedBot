@@ -1,7 +1,9 @@
 package skills
 
 import (
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -33,6 +35,32 @@ func TestWhereItPutsThingsAway(t *testing.T) {
 		l.isTooFull, l.chests, l.hasRubble = true, c.chests, c.hasRubble
 		if got := textsOf(l.plan("order")); len(got) == 0 || got[len(got)-1] != c.wants {
 			t.Errorf("%s: %q", c.what, got)
+		}
+	}
+}
+
+// Between walls it cannot throw away the stone. Then it goes to a chest, also to one far away, or does something else.
+func TestWhatItDoesWithStoneThatItCannotThrowAway(t *testing.T) {
+	const stone = "throw away earth and stone"
+	for _, c := range []struct {
+		what   string
+		chests chestWays
+		wants  string
+	}{
+		{"a chest far away", chestWays{hasRoom: true, toRoom: 2000}, "put away"},
+		{"no chest has room", chestWays{}, "get more "}, // whatever is next
+	} {
+		l := newLife(t, itemCounts{"oak_planks": 8, "crafting_table": 1})
+		l.livesAt(2000)
+		l.isAtHome = false
+		l.hasInChest(nil)
+		l.isTooFull, l.chests, l.hasRubble = true, c.chests, true
+		if got := nextOf(l.plan("order", "stock")); got != stone {
+			t.Errorf("%s: %q", c.what, got)
+		}
+		l.refused = map[string]bool{stone: true}
+		if got := nextOf(l.plan("order", "stock")); !strings.HasPrefix(got, c.wants) {
+			t.Errorf("%s: %q when that is refused", c.what, got)
 		}
 	}
 }
@@ -156,6 +184,32 @@ func TestThrowsStoneAwayOnlyWhenThereIsAWholeStack(t *testing.T) {
 		if f := factsOf(y.Bot); f.hasRubble {
 			t.Errorf("%s: it does the same again", c.name)
 		}
+	}
+}
+
+// In a shaft it had 309 stones back two seconds after it had thrown them away.
+func TestThrowsNothingAwayThatComesBack(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		free   int // cells from the bot to the one side
+		throws bool
+	}{
+		{"walls all around", 0, false}, {"a cell beside it", 1, false}, {"a tunnel", 4, true},
+	} {
+		y := withBag(t, fullBag)
+		testworld.Fill(y.Grid, origin.Offset(-6, 0, -6), origin.Offset(6, 3, 6), "stone")
+		testworld.Fill(y.Grid, origin, origin.Offset(c.free, 1, 0), "air")
+		y.wants(c.name+": a full bag", freeSlots(y.Bot), 0)
+		before := maps.Clone(y.Inventory.Counts())
+		y.Jobs.Give(alone())
+		y.ticks(1)
+		y.wants(c.name+": makes room", makeRoom(y.Bot) != nil || freeSlots(y.Bot) > 0, c.throws)
+		var want routine.Reason
+		if !c.throws {
+			want = routine.Blocked
+		}
+		y.wants(c.name, y.ends(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, 600).Reason, want)
+		y.wants(c.name+": still has all", maps.Equal(before, y.Inventory.Counts()), !c.throws)
 	}
 }
 
