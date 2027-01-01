@@ -305,7 +305,7 @@ func fights(t *testing.T, place, item string, health float64, worlds, ticks int,
 	return lost, killed, blows
 }
 
-// It goes for the creeper, hits it from where that does not swell yet, and steps back while the blow throws it away. So it
+// It goes for the creeper, hits it as soon as it can, and steps back while the blow throws it away. So it
 // needs no room behind it. Before, it ran twice first, and lost 7 health in each tunnel.
 func TestKillsACreeperAnywhere(t *testing.T) {
 	const worlds = 12

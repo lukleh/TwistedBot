@@ -166,9 +166,15 @@ func (c *combat) whoCanCome(foes []foe) []foe {
 
 // firstToHit: a mob goes for who has hit it. So each one that is near the commander gets a blow first, and after that
 // the bot kills them one after another. A creeper stays with the commander, so the nearest one to them is thrown back.
+// Otherwise a creeper in reach goes before who is nearer: a zombie takes 3 health, and while the bot hits that one it swells.
 func (c *combat) firstToHit(foes []foe) foe {
 	b := c.j.Bot
 	first, least := foes[0], math.Inf(1)
+	if i := slices.IndexFunc(foes, func(f foe) bool {
+		return f.kind.explodes && distanceBetween(b.Body.Eyes(), f.Entity, f.kind) <= swordReach
+	}); i > 0 {
+		first = foes[i]
+	}
 	for i, f := range foes {
 		if !isNearCommander(b, f.Entity) || c.isAngry(f) {
 			continue
@@ -359,7 +365,11 @@ func (c *combat) goTo(target foe) bool {
 		return true
 	}
 	c.place, c.lookAgain = here.cell, b.Ticks+lookAgainTicks
-	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: []geom.Cell{goal}, For: "to hit " + target.Name}
+	goals := []geom.Cell{goal} // or beside it: one that presses itself against a fence is hit over that
+	for _, side := range [...]geom.Cell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+		goals = append(goals, goal.Offset(side.X, 0, side.Z))
+	}
+	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: goals, For: "to hit " + target.Name}
 	c.search = routine.Compute(c.j.Routine, func(ctx context.Context) []geom.Cell { return path.Find(ctx, view, query).Way })
 	return true
 }

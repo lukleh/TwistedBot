@@ -49,7 +49,7 @@ type mobKind struct {
 	canFight      bool
 	isNeutral     bool // until somebody hits it, or in the light
 	shoots        bool
-	explodes      bool // the bot hits it from where it does not swell yet, and steps back after each blow
+	explodes      bool // the bot steps back after each blow
 	followsFar    bool // the bot has to go on when it is further away than it would notice it
 }
 

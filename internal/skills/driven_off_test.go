@@ -102,6 +102,18 @@ func TestLeavesACreeperToWhichThereIsNoWay(t *testing.T) {
 	}
 }
 
+// It presses itself against the other side of a fence, where its body is over the cell of the fence too. The bot found no way
+// there, ran, came back to its work and ran again.
+func TestHitsACreeperOverAFence(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 2, Y: 1, Z: -70}, geom.Cell{X: 2, Y: 1, Z: 70}, "oak_fence[north=true,south=true]")
+	f.mob(20, "creeper", 2.93, 3.5)
+	if f.run(40); len(f.attacks) == 0 {
+		t.Error("no blow from", f.Body.Position)
+	}
+}
+
 // It swells already, right beside the bot, which has nowhere to go. A blow throws it out of there.
 func TestHitsACreeperThatSwellsBesideIt(t *testing.T) {
 	f := newField(t)
@@ -111,6 +123,23 @@ func TestHitsACreeperThatSwellsBesideIt(t *testing.T) {
 	f.run(10)
 	if len(f.attacks) != 1 {
 		t.Error(f.attacks, f.Body.Position)
+	}
+}
+
+// The zombie is nearer, but it takes 3 health and the creeper all. While the bot hit only the zombie, the creeper swelled.
+func TestHitsTheCreeperBeforeTheZombieBesideIt(t *testing.T) {
+	for _, x := range []float64{3.3, 5.5} { // in reach, and not
+		f := newField(t)
+		f.has(bot.FirstRowSlot, "iron_sword")
+		f.mob(20, "zombie", -1.2, 0.5)
+		f.mob(21, "creeper", x, 0.5)
+		first := 21
+		if x > 4 {
+			first = 20
+		}
+		if f.run(5); len(f.attacks) == 0 || f.attacks[0] != first {
+			t.Errorf("%.1f: %v", x, f.attacks)
+		}
 	}
 }
 

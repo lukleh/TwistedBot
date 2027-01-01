@@ -130,8 +130,8 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 	if isAtCommander && !(canStepBack && isFit) {
 		return chance{why: "for a creeper it needs a weapon, room and health"}
 	}
-	// A blow throws a creeper further than it swells, so the bot goes for it. That needs no room behind it: each blow makes
-	// some. Without a weapon or health it runs, but not into a corner, where the creeper would explode beside it.
+	// A blow throws a creeper back, and that gives the bot time to step away. So it goes for it, and needs no room behind it:
+	// each blow makes some. Without a weapon or health it runs, but not into a corner, where the creeper would explode beside it.
 	isCornered := false
 	for _, f := range creepers {
 		switch {
