@@ -154,7 +154,7 @@ func nearest(b *bot.Bot, kind string, is func(*landmark) bool) (best *landmark, 
 	return best, ticks, ok
 }
 
-// thingsOf the kind that are not too far, and not those to which there was no way.
+// thingsOf the kind that are not too far, and not those to which there was no way or around which the bot has died.
 func thingsOf(b *bot.Bot, kind string) (out []*landmark) {
 	places := placesOf(b)
 	for _, t := range places.all() {
@@ -162,7 +162,8 @@ func thingsOf(b *bot.Bot, kind string) (out []*landmark) {
 			t.Cell.Vec().Distance(b.Body.Position)*ticksWayHome > mostTicksHome {
 			continue
 		}
-		if places.see(b, t); places.things[t.knownPlace] == t && !t.isLeftOut(b) {
+		if places.see(b, t); places.things[t.knownPlace] == t && !t.isLeftOut(b) &&
+			!(t.isOwn && leavesOut(b, "my "+kind+" at "+t.Cell.String(), t.Cell)) {
 			out = append(out, t)
 		}
 	}

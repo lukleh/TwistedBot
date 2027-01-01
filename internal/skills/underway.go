@@ -118,14 +118,14 @@ func isBusyAt(b *bot.Bot, cell geom.Cell) bool {
 // hasToStay is whether something goes on only as long as the bot is near.
 func hasToStay(b *bot.Bot) bool {
 	return slices.ContainsFunc(underWayOf(b).all, func(s *started) bool {
-		return s.dimension == b.Dimension.Name && s.isNear(b) && s.ready > b.GameTime
+		return s.dimension == b.Dimension.Name && s.isNear(b) && s.ready > b.GameTime && !s.isLeftOut(b)
 	})
 }
 
 // arrivals are what the planner can count on, in this dimension.
 func arrivals(b *bot.Bot) (out []arriving) {
 	for _, s := range underWayOf(b).all {
-		if s.dimension != b.Dimension.Name {
+		if s.dimension != b.Dimension.Name || s.isLeftOut(b) {
 			continue
 		}
 		way, gives := ticksToWalk(b, s.cell), slices.Clone(s.gives)

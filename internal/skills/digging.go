@@ -220,6 +220,7 @@ func digAt(j *bot.Job, with *inHand, cell geom.Cell, point geom.Vec, mayGoOn fun
 			game.Dig(protocol.DigAbort, cell, face, b.NextSequence())
 		}
 	}()
+	b.Breaks(cell)
 	game.Dig(protocol.DigStart, cell, face, b.NextSequence())
 	game.Punch()
 	if ticks > 0 {

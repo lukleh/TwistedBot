@@ -203,6 +203,20 @@ func TestRemembersItsTrailWhileItWalks(t *testing.T) {
 	}
 }
 
+// While it runs it jumps, and then it is on the ground in one of twelve ticks.
+func TestRemembersItsTrailWheneverItBeginsToRun(t *testing.T) {
+	for phase := range lookEvery {
+		q := startWithMemory(t, testworld.New(5, "stone"), cellAt(0, 1, 0))
+		q.Ticks += phase
+		q.Status.Food = healsFrom // or it does not run
+		q.wants(q.ends(bot.Order{Skill: "run", Title: "run", Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{cellAt(70, 1, 0)}}).Go(j) }}, 3000), "")
+		trail, here := placesOf(q.Bot).trailsOf(q.Bot), standsOn(q.Bot).cell
+		if route := trail.route(here, cellAt(0, 1, 0), closedEnds{}); len(route) < 5 {
+			t.Error(phase, here, route, trail.points)
+		}
+	}
+}
+
 func TestRemembersWhereItDiedOnlyWithThings(t *testing.T) {
 	q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
 	known := placesOf(q.Bot)
@@ -255,6 +269,7 @@ func somePlaces() *places {
 	burning.dimension = "overworld"
 	p.underWay = underWay{all: []*started{burning}, last: 8000}
 	p.losses = []*loss{{knownPlace{"overworld", cellAt(343, -42, -744)}, 1200, 1, 2}}
+	p.deaths = []death{{knownPlace{"overworld", cellAt(343, -42, -744)}, 7500}}
 	return p
 }
 
@@ -286,6 +301,9 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	}
 	if len(after.losses) != 1 || *after.losses[0] != *before.losses[0] {
 		t.Error("its things are forgotten", after.losses)
+	}
+	if !slices.Equal(after.deaths, before.deaths) {
+		t.Error("where it has died is forgotten", after.deaths)
 	}
 	route := after.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})
 	if len(route) < 3 || !slices.Equal(route, before.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})) {

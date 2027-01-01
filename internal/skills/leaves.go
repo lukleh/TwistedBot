@@ -270,7 +270,7 @@ func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool, mos
 			leavesLog.Msg("I cannot get out of here: %v after %d cells", found.Outcome, found.Reached.Len())
 			break
 		}
-		if found.Cost > most {
+		if found.Cost-perilsOf(b, view).priceOf(found.Way) > most { // it is no longer because the bot has died there
 			break
 		}
 		if !isAt(b, here.cell) {

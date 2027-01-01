@@ -27,6 +27,7 @@ type trails struct {
 	squares map[[2]int][]int // numbers of the points by where they are, to find those near a place
 	here    int              // number of the last point, plus one; 0 when what comes next is not reached from it on foot
 	last    geom.Cell        // where the bot was when it looked
+	perils  perils           // that a route rather goes around
 }
 
 func squareOf(c geom.Cell) [2]int {
@@ -105,7 +106,8 @@ func (t *trails) forget(a, b int) {
 // closedEnds are points that the bot cannot get to from where it is, and those from which it cannot get to the goal.
 type closedEnds struct{ first, last map[int]bool }
 
-// route has the numbers of the points on the shortest known way, nil when there is none. It leaves the trail as near to
+// route has the numbers of the points on the shortest known way, nil when there is none. Where the bot has died it counts
+// as longer. It leaves the trail as near to
 // the goal as it can.
 func (t *trails) route(start, goal geom.Cell, closed closedEnds) []int {
 	const nowhere = -1
@@ -144,7 +146,11 @@ func (t *trails) route(start, goal geom.Cell, closed closedEnds) []int {
 			waiting.push(length+more, visit{atGoal, now.point})
 		}
 		for _, n := range t.links[now.point] {
-			waiting.push(length+t.points[now.point].Distance(t.points[n]), visit{n, now.point})
+			way := t.points[now.point].Distance(t.points[n])
+			if t.perils.has(t.points[n]) {
+				way *= 1 + costOfPeril
+			}
+			waiting.push(length+way, visit{n, now.point})
 		}
 	}
 }
