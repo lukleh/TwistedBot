@@ -86,7 +86,20 @@ func (j *Job) Say(lines ...string) { j.Bot.Chat.Say(lines...) }
 
 // LookAfterItself does what the bot needs, whatever it is doing: before every way and while it has nothing to do. What
 // cannot be done now is tried again later. It does not end the job.
+//
+// A danger that came meanwhile can have hurt the bot, so then it asks again: once it was hit while it opened the hut in
+// which it had got well, and went on with 7 health.
 func (j *Job) LookAfterItself() {
+	for {
+		interruptions := j.Interruptions
+		j.meetNeeds()
+		if j.busyWithItself || j.Interruptions == interruptions {
+			return
+		}
+	}
+}
+
+func (j *Job) meetNeeds() {
 	wasBusy := j.busyWithItself // because of another need, and that can make the bot walk somewhere
 	for _, n := range j.Bot.needs {
 		if wasBusy && !n.stays || n.unmetUntil > j.Bot.Ticks {
