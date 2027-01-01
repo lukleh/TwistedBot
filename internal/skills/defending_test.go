@@ -807,6 +807,32 @@ func TestLeavesOneThatItCannotGetTo(t *testing.T) {
 	}
 }
 
+// In a log of a night a creeper was behind the bot for 27 ticks, as near as 0.7 blocks, and the bot ran on without a blow. Its
+// feet go on while it hits. It does not stop for that, and hits a second one too that is not the nearest.
+func TestHitsWhoIsBesideItsWay(t *testing.T) {
+	for _, names := range [][]string{{"creeper"}, {"zombie"}, {"zombie", "creeper"}} {
+		f := newField(t)
+		f.has(bot.FirstRowSlot, "iron_sword")
+		f.Status.Health = 6
+		var mobs []*bot.Entity
+		for i, name := range names {
+			mobs = append(mobs, f.mob(20+i, name, -4.5, 0.5+float64(i)))
+		}
+		f.run(15)
+		for i, e := range mobs {
+			f.put(e, f.Body.Position.Offset(-1.9-0.3*float64(i), 0, 0))
+		}
+		at, last := f.Body.Position, mobs[len(mobs)-1].ID
+		f.run(3)
+		if !slices.Equal(f.attacks, []int{last}) {
+			t.Error(names, "it has hit", f.attacks)
+		}
+		if f.run(7); f.Body.Position.Distance(at) < 1.5 {
+			t.Error(names, "it has only got to", f.Body.Position, "from", at)
+		}
+	}
+}
+
 // An archer on a pillar, without a bow. In a log of a night the bot took one step to it and one back in turns, for a minute, and
 // lost 16 health. It remembers that there is no way, and goes behind the wall.
 func TestTakesCoverFromAnArcherThatItCannotGetTo(t *testing.T) {

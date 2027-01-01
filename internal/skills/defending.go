@@ -433,9 +433,10 @@ func (c *combat) flee(foes []foe) {
 	if c.run != nil {
 		c.openDoor()
 	}
+	near, isNear := inReach(b, foes)
 	target := -1
-	if canBlock(b) && c.wouldHitBack(foes[0]) {
-		target = foes[0].ID
+	if canBlock(b) && isNear && b.Ticks-c.d.lastBlow >= max(bestWeapon(itemsCarried(b)).ticks, mobCooldown) {
+		target = near.ID
 	}
 	if !c.getsAway() && c.hasTimeToShoot(foes) {
 		c.shot = c.findShot(foes[0], foes)
@@ -443,7 +444,7 @@ func (c *combat) flee(foes []foe) {
 	keys := c.footwork(foes, target, 0, true)
 	if target >= 0 && c.hands.waits {
 		c.heldBack++
-	} else if c.hitsBack(foes[0], keys) {
+	} else if isNear && c.hitsBack(near, keys) {
 		return
 	}
 	if c.run != nil && !c.run.isAtEnd() {
@@ -501,27 +502,27 @@ func (c *combat) withOthers(foes []foe) []foe {
 	return all
 }
 
-// wouldHitBack in this tick, if it does not get away.
-func (c *combat) wouldHitBack(f foe) bool {
-	b := c.j.Bot
-	return (!c.isUnderWay || c.d.of(f.Entity).hasHitUntil > b.Ticks) && isInReach(b, f.Entity, f.kind) &&
-		b.Ticks-c.d.lastBlow >= max(bestWeapon(itemsCarried(b)).ticks, mobCooldown)
+// inReach is the nearest one that the bot can hit from where it is, or a creeper.
+func inReach(b *bot.Bot, foes []foe) (near foe, ok bool) {
+	for _, f := range foes {
+		if (!ok || f.kind.explodes && !near.kind.explodes) && isInReach(b, f.Entity, f.kind) {
+			near, ok = f, true
+		}
+	}
+	return near, ok
 }
 
-// hitsBack who is beside the bot when it does not get away from them: it has nowhere to go, its way leads past them, or
-// they have hit it already. It steps aside meanwhile.
+// hitsBack who is beside the bot. Its feet do what they would do anyway: a blow costs nothing, and throws back who is after
+// it. When it does not get away it looks at them also until the next blow has its strength.
 func (c *combat) hitsBack(f foe, keys physics.Keys) bool {
 	b := c.j.Bot
-	if c.isUnderWay && c.d.of(f.Entity).hasHitUntil <= b.Ticks || !isInReach(b, f.Entity, f.kind) {
-		return false
-	}
 	arm := takeWeapon(c.j, nil)
 	isReady := b.Ticks-c.d.lastBlow >= max(arm.ticks, mobCooldown)
 	if !isReady && c.isUnderWay {
 		return false
 	}
 	b.LookAt(chestOf(b, f.Entity, f.kind))
-	c.noted.step, c.noted.target = "hit back, it does not get away from it", f.ID
+	c.noted.step, c.noted.target = "hit back who is beside it", f.ID
 	if isReady {
 		c.hands, c.heldBack = stance{}, 0
 	}
