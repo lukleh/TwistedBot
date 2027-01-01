@@ -66,6 +66,8 @@ func TestStaysInItsHutWhereItCannotDigDown(t *testing.T) {
 			fill(w, -32, -6, -32, 31, -3, 31, "air")
 			fill(w, -32, -2, -32, 31, -2, 31, "gravel")
 		}, isInside: facts.canDig},
+		"sand on the earth":    {change: func(w *grid.Grid) { fill(w, -32, 0, -32, 31, 0, 31, "sand") }, isInside: facts.canDig},
+		"gravel on the earth":  {change: func(w *grid.Grid) { fill(w, -32, -1, -32, 31, 0, 31, "gravel") }, isInside: facts.canDig},
 		"on somebody's cellar": {change: func(w *grid.Grid) { fill(w, -32, -2, -32, 31, -2, 31, "stone_bricks") }, isInside: facts.canDig},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -112,6 +114,63 @@ func TestStaysClosedInWhenItSeesTooLateThatItGetsNoDeeper(t *testing.T) {
 	a.wants("planks", a.held("oak_planks"), 10)
 }
 
+// hides the ground below the meadow. What a block has hidden, the bot sees when that is gone, and only what is right beside.
+type hidden struct{ world, truth *grid.Grid }
+
+func (h hidden) ColumnReplaced(grid.Column) {}
+
+func (h hidden) BlockChanged(cell geom.Cell) {
+	if !h.world.At(cell).IsAir {
+		return
+	}
+	for _, side := range normals {
+		if beside := cell.Add(side); h.world.At(beside) == blocks.Unseen {
+			h.world.Change(beside, h.truth.At(beside).ID)
+		}
+	}
+}
+
+func hideTheGround(change func(w *grid.Grid)) *grid.Grid {
+	world, truth := meadow(), meadow()
+	change(world)
+	change(truth)
+	for x := -12; x <= 12; x++ {
+		for y := -14; y < 0; y++ {
+			for z := -12; z <= 12; z++ {
+				world.Change(cellAt(x, y, z), blocks.UnseenID)
+			}
+		}
+	}
+	world.Observe(hidden{world, truth})
+	return world
+}
+
+// Lava or a high cave under two or three blocks of earth: before it digs away the second block on which it stands, it looks
+// beside that what is below. Then it stays where it is, also later in the night, and has its blocks again in the morning.
+func TestLooksWhatIsBelowBeforeItDigsDown(t *testing.T) {
+	for what, s := range map[string]struct {
+		change func(w *grid.Grid)
+		feet   int
+	}{
+		"earth":                  {func(*grid.Grid) {}, -2},
+		"lava under two blocks":  {func(w *grid.Grid) { fill(w, -12, -3, -12, 12, -2, 12, "lava") }, 0},
+		"water under two blocks": {func(w *grid.Grid) { fill(w, -12, -3, -12, 12, -2, 12, "water") }, 0},
+		"cave under two blocks":  {func(w *grid.Grid) { fill(w, -12, -12, -12, 12, -2, 12, "air") }, 0},
+		"cave under three":       {func(w *grid.Grid) { fill(w, -12, -12, -12, 12, -3, 12, "air") }, -1},
+	} {
+		t.Run(what, func(t *testing.T) {
+			a := onMeadow(t, hideTheGround(s.change), map[string]int{"oak_planks": 14})
+			a.work("dig", 100, facts.canDig, func() bool { return true })
+			a.Jobs.Give(Live())
+			a.until(13000, 16500)
+			a.wants("feet", feetOf(a.Bot).Y, s.feet)
+			a.until(lightTicks, lightTicks+1500)
+			a.wants("under the ground by day", isUnderGround(&a.Grid.View, feetOf(a.Bot)), false)
+			a.wants("planks", a.held("oak_planks"), 14)
+		})
+	}
+}
+
 // The home of the bot does not get a hole in its floor or before its door.
 func TestDoesNotDigDownInItsHome(t *testing.T) {
 	a := livesAtHome(t)
@@ -144,7 +203,7 @@ func TestComesOutOfALargeMine(t *testing.T) {
 
 // Somebody calls it in the middle of the night: it gets out of there for that.
 func TestComesOutForAnOrderAtNight(t *testing.T) {
-	a := onMeadow(t, meadow(), map[string]int{"oak_planks": 10})
+	a := onMeadow(t, hideTheGround(func(*grid.Grid) {}), map[string]int{"oak_planks": 10})
 	a.work("dig", 100, facts.canDig, func() bool { return true })
 	a.Jobs.Give(Live())
 	a.until(13000, 14500)
@@ -156,4 +215,5 @@ func TestComesOutForAnOrderAtNight(t *testing.T) {
 	}})
 	a.until(14500, 16500)
 	a.wants("where it is", standsOn(a.Bot).cell, there)
+	a.wants("planks", a.held("oak_planks"), 10)
 }

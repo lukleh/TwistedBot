@@ -22,10 +22,11 @@ const (
 
 // housing is what the bot knows of its buildings, besides its home, which is one of its places.
 type housing struct {
-	hut        *building // around it, or what is left of one
-	isInUse    bool      // something runs that looks after the hut
-	unfinished *building // the home that it was building
-	lid        *building // the hut from which it has dug down for the night, see cellar.go
+	hut        *building  // around it, or what is left of one
+	isInUse    bool       // something runs that looks after the hut
+	unfinished *building  // the home that it was building
+	lid        *building  // the hut from which it has dug down for the night, see cellar.go
+	badGround  *geom.Cell // where it has looked for that, and there was a cave or lava below
 
 	// meanwhile is what the bot does while it waits for the morning, closed in. It is called again and again in a hut or
 	// room, does one small thing and leaves the bot inside. Nothing by default. When it fails, it is tried again later.

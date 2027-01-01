@@ -163,7 +163,8 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
-      down through the floor of its hut (`internal/skills/cellar.go`), and takes the hut along in the morning. From a room
+      down through the floor of its hut (`internal/skills/cellar.go`), and takes the hut along in the morning. It looks
+      beside it what is below, and stays in the hut where it would not get out again, such as under sand. From a room
       with its bed or from its house it does not do that yet
 - [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"

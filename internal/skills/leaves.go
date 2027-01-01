@@ -189,11 +189,17 @@ type caughtAt struct {
 func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket) }
 
 // getOutOf a place with fewer cells than that, to where there are at least as many.
-func getOutOf(j *bot.Job, size int) bool { return getOutBy(j, path.Query{Out: size}) }
+func getOutOf(j *bot.Job, size int) bool { return getOutBy(j, path.Query{Out: size}, false) }
 
-// getOutBy a way that the query describes, with its Goals or Out.
-func getOutBy(j *bot.Job, q path.Query) bool {
+// getOutBy a way that the query describes, with its Goals or Out. Who lives alone digs through earth and stone, others only
+// where the bot has dug itself in.
+func getOutBy(j *bot.Job, q path.Query, isItsHole bool) bool {
 	b, start := j.Bot, standsOn(j.Bot)
+	digger := func() digger {
+		d := newDigger(b)
+		d.isAlone = d.isAlone || isItsHole
+		return d
+	}
 	last := bot.State[caughtAt](b)
 	if !start.found || last.cell == start.cell && b.Ticks < last.until {
 		return false
@@ -206,7 +212,7 @@ func getOutBy(j *bot.Job, q path.Query) bool {
 		if !here.found {
 			break
 		}
-		d, view := newDigger(b), b.Grid.Freeze()
+		d, view := digger(), b.Grid.Freeze()
 		d.logs = maps.Clone(d.logs)
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result {
 			q.Start, q.Avoid = here.cell, t.avoid
@@ -224,7 +230,7 @@ func getOutBy(j *bot.Job, q path.Query) bool {
 		}
 		leavesLog.Msg("get out from %v to %v, through %s", here.cell, found.Way[len(found.Way)-1], whatIsCut(view, found.Work))
 		failed := routine.Try(func() {
-			t.walkAndWork(j, func() *path.Hands { return newDigger(b).hands(ticks) }, found.Way, found.Work)
+			t.walkAndWork(j, func() *path.Hands { return digger().hands(ticks) }, found.Way, found.Work)
 		})
 		if failed == nil {
 			last.avoid = nil

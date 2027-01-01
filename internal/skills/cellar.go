@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"context"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -17,32 +18,44 @@ import (
 const (
 	mostDown    = 6 // blocks that it digs down at once
 	besideHatch = 2 // blocks around the hut, where it comes up
+	downBelow   = 3 // blocks that it has to go down on flat ground
 )
 
 // goesUnderGround when it is not there yet, from its closed hut. It returns whether the bot is there.
 func goesUnderGround(j *bot.Job) bool {
 	b, h := j.Bot, housingOf(j.Bot)
 	isThere := func() bool { return isUnderGround(&b.Grid.View, feetOf(b)) }
-	if !h.isClosedIn(b) {
+	isBad := h.badGround != nil && h.badGround.Distance(feetOf(b)) <= besideHatch
+	if !h.isClosedIn(b) || isBad {
 		return isThere()
 	}
 	defer j.Doing("dig down from my hut")()
-	hasDug := false
+	top, hasDug := h.hut.plan.inside[0], false
 	failed := routine.Try(func() {
 		for range mostDown {
 			here, ground := lands(j), soilOf(b, &b.Grid.View, "")
 			if ground.isDeepEnough(here) {
 				return
 			}
-			if no := ground.whyNotDeeper(here); !no.isAllowed() {
+			no := ground.whyNotDeeper(here)
+			if no.isAllowed() && !comesUpAgain(j, top) {
+				no = noDig{why: "it would not get out again", at: here}
+			}
+			if !no.isAllowed() {
 				shelterLog.Msg("I do not dig down from %v, because of %s at %v: %v", here, ground.At(no.at).Name, no.at, no)
 				return
 			}
-			floor := here.Offset(0, -1, 0)
-			h.hut.plan = h.hut.plan.deeper(floor) // it is closed all the time
-			digFromHere(j, floor, func() bool { return ground.whyNotDown(floor).isAllowed() })
+			if here.Y+1 < top.Y { // its head is below the walls
+				if !h.digsStair(j, here) {
+					return
+				}
+			} else {
+				if here != top && !h.looksDeeper(j, here) {
+					return
+				}
+				h.digsFloor(j, here)
+			}
 			hasDug = true
-			land(j)
 		}
 	})
 	if failed != nil {
@@ -57,6 +70,110 @@ func goesUnderGround(j *bot.Job) bool {
 		}
 	}
 	return isThere()
+}
+
+// digsFloor away on which the bot stands. It does not see what is below that. Only the first two blocks go like this: as long
+// as the walls of the hut are beside its head it cannot step aside.
+func (h *housing) digsFloor(j *bot.Job, here geom.Cell) {
+	floor := here.Offset(0, -1, 0)
+	h.hut.plan = h.hut.plan.deeper(floor) // it is closed all the time
+	digFromHere(j, floor, func() bool { return soilOf(j.Bot, &j.Bot.Grid.View, "").whyNotDown(floor).isAllowed() })
+	land(j)
+}
+
+// looksDeeper digs a hole beside the bot, as deep as its floor. There it sees what is under that, such as a cave or lava. It
+// returns whether the bot can go down.
+func (h *housing) looksDeeper(j *bot.Job, here geom.Cell) bool {
+	b := j.Bot
+	var last noDig
+sides:
+	for _, side := range stairDirections {
+		hole := here.Add(side).Offset(0, -1, 0)
+		for _, cell := range []geom.Cell{hole.Offset(0, 1, 0), hole} { // it sees the second one when the first has gone
+			whyNot := func() noDig { return h.soilBelow(b).whyNotClear(cell) }
+			if last = whyNot(); !last.isAllowed() {
+				continue sides
+			}
+			h.hut.plan = h.hut.plan.deeper(hole)
+			digFromHere(j, cell, func() bool { return whyNot().isAllowed() })
+		}
+		return h.hasFloor(b, hole)
+	}
+	shelterLog.Msg("I cannot look deeper from %v, because of %s at %v: %v", here, b.Grid.At(last.at).Name, last.at, last)
+	return false
+}
+
+// digsStair one block down, where the bot sees the floor before it steps on it. It returns whether the bot is there.
+func (h *housing) digsStair(j *bot.Job, here geom.Cell) bool {
+	b, last := j.Bot, noDig{}
+	for _, side := range stairDirections {
+		step := digStep{here, here.Add(side).Offset(0, -1, 0)}
+		dug, no := h.soilBelow(b).toDig(step)
+		if last = no; !no.isAllowed() {
+			continue
+		}
+		h.hut.plan = h.hut.plan.deeper(step.to.Offset(0, 1, 0)).deeper(step.to)
+		for _, cell := range dug {
+			digFromHere(j, cell, func() bool { return h.soilBelow(b).whyNotClear(cell).isAllowed() })
+		}
+		if !h.hasFloor(b, step.to) {
+			return false
+		}
+		(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
+		return true
+	}
+	shelterLog.Msg("I go no deeper from %v, because of %s at %v: %v", here, b.Grid.At(last.at).Name, last.at, last)
+	return false
+}
+
+// hasFloor is whether the bot sees a good one there. When not, it does not dig near there any more.
+func (h *housing) hasFloor(b *bot.Bot, cell geom.Cell) bool {
+	ground, under := h.soilBelow(b), cell.Offset(0, -1, 0)
+	no := ground.whyNoFloor(under)
+	if no.isAllowed() && ground.At(under) == blocks.Unseen {
+		no = noDig{why: "the bot does not see it", at: under}
+	}
+	if no.isAllowed() {
+		no = ground.whyUnsafe(cell)
+	}
+	if !no.isAllowed() {
+		h.badGround = &cell
+		shelterLog.Msg("I go no deeper, because of %s at %v: %v", ground.At(no.at).Name, no.at, no)
+	}
+	return no.isAllowed()
+}
+
+// soilBelow the hut, whose blocks count as stone: the bot may dig right beside them.
+func (h *housing) soilBelow(b *bot.Bot) *soil {
+	instead := map[geom.Cell]*blocks.State{}
+	for _, own := range h.hut.blocks {
+		instead[own.cell] = stone
+	}
+	return soilOf(b, b.Grid.With(instead), "")
+}
+
+// comesUpAgain is whether the bot would find a way out from under its hut, by the search that it uses for that in the
+// morning. Sand on the ground around can forbid it to dig there.
+func comesUpAgain(j *bot.Job, top geom.Cell) bool {
+	b, h := j.Bot, housingOf(j.Bot)
+	d, goals, ticks := newDigger(b), besideHut(b, h.hut.plan), ticksToCut(b)
+	bottom := lands(j)
+	var shaft []geom.Cell
+	for bottom.Y > top.Y-downBelow {
+		bottom.Y--
+		shaft = append(shaft, bottom)
+	}
+	view := soilOf(b, b.Grid.Freeze(), "").without(shaft...)
+	return routine.Compute(j.Routine, func(ctx context.Context) path.Result {
+		return d.wayOut(ctx, view, path.Query{Start: bottom, Goals: goals}, ticks)
+	}).Result().Outcome == path.Found
+}
+
+// besideHut are the cells in the open where the bot comes up.
+func besideHut(b *bot.Bot, plan *blueprint) []geom.Cell {
+	return slices.DeleteFunc(cellsAround(&b.Grid.View, plan.inside[0], besideHatch), func(c geom.Cell) bool {
+		return isUnderGround(&b.Grid.View, c) || plan.isInterior(c)
+	})
 }
 
 // deeper is the same building with a cell more in its floor.
@@ -106,8 +223,8 @@ func (s *soil) whyNotDeeper(from geom.Cell) noDig {
 	return noDig{why: "it would not be under the ground there", at: here}
 }
 
-// comeOut from under the hut, and take that along. When it does not get there, the hut stays, and the bot gets out as
-// from any other closed place.
+// comeOut from under the hut, and take that along. The bot has dug itself in there, so it also digs itself out when it has an
+// order. When it does not get there, the hut stays.
 func comeOut(j *bot.Job) {
 	b, h := j.Bot, housingOf(j.Bot)
 	defer j.Doing("come out from under my hut")()
@@ -115,23 +232,22 @@ func comeOut(j *bot.Job) {
 	h.lid, h.hut = nil, lid // from here on it is a hut like any other
 	defer h.use()()
 	isBelow := func(cell geom.Cell) bool { return isUnderGround(&b.Grid.View, cell) }
-	around := func(cell geom.Cell, isBad func(geom.Cell) bool) []geom.Cell {
-		return slices.DeleteFunc(cellsAround(&b.Grid.View, cell, besideHatch), isBad)
-	}
-	top, bottom := lid.plan.inside[0], lid.plan.inside[len(lid.plan.inside)-1]
+	bottom := lid.plan.inside[len(lid.plan.inside)-1]
 	failed := routine.Try(func() {
 		if isBelow(feetOf(b)) { // back to where it has come down; the floor there can be gone, and the trip can also dig a way out
 			if failed := routine.Try(func() {
-				(&Trip{Goals: around(bottom, func(c geom.Cell) bool { return !isBelow(c) })}).Go(j)
+				goals := cellsAround(&b.Grid.View, bottom, besideHatch)
+				(&Trip{Goals: slices.DeleteFunc(goals, func(c geom.Cell) bool { return !isBelow(c) })}).Go(j)
 			}); failed != nil {
 				shelterLog.Msg("not back to %v: %s", bottom, failed.Detail)
 			}
 		}
 		if isBelow(feetOf(b)) {
-			getOutBy(j, path.Query{Goals: around(top, func(c geom.Cell) bool { return isBelow(c) || lid.plan.isInterior(c) })})
+			*bot.State[caughtAt](b) = caughtAt{} // the trip can have tried it here without digging
+			getOutBy(j, path.Query{Goals: besideHut(b, lid.plan)}, true)
 		}
-		if isBelow(feetOf(b)) { // with an order it does not dig so
-			digOut(j)
+		if isBelow(feetOf(b)) {
+			routine.Fail(routine.Blocked, "I do not get up beside it")
 		}
 		openHut(j)
 	})
