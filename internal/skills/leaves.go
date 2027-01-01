@@ -224,13 +224,13 @@ func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket, priceOfDangers) }
 
 // getOutOf a place with fewer cells than that, to where there are at least as many.
 func getOutOf(j *bot.Job, size int, price priceRule) bool {
-	return getOutBy(j, path.Query{Out: size}, price, false)
+	return getOutBy(j, path.Query{Out: size}, price, false, math.Inf(1))
 }
 
 // getOutBy a way that the query describes, with its Goals or Out. The price is that with which the bot walks: what it does
 // not walk to for that does not count. Who lives alone digs through earth and stone, others only where the bot has dug
-// itself in.
-func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool) bool {
+// itself in. A way that costs more than so many blocks it does not take.
+func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool, most float64) bool {
 	b := j.Bot
 	last := bot.State[caughtAt](b)
 	for waited := 0; !standsOn(b).found && waited < mostLandingTicks; waited++ { // the head of a swimmer goes up and down
@@ -270,6 +270,9 @@ func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool) boo
 			leavesLog.Msg("I cannot get out of here: %v after %d cells", found.Outcome, found.Reached.Len())
 			break
 		}
+		if found.Cost > most {
+			break
+		}
 		if !isAt(b, here.cell) {
 			j.Tick()
 			continue
@@ -292,6 +295,9 @@ func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool) boo
 		j.Tick() // whatever is wrong, the world can be another one then
 	}
 	if isAt(b, start.cell) {
+		if !math.IsInf(most, 1) { // there can be a dearer one, or one to somewhere else
+			return false
+		}
 		last.cell, last.until = start.cell, b.Ticks+caughtAnewTicks
 		return false
 	}
