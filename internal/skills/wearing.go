@@ -33,6 +33,16 @@ func worthOfArmor(item protocol.Stack, piece string) int {
 	return slices.Index(armorMaterials, material) + 1
 }
 
+// wearsIron is whether all it wears is of iron or better.
+func wearsIron(b *bot.Bot) bool {
+	for i, piece := range armorPieces {
+		if worthOfArmor(b.Inventory.Slots[firstArmorSlot+i], piece) <= slices.Index(armorMaterials, "iron") {
+			return false
+		}
+	}
+	return true
+}
+
 // betterArmor is something better than what the bot wears: the slot where it is, and the one to wear it.
 func betterArmor(v *bot.Inventory) (slot, wornSlot int, ok bool) {
 	for i, piece := range armorPieces {
