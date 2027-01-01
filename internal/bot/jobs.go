@@ -124,6 +124,16 @@ func (j *Job) OnlyStaying() (done func()) {
 	return func() { j.busyWithItself = before }
 }
 
+// AtWork until the returned function is called: a need does here what the bot also does without one, so all needs are met.
+func (j *Job) AtWork() (done func()) {
+	before := j.busyWithItself
+	j.busyWithItself = false
+	return func() { j.busyWithItself = before }
+}
+
+// IsAtWork is whether the bot does what it was told or has chosen, and not what a need or an alarm wants.
+func (j *Job) IsAtWork() bool { return !j.busyWithItself && !j.isUrgent }
+
 type need struct {
 	name       string
 	stays      bool

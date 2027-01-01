@@ -113,7 +113,12 @@ func sleep(j *bot.Job) {
 	}
 	place(j, item, cell)
 	h.placedBed = &placedThing{b.Dimension.Name, cell}
-	sleepIn(j, cell)
+	for _, side := range sidesOfCell {
+		if head := cell.Add(side); sideName(side) == b.Grid.At(cell).Property("facing") {
+			placesOf(b).hasPlaced(b, head)
+		}
+	}
+	sleepIn(j, cell, nil)
 }
 
 // bedsNear are the heads of the nearest ones in which nobody lies.
@@ -144,13 +149,14 @@ func bedsNear(j *bot.Job) []geom.Cell {
 // trySleepIn says also whether it is useless to try another bed now.
 func trySleepIn(j *bot.Job, cell geom.Cell) (failed *routine.Failed, isUseless bool) {
 	j.Bot.Status.Overlay = ""
-	failed = routine.Try(func() { sleepIn(j, cell) })
+	failed = routine.Try(func() { sleepIn(j, cell, nil) })
 	why := strings.TrimPrefix(j.Bot.Status.Overlay, bedMessage)
 	return failed, failed != nil && (why == noTime || why == notSafe)
 }
 
-// sleepIn the bed until the server wakes the bot.
-func sleepIn(j *bot.Job, cell geom.Cell) {
+// sleepIn the bed until the server wakes the bot, or until there is something better to do. Wakes is asked now and then, nil
+// for never.
+func sleepIn(j *bot.Job, cell geom.Cell, wakes func() bool) {
 	defer j.Doing("sleep in the bed at %v", cell)()
 	b := j.Bot
 	find := func(view *grid.View, eyes geom.Vec) (touch, bool) {
@@ -171,15 +177,26 @@ func sleepIn(j *bot.Job, cell geom.Cell) {
 		"the server does not let me sleep in the bed at %v", cell)
 	if !lies() {
 		why := strings.TrimPrefix(b.Status.Overlay, bedMessage)
+		if why == noTime || why == notSafe {
+			comesBackTo(b, cell)
+		}
 		if text, ok := bedRefusals[why]; ok {
 			why = text
 		}
 		routine.Fail(routine.Refused, "cannot sleep, %s", why)
 	}
+	comesBackTo(b, cell)
 	sleepingLog.Msg("sleep in the bed at %v", cell)
+	housingOf(b).restedAt = b.Ticks
 	defer j.WaitingFor(0, "the morning, or that somebody wakes it")()
-	for lies() {
-		j.Tick()
+	for next := b.Ticks + lookForWork; lies(); j.Tick() {
+		if wakes == nil || b.Ticks < next {
+			continue
+		}
+		if next = b.Ticks + lookForWork; wakes() {
+			sleepingLog.Msg("the night goes on, and I have something to do")
+			return
+		}
 	}
 }
 

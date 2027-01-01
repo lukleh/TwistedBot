@@ -74,6 +74,7 @@ func placeOwn(j *bot.Job, item string) geom.Cell {
 		routine.Fail(routine.NotFound, "there is no room for my %s", item)
 	}
 	place(j, item, cell)
+	placesOf(j.Bot).hasPlaced(j.Bot, cell)
 	return cell
 }
 

@@ -423,7 +423,7 @@ func describePlan(made *plan.Plan, question plan.Question, took time.Duration) {
 		return
 	}
 	r := logbook.Debug("plan").Texts("for", made.For).Int("ticks", made.Ticks).Int("trials", made.Trials).
-		Num("ms", took.Seconds()*1000).Bool("stays", question.Stays)
+		Num("ms", took.Seconds()*1000).Bool("stays", question.Stays).Int("dark", question.Dark)
 	if next, ok := made.Next(); ok {
 		r.Text("next", next.String())
 	}
@@ -432,6 +432,9 @@ func describePlan(made *plan.Plan, question plan.Question, took time.Duration) {
 		r.Text("step", steps[i].String()).Int("ticks", steps[i].Ticks)
 		if steps[i].Wait > 0 {
 			r.Int("wait", steps[i].Wait)
+		}
+		if question.Dark > 0 {
+			r.Bool("inside", steps[i].Inside)
 		}
 	})
 	r.Each("ways", len(made.Tried), func(i int, r *logbook.Record) {

@@ -180,6 +180,12 @@ func (h *herd) hasRoom(item string) bool {
 	return h.lying[item] < room[item]
 }
 
+// animalsNear are those that the bot could go for now, with meat.
+func animalsNear(b *bot.Bot) []*bot.Entity {
+	h := &herd{bot: b, item: meat}
+	return slices.DeleteFunc(h.wild(), h.isUnreachable)
+}
+
 func (h *herd) isUnreachable(animal *bot.Entity) bool {
 	return h.unreachable[animal.ID] == animal || dangersOf(h.bot).about(animal).outOfReachUntil > h.bot.Ticks
 }

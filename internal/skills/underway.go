@@ -88,6 +88,14 @@ func (s *started) isNear(b *bot.Bot) bool {
 	return s.cell.Vec().Distance(b.Body.Position) <= keepsRunning
 }
 
+// isInside is whether the bot gets there now without going under the open sky.
+func (s *started) isInside(b *bot.Bot) bool {
+	if mine, ok := homeOf(b); ok && mine.furnace() == s.cell {
+		return isInHome(b)
+	}
+	return isUnderGround(&b.Grid.View, feetOf(b)) && isUnderGround(&b.Grid.View, s.cell) && s.cell.Vec().Distance(b.Body.Position) <= nearWay
+}
+
 func isInUse(b *bot.Bot, cell geom.Cell) bool {
 	return slices.ContainsFunc(underWayOf(b).all, func(s *started) bool {
 		return s.cell == cell && s.dimension == b.Dimension.Name
@@ -108,7 +116,7 @@ func arrivals(b *bot.Bot) (out []arriving) {
 			continue
 		}
 		way := ticksToWalk(b, s.cell)
-		out = append(out, arriving{key: "fetch " + s.String(), gives: slices.Clone(s.gives), way: way,
+		out = append(out, arriving{key: "fetch " + s.String(), gives: slices.Clone(s.gives), way: way, isIn: s.isInside(b),
 			wait: max(0, s.ready-b.GameTime-way), fetch: func(int) bot.Order {
 				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: s.get}
 			}})
