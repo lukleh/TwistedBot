@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
@@ -165,6 +166,29 @@ func TestDigsUnderWaterOnlyAsLongAsItsBreathLasts(t *testing.T) {
 			t.Errorf("a pipe with %d ticks: %v", now, got)
 		}
 	}
+}
+
+// It knows nothing but its chamber and the flooded passage from there. Up is where it wants to go, and not into the water.
+func TestDoesNotDiveWhenItKnowsNothingOutside(t *testing.T) {
+	g := testworld.New(3, "")
+	for x := -48; x < 48; x++ {
+		for z := -48; z < 48; z++ {
+			for y := -16; y < 48; y++ {
+				g.Change(cell(x, y, z), blocks.UnseenID)
+			}
+		}
+	}
+	testworld.Fill(g, cell(-1, 0, -1), cell(15, 6, 9), "obsidian")
+	testworld.Fill(g, cell(0, 1, 0), cell(14, 2, 8), "water")
+	testworld.Fill(g, cell(0, 3, 0), cell(0, 5, 0), "air")
+	q := path.Query{Start: cell(0, 2, 0), Out: 300, Hands: builder(0, 0), WalkPrice: func(_, to *path.Place) float64 {
+		if to.Cell != cell(0, 2, 0) {
+			return math.Inf(1)
+		}
+		return 0
+	}}
+	q.Hands.Breath = &path.Breath{Now: 300, Full: 300}
+	wants(t, path.Find(context.Background(), g.Freeze(), q), path.GaveUp)
 }
 
 // It sinks four times slower than it swims: 3 blocks take 120 ticks, and 40 have to be left.
