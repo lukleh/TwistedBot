@@ -86,6 +86,12 @@ func guardCommander(b *bot.Bot) *bot.Order {
 func protect(j *bot.Job) {
 	getUp(j.Bot)
 	c := newCombat(j, "protect the commander")
+	blows := c.d.blows
+	defer func() {
+		if c.d.blows > blows {
+			c.d.fought++
+		}
+	}()
 	c.judge = func(e *bot.Entity) (foe, bool, string) { return judgeForCommander(j.Bot, j.Bot.Commander.Entity(), e) }
 	for {
 		foes := monstersAtCommander(j.Bot)

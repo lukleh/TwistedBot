@@ -247,7 +247,7 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 			}
 		})
 		if failed != nil {
-			if failures++; failures == mostFailures {
+			if failures++; failures == mostFailures || failed.Reason == routine.Danger {
 				panic(failed)
 			}
 			collectingLog.Msg("%s", failed.Detail)

@@ -157,6 +157,12 @@ func (h *housing) isHutWanted(b *bot.Bot) bool {
 	return isEvening(b) && (isAlone(b) || h.isClosedIn(b))
 }
 
+// staysInHut is whether the bot has closed itself in and wants to be there. What it does meanwhile must not dig it out.
+func staysInHut(b *bot.Bot) bool {
+	h := housingOf(b)
+	return h.isClosedIn(b) && h.isHutWanted(b)
+}
+
 // hutInTheWay is an alarm: in the morning, before every other order, and when the hut is not closed, whatever the reason.
 func hutInTheWay(b *bot.Bot) *bot.Order {
 	h := housingOf(b)

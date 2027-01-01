@@ -6,6 +6,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
@@ -16,6 +17,7 @@ import (
 const (
 	mostDigTicks     = 1200 // what takes longer is not worth it
 	digAnswerTicks   = 40
+	slowerAfloat     = 5 // times, without ground under the feet
 	clearlyBetter    = 1.001
 	ticksWithDrops   = 30.0
 	ticksWithNothing = 100.0
@@ -64,12 +66,13 @@ func digProgress(b *bot.Bot, state *blocks.State, item protocol.Stack) float64 {
 		speed *= b.Body.Attributes.SubmergedMiningSpeed
 	}
 	if !b.Body.OnGround {
-		speed /= 5
+		speed /= slowerAfloat
 	}
 	return partInATick(state, speed, drops)
 }
 
-// ticksOnGround to dig the block with the best tool the bot has, when it stands on the ground and not under water.
+// ticksOnGround to dig the block with the best tool the bot has, when it stands on the ground and not under water. Not
+// rounded, so that it can be multiplied for when the bot is slower.
 func ticksOnGround(b *bot.Bot, state *blocks.State) float64 {
 	if state.Hardness <= 0 {
 		return map[bool]float64{true: 0, false: math.Inf(1)}[state.Hardness == 0]
@@ -83,14 +86,7 @@ func ticksOnGround(b *bot.Bot, state *blocks.State) float64 {
 		speed, drops := digSpeed(b, state, item)
 		most = max(most, partInATick(state, speed, drops))
 	}
-	switch ticks := math.Ceil(1 / most); {
-	case most >= 1:
-		return 0
-	case ticks > mostDigTicks:
-		return math.Inf(1)
-	default:
-		return ticks
-	}
+	return 1 / most
 }
 
 // digSpeed with the item, wherever the bot is. Drops is whether something comes out of the block.
@@ -153,14 +149,32 @@ func looksAt(b *bot.Bot, cell geom.Cell) bool {
 // Done when the server says that the block is not there. It asks in every tick whether it may go on, because anything can
 // change while it turns, takes a tool and digs.
 func dig(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
-	described(j, "dig", cell, "", func() { digAt(j, cell, point, mayGoOn) })
+	j.Until(func() bool { return j.Bot.Body.OnGround }, mostLandingTicks, routine.Moved, "nothing to stand on")
+	digFrom(j, cell, point, mayGoOn, nil)
 }
 
-func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
+// digFrom where the bot is, also in the water. Stay says with which keys it keeps its place there: then its head goes up
+// and down, and it aims again in each tick. Without it stands on the ground.
+func digFrom(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
+	described(j, "dig", cell, "", func() { digAt(j, cell, point, mayGoOn, stay) })
+}
+
+func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
 	b := j.Bot
 	state := b.Grid.At(cell)
 	defer j.Doing("dig %s at %v", state.Name, cell)()
-	j.Until(func() bool { return b.Body.OnGround }, mostLandingTicks, routine.Moved, "nothing to stand on")
+	tick := func() {
+		if stay != nil {
+			b.Press(stay())
+		}
+		j.Tick()
+		if stay == nil {
+			return
+		}
+		if _, now, ok := aimAt(&b.Grid.View, b.Body.Eyes(), cell, nil); ok {
+			b.LookAt(now)
+		}
+	}
 	if tool := bestTool(b, state); tool != "" {
 		hold(j, tool)
 	}
@@ -169,7 +183,7 @@ func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 		routine.Fail(routine.Missing, "cannot break %s", state.Name)
 	}
 	b.LookAt(point)
-	j.Tick() // the server has to know where the bot looks
+	tick() // the server has to know where the bot looks
 
 	// Another state is not enough, leaves change it when a log beside them has gone.
 	isBroken := func() bool {
@@ -203,7 +217,7 @@ func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 			if dug > mostDigTicks { // it has got slower
 				routine.Fail(routine.Missing, "cannot break %s", state.Name)
 			}
-			j.Tick()
+			tick()
 			if isBroken() { // by somebody else
 				isDigging = !b.Grid.At(cell).IsAir
 				return
@@ -215,8 +229,20 @@ func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 		game.Dig(protocol.DigStop, cell, face, b.NextSequence())
 	}
 	isDigging = false
-	j.Until(isBroken, digAnswerTicks, routine.Refused, "the server did not let me break %s", state.Name)
-	j.Wait(pauseTicks)
+	if stay == nil {
+		j.Until(isBroken, digAnswerTicks, routine.Refused, "the server did not let me break %s", state.Name)
+		j.Wait(pauseTicks)
+		return
+	}
+	for waited := 0; !isBroken(); waited++ {
+		if waited == digAnswerTicks {
+			routine.Fail(routine.Refused, "the server did not let me break %s", state.Name)
+		}
+		tick()
+	}
+	for range pauseTicks {
+		tick()
+	}
 }
 
 func always() bool { return true }

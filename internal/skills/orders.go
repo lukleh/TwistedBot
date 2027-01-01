@@ -146,6 +146,9 @@ func GoToSign(name string) bot.Order {
 				trip.Goals = []geom.Cell{cell}
 				if failed := routine.Try(func() { trip.Go(j) }); failed != nil {
 					skillsLog.Msg("%s", failed.Detail)
+					if failed.Reason == routine.Danger { // it has tried for long enough
+						panic(failed)
+					}
 					if failed.Reason == routine.NoPath {
 						if withoutWay++; withoutWay == mostSearches {
 							routine.Fail(routine.NoPath, "cannot get to %s", name)

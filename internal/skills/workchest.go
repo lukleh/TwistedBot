@@ -53,6 +53,12 @@ func isMostlyRubble(items map[string]int) bool {
 	return others < len(items) && others <= fewThings
 }
 
+// hasRubbleToThrow is whether that is what makes the bag too full. It throws only whole stacks: of 65 stones in stacks
+// of 54, 9 and 2 one was too much, and it threw away nothing, for ever.
+func hasRubbleToThrow(b *bot.Bot, items map[string]int) bool {
+	return isMostlyRubble(items) && len(needlessRubble(b)) > 0
+}
+
 // putAwayHere what the bot does not need, in a new chest.
 func putAwayHere(j *bot.Job) {
 	b := j.Bot
@@ -90,8 +96,11 @@ func openLid(j *bot.Job, chest geom.Cell) {
 
 // throwAwayHere the earth and stone that the bot does not need.
 func throwAwayHere(j *bot.Job) {
+	slots, thrown := needlessRubble(j.Bot), map[string]int{}
+	if len(slots) == 0 { // so that the plan leaves this out for a while
+		routine.Fail(routine.NotFound, "there is no whole stack of it that I do not need")
+	}
 	standStill(j)
-	thrown := map[string]int{}
-	throwTo(j, sidesOfCell[:], needlessRubble(j.Bot), thrown)
+	throwTo(j, sidesOfCell[:], slots, thrown)
 	storingLog.Msg("thrown away {%s}", listOf(thrown))
 }

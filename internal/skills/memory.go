@@ -300,6 +300,7 @@ type remembered struct {
 	Trails  map[string]*trailsInFile `json:"trails"`
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
+	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
@@ -322,6 +323,7 @@ type thingInFile struct {
 	At    placeInFile  `json:"at"`
 	IsOwn bool         `json:"own"`
 	Seen  int          `json:"seen"`
+	NoWay int          `json:"no_way_until,omitempty"`
 	Chest *storeInFile `json:"chest,omitempty"`
 }
 
@@ -354,7 +356,7 @@ func (p *places) toJSON() ([]byte, error) {
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
 		Respawn: (*placeInFile)(p.respawn)}
 	for _, t := range p.all() {
-		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen}
+		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
 			one.Chest = &storeInFile{(*cellInFile)(s.half), s.content, s.isKnown, s.slots, s.free, s.looked}
 			if p.home != nil && t.isOwn && t.Dimension == p.home.Dimension && slices.Contains(t.cells(), p.home.chest()) {
@@ -379,11 +381,13 @@ func (p *places) toJSON() ([]byte, error) {
 		out.Named[name] = placeInFile(at)
 	}
 	for dimension, mines := range p.mines {
-		cells := []cellInFile{}
-		for _, mine := range mines {
-			cells = append(cells, cellInFile(mine))
+		out.Mines[dimension] = toFile(mines)
+	}
+	if len(p.laid) > 0 {
+		out.Laid = map[string][]cellInFile{}
+		for dimension, laid := range p.laid {
+			out.Laid[dimension] = toFile(laid)
 		}
-		out.Mines[dimension] = cells
 	}
 	for dimension, cell := range p.open {
 		if out.Open == nil {
@@ -404,8 +408,16 @@ func (p *places) toJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// fromJSON changes nothing when there is an error. Mines, the chest, the furnaces and the losses came later than the
-// rest, so they can be missing.
+func toFile(cells []geom.Cell) []cellInFile {
+	out := []cellInFile{}
+	for _, cell := range cells {
+		out = append(out, cellInFile(cell))
+	}
+	return out
+}
+
+// fromJSON changes nothing when there is an error. Mines, the blocks on its ways, the chest, the furnaces and the losses came
+// later than the rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -442,13 +454,22 @@ func (p *places) fromJSON(text []byte) error {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
 		}
 	}
+	var laid map[string][]geom.Cell
+	for dimension, cells := range in.Laid {
+		if laid == nil {
+			laid = map[string][]geom.Cell{}
+		}
+		for _, cell := range cells {
+			laid[dimension] = append(laid[dimension], geom.Cell(cell))
+		}
+	}
 	open := map[string]geom.Cell{}
 	for dimension, cell := range in.Open {
 		open[dimension] = geom.Cell(cell)
 	}
 	seen := places{}
 	for _, one := range in.Things {
-		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen}
+		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen, noWay: one.NoWay}
 		if c := one.Chest; c != nil && c.Content != nil {
 			t.store = &store{(*geom.Cell)(c.Half), c.Content, c.IsKnown, c.Slots, c.Free, c.Looked}
 		} else if t.kind == aChest {
@@ -484,6 +505,7 @@ func (p *places) fromJSON(text []byte) error {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
+	p.laid = laid
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
 	p.respawn, p.open = (*knownPlace)(in.Respawn), open
 	return nil

@@ -324,6 +324,75 @@ func TestHidesSoonerWhereMonstersAppear(t *testing.T) {
 	a.wants("without boots it is not in iron", wearsIron(a.Bot), false)
 }
 
+// It had nothing else, and ran about with 9 health until a creeper got it.
+func TestHidesWithRottenFleshOnly(t *testing.T) {
+	for food, hides := range map[string]bool{"rotten_flesh": true, "spider_eye": false} {
+		a := livesAtHome(t)
+		a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed("cobblestone"), Count: 30}
+		a.Inventory.Slots[bot.OffhandSlot-2] = protocol.Stack{Item: protocol.ItemNamed(food), Count: 10}
+		a.goesTo(a.hasMine(12, 9))
+		a.Jobs.Give(alone())
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, 8, 12
+		a.wants("hides with "+food, healAlone(a.Bot) != nil, hides)
+	}
+}
+
+// In its mine it went on with its work at 5 health, and then left its hut for two logs. That waits until it has
+// something to get well with.
+func TestGetsOnlyFoodWhenItCannotHeal(t *testing.T) {
+	for _, c := range []struct {
+		because string
+		health  float64
+		food    int
+		has     string
+		refused []string
+		byDay   string // the next step, empty for any other than the following ones
+		atNight bool   // whether it works
+	}{
+		{"nothing to eat", 5, 13, "", nil, "explore", false},
+		{"only poison, which counts as food that it carries", 5, 17, "spider_eye", nil, "explore", false},
+		{"it does not get the animals here", 5, 13, "", []string{"get more meat"}, "explore", false},
+		{"nor others", 5, 13, "", []string{"get more meat", "explore"}, "", false},
+		{"flesh is enough to get well", 5, 13, "rotten_flesh", nil, "explore", true}, // it is hungry
+		{"it heals without a meal", 5, 18, "", nil, "", true},
+		{"it is not hurt", 20, 18, "", nil, "", true},
+	} {
+		a := livesAtHome(t)
+		livingOf(a.Bot).planner = newPlanner()
+		a.goesTo(a.hasMine(12, 9))
+		if c.has != "" {
+			a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed(c.has), Count: 1}
+		}
+		livingOf(a.Bot).refused = map[string]refusedStep{}
+		for _, key := range c.refused {
+			livingOf(a.Bot).refused[key] = refusedStep{until: a.Ticks + 1000}
+		}
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, c.health, c.food
+		for now, atNight := range map[int]bool{1000: false, midnight: true} {
+			a.setTime(now)
+			var made *plan.Plan
+			a.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone,
+				Run: func(j *bot.Job) { made = makePlan(j, nil, factsOf(a.Bot)) }})
+			for range 100 {
+				if a.Tick(); made != nil {
+					break
+				}
+			}
+			if made == nil {
+				t.Fatal("there is no plan")
+			}
+			next, ok := made.Next()
+			looks := ok && next.Key == "explore" && slices.Equal(next.LooksFor, []string{"get more meat"})
+			switch {
+			case atNight && ok != c.atNight:
+				t.Errorf("%s, at night: %v of %v", c.because, next, made)
+			case !atNight && (!ok || looks != (c.byDay == "explore")):
+				t.Errorf("%s, by day: %v of %v", c.because, next, made)
+			}
+		}
+	}
+}
+
 // Hungry it eats first, because without that it does not heal. Then it stays until it is well, and does not begin again.
 func TestEatsAndStaysHiddenUntilItIsWell(t *testing.T) {
 	a := livesAtHome(t)

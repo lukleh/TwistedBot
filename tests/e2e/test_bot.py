@@ -847,6 +847,54 @@ def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, nig
         time.sleep(0.1)
 
 
+@pytest.fixture
+def tunnel(bot, arena, night):
+    """1 wide and 2 high, longer than the place of the test. The bot is near the middle and the sign at the closed end.
+    The function summons the creeper between them, which moves on its own."""
+    y = FLOOR
+    arena(f"clear {BOT}", *[f"fill ~-52 {y - 3} {z} ~20 {y + 3} {z} stone" for z in (-1, 1)],
+          f"fill ~-52 {y + 2} 0 ~20 {y + 3} 0 stone", f"fill ~-52 {y - 3} 0 ~20 {y - 1} 0 stone",
+          f"fill ~19 {y} 0 ~20 {y + 1} 0 stone")
+    arena.sign(17, y, 0, "waypoint", BASE)
+    for x in (17, 4, -9):  # it remembers the blocks that were there before
+        show(arena, bot, x, y, 0)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~-8.5 {y} 0.5")
+    time.sleep(0.5)
+    yield lambda: summon(arena, "creeper", 4.5, 0.5)
+    arena.rcon("kill @e[tag=mob]")  # it may be dead
+    arena(f"fill ~-52 {y} -6 ~-20 {y + 3} 6 air", f"fill ~-52 {y - 1} -6 ~-20 {y - 1} 6 grass_block",
+          f"fill ~-52 {y - 3} -6 ~-20 {y - 2} 6 dirt")
+
+
+@pytest.mark.alone
+def test_gets_past_a_creeper_in_a_tunnel(bot, arena, commander, tunnel):
+    """It saw the creeper, ran, came back the same way and saw it again, for minutes."""
+    arena(f"give {BOT} iron_sword")
+    tunnel()
+    commander.say(f"go {BASE}")
+    lowest, end = 20, time.monotonic() + 90
+    while arena.cell() != (17, FLOOR, 0):
+        lowest = min(lowest, arena.health())
+        assert time.monotonic() < end, (arena.position(), lowest, bot.count("else: defend myself"))
+        time.sleep(0.1)
+    print(f"lowest health {lowest}, {bot.count('else: defend myself')} times in danger")
+    assert lowest >= 10 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_gives_up_a_way_with_a_creeper_without_a_weapon(bot, arena, commander, tunnel):
+    """It does not run there and back for ever, and says so. This one stays where it is."""
+    tunnel()
+    arena("data merge entity @e[tag=mob,limit=1] {NoAI:1b}")
+    before = commander.say(f"go {BASE}")
+    answer(commander, before, "has driven me off", 120)
+    flights = bot.count("else: defend myself")
+    time.sleep(8)
+    assert bot.count("else: defend myself") == flights <= 10
+    assert arena.health() == 20 and mobs_of(arena) == 1
+
+
 def put_in_a_room(bot, arena):
     """Of 5 by 5 blocks, with an open door to the north. It returns whether the door is closed now."""
     y = FLOOR
@@ -2120,6 +2168,43 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 
 @pytest.mark.alone
+def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, tmp_path):
+    """Stone and logs are in a walled-in chest. It tries once, not for each, and gets stone elsewhere."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+    finally:
+        print(bot.log)
+        bot.stop()
+    file, = tmp_path.glob("*.json")
+    memory = json.loads(file.read_text())
+    dimension, (x, _, _), _ = memory["home"]
+    far = -16 if x > MIDDLE else 16
+    arena(f"fill ~{far - 1} {FLOOR} -17 ~{far + 1} {FLOOR + 1} -15 bricks", f"setblock ~{far} {FLOOR} -16 chest")
+    memory["things"].append({"kind": "chest", "at": [dimension, [MIDDLE + far, FLOOR, -16]], "own": True,
+                             "chest": {"content": {"cobblestone": 64, "oak_log": 64}}})
+    file.write_text(json.dumps(memory))
+    bot = Bot(options=options)
+    try:
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        arena(f"clear {BOT} cobblestone", f"clear {BOT} oak_log")
+        bot.wait_for("I leave it out for a day", 90)
+        bot.wait_for("next: get more cobblestone", 60)
+        time.sleep(45)  # without the mark it was there again after 24 s
+        assert bot.count("next: take out") == 1, "it went there again"
+    finally:
+        print(bot.log)
+        bot.stop()
+    left_out = [thing["at"][1] for thing in json.loads(file.read_text())["things"] if "no_way_until" in thing]
+    assert left_out == [[MIDDLE + far, FLOOR, -16]], left_out
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("place", ["meadow", "mine"])
 def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place):
     """Far from home. In a mine there is only a hole in the wall for the chest, and stone above it."""
@@ -2371,11 +2456,47 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     bot.wait_for("start: live on my own")
     arena(f"damage {BOT} 14 minecraft:generic")
     wait_until(lambda: "I hide until I am well" in bot.log, 20, "it hides")
+    assert arena.health() < 12  # it can be at 12 again before it is closed in
     wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
-    assert arena.health() < 12
     bot.wait_for("I go on, health", 90)
     assert arena.health() >= 15
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
+
+
+@pytest.mark.alone
+def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
+    """It has nothing else to eat. The flesh makes it hungrier for a while, and fills more than that costs."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true", f"effect give {BOT} hunger 60 100 true")
+    wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+    arena(f"effect clear {BOT} hunger", f"give {BOT} rotten_flesh 10", f"damage {BOT} 12 minecraft:generic")
+    commander.say("live")
+    wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
+    assert arena.health() < 14
+    wait_until(lambda: arena.health() >= 16, 120, "it is well")
+    print("FLESH", 10 - held(arena, "rotten_flesh"), "FOOD", food_of(arena), "HEALTH", arena.health())
+    assert is_closed_in(arena) and held(arena, "rotten_flesh") > 0
+
+
+@pytest.mark.alone
+def test_looks_only_for_food_when_it_cannot_heal(bot, arena, commander, morning):
+    """It is hurt and has only spider eyes, which are poison. The tree beside it has to wait until it has a meal."""
+    grow(arena, (6, 5))
+    arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}",
+          f"effect give {BOT} instant_health 1 4", f"effect give {BOT} hunger 60 100 true")
+    try:
+        wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+        arena(f"effect clear {BOT} hunger", f"give {BOT} spider_eye 5", f"damage {BOT} 12 minecraft:generic")
+        wait_until(lambda: arena.health() == 8, 10, "it is hurt")
+        time.sleep(0.5)  # until it knows that
+        commander.say("live")
+        bot.wait_for("I look for get more meat", 20)
+        time.sleep(8)
+        assert "next: get more logs" not in bot.log
+        arena(f"give {BOT} cooked_beef 5")
+        bot.wait_for("next: get more logs", 120)
+    finally:
+        arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
 
 
 @pytest.mark.alone
@@ -2431,6 +2552,23 @@ def is_closed_in(arena):
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
 
 
+@pytest.mark.alone
+def test_builds_its_way_out_of_a_well(bot, arena, commander, morning):
+    """Three deep in water, and the rim is five above that. It places earth under its feet until it is out."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} dirt 20", f"fill ~-4 {y} -4 ~5 {y + 7} 5 obsidian",
+          f"fill ~0 {y} 0 ~1 {y + 7} 1 air", f"fill ~0 {y} 0 ~1 {y + 2} 1 water", f"tp {BOT} ~0.5 {y + 2} 0.5")
+    bot.teleports += 1
+    commander.say("live")
+    wait_until(lambda: arena.cell()[1] == y + 8, 60, "the bot is out")
+    assert arena.health() == 20 and 14 <= held(arena, "dirt") <= 16
+    # In water its feet are hardly over the new block. When the answer comes late, it has sunk and the server lifts it.
+    moved = bot.count("received location") - bot.teleports
+    assert moved <= 1
+    bot.teleports += moved
+    assert is_whole(arena, "obsidian", (-4, y, -4), (5, y + 7, -1))
+
+
 def test_goes_home_over_the_way_it_knows(bot, arena, commander):
     """Farther than one search, and round a wall."""
     commander.say("remember home")
@@ -2460,7 +2598,8 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
 
 
 def test_fetches_the_things_of_two_deaths(arena, commander, morning):
-    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart."""
+    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart.
+    For the first one it needs a weapon and food by then."""
     bot = join(arena, options=())
     try:
         arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
@@ -2471,6 +2610,7 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 10, "it is back")
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         wait_until(lambda: held(arena, "diamond") == 1 and held(arena, "iron_sword") == 2, 90, "it has its things")
     finally:
         print(bot.log)
@@ -2478,7 +2618,8 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
 
 
 def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
-    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword."""
+    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword. With empty
+    hands it does not go again."""
     bot = join(arena, options=())
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
@@ -2489,6 +2630,9 @@ def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+        time.sleep(6)
+        assert "I have been at" not in bot.log and held(arena, "iron_sword") == 0
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         wait_until(lambda: held(arena, "iron_sword") == 1, 60, "it has its sword")
         assert held(arena, "string") == 0
     finally:
@@ -2502,14 +2646,13 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
         bot.wait_for("start: live on my own")
-        for _ in range(2):
-            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~9")
+        for z in (9, -9):  # not where the first diamond lies
+            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~{z}")
             time.sleep(1)
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
-            arena(f"tp {BOT} ~-9 {FLOOR} ~-9")
-        time.sleep(6)
+        time.sleep(15)  # it needs about 6 to get there
         assert "I have been at" not in bot.log and held(arena, "diamond") == 0
         arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         bot.wait_for("I have been at", 60)
@@ -2517,6 +2660,31 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
     finally:
         print(bot.log)
         bot.stop()
+
+
+def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, morning):
+    """It is hurt and hungry and has nothing to eat. It fetches them once it has had a meal."""
+    arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}", f"spawnpoint {BOT} ~ {FLOOR} ~",
+          f"give {BOT} diamond", f"tp {BOT} ~14 {FLOOR} ~9")
+    try:
+        time.sleep(2)
+        arena(f"kill {BOT}")
+        bot.wait_for("where I died is at", 10)
+        wait_until(lambda: arena.health() == 20, 10, "it is alive again")
+        bot.teleports += 2  # to there, and back to life
+        arena(f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+        arena(f"effect clear {BOT} hunger", f"damage {BOT} 12 minecraft:generic")
+        wait_until(lambda: arena.health() == 8, 10, "it is hurt")
+        time.sleep(0.5)  # until it knows that
+        commander.say("live")
+        bot.wait_for("I look for get more meat", 20)
+        assert "I have been at" not in bot.log and held(arena, "diamond") == 0
+        arena(f"give {BOT} cooked_beef 5")
+        bot.wait_for("I have been at", 120)
+        wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
+    finally:
+        arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
 
 
 @pytest.mark.parametrize("facing", ["north", "west"])

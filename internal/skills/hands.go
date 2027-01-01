@@ -138,6 +138,9 @@ func reach(j *bot.Job, cell geom.Cell, find finder, keepOut ...geom.Cell) {
 			if failed.Reason == routine.NoPath {
 				routine.Fail(routine.NoPath, "cannot get to %v", cell)
 			}
+			if failed.Reason == routine.Danger {
+				panic(failed)
+			}
 			usingLog.Msg("%s", failed.Detail)
 			j.WaitAfter(pauseTicks, "%s", failed.Detail)
 		}

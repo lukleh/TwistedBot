@@ -44,8 +44,9 @@ const (
 
 // facts are what the bot knows when it begins to plan.
 type facts struct {
-	food      int // that it carries
-	stomach   int // 20 is full
+	food      int  // that it carries
+	stomach   int  // 20 is full
+	isWeak    bool // hurt, and without food to get well with
 	freeSlots int
 	hasHome   bool
 	toHome    int  // ticks
@@ -170,6 +171,11 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		step := moreMeat(f)
 		step.Elsewhere, step.Urgent = ticksToFindNow, true
+		if f.isWeak && f.refused[step.Key] { // those here it does not get, so it looks for others
+			look := exploringStep()
+			look.LooksFor = []string{step.Key}
+			return []plan.Way{{look}}
+		}
 		return []plan.Way{{step}}
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
@@ -346,7 +352,7 @@ func (f facts) atChest(step plan.Step) plan.Step {
 	return step
 }
 
-func (f facts) isShortOfFood() bool { return f.stomach+f.food < scarceFood }
+func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.food < scarceFood }
 
 func exploringStep() plan.Step {
 	step := simpleStep("explore", ticksToExplore, explore)
@@ -531,8 +537,9 @@ func (f facts) stored() (names []string) {
 // ---- what is true now
 
 func factsOf(b *bot.Bot) facts {
-	f := facts{food: foodOf(b), stomach: fullFood, has: b.Inventory.Counts(), sheep: map[string]int{},
-		canBuild: !isTooLateToBuild(b), forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
+	f := facts{food: foodOf(b), stomach: fullFood, isWeak: needsFoodToHeal(b),
+		has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
+		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
 		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b)}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {
@@ -557,7 +564,7 @@ func factsOf(b *bot.Bot) facts {
 		f.isBurning = isInUse(b, home.furnace())
 		if atHome, ok := chestAtHome(b); ok {
 			more := surplus(b)
-			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, isMostlyRubble(more)
+			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, hasRubbleToThrow(b, more)
 			f.chests = chestWaysOf(b)
 			f.needsHalf = needsHalf(b, atHome)
 			into, _ := chestToFill(b)
