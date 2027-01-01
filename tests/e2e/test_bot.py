@@ -2824,8 +2824,9 @@ def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
     bot = start_with_stocks(arena, tmp_path, ("--memory", str(tmp_path)))
     try:
         wait_until(lambda: BOT in arena.players(), 20, "it is there again")
-        wait_until(lambda: all(bot.count(f"done: get more {what}") for what in ("logs", "coal", "raw_iron")), 300,
-                   "it gets the rest")
+        # It takes the iron on its way to the coal when it has seen it from there.
+        wait_until(lambda: all(bot.count(f"done: get more {what}") or bot.count(f"done: take {what}")
+                               for what in ("logs", "coal", "raw_iron")), 300, "it gets the rest")
         wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
         wait_until(lambda: arena.distance(0, 0) > 100, 200, "it is far away")
         wait_until(lambda: arena.distance(0, 0) < 40, 300, "it comes back")
