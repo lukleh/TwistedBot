@@ -23,7 +23,10 @@ A goal gets only what the goals before it do not need.
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [x] shield, right after the iron pickaxe; a new one when it breaks
-- [ ] bucket, shears, bow and arrows
+- [x] bow, right after the shield, when it has the string for it. It does not hunt spiders for that
+- [~] arrows: 16 when it has a bow and fewer than 8 are left, after the armor. From flint, sticks and feathers; it also
+      picks up its own ones and those that a skeleton drops, when they lie within 8 blocks after a fight
+- [ ] bucket, shears
 - [~] cooked food: cooking is one more way to it, compared by time with hunting
 - [ ] a field with wheat, animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
@@ -45,7 +48,8 @@ A goal gets only what the goals before it do not need.
 - [x] smelt charcoal and iron
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [ ] mine down to where ores are, instead of only those in sight
-- [ ] other ores, sand, clay, gravel for flint
+- [~] dig gravel for flint, hunt chickens for feathers
+- [ ] other ores, sand, clay
 - [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and a part at a time, so that
       it can eat and get well meanwhile. Iron gets another furnace then, when the bot has the stone. Smokers and
       campfires are not used yet

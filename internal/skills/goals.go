@@ -23,6 +23,8 @@ const (
 	enoughFood     = 24 // what it fills, of the 20 that a player has
 	meatAtOnce     = 3
 	wantedTorches  = 16
+	stringInBow    = 3
+	wantedArrows   = 16 // when fewer than half of them are left
 	stockOfLogs    = 32
 	stockOfStone   = 64
 	stockOfFood    = 60
@@ -34,6 +36,7 @@ const (
 	ticksAtFurnace = 60
 	ticksForLog    = 80
 	ticksForAnimal = 200
+	ticksForFlint  = 400 // one of ten blocks of gravel has one
 	ticksToExplore = 600
 	ticksToFind    = 3600 // a search, until there are animals, trees or ore
 	ticksToFindNow = 60   // the same when it cannot wait: only what takes a moment comes first
@@ -69,6 +72,7 @@ type facts struct {
 	toBed     int            // ticks
 	sheep     map[string]int // that it sees, by the wool
 	seesMeat  bool
+	seesFowl  bool           // that has feathers
 	has       map[string]int // all that it carries, also what is damaged
 	forRoom   []string       // what a room or a hut can be made of
 	forHome   []string
@@ -301,10 +305,22 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{{plan.Tool(aShield)}}
 	})
+	p.Goal("bow", func(f facts) []plan.Way { // as soon as there is string for it. That comes from spiders, and it does not go for them
+		if f.has["string"]+f.chest["string"] < stringInBow {
+			return isReached
+		}
+		return []plan.Way{{plan.Tool(aBow)}}
+	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
+	p.Goal("arrows", func(f facts) []plan.Way {
+		if f.has[aBow] == 0 || f.carries(shotFromBow) >= wantedArrows/2 {
+			return isReached
+		}
+		return []plan.Way{{plan.Have{Items: shotFromBow, Count: wantedArrows}}}
+	})
 	p.EndlessGoal("more stock", moreStock) // it is never idle, and more of this is always of use
 	p.EndlessGoal("what comes", func(f facts) []plan.Way {
 		way := plan.Way{}
@@ -466,6 +482,19 @@ func addSources(p *plan.Planner[facts]) {
 		}
 		return ways
 	})
+	p.Source([]string{"flint", "feather"}, func(f facts, _ *plan.Draft, item string, count int) []plan.Way {
+		switch item {
+		case "flint":
+			step := gettingStep(item, item, count, ticksForFlint)
+			step.Inside = f.canDig()
+			return []plan.Way{{step}}
+		case "feather":
+			step := gettingStep(item, item, count, ticksForAnimal)
+			step.Unseen = !f.seesFowl
+			return []plan.Way{{step}}
+		}
+		return nil
+	})
 	p.Source(smeltedForGoals, smelting)
 	p.Source(itemsEnding("_wool"), wool)
 	p.Source(nil, bedAgain)
@@ -618,6 +647,7 @@ func factsOf(b *bot.Bot) facts {
 	}
 	for _, animal := range animalsNear(b) { // the same that it hunts
 		f.seesMeat = true // all of them have some
+		f.seesFowl = f.seesFowl || animal.Name == "chicken"
 		if name, ok := woolOf(animal); ok {
 			f.sheep[name]++
 		}

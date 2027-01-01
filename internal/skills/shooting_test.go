@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -339,5 +340,60 @@ func TestTakesItsBowIntoTheRow(t *testing.T) {
 	f.has(bot.FirstRowSlot+3, aBow)
 	if bowAtHand(f.Bot) != nil {
 		t.Error("it has one in the row and wants another one there")
+	}
+}
+
+// ---- to have one
+
+var ironGear = itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1, "iron_leggings": 1,
+	"iron_helmet": 1, "iron_boots": 1, aShield: 1}
+
+// 3 sticks and 3 string, after the shield and before the other tools of iron. It does not look for string.
+func TestMakesABowWhenItHasString(t *testing.T) {
+	rich := withItems(settled, itemCounts{"stone_pickaxe": 1, "stone_sword": 1, "stone_axe": 1, "torch": 16, "oak_log": 32, "cobblestone": 64,
+		"iron_pickaxe": 1, "iron_ingot": 9, "stick": 9, "oak_planks": 30})
+	l := newLife(t, withItems(rich, itemCounts{aShield: 1, "string": 2}))
+	l.food, l.hasHome, l.hasChest = 99, true, true
+	l.wants(nextOf(l.plan()), "craft at my table iron_sword 1")
+	l.has["string"] = 3
+	l.wants(nextOf(l.plan()), "craft at my table bow 1")
+	l.has["string"], l.chest = 0, itemCounts{"string": 5}
+	l.wants(nextOf(l.plan()), "take out string 3")
+	l.has[aBow] = 1
+	l.wants(nextOf(l.plan()), "craft at my table iron_sword 1")
+}
+
+// 4 arrows are a flint, a stick and a feather. It fills them up when half of them are gone, and only when it has a bow.
+func TestMakesArrowsForItsBow(t *testing.T) {
+	rich := withItems(forIron, ironGear, itemCounts{"oak_log": 40, "stick": 9})
+	l := newLife(t, rich)
+	l.food, l.hasHome, l.hasChest, l.seesFowl = 99, true, true, true
+	if made := strings.Join(textsOf(l.plan("arrows")), ", "); made != "" {
+		t.Error("without a bow it wants arrows:", made)
+	}
+	l.has[aBow] = 1
+	if made := textsOf(l.plan("arrows")); !slices.Contains(made, "get more flint 4") || !slices.Contains(made, "get more feather 4") {
+		t.Error("for arrows:", made)
+	}
+	l.live("arrows")
+	if l.has[anArrow] != wantedArrows {
+		t.Error("it has made", l.has[anArrow], "arrows:", l.done)
+	}
+	for count, makes := range map[int]bool{7: true, 8: false} {
+		l.has = withItems(rich, itemCounts{aBow: 1, anArrow: count})
+		if got := len(textsOf(l.plan("arrows"))) > 0; got != makes {
+			t.Error("with", count, "arrows it makes more:", got)
+		}
+	}
+}
+
+// What it needs for its bow does not go into the chest, or it would take it out again for ever.
+func TestKeepsItsBowAndArrows(t *testing.T) {
+	f := newField(t)
+	f.has(15, aBow)
+	f.Inventory.Slots[16] = protocol.Stack{Item: protocol.ItemNamed(anArrow), Count: 40}
+	f.Inventory.Slots[17] = protocol.Stack{Item: protocol.ItemNamed("feather"), Count: 9}
+	if got := notNeeded(f.Bot); len(got) != 1 || got["feather"] != 5 {
+		t.Error("it puts away", got)
 	}
 }

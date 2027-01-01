@@ -145,7 +145,7 @@ func TestHalvesOfADoubleChest(t *testing.T) {
 // With a full chest it went home every few minutes, and nothing was put away.
 func TestDoesNotGoToAFullChest(t *testing.T) {
 	full := map[string]int{"cobblestone": 256, "raw_copper": 51}
-	seven := map[string]int{"raw_copper": 7, "arrow": 7, "bone": 7, "feather": 7, "string": 7, "leather": 7, "egg": 7}
+	seven := map[string]int{"raw_copper": 7, "gunpowder": 7, "bone": 7, "ink_sac": 7, "slime_ball": 7, "leather": 7, "egg": 7}
 	for _, c := range []struct {
 		what   string
 		there  map[string]int
