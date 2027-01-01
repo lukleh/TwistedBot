@@ -162,35 +162,20 @@ func eachFence(g *grid.Grid, every int) {
 	}
 }
 
-// What has grown of its sapling is its tree, with all branches, also when it was started again in between.
-func TestKnowsItsOwnTreesAfterARestart(t *testing.T) {
-	y := onField(t, grassland(), map[string]int{"oak_sapling": 1})
-	y.does(plantTrees)
-	cell := y.saplings("oak_sapling")[0]
-	text, err := placesOf(y.Bot).toJSON()
-	if err != nil {
-		t.Fatal(err)
+// It was killed while it planted. What it remembers is saved after each sapling, or the first ones would be those of a player
+// for it, and never become four.
+func TestRemembersEachSaplingAtOnce(t *testing.T) {
+	y := onField(t, grassland(), map[string]int{"dark_oak_sapling": 4})
+	y.Jobs.Give(bot.Order{Skill: "plant trees", Title: "plant trees", Run: plantTrees})
+	planted := 0
+	for range 3000 {
+		y.tick()
+		if planted = len(y.saplings("dark_oak_sapling")); planted > 1 {
+			break
+		}
 	}
-	again := &places{}
-	if err := again.fromJSON(text); err != nil {
-		t.Fatal(err)
-	}
-	*placesOf(y.Bot) = places{made: again.made}
-	logs := logStates(y.Bot, "oak_log")
-	branches := func(at geom.Cell) { // as a big oak has them, with leaves only at the ends
-		testworld.Fill(y.Grid, at.Offset(-4, 7, -1), at.Offset(-4, 8, 1), grownLeaves("oak"))
-		testworld.Fill(y.Grid, at, at.Offset(0, 7, 0), "oak_log[axis=y]")
-		testworld.Fill(y.Grid, at.Offset(-4, 6, 0), at.Offset(-1, 6, 0), "oak_log[axis=x]")
-		testworld.Put(y.Grid, at.Offset(0, 8, 0), grownLeaves("oak"))
-	}
-	branches(cell)
-	grown := grownHere(y.Bot, logs)
-	if len(grown) != 1 || len(grown[0].logs) != 12 {
-		t.Fatal(grown)
-	}
-	testworld.Fill(y.Grid, cell.Offset(1, 0, 1), cell.Offset(3, 2, 1), "oak_log[axis=y]")
-	if grown := grownHere(y.Bot, logs); len(grown) > 0 {
-		t.Error("somebody has built a wall at it", grown)
+	if planted != 2 || !placesOf(y.Bot).isToSave {
+		t.Error("with", planted, "of four it has saved nothing")
 	}
 }
 

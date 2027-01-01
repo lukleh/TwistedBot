@@ -37,7 +37,6 @@ const (
 	worthOfTree   = 200
 	saplingWay    = 8 // blocks of a way that one is worth: there, back, and to plant it
 	cellsToDrop   = 1500
-	mostOfTree    = 40 // logs of one that it has planted
 )
 
 // isSapling is whether a tree grows of it on earth. Propagules need mud, and hang on the roots of their own tree.
@@ -350,7 +349,7 @@ func plantTrees(j *bot.Job) {
 	if len(next) == 0 {
 		routine.Fail(routine.NotFound, "there is no place for a tree")
 	}
-	defer func() { placesOf(b).isToSave, g.looked = true, 0 }()
+	defer func() { g.looked = 0 }()
 	if at := next[0].earth[0]; at.Vec().Distance(b.Body.Position) > nearWay {
 		goFar(j, at)
 	}
@@ -364,6 +363,7 @@ func plantTrees(j *bot.Job) {
 			useOn(j, itemNamed(t.sapling), earth, protocol.Up, nil, false,
 				becomes(above, func(s *blocks.State) bool { return s.Name == t.sapling })).orFail(t.sapling, earth)
 			placesOf(b).hasMade(b, above)
+			placesOf(b).isToSave = true // after a crash it would take its own for those of a player, and not plant the rest of four
 		})
 		if len(failed) == 0 {
 			done = append(done, fmt.Sprintf("%s at %v", t.sapling, t.earth[0].Offset(0, 1, 0)))
@@ -433,26 +433,4 @@ func takeSaplings(j *bot.Job) {
 			growingLog.Msg("%s", failed.Detail)
 		}
 	}
-}
-
-// grownHere are the trees that have grown of saplings of the bot. Also those with long branches it knows then, which it would
-// leave alone somewhere else. Not with what somebody has built of logs beside them.
-func grownHere(b *bot.Bot, logs map[int]bool) (out []grownTree) {
-	view, seen := &b.Grid.View, map[geom.Cell]bool{}
-	for cell, name := range placesOf(b).madeIn(b.Dimension.Name) {
-		log := strings.TrimSuffix(name, "_sapling") + "_log"
-		if !isSapling(name) || seen[cell] || view.At(cell).Name != log {
-			continue
-		}
-		t, _ := treeAt(view, cell, logs, nil, seen)
-		isItsOwn := len(t.logs) <= mostOfTree && isUnderLeaves(view, cell)
-		for _, c := range t.logs {
-			isBeside := max(abs(c.X-cell.X), abs(c.Z-cell.Z)) > 1
-			isItsOwn = isItsOwn && view.At(c).Name == log && !(isBeside && c.Y <= cell.Y)
-		}
-		if isItsOwn {
-			out = append(out, t)
-		}
-	}
-	return out
 }

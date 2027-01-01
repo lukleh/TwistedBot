@@ -77,7 +77,6 @@ func middleOf(cell geom.Cell) geom.Vec { return cell.Vec().Offset(0.5, 0.5, 0.5)
 // look for trees all around.
 func (t *trees) look(j *bot.Job) {
 	defer j.Doing("look for trees")()
-	rememberTrees(t.b, grownHere(t.b, t.all))
 	for range mostLooks {
 		since, stop := watchChanges(t.b.Grid)
 		found := func() []grownTree {

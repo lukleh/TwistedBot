@@ -15,7 +15,7 @@ import (
 
 // Which logs are a tree that has grown: the walls of a house are made of logs too. There is no way to be sure, so the bot
 // rather leaves a tree alone: one that touches a house, and one with long branches. Trees that touch each other are trees
-// when each of their trunks ends under leaves that have grown there.
+// when each of their trunks ends under leaves that have grown there, and no log lies between them.
 
 const mostRemembered = 20000 // logs, that is hundreds of trees
 
@@ -248,7 +248,8 @@ func treeAt(view *grid.View, start geom.Cell, logs map[int]bool, known grid.Plac
 		}
 	}
 	for _, cell := range t.logs {
-		if !inColumn[cell] && !isNearLeaves(view, cell, leaves) {
+		isBeam := len(trunks) > 1 && !isUpright(view, cell) // it can be of a floor or a bridge from tree to tree
+		if !inColumn[cell] && (isBeam || !isNearLeaves(view, cell, leaves)) {
 			return t, false
 		}
 	}
