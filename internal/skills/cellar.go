@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"math"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -246,7 +247,7 @@ func comeOut(j *bot.Job) {
 		}
 		if isBelow(feetOf(b)) {
 			*bot.State[caughtAt](b) = caughtAt{} // the trip can have tried it here without digging
-			getOutBy(j, path.Query{Goals: besideHut(b, lid.plan)}, priceOfDangers, true)
+			getOutBy(j, path.Query{Goals: besideHut(b, lid.plan)}, priceOfDangers, true, math.Inf(1))
 		}
 		if isBelow(feetOf(b)) {
 			routine.Fail(routine.Blocked, "I do not get up beside it")

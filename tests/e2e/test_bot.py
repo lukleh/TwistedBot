@@ -1839,6 +1839,37 @@ def test_works_under_the_ground_at_night(bot, arena, commander, hill):
 
 
 @pytest.mark.alone
+def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp_path):
+    """It is in a hole in the rock, at a height where there is much iron, and sees no ore. On each side there is
+    iron some blocks away, which shows itself only to who digs a level tunnel there."""
+    y = 16
+    arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
+          *(f"fill ~{x} {y} {z} ~{to_x} {y + 1} {to_z} iron_ore" for x, z, to_x, to_z in (
+              (9, 1, 9, 2), (9, -2, 9, -1), (-9, 1, -9, 2), (-9, -2, -9, -1),
+              (1, 9, 2, 9), (-2, 9, -1, 9), (1, -9, 2, -9), (-2, -9, -1, -9))), "time set midnight")
+    options = "--idle", "--memory", str(tmp_path)
+    bot = join(arena, y=y, options=options)  # not before, or it would remember air where the stone is
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+            "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "raw_iron") + held(arena, "iron_ingot") >= 4, 150, "it has found the iron")
+        assert "next: look under the ground for raw_iron" in bot.log
+        assert arena.cell()[1] in (y - 1, y, y + 1), "the tunnel is level"
+        assert held(arena, "torch") < 16, "there is light in it"
+        assert not is_closed_in(arena) and arena.health() == 20
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 air strict")  # the next test clears only the ground
+    file, = tmp_path.glob("*.json")
+    levels = json.loads(file.read_text())["levels"]["overworld"]
+    assert sum(level["ore"] for level in levels) >= 4, levels
+
+
+@pytest.mark.alone
 def test_digs_down_from_its_hut_to_work_at_night(bot, arena, commander, hill):
     """It has no pickaxe, and in its hut only its hands. Below the earth it makes one and goes on to stone. By day it is
     in the open again, with the planks of its hut."""
@@ -2003,17 +2034,18 @@ def test_uses_a_chest_at_home(arena, commander, morning):
 
 @pytest.mark.alone
 def test_counts_both_kinds_of_stone_together(bot, arena, commander, morning):
-    """It wants only what is missing. It cannot dig here, so near to the bottom of the world."""
+    """More than half of its stone is gone, and it wants only what is missing. It cannot dig here, so near to the
+    bottom of the world."""
     arena(*(f"give {BOT} {item}" for item in (
         "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
         "torch 20", "oak_log 64", "cobblestone 40", "cobbled_deepslate 24", "furnace", "crafting_table", "oak_door",
         "iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots")))
     commander.say("live")
     bot.wait_for("my home is at", 100)
-    arena(f"clear {BOT} cobbled_deepslate 8")
+    arena(f"clear {BOT} cobbled_deepslate 12", f"clear {BOT} cobblestone 24")
     bot.wait_for("next: get more cobblestone", 60)
-    assert "next: get more cobblestone 8," in bot.log
-    assert held(arena, "cobblestone") == 40 and held(arena, "cobbled_deepslate") == 16
+    assert "next: get more cobblestone 36," in bot.log
+    assert held(arena, "cobblestone") == 16 and held(arena, "cobbled_deepslate") == 12
 
 
 @pytest.mark.alone
@@ -2066,8 +2098,10 @@ def test_goes_back_and_repairs_its_home(arena, commander, morning):
 
 
 @pytest.mark.alone
-def test_repairs_its_home_behind_the_furniture(arena, commander, morning):
-    """The walls and the roof around the table are gone. It can place them only from outside, and it builds no second home."""
+@pytest.mark.parametrize("thing", ["crafting_table", "white_bed[part=foot]"])
+def test_repairs_its_home_behind_the_furniture(arena, commander, morning, thing):
+    """The walls and the roof around the table or the bed are gone. Some it can place only from outside, and it builds
+    no second home. On its bed its head is in the cell of the roof, where the server places nothing."""
     bot = join(arena, options=())
     try:
         arena(*(f"give {BOT} {item}" for item in (
@@ -2078,9 +2112,11 @@ def test_repairs_its_home_behind_the_furniture(arena, commander, morning):
         home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
         x, y, z = map(int, re.search(home, bot.log).groups())
         a, c = next((a, c) for a in range(x - 4, x + 5) for c in range(z - 4, z + 5)
-                    if "Test passed" in arena(f"execute if block ~{a - MIDDLE} {y} {c} crafting_table"))
+                    if "Test passed" in arena(f"execute if block ~{a - MIDDLE} {y} {c} {thing}"))
         gone = arena(f"fill ~{a - MIDDLE - 1} {y} {c - 1} ~{a - MIDDLE + 1} {y + 2} {c + 1} air replace oak_planks")
-        assert int(re.search(r"(\d+) block", gone)[1]) >= 8, gone
+        assert int(re.search(r"(\d+) block", gone)[1]) >= 6, gone
+        if "bed" in thing:
+            arena(f"tp {BOT} ~{a - MIDDLE + 0.5} {y + 0.5625} {c + 0.5}")
         wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
         assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
         assert "no home at" not in bot.log
@@ -2719,8 +2755,8 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
 
 @pytest.mark.alone
 def test_eats_and_gets_well_in_cover(healthy, arena, commander, night):
-    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry, and
-    the flight never ended."""
+    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry,
+    and the flight never ended."""
     y = FLOOR
     healthy.teleports += 1
     arena("time set noon", f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",
