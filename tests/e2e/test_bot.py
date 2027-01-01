@@ -1661,7 +1661,8 @@ def test_lava_from_above_does_not_reach_it(healthy, arena, place):
     x, y, z = arena.cell()
     if place == "in a shaft":
         healthy.teleports += 1
-        arena(f"clear {BOT}", f"give {BOT} cobblestone 3", f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock",
+        arena(f"clear {BOT}", f"give {BOT} cobblestone 3",
+              f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock",
               f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air", f"tp {BOT} ~{x}.5 {y} {z}.5")
         time.sleep(1)
     arena(f"setblock ~{x} {y + 6} {z} lava")
@@ -1677,7 +1678,8 @@ def test_gets_out_of_sand_that_falls_on_it(healthy, arena, place, blocks):
     x, y, z = arena.cell()
     if place == "in a shaft":
         healthy.teleports += 1
-        arena(f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock", f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air",
+        arena(f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock",
+              f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air",
               f"tp {BOT} ~{x}.5 {y} {z}.5")
         time.sleep(1)
     arena(f"effect give {BOT} hunger 3 200")  # or it would get well as fast as it is hurt
@@ -3235,7 +3237,8 @@ def test_takes_diamonds_beside_its_way(arena, commander, morning):
 @pytest.mark.alone
 @pytest.mark.parametrize("iron", [1, 13])
 def test_waits_for_the_iron_of_its_shield(arena, commander, morning, iron):
-    """That is ready in 10 s, also when the furnace is full. It went for more iron, and made the shield when it came back."""
+    """That is ready in 10 s, also when the furnace is full. It went for more iron, and made the shield when it
+    came back."""
     arena(f"fill ~17 {FLOOR} -4 ~19 {FLOOR + 3} 3 stone", f"fill ~17 {FLOOR + 1} -3 ~17 {FLOOR + 2} 2 iron_ore",
           f"fill ~12 {FLOOR} -4 ~12 {FLOOR + 3} 3 bricks", "time set 10200")
     bot = join(arena)
