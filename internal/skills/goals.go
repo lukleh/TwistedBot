@@ -328,6 +328,7 @@ func addGoals(p *plan.Planner[facts]) {
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
+	p.Goal("bucket", bucketGoal)
 	p.EndlessGoal("more stock", moreStock) // it is never idle, and more of this is always of use
 	p.EndlessGoal("what comes", func(f facts) []plan.Way {
 		way := plan.Way{}

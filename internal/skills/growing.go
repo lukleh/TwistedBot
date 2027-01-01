@@ -3,6 +3,7 @@ package skills
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -54,21 +56,25 @@ const (
 	upOrDown    = 5  // blocks from the home
 	besideField = 2  // blocks around it where nobody else may have built
 	leastField  = 12 // places for plants, or it is not worth it
-	firstSeeds  = 10 // they come from grass, one of about eight. The rest comes with the harvest
+	firstSeeds  = 10 // from grass at most. The rest comes with the harvest
 	fewSeeds    = 4  // that are worth going to the field for
 
 	siteTicks      = 1200 // until it looks again for a place
 	nearField      = 24   // blocks; the bot is around. From farther away it goes there only when it is hungry
 	ticksToMake    = 200  // the first time
 	ticksToPlant   = 12
-	ticksForSeed   = 50
-	ticksForPlant  = 10 // to take it, and plant again
-	worthOfPlant   = 50 // ticks; to get as much food from animals takes longer
+	ticksForSeed   = 200 // 150 to 450 in grass as it grows in most lands
+	ticksForPlant  = 10  // to take it, and plant again
+	worthOfPlant   = 50  // ticks; to get as much food from animals takes longer
+	worthOfSeed    = 200 // ticks; it is more plants with each harvest until the field is full
 	ticksToHarvest = 200
+	seedsOfTen     = 17 // that ten ripe plants give besides those to plant them again
 	ticksToGrow    = 37000
 	soonRipe       = 12000 // ticks; the bot counts on it
-	grassAround    = 32    // blocks
-	grassAtOnce    = 24
+	grassAround    = 32    // blocks of the way
+	cellsToGrass   = 6000
+	plantsForSeed  = 8  // of grass
+	besideGrass    = 3  // blocks, where the bot takes the next plants almost without a way
 	leavesOnField  = 12 // blocks from the water, where the bot picks up what has fallen
 	sparesTorches  = 6
 	muchFood       = 8 // pieces that the bot does not need to carry, worth the way to the chest
@@ -89,8 +95,10 @@ type growing struct {
 	plants    int  // that stand there
 	needsHoe  bool // for the next ones
 	needsPour bool // there is no water yet
-	way       int  // ticks
-	spareFood int  // that the bot does not need to carry
+	// needsBucket is whether there could be a field, or there is one, with water that the bot brings, and it has nothing for that.
+	needsBucket bool
+	way         int // ticks, over the water when it fetches that
+	spareFood   int // that the bot does not need to carry
 }
 
 func isSeed(item string) bool { return strings.HasSuffix(item, "_seeds") && cropOf(item) != nil }
@@ -238,8 +246,9 @@ func grownAt(b *bot.Bot) (out []arriving) {
 	}
 	way := ticksToWalk(b, f.water)
 	if ripe, gives := f.ripe(&b.Grid.View); len(ripe) > 0 {
+		more := min(len(f.free(&b.Grid.View, replaceableBlocks(b))), len(ripe)*seedsOfTen/10) // that it plants with their seeds
 		out = append(out, arriving{key: "harvest my field", gives: gives, way: way, work: ticksForPlant * len(ripe), grows: true,
-			isLittle: !isWorthTheWay(way, len(ripe)),
+			isLittle: !isWorthTheWay(way, len(ripe)+more),
 			fetch: func(int) bot.Order {
 				return bot.Order{Skill: "harvest my field", Title: "harvest my field", Run: harvest}
 			}})
@@ -271,13 +280,19 @@ func growingNear(b *bot.Bot, h home) (g growing) {
 		f = siteNear(b, h)
 	}
 	if f == nil {
+		g.needsBucket = bot.State[sites](b).lacksBucket
 		return g
 	}
 	free := f.free(&b.Grid.View, replaces)
 	next := free[:min(len(free), firstSeeds)]
 	g.free, g.plants, g.way = len(free), len(f.planted), ticksToWalk(b, f.water)
 	g.needsHoe = len(f.toTill(&b.Grid.View, replaces, next)) > 0
-	g.needsPour = !isWaterSource(b.Grid.At(f.water))
+	if g.needsPour = !isWaterSource(b.Grid.At(f.water)); g.needsPour && !itemNamed("water_bucket").has(b.Inventory) {
+		g.needsBucket = !itemNamed("bucket").has(b.Inventory)
+		if s := bot.State[sites](b); s.hasWater {
+			g.way = ticksToWalk(b, s.water) + int(s.water.Distance(f.water)*ticksForBlock)
+		}
+	}
 	return g
 }
 
@@ -290,6 +305,12 @@ type sites struct {
 	from   geom.Cell
 	isDone bool
 	bad    map[geom.Cell]bool // by the water
+
+	hadBucket   bool      // when it looked
+	lacksBucket bool      // with one there would be a place
+	water       geom.Cell // where it can fill it
+	hasWater    bool
+	said        string // why there is no place
 }
 
 // siteNear the home for a field, nil when there is none. It looks only now and then.
@@ -297,37 +318,66 @@ func siteNear(b *bot.Bot, h home) *ownField {
 	if old := placesOf(b).field; old != nil && old.dimension == h.Dimension && old.water.Distance(h.Entrance) <= 2*fieldWay {
 		return nil // one is enough
 	}
-	s := bot.State[sites](b)
-	if !s.isDone || s.from != h.Entrance || b.Ticks-s.looked >= siteTicks {
-		s.best = bestSite(layerOf(b, tradeOf(b)), &b.Grid.View, h, canBringWater(b), s.bad)
-		s.isDone, s.looked, s.from = true, b.Ticks, h.Entrance
+	s, hasFull := bot.State[sites](b), itemNamed("water_bucket").has(b.Inventory)
+	hasBucket := hasFull || itemNamed("bucket").has(b.Inventory)
+	if !s.isDone || s.from != h.Entrance || s.hadBucket != hasBucket || b.Ticks-s.looked >= siteTicks {
+		s.isDone, s.looked, s.from, s.hadBucket = true, b.Ticks, h.Entrance, hasBucket
+		s.look(b, h, hasFull, hasBucket)
 	}
 	return s.best
 }
 
-// canBringWater is whether the bot has some, or an empty bucket and knows where to fill it.
-func canBringWater(b *bot.Bot) bool {
-	has := b.Inventory.Counts()
-	if has["water_bucket"] > 0 || has["bucket"] == 0 {
-		return has["water_bucket"] > 0
+// look for a place, and say why there is none, once for each reason.
+func (s *sites) look(b *bot.Bot, h home, hasFull, hasBucket bool) {
+	l, view := layerOf(b, tradeOf(b)), &b.Grid.View
+	s.water, s.hasWater = sourceNear(b, h)
+	brings := hasFull || hasBucket && s.hasWater
+	s.best, s.lacksBucket = bestSite(l, view, h, brings, s.bad), false
+	why := ""
+	switch {
+	case s.best != nil:
+	case brings || bestSite(l, view, h, true, s.bad) == nil:
+		why = fmt.Sprintf("there is no level earth for %d plants near my home", leastField)
+	case !s.hasWater:
+		why = "I have seen no water near my home"
+	default:
+		s.lacksBucket = true
+		why = "there is no water beside level earth near my home, and I have no bucket to bring some"
 	}
-	wanted, here, s := map[int]bool{}, b.Body.Position, sparingOf(b)
+	if why != "" && why != s.said {
+		growingLog.Msg("I make no field: %s", why)
+	}
+	s.said = why
+}
+
+// sourceNear the home is the nearest source under the open sky where the bot can fill a bucket. It may be in a field or beside
+// a house only when that is its own.
+func sourceNear(b *bot.Bot, h home) (nearest geom.Cell, ok bool) {
+	wanted, spares, view := map[int]bool{}, sparingOf(b), &b.Grid.View
 	for id := range gamedata.StateCount {
 		if isWaterSource(blocks.Of(id)) {
 			wanted[id] = true
 		}
 	}
+	var found []geom.Cell
 	for _, column := range b.Grid.Columns() {
-		if max(math.Abs(float64(column.X*16+8)-here.X), math.Abs(float64(column.Z*16+8)-here.Z)) > farthestTarget+8 {
+		if max(abs(column.X*16+8-h.Entrance.X), abs(column.Z*16+8-h.Entrance.Z)) > farthestTarget+8 {
 			continue
 		}
 		for _, cell := range b.Grid.Chunk(column).Find(wanted) {
-			if cell.Vec().Distance(here) <= farthestTarget && isOpen(&b.Grid.View, cell) && !s.spares(&b.Grid.View, cell) {
-				return true
+			if cell.Distance(h.Entrance) <= farthestTarget && isOpen(view, cell) {
+				found = append(found, cell)
 			}
 		}
 	}
-	return false
+	slices.SortFunc(found, func(a, b geom.Cell) int {
+		return cmp.Or(cmp.Compare(a.Distance(h.Entrance), b.Distance(h.Entrance)), compareCells(a, b))
+	})
+	i := slices.IndexFunc(found, func(c geom.Cell) bool { return !isUnderGround(view, c) && !spares.spares(view, c) })
+	if i < 0 {
+		return nearest, false
+	}
+	return found[i], true
 }
 
 const (
@@ -472,18 +522,21 @@ func addGrowing(p *plan.Planner[facts]) {
 			return isReached
 		}
 		has, wants := 0, max(0, firstSeeds-f.field.plants)
+		if f.field.plants >= fewSeeds {
+			wants = 0 // the harvest gives more
+		}
 		if seed := seedOf(f.has); seed != nil {
 			has = f.has[seed.seed]
 		}
 		way := plan.Way{}
 		switch wants = min(wants, f.field.free); {
-		case has < wants && !(has >= fewSeeds && f.refused["get more "+crops[0].seed]): // there is no more grass
+		case has < min(fewSeeds, wants): // with those it begins, as it has got from the grass what is worth the time
 			way = append(way, plan.Have{Items: []string{crops[0].seed}, Count: wants, Stays: true})
 		case has < min(fewSeeds, f.field.free):
 			return isReached
 		}
 		if f.field.needsPour && f.carries([]string{"water_bucket", "bucket"}) == 0 {
-			return isReached // it has lost it
+			return isReached // it gets one later, see the goal "bucket"
 		}
 		if f.field.needsHoe {
 			way = append(way, hoeFor(f))
@@ -509,6 +562,14 @@ func addGrowing(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{{step}}
 	})
+}
+
+// bucketGoal comes after the armor and the tools, which need the same iron.
+func bucketGoal(f facts) []plan.Way {
+	if !f.field.needsBucket {
+		return isReached
+	}
+	return []plan.Way{{plan.Tool("water_bucket", "bucket")}}
 }
 
 // hoeFor the field: one that it has, or one of stone. Iron is too good for it.
@@ -622,50 +683,78 @@ func snap(j *bot.Job, cell geom.Cell) {
 	})
 }
 
-// getSeeds from the grass around, one of about eight gives one.
+// getSeeds from the grass around, as long as they are worth their time. The first few are worth more, because without them
+// there is no field. For those counts what a plant has cost so far too: luck has no memory, but how far apart they stand has.
 func getSeeds(j *bot.Job, c *crop, count int) {
 	defer j.Doing("get %d %s", count, c.seed)()
-	b, tried := j.Bot, map[geom.Cell]bool{}
+	b, tried, began := j.Bot, map[geom.Cell]bool{}, j.Ticks
 	held := func() int { return b.Inventory.Counts()[c.seed] }
 	wanted, before := held()+count, held()
 	for held() < wanted {
-		cells := grassNear(j, c, tried)
-		if len(cells) == 0 {
-			break
+		cell, ticks, ok := nextGrass(j, c, tried)
+		worth := worthOfSeed
+		if held() < fewSeeds {
+			worth, ticks = 2*worthOfSeed, (j.Ticks-began+ticks)/max(plantsForSeed, len(tried)+1)
 		}
-		left := wanted - held()
-		eachNear(j, cells[:min(len(cells), 8*left)], func(cell geom.Cell) { tried[cell] = true; snap(j, cell) })
-		pickUpAround(j, b.Body.Position, grassAround, c.seed)
-	}
-	if held() < wanted {
-		routine.Fail(routine.NotFound, "I have got %d of %d %s, and see no more grass here", held()-before, count, c.seed)
+		if !ok || ticks*plantsForSeed > worth {
+			had := held()
+			j.Wait(pauseTicks) // the last one can still fall
+			if pickUpAround(j, b.Body.Position, grassAround, c.seed); held() > had {
+				continue
+			}
+			routine.Fail(routine.NotFound, "I have got %d of %d %s, and there is no more grass that is worth the way", held()-before, count, c.seed)
+		}
+		tried[cell] = true
+		if failed := routine.Try(func() { snap(j, cell) }); failed != nil {
+			if failed.Reason == routine.Danger {
+				panic(failed)
+			}
+			growingLog.Msg("%s", failed.Detail)
+		}
+		pickUpAround(j, b.Body.Position, grassAround, c.seed) // now, while it is near
 	}
 }
 
-// grassNear are the nearest plants that can give a seed. Not where somebody has built beside.
-func grassNear(j *bot.Job, c *crop, tried map[geom.Cell]bool) []geom.Cell {
+// nextGrass is the plant that takes the fewest ticks, by the way to it as the bot walks: one behind a mountain once took 1481.
+// Others right beside it share that way. Not where somebody has built beside.
+func nextGrass(j *bot.Job, c *crop, tried map[geom.Cell]bool) (best geom.Cell, ticks int, ok bool) {
 	b := j.Bot
-	view, here, wanted := b.Grid.Freeze(), feetOf(b), map[int]bool{}
-	for id := range statesOf(c.from) {
-		wanted[id] = true
-	}
+	view := b.Grid.Freeze()
 	s := soilOf(b, view, "")
-	return routine.Compute(j.Routine, func(ctx context.Context) (out []geom.Cell) {
-		for _, column := range view.Columns() {
-			if max(abs(column.X*16+8-here.X), abs(column.Z*16+8-here.Z)) > grassAround+8 || ctx.Err() != nil {
+	query := path.Query{Start: lands(j), MaxCells: cellsToGrass}
+	query.Price, query.Forbids = priceOfDangers(b, view)
+	isGrass := func(cell geom.Cell) bool { return !tried[cell] && slices.Contains(c.from, view.At(cell).Name) }
+	least := routine.Compute(j.Routine, func(ctx context.Context) float64 {
+		least := math.Inf(1)
+		for place, cost := range path.Flood(ctx, view, query).All() {
+			way := max(0, cost-besideGrass) * ticksForBlock
+			if cost > grassAround || way/plantsForSeed+ticksForPlant >= least {
+				break // those that come now are farther away
+			}
+			if !isGrass(place.Cell) || !s.mayCutThrough(place.Cell) {
 				continue
 			}
-			for _, cell := range view.Chunk(column).Find(wanted) {
-				if cell.Distance(here) <= grassAround && !tried[cell] && view.At(cell).Property("half") != "upper" && s.mayCutThrough(cell) {
-					out = append(out, cell)
+			together := 0
+			for x := -besideGrass; x <= besideGrass; x++ {
+				for z := -besideGrass; z <= besideGrass; z++ {
+					if isGrass(place.Cell.Offset(x, 0, z)) {
+						together++
+					}
 				}
 			}
+			if len(tried) == 0 { // the way to where the grass is, is for all that it gets there
+				together = plantsForSeed
+			}
+			if each := way/float64(min(together, plantsForSeed)) + ticksForPlant; each < least {
+				best, least = place.Cell, each
+			}
 		}
-		slices.SortFunc(out, func(a, b geom.Cell) int {
-			return cmp.Or(cmp.Compare(a.Distance(here), b.Distance(here)), compareCells(a, b))
-		})
-		return slices.Clone(out[:min(len(out), grassAtOnce)])
+		return least
 	}).Result()
+	if math.IsInf(least, 1) {
+		return best, 0, false
+	}
+	return best, int(least), true
 }
 
 // pickUpAround all of these items that lie near the place.
@@ -755,7 +844,8 @@ func (f *ownField) work(j *bot.Job) (count int) {
 	till := f.toTill(&b.Grid.View, replaces, free)
 	failed := eachNear(j, till, func(earth geom.Cell) {
 		clear(earth)
-		useOn(j, itemNamed(itemsEnding("_hoe")...).cheapest(), earth, protocol.Up, nil, false,
+		hoe := itemNamed(itemsEnding("_hoe")...).cheapest()
+		useOn(j, hoe, earth, protocol.Up, nil, needsSneaking(hoe.name, b.Grid.At(earth)),
 			becomes(earth, func(s *blocks.State) bool { return s.Name == c.on })).orFail("the hoe", earth)
 	})
 	isReady := func(earth geom.Cell) bool { return b.Grid.At(earth).Name == c.on } // the hoe can have broken before
@@ -797,6 +887,9 @@ func (f *ownField) pour(j *bot.Job) {
 	if _, ok := b.Inventory.Find("water_bucket"); !ok {
 		bucket := itemNamed("bucket")
 		bucket.orMissing(b.Inventory)
+		if s := bot.State[sites](b); s.hasWater && s.water.Vec().Distance(b.Body.Position) > nearWay {
+			goFar(j, s.water)
+		}
 		want := blocksWanted{isRight: isWaterSource, spares: sparingOf(b).spares,
 			find: func(_ *blocks.State, cell geom.Cell) finder { return toTake(cell) }}
 		onNearest(j, "water", want, func(cell geom.Cell) { scoop(j, bucket, cell).orFail("the bucket", cell) })

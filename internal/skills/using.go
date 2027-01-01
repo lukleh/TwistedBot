@@ -263,9 +263,10 @@ func UseOn(item string, cell geom.Cell) bot.Order {
 }
 
 // needsSneaking is whether the click would do something else than use the item there: a chest or a door opens, and with a
-// shield in the other hand an axe leaves the click to that. [AxeItem.playerHasBlockingItemUseIntent]
+// shield in the other hand an axe, a hoe and a shovel leave the click to that. [BlockTransformer.playerHasBlockingItemUseIntent]
 func needsSneaking(item string, state *blocks.State) bool {
-	return hasWindow(state.Name) || state.Property("open") != "" || strings.HasSuffix(item, "_axe")
+	return hasWindow(state.Name) || state.Property("open") != "" ||
+		slices.ContainsFunc([]string{"_axe", "_hoe", "_shovel"}, func(end string) bool { return strings.HasSuffix(item, end) })
 }
 
 func SetState(cell geom.Cell, property, value string) bot.Order {
