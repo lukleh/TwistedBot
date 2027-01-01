@@ -1971,6 +1971,37 @@ def test_makes_room_in_a_full_chest(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_walks_around_what_it_has_thrown_into_a_pond(arena, commander, morning):
+    """It floats to the bank. The bot took all of it up again on its next way."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, _, _ = arena.position()
+        arena("kill @e[type=item]")
+        x = math.floor(x)
+        for z in -5, 3:  # to both sides of where it throws, and its way goes along them
+            arena(f"fill ~{x} {FLOOR - 1} {z} ~{x} {FLOOR - 1} {z + 2} water")
+        arena(f"give {BOT} diorite 448")
+        wait_until(lambda: bot.count("thrown away {") == 2, 60, "it throws the other stone away")
+        time.sleep(4)
+        for z in -14, 14:
+            arena(f"tp {COMMANDER} ~{x}.5 {FLOOR} {z}.5")
+            commander.say("follow")
+            wait_until(lambda z=z: arena.distance(x + 0.5, z + 0.5) < 4, 40, "it comes")
+        assert held(arena, "diorite") == 0
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-12 {FLOOR - 1} -12 ~12 {FLOOR - 1} 12 grass_block replace water")
+
+
+@pytest.mark.alone
 def test_makes_room_in_a_chest_with_all_kinds_of_stone(arena, commander, morning):
     """There is not too much of any of them, but together they leave no room for what is worth more."""
     bot = join(arena, options=())
@@ -2092,7 +2123,9 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place
         arena(f"tp {BOT} ~.5 {FLOOR} ~.5")  # the next one begins there
         time.sleep(1)
         bot.stop()
-        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air", "forceload remove ~100 ~-6 ~120 ~6")
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air",  # and what it has dug and left under the floor
+              f"fill ~100 {FLOOR - 3} ~-6 ~120 {FLOOR - 2} ~6 dirt",
+              f"fill ~100 {FLOOR - 1} ~-6 ~120 {FLOOR - 1} ~6 grass_block", "forceload remove ~100 ~-6 ~120 ~6")
 
 
 @pytest.mark.alone
