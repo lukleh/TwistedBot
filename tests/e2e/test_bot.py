@@ -801,7 +801,9 @@ def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night,
         for i in range(count):
             summon(arena, name, 9.5, 2 * i - 2.5)
         wait_until(lambda: mobs_of(arena) == 0, 40, "they are dead")
-        assert arena.health(COMMANDER) == before and arena.health() >= 8
+        after = arena.health(COMMANDER)
+        print(f"{count} {name}: the commander has lost {before - after} bot {arena.health()}")
+        assert after >= before and arena.health() >= 8  # it can have got well in the meantime
     finally:
         arena(f"gamemode creative {COMMANDER}")
 

@@ -126,6 +126,26 @@ func TestHitsACreeperThatSwellsBesideIt(t *testing.T) {
 	}
 }
 
+// It is after the bot, but the commander stands beside it. It follows the bot away from there and explodes beside nobody.
+func TestLeadsACreeperAwayFromTheCommander(t *testing.T) {
+	for _, isNear := range []bool{true, false} {
+		f := newField(t)
+		f.has(bot.FirstRowSlot, "iron_sword")
+		if f.boss(0.5, 70.5); isNear {
+			f.boss(5.5, 0.5)
+		}
+		e := f.mob(20, "creeper", 2.9, 0.5)
+		e.Data["swell_dir"] = 1
+		dangersOf(f.Bot).of(e).isAngryUntil = 1000
+		before := f.Body.Position.Distance(e.Position())
+		f.run(10)
+		away := f.Body.Position.Distance(e.Position()) - before
+		if hits := len(f.attacks) > 0; hits == isNear || isNear && away < 1 {
+			t.Errorf("commander near %v: %d blows, %.1f farther away", isNear, len(f.attacks), away)
+		}
+	}
+}
+
 // The zombie is nearer, but it takes 3 health and the creeper all. While the bot hit only the zombie, the creeper swelled.
 func TestHitsTheCreeperBeforeTheZombieBesideIt(t *testing.T) {
 	for _, x := range []float64{3.3, 5.5} { // in reach, and not

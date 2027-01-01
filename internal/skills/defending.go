@@ -290,7 +290,8 @@ func (c *combat) fight(target foe, foes []foe) bool {
 
 // fuses looks at the creepers that swell. One that swells at the commander is the next to hit: blows throw it back
 // until it is too far away from them. The bot hits first only when it still gets away after it: one that swells in its reach
-// gets a blow too, which throws it out of there.
+// gets a blow too, which throws it out of there. But beside the commander the bot goes away from one that is after itself, so
+// that it does not explode there.
 func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
 	b, most := c.j.Bot, -1
 	isAtCommander := func(f foe) bool { return isNearCommander(b, f.Entity) && !c.isAngry(f) }
@@ -309,7 +310,8 @@ func (c *combat) fuses(target foe, foes []foe) (next foe, isTooLate bool) {
 		return target, false
 	}
 	way := max(0, distanceBetween(b.Body.Eyes(), target.Entity, target.kind)-swordReach)
-	return target, most+int(way/sprintPace) >= lastFuseTicks
+	drawsOff := isNearCommander(b, target.Entity) && !isAtCommander(target) // it comes after the bot, away from them
+	return target, drawsOff || most+int(way/sprintPace) >= lastFuseTicks
 }
 
 // isOpenWayTo is whether the bot can run straight at it.
@@ -365,9 +367,11 @@ func (c *combat) goTo(target foe) bool {
 		return true
 	}
 	c.place, c.lookAgain = here.cell, b.Ticks+lookAgainTicks
-	goals := []geom.Cell{goal} // or beside it: one that presses itself against a fence is hit over that
-	for _, side := range [...]geom.Cell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
-		goals = append(goals, goal.Offset(side.X, 0, side.Z))
+	goals := []geom.Cell{goal}
+	if !isNearCommander(b, target.Entity) { // or beside it: one that presses itself against a fence is hit over that
+		for _, side := range [...]geom.Cell{{X: 1}, {X: -1}, {Z: 1}, {Z: -1}} {
+			goals = append(goals, goal.Offset(side.X, 0, side.Z))
+		}
 	}
 	view, query := b.Grid.Freeze(), path.Query{Start: here.cell, Goals: goals, For: "to hit " + target.Name}
 	c.search = routine.Compute(c.j.Routine, func(ctx context.Context) []geom.Cell { return path.Find(ctx, view, query).Way })
