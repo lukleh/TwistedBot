@@ -2772,7 +2772,7 @@ def test_never_has_enough(arena, commander, morning, tmp_path):
         arena("time set 12600")
         wait_until(lambda: len(re.findall("LIVING.*done: (smelt|craft|take out|fetch)", bot.log[begin:])) >= 5, 300,
                    "it works at night")
-        assert not bot.count("I am dead") and "Traceback" not in bot.log
+        assert not bot.count("I am dead") and "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -2790,7 +2790,7 @@ def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
         wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
         wait_until(lambda: arena.distance(0, 0) > 100, 200, "it is far away")
         wait_until(lambda: arena.distance(0, 0) < 40, 300, "it comes back")
-        assert not bot.count("I am dead") and not bot.count("next: build my home") and "Traceback" not in bot.log
+        assert not bot.count("I am dead") and not bot.count("next: build my home") and "goroutine " not in bot.log
         assert not bot.count("rest, there is nothing")
     finally:
         print(bot.log)
