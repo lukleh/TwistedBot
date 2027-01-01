@@ -28,6 +28,7 @@ const (
 	mostSearch   = 28800 // ticks; the price of a search does not double beyond that
 	partAtLeast  = 8     // of the price stays
 	ShortWait    = 100   // ticks; for so long the bot just waits
+	quickly      = 200   // ticks
 	mostDepth    = 12    // items that are made for each other, an axe from a stick from planks
 	mostTrials   = 4000
 )
@@ -303,7 +304,7 @@ func (p *Plan) ready() (first, looks int) {
 	looks = -1
 	waits := make([]bool, len(p.steps))
 	for i, s := range p.steps {
-		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || p.isDark && !s.Inside || s.needsOneOf(waits[:i])
+		waits[i] = p.waits(s, waits[:i])
 		if waits[i] {
 			continue
 		}
@@ -337,6 +338,9 @@ func (p *Plan) looking() Step {
 // goal does not put the search off for ever, nor does an endless one.
 //
 // At night it goes on in the same way while this one needs something from under the open sky.
+//
+// Before something that takes longer it does what it can finish in a moment, for any goal: with iron and a table in the bag
+// it makes its pickaxe before it goes for two more logs.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	s := newSearch(ctx, p, w, q)
 	plan := &Plan{stays: q.Stays, isDark: q.Dark > 0, looks: p.looks}
@@ -348,6 +352,9 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	for number, name := range names {
 		first, looks := plan.ready()
 		if number >= q.Together && first >= 0 {
+			if quick := s.quickOne(draft, names[number:], plan, first); quick != nil {
+				plan.For, plan.steps, draft = []string{quick.name}, quick.steps, quick.draft
+			}
 			break
 		}
 		if first >= 0 || q.Late {
@@ -372,6 +379,69 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	}
 	plan.Ticks, plan.Trials, plan.Bugs, plan.Tried = draft.ticks, s.all, s.bugs, s.tried
 	return plan
+}
+
+type quickOne struct {
+	name  string
+	steps []planned
+	draft *Draft
+}
+
+// quickOne of the goals that the plan has left out is one that can be finished now, in a moment, sooner than the next step
+// of the plan, and without what the plan needs. The first of them gets what they all need. Nil when there is none.
+func (s *search[W]) quickOne(draft *Draft, names []string, plan *Plan, first int) *quickOne {
+	if plan.steps[first].Urgent {
+		return nil
+	}
+	most := min(quickly, plan.steps[first].Ticks-1)
+	for _, name := range names {
+		if s.isEndless(name) {
+			continue
+		}
+		done := s.reach(draft, name)
+		if done == nil {
+			continue
+		}
+		before := len(draft.steps)
+		if steps, ok := done.only(before); ok && done.ticks-draft.ticks <= most {
+			alone := &Plan{steps: steps, stays: plan.stays, isDark: plan.isDark}
+			if !slices.ContainsFunc(steps, func(s planned) bool { return s.Search > 0 }) && alone.canAllBeDone() {
+				return &quickOne{name, steps, &Draft{ticks: done.ticks - draft.ticks}}
+			}
+		}
+	}
+	return nil
+}
+
+// only the steps from there on. Not ok when there are none, or when they need one of those before.
+func (d *Draft) only(begin int) (steps []planned, ok bool) {
+	for _, s := range d.steps[begin:] {
+		if s.from < begin || slices.ContainsFunc(s.uses, func(k int) bool { return k < begin }) {
+			return nil, false
+		}
+		s.from, s.uses = s.from-begin, slices.Clone(s.uses)
+		for i := range s.uses {
+			s.uses[i] -= begin
+		}
+		steps = append(steps, s)
+	}
+	return steps, len(steps) > 0
+}
+
+// canAllBeDone is whether no step has to wait.
+func (p *Plan) canAllBeDone() bool {
+	waits := make([]bool, len(p.steps))
+	for i, s := range p.steps {
+		if p.waits(s, waits[:i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// waits is whether the step cannot be done now, or needs one of those before that waits.
+func (p *Plan) waits(s planned, before []bool) bool {
+	return s.Wait > ShortWait || s.Leaves && p.stays || p.isDark && !s.Inside || s.needsOneOf(before)
 }
 
 func (p *Planner[W]) isEndless(name string) bool {
