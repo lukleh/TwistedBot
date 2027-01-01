@@ -37,6 +37,7 @@ const (
 	ticksToFindNow = 60   // the same when it cannot wait: only what takes a moment comes first
 	ticksForBlock  = 5    // on the way
 	waitingCosts   = 4    // it is a fourth of the same time at work
+	atTheDoor      = 70   // when it has put things away it often stands before its house and plans there
 	ticksWayHome   = 7    // for a block of the way home, which is not straight
 )
 
@@ -82,9 +83,11 @@ type facts struct {
 	inTime    bool     // the repair, before the night
 	// hasBedThere is whether the bed stands in the home that it can repair. It went to look for wool instead, away from there.
 	hasBedThere bool
-	stairs      int                     // steps on its ways where a stair would pay, and it had none
-	walks       float64                 // that are to come over them
-	below       map[string]lookingBelow // how long it would dig for an ore that it does not see
+	// wayBack is how many ticks away its home is when that is whole, but too far to live there now. 0 for none.
+	wayBack int
+	stairs  int                     // steps on its ways where a stair would pay, and it had none
+	walks   float64                 // that are to come over them
+	below   map[string]lookingBelow // how long it would dig for an ore that it does not see
 }
 
 // arriving is something under way as the planner sees it. Fetch gets so many of it, 0 for all.
@@ -199,7 +202,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return append(grownWays(f.around(), stockOfFood-f.goodFood()), f.moreFood(moreMeat(f))...)
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
-		if f.hasHome || f.hasBedThere {
+		if f.hasHome || f.hasBedThere || f.goesBack() {
 			return isReached
 		}
 		return []plan.Way{{plan.Tool(beds...)}}
@@ -230,6 +233,9 @@ func addGoals(p *plan.Planner[facts]) {
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
 		if f.hasHome {
 			return isReached
+		}
+		if f.goesBack() {
+			return []plan.Way{goingHome(f)}
 		}
 		if len(f.repair) > 0 && f.canRepair {
 			if f.refused[repairKey] || !f.inTime {
@@ -309,7 +315,7 @@ func addGoals(p *plan.Planner[facts]) {
 	// with stone that it has anyway, so that it does not go for more.
 	p.Goal("stairs", func(f facts) []plan.Way {
 		count := stairsToMake(f.stairs, f.has["cobblestone"], f.walks, 0)
-		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 && !f.stands[aTable] && !f.isInHome {
+		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 && !f.stands[aTable] && !(f.hasHome && f.toHome <= atTheDoor) {
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: []string{stairBlock}, Count: count}}}
@@ -683,6 +689,7 @@ func factsOf(b *bot.Bot) facts {
 		f.inTime = isInTimeToRepair(b, f.repair)
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
+	f.wayBack = wayBackHome(b)
 	f.underWay, f.stands = arrivals(b), standingHere(b)
 	f.below = looksBelow(b)
 	f.stairs, f.walks = stairsLacking(b), walksToCome(b, feetOf(b))

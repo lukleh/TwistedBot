@@ -2443,6 +2443,39 @@ def test_builds_a_home_and_stays_there(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_goes_back_to_its_home_from_far_away(arena, commander, morning, tmp_path):
+    """It has a house, and is farther away than it ever goes by itself. It had begun to build another one there."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots", "shield")))
+        bot.wait_for("my home is at", 100)
+        x, _, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        time.sleep(3)
+        arena(f"give {BOT} white_bed", f"give {BOT} oak_door", f"give {BOT} furnace", f"give {BOT} crafting_table",
+              f"give {BOT} oak_planks 64", f"tp {BOT} ~ -60 460")
+        time.sleep(0.5)
+        arena("fill ~-14 -60 446 ~14 -50 474 air")  # the house of a bot that did not go back
+        bot.stop()
+        file, = tmp_path.glob("*.json")
+        memory = json.loads(file.read_text())  # as if it had walked there
+        points = [[x, -60, far] for far in range(z + 4, 462, 8)]
+        links = [[n, n + 1] for n in range(len(points) - 1)]
+        memory["trails"] = {memory["home"][0]: {"points": points, "links": links}}
+        file.write_text(json.dumps(memory))
+        bot = Bot(options=options)
+        bot.wait_for("next: go home", 30)
+        wait_until(lambda: math.dist(arena.position()[::2], (x - MIDDLE, z)) < 300, 60, "it is on its way")
+        assert "next: build my home" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_uses_a_chest_at_home(arena, commander, morning):
     """It puts away what it does not need to carry, and gets it from there when it needs it."""
     bot = join(arena, options=())
@@ -2778,7 +2811,7 @@ def test_never_has_enough(arena, commander, morning, tmp_path):
         arena("time set 12600")
         wait_until(lambda: len(re.findall("LIVING.*done: (smelt|craft|take out|fetch)", bot.log[begin:])) >= 5, 300,
                    "it works at night")
-        assert not bot.count("I am dead") and "Traceback" not in bot.log
+        assert not bot.count("I am dead") and "goroutine " not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -2796,7 +2829,7 @@ def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
         wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
         wait_until(lambda: arena.distance(0, 0) > 100, 200, "it is far away")
         wait_until(lambda: arena.distance(0, 0) < 40, 300, "it comes back")
-        assert not bot.count("I am dead") and not bot.count("next: build my home") and "Traceback" not in bot.log
+        assert not bot.count("I am dead") and not bot.count("next: build my home") and "goroutine " not in bot.log
         assert not bot.count("rest, there is nothing")
     finally:
         print(bot.log)
