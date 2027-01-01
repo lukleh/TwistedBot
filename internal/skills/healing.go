@@ -58,6 +58,12 @@ func isWhereMonstersAppear(b *bot.Bot) bool {
 // canHeal is whether it is not hungry, or has something to eat.
 func canHeal(b *bot.Bot) bool { return b.Status.Food >= healsFrom || hunger(b) != nil }
 
+// needsFoodToHeal is whether it is hurt and has nothing to get well with. Then only food counts: once it left its
+// hut with 5 health for two logs, and did not come far.
+func needsFoodToHeal(b *bot.Bot) bool {
+	return isMortal(b) && b.Status.IsKnown && isHurt(b) && !canHeal(b)
+}
+
 func heal(j *bot.Job, hide func()) {
 	defer j.Doing("get well")()
 	b, h := j.Bot, housingOf(j.Bot)

@@ -218,10 +218,19 @@ func liveOn(j *bot.Job) bool {
 }
 
 // makePlan for the goals, or for all of them when they are nil, with what the bot has now. On another thread.
+//
+// When it is hurt and cannot heal, only food counts. At night that means to rest. By day it goes on with the other
+// goals when there is no way to food, and does not stand there.
 func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 	defer j.Doing("plan")()
 	b := j.Bot
 	planner, question := plannerOf(b), questionOf(b, goals)
+	if goals == nil && now.isWeak {
+		made := makePlan(j, []string{"hunger"}, now)
+		if _, ok := made.Next(); ok || question.Dark > 0 {
+			return made
+		}
+	}
 	question.Table = now.hasWorkshop()
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
