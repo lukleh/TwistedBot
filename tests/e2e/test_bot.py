@@ -2066,8 +2066,10 @@ def test_goes_back_and_repairs_its_home(arena, commander, morning):
 
 
 @pytest.mark.alone
-def test_repairs_its_home_behind_the_furniture(arena, commander, morning):
-    """The walls and the roof around the table are gone. It can place them only from outside, and it builds no second home."""
+@pytest.mark.parametrize("thing", ["crafting_table", "white_bed[part=foot]"])
+def test_repairs_its_home_behind_the_furniture(arena, commander, morning, thing):
+    """The walls and the roof around the table or the bed are gone. Some it can place only from outside, and it builds no
+    second home. On its bed its head is in the cell of the roof, where the server places nothing."""
     bot = join(arena, options=())
     try:
         arena(*(f"give {BOT} {item}" for item in (
@@ -2078,9 +2080,11 @@ def test_repairs_its_home_behind_the_furniture(arena, commander, morning):
         home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
         x, y, z = map(int, re.search(home, bot.log).groups())
         a, c = next((a, c) for a in range(x - 4, x + 5) for c in range(z - 4, z + 5)
-                    if "Test passed" in arena(f"execute if block ~{a - MIDDLE} {y} {c} crafting_table"))
+                    if "Test passed" in arena(f"execute if block ~{a - MIDDLE} {y} {c} {thing}"))
         gone = arena(f"fill ~{a - MIDDLE - 1} {y} {c - 1} ~{a - MIDDLE + 1} {y + 2} {c + 1} air replace oak_planks")
-        assert int(re.search(r"(\d+) block", gone)[1]) >= 8, gone
+        assert int(re.search(r"(\d+) block", gone)[1]) >= 6, gone
+        if "bed" in thing:
+            arena(f"tp {BOT} ~{a - MIDDLE + 0.5} {y + 0.5625} {c + 0.5}")
         wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
         assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
         assert "no home at" not in bot.log
