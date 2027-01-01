@@ -16,6 +16,8 @@ const (
 	throwRise       = 0.1
 	itemGravity     = 0.04
 	itemDrag        = 0.98
+	waterDrag       = 0.99 // besides that of the air
+	floatsAt        = 0.8  // of the highest block of water
 	slides          = 0.6  // of the speed is left on the ground in each tick
 	slidesFor       = 1.43 // times the last speed, until it lies
 	landsNear       = 1.3  // from the middle of the player, to each side; they pick it up from there
@@ -87,12 +89,17 @@ func throwComesTo(view *grid.View, eyes, target geom.Vec) bool {
 	return true
 }
 
-// landing: what it hits stops it on that axis.
+// landing: what it hits stops it on that axis. In water it floats to the top and on to the bank.
 func landing(view *grid.View, at, velocity geom.Vec) geom.Vec {
 	isFree := func(x, y, z float64) bool {
 		return view.IsFree(geom.BodyBox(geom.Vec{X: x, Y: y, Z: z}, 0.25, 0.125))
 	}
 	for range mostFlightTicks {
+		cell, isFloating := at.Cell(), false
+		for view.At(cell).IsWater {
+			isFloating, at.Y, velocity.Y = true, float64(cell.Y)+floatsAt, itemGravity
+			cell = cell.Offset(0, 1, 0)
+		}
 		velocity.Y -= itemGravity
 		isLying := false
 		if isFree(at.X, at.Y+velocity.Y, at.Z) {
@@ -113,9 +120,11 @@ func landing(view *grid.View, at, velocity geom.Vec) geom.Vec {
 		drag := itemDrag
 		if isLying {
 			drag *= slides
+		} else if isFloating {
+			drag *= waterDrag
 		}
 		velocity = geom.Vec{X: velocity.X * drag, Y: velocity.Y * itemDrag, Z: velocity.Z * drag}
-		if isLying && max(math.Abs(velocity.X), math.Abs(velocity.Z)) < 0.01 {
+		if (isLying || isFloating) && max(math.Abs(velocity.X), math.Abs(velocity.Z)) < 0.01 {
 			break
 		}
 	}
