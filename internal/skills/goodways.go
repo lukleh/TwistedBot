@@ -28,9 +28,13 @@ import (
 // bot flies over some of the steps, see running.go. 16 steps down then take 69 ticks and not 137, and up 155 and not 147: a
 // jump that hits the ceiling is over sooner.
 
+// How many walks are still to come. 30 is what it counts on, and not the mean: in 70 hours of logs the bot came again over steps
+// between its home and a place of its own 5 times up to 64 blocks from the home and 3 times up to 128, and over the busiest
+// ones 62 and 36 times. It makes them good all the same, because the user wants that wherever it walks; a stair that it does
+// not need again has cost 2 seconds. Farther away than wayToMine it digs a new mine and does not go back to the old one.
 const (
-	walksNearHome  = 30 // that are still to come, on a way around its home: to the mine, the chest and the furnace
-	walksElsewhere = 10 // to a mine far away, or while it has no home yet: it may soon go to another one
+	walksNearHome  = 30 // up to wayToMine from its home
+	walksElsewhere = 10 // farther away, or while it has no home yet: it may soon go to another one
 
 	savedByRoom = (137.0 - 69 + 147 - 155) / 2 / 16 // ticks on each walk
 	roomToRun   = 3                                 // blocks above the feet on the lower cell, the one that has to go
@@ -54,7 +58,7 @@ func walksToCome(b *bot.Bot, at geom.Cell) float64 {
 	switch {
 	case !isAlone(b):
 		return 0
-	case mine != nil && mine.Dimension == b.Dimension.Name && at.Distance(mine.Entrance) <= nearHome:
+	case mine != nil && mine.Dimension == b.Dimension.Name && at.Distance(mine.Entrance) <= wayToMine:
 		return walksNearHome
 	}
 	return walksElsewhere

@@ -117,6 +117,43 @@ func TestKeepsWhatIsBuiltAtTheWay(t *testing.T) {
 	}
 }
 
+// The way from the house to the mine is long, as on the server of the user, where the mine ended 86 blocks away. It gets better as
+// one beside the house does.
+func TestMakesALongWayToItsMineBetter(t *testing.T) {
+	t.Parallel()
+	for home, isGood := range map[int]bool{86: true, 120: true, 200: false} {
+		q, top, bottom := onItsStairs(t, 15)
+		q.livesNear(home)
+		q.has(stairBlock, 30)
+		for range 3 {
+			q.goes(bottom)
+			q.goes(top)
+		}
+		if count := q.stairs(top, 15); isGood && count < 9 || !isGood && count > 0 {
+			t.Error(count, "stairs with the home", home, "blocks away")
+		}
+	}
+}
+
+// It walks down to where it digs on, and has not asked for its mine by name. In an order nothing changes.
+func TestMakesTheWayToTheNextStepBetter(t *testing.T) {
+	t.Parallel()
+	for skill, isGood := range map[string]bool{liveAlone: true, "collect": false} {
+		q, top, bottom := onItsStairs(t, 15)
+		q.livesNear(86)
+		q.has(stairBlock, 30)
+		_, s := newGround(q.Bot, "cobblestone")
+		next := digStep{bottom, bottom.Offset(1, 0, 0)}
+		q.wants(q.ends(bot.Order{Skill: skill, Title: skill, Run: func(j *bot.Job) {
+			s.(*groundSource).dig(j, &groundPlan{steps: []digStep{next}})
+		}}, 6000), "")
+		q.wantsAt(next.to)
+		if count := q.stairs(top, 15); isGood != (count >= 4) || !isGood && count > 0 {
+			t.Error(count, "stairs in", skill)
+		}
+	}
+}
+
 // Where it does not come again it changes nothing, and neither in an order, nor far from its home, where it does not pay.
 func TestLeavesTheStepsWhereItDoesNotComeAgain(t *testing.T) {
 	t.Parallel()

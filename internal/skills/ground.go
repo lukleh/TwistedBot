@@ -940,8 +940,8 @@ func (g *groundSource) goesOver(j *bot.Job, now *groundPlan) *groundPlan {
 
 func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	b := j.Bot
-	if standsOn(b) != (spot{step.from, true}) {
-		(&Trip{Goals: []geom.Cell{step.from}, Return: path.ByEachStep}).Go(j)
+	if standsOn(b) != (spot{step.from, true}) { // it can be the whole way down into its mine
+		(&Trip{Goals: []geom.Cell{step.from}, Return: path.ByEachStep, GoesAgain: true}).Go(j)
 	}
 	standStill(j)
 	if standsOn(b) != (spot{step.from, true}) {
