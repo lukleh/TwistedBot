@@ -91,8 +91,9 @@ func (t *trees) look(j *bot.Job) {
 		found = slices.DeleteFunc(found, func(tree grownTree) bool { return since.has(tree.logs) })
 		rememberTrees(t.b, found)
 		t.logs = nil
+		walls := ownWalls(t.b)
 		for _, tree := range found {
-			if !leavesOut(t.b, "the trees there", tree.logs[0]) {
+			if !tree.holdsUp(&t.b.Grid.View, walls) && !leavesOut(t.b, "the trees there", tree.logs[0]) {
 				t.logs = append(t.logs, tree.logs...)
 			}
 		}
@@ -284,7 +285,7 @@ func (t *trees) goToLogs(j *bot.Job) bool {
 // cut the log, with the leaves before it. When there is another log before it, only that one. It returns how many logs
 // fall.
 func (t *trees) cut(j *bot.Job, log geom.Cell) int {
-	b := t.b
+	b, walls := t.b, ownWalls(t.b)
 	for range mostBefore + 1 {
 		stands, s := standsOn(b), t.saw(t.left())
 		if !stands.found || !s.logs[log] {
@@ -297,7 +298,7 @@ func (t *trees) cut(j *bot.Job, log geom.Cell) int {
 		isLog := s.logs[hit.Cell]
 		dig(j, hit.Cell, point, func() bool { // the same has to hold in every tick
 			stands := standsOn(b)
-			return stands.found && hit.Cell != stands.cell.Offset(0, -1, 0) && !holdsSomething(b, hit.Cell) &&
+			return stands.found && hit.Cell != stands.cell.Offset(0, -1, 0) && !holdsSomething(b, hit.Cell) && !walls[hit.Cell] &&
 				(isLog && isTreeLog(b, hit.Cell) && t.hasRoomForLog(hit.Cell) || !isLog && isGrownLeaf(b.Grid.At(hit.Cell)))
 		})
 		if isLog {

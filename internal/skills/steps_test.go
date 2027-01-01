@@ -307,6 +307,52 @@ func TestGetsOutOfTheWaterUnderAVine(t *testing.T) {
 	}
 }
 
+// At a mangrove the bot held on to a vine, and beside it was a place only a little higher, right under leaves. It had
+// climbed too high, pushed against the leaves, and who touches a wall on a vine climbs on.
+func TestComesDownTheVineToGetUnderTheLeaves(t *testing.T) {
+	steps := 0
+	for _, floor := range []string{"moss_carpet", "stone_slab[type=bottom]", "air"} {
+		for _, hangs := range []string{"east", "west", "south", "north"} {
+			for _, side := range sidesOfCell {
+				for start := 5.0; start < 6.2; start += 0.1 {
+					g := testworld.New(3, "stone")
+					testworld.Fill(g, geom.Cell{Y: 2}, geom.Cell{Y: 9}, vineOn(hangs))
+					testworld.Fill(g, side.Offset(0, 1, 0), side.Offset(0, 4, 0), "stone")
+					testworld.Put(g, side.Offset(0, 5, 0), floor)
+					testworld.Fill(g, side.Offset(0, 7, 0), side.Offset(0, 9, 0), "oak_leaves")
+					s := stride{from: geom.Cell{Y: 5}, to: side.Offset(0, 5, 0)}
+					if !s.isPossible(&g.View) { // a slab is too high under the leaves
+						continue
+					}
+					steps++
+					body := physics.New(geom.Vec{X: 0.5, Y: start, Z: 0.5})
+					isThere, ok := false, true
+					for n := 0; n < mostStepTicks && ok && !isThere; n++ {
+						var keys physics.Keys
+						if keys, isThere, ok = s.keys(&g.View, &body); ok && !isThere {
+							body.Tick(&g.View, keys)
+						}
+					}
+					if !isThere {
+						t.Errorf("%s, hangs to the %s, from height %.1f to %v: it is at %v", floor, hangs, start, s.to, body.Position)
+					}
+				}
+			}
+		}
+	}
+	if steps < 300 {
+		t.Errorf("only %d steps", steps)
+	}
+}
+
+func vineOn(side string) string {
+	sides := []string{"up=false"}
+	for _, other := range []string{"east", "west", "south", "north"} {
+		sides = append(sides, fmt.Sprintf("%s=%v", other, other == side))
+	}
+	return "vine[" + strings.Join(sides, ",") + "]"
+}
+
 // The same rule is for these: up and down in one column, and over to the next ladder at the same height.
 func TestKeepsToTheLadder(t *testing.T) {
 	for _, climbed := range []string{"vine[north=true]", "ladder[facing=south]"} {

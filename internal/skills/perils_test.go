@@ -511,3 +511,25 @@ func TestGetsNothingFromWhereItHasDied(t *testing.T) {
 		}
 	})
 }
+
+// A level tunnel for ore that it does not see does not begin there, and does not lead there.
+func TestDigsNoTunnelToWhereItHasDied(t *testing.T) {
+	q := inRock(t, asItIs, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe")
+	hasDiedAt(q.Bot, cellAt(0, minesAt, 0))
+	q.wants(q.looksFor("raw_iron", 3, 20000), routine.NotFound)
+	if len(q.broken) > 0 {
+		t.Error("it digs where it has died", q.broken)
+	}
+	placesOf(q.Bot).deaths = nil
+	died := cellAt(samePeril+6, minesAt, 0) // it can dig a few steps to there
+	hasDiedAt(q.Bot, died)
+	q.wants(q.looksFor("raw_iron", 3, 20000), "")
+	for _, block := range q.broken {
+		if block.cell.Distance(died) < samePeril-1 {
+			t.Fatal("it digs to where it has died", block.cell)
+		}
+	}
+	if len(q.broken) < mostInVain {
+		t.Error("it does not dig elsewhere", len(q.broken))
+	}
+}

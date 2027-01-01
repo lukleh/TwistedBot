@@ -171,18 +171,19 @@ type Search struct {
 }
 
 // priced is the step with what it costs now. At night that is also the time until the morning for all that is under the open
-// sky, so another way to the same is better when it is under a roof or under the ground.
+// sky, and for all that has to be looked for, so another way to the same is better when it is under a roof or under the ground.
 //
 // What is not here has the price of looking for it: so long the bot does other things first. The
 // price falls with the time, or many short ones would put the search off for ever. A search is some legs one after another,
 // and only what takes a moment comes between them. After each whole search in vain the price is twice as high, so that the
 // rest gets its turn.
 func (q *Question) priced(step Step) Step {
-	if q.Dark > 0 && !step.Inside {
+	about := q.Searches[step.Key]
+	isHere := step.Elsewhere == 0 || !step.Unseen && !about.Missing
+	if q.Dark > 0 && !(step.Inside && isHere) {
 		step.Ticks += q.Dark
 	}
-	about := q.Searches[step.Key]
-	if step.Elsewhere == 0 || !step.Unseen && !about.Missing {
+	if isHere {
 		return step
 	}
 	step.Search = step.Elsewhere / partAtLeast

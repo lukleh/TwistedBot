@@ -246,8 +246,9 @@ func someThings() map[knownPlace]*landmark {
 func somePlaces() *places {
 	p := &places{named: map[string]knownPlace{"mine": {"overworld", cellAt(3, -12, 40)}}, things: someThings(),
 		home: &home{"overworld", cellAt(1, 64, 2), geom.Cell{Z: 1}}, trails: map[string]*trails{"overworld": {}, "the_nether": {}},
-		mines: map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}},
-		open:  map[string]geom.Cell{"overworld": cellAt(8, 70, 8)}}
+		mines:  map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}},
+		levels: map[string][]*level{"overworld": {{"raw_iron", cellAt(9, 12, -3), cellAt(50, 12, -3), 41, 3, true}}},
+		open:   map[string]geom.Cell{"overworld": cellAt(8, 70, 8)}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
 	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000, true)
 	burning.dimension = "overworld"
@@ -276,6 +277,9 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||
 		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 || !s[0].isOwn {
 		t.Error("the furnace is forgotten", s)
+	}
+	if !reflect.DeepEqual(after.levels, before.levels) {
+		t.Error("its level tunnels are forgotten", after.levels)
 	}
 	if len(after.losses) != 1 || *after.losses[0] != *before.losses[0] {
 		t.Error("its things are forgotten", after.losses)
