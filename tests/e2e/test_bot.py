@@ -206,6 +206,23 @@ def test_go_beside_lava_at_the_head(bot, arena, commander):
     assert arena.health() == 20
 
 
+@pytest.mark.parametrize("run", [0, 2, 5])
+def test_gets_slow_before_a_corner_with_lava(bot, arena, commander, run):
+    """It ran, turned and jumped up, and its speed carried its side into the lava behind the corner. The only way there."""
+    y = FLOOR
+    wait_until(lambda: not is_burning(arena), 20, "the fire of the test before is out")  # it stays over a new login
+    arena(f"fill ~-3 {y} -4 ~12 {y + 6} 4 stone", f"fill ~3 {y + 1} 0 ~9 {y + 3} 0 air", f"fill ~1 {y} 0 ~2 {y + 3} 0 air",
+          f"fill ~0 {y + 1} 0 ~0 {y + 3} 0 air", f"fill ~1 {y + 1} -1 ~1 {y + 3} -1 air",
+          f"tp {BOT} ~{3 + run}.5 {y + 1} 0.5")
+    bot.teleports += 1
+    arena.sign(1, y + 1, -1, "waypoint", BASE, block="crimson_sign")
+    arena(f"setblock ~0 {y + 1} -1 lava strict", f"setblock ~0 {y + 2} -1 lava strict")  # last, or it flows
+    time.sleep(1)
+    go(arena, commander, 1, y + 1, -1)
+    time.sleep(1)
+    assert arena.health() == 20 and not is_burning(arena)
+
+
 def test_keeps_away_from_lava_beside_a_step_up(bot, arena, commander):
     """It jumped up right beside some, drifted to the side in the air, and burned to death. There is room elsewhere."""
     y = FLOOR
