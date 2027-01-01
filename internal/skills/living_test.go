@@ -343,7 +343,7 @@ func TestChoosesWhatToSmeltAndWithWhat(t *testing.T) {
 	} {
 		a := startAlone(t)
 		copy(a.Inventory.Slots[bot.MainSlot:], test.has)
-		item, fuel, _, most := toSmelt(a.Inventory, smelted[test.result], test.count)
+		item, fuel, _, most := toSmelt(a.Inventory, smelted()[test.result], test.count)
 		if most != test.most || most > 0 && (item != test.item || fuel != test.fuel) {
 			t.Error(test, item, fuel, most)
 		}

@@ -120,7 +120,7 @@ func TestDoesNotGoToAFullChest(t *testing.T) {
 		items  map[string]int
 		isGood bool
 	}{
-		{"nothing fits", full, 0, 0, seven, false},
+		{"nothing fits, so it makes another one", full, 0, 0, seven, true},
 		{"two of seven fit", full, 2, 0, seven, false},
 		{"all fit", full, 7, 0, seven, true},
 		{"there is rubble to throw out for them", map[string]int{"cobblestone": 256, "andesite": 64 * 8}, 0, 0, seven, true},
@@ -132,10 +132,6 @@ func TestDoesNotGoToAFullChest(t *testing.T) {
 		y.GameTime += c.days * dayTicks
 		if got := len(surplus(y.Bot)) > 0; got != c.isGood {
 			t.Error(c.what, got)
-		}
-		if c.what == "nothing fits" {
-			y.hasChest(origin.Offset(15, 0, 0), 7, map[string]int{})
-			y.wants("another one has room", len(surplus(y.Bot)) > 0, true)
 		}
 	}
 }

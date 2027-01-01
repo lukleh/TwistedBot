@@ -49,6 +49,10 @@ func (g *game) click(cell geom.Cell) {
 	if is == "" {
 		return
 	}
+	if !isDoor(state) {
+		testworld.Put(g.Grid, cell, state.With("open", is).String())
+		return
+	}
 	if state.Property("half") == "upper" {
 		cell.Y--
 	}

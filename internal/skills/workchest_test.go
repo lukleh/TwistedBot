@@ -1,0 +1,135 @@
+package skills
+
+import (
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+)
+
+// Going home from a mine 300 blocks away with stone cost more time than the mine.
+func TestWhereItPutsThingsAway(t *testing.T) {
+	const here, stone = "put away in a new chest here", "throw away earth and stone"
+	for _, c := range []struct {
+		what      string
+		chests    chestWays
+		hasRubble bool
+		wants     string
+	}{
+		{"near", chestWays{hasRoom: true, toRoom: 200}, false, "put away"},
+		{"stone, near", chestWays{hasRoom: true, toRoom: 200}, true, "put away"},
+		{"far", chestWays{hasRoom: true, toRoom: 2000}, false, here},
+		{"stone, far", chestWays{hasRoom: true, toRoom: 2000}, true, stone},
+		{"no chest has room", chestWays{}, false, here},
+	} {
+		l := newLife(t, itemCounts{"oak_planks": 8, "crafting_table": 1})
+		l.livesAt(2000)
+		l.isAtHome = false
+		l.hasInChest(nil)
+		l.isTooFull, l.chests, l.hasRubble = true, c.chests, c.hasRubble
+		if got := textsOf(l.plan("order")); len(got) == 0 || got[len(got)-1] != c.wants {
+			t.Errorf("%s: %q", c.what, got)
+		}
+	}
+}
+
+// At night it does not leave its mine for that, and in the house it throws nothing on the floor.
+func TestWhereItPutsThingsAwayAtNight(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		is    func(l *life)
+		wants string
+	}{
+		{"in the mine", func(l *life) { l.isInMine = true }, "throw away earth and stone"},
+		{"closed in", func(l *life) { l.isInMine, l.isShutIn = true, true }, ""},
+		{"outside", func(*life) {}, ""},
+		{"at home", func(l *life) { l.isInHome, l.isAtHome = true, true }, "put away"},
+		{"at home, for outside", func(l *life) { l.isInHome, l.isAtHome, l.throws = true, true, true }, ""},
+	} {
+		l := newLife(t, nil)
+		l.livesAt(2000)
+		l.isAtHome = false
+		l.hasInChest(nil)
+		l.isTooFull, l.hasRubble, l.chests = true, true, chestWays{}
+		c.is(l)
+		if got := nextOf(l.ask(plan.Question{Goals: []string{"order"}, Together: 1, Dark: 9000})); got != c.wants {
+			t.Errorf("%s: %q instead of %q", c.what, got, c.wants)
+		}
+	}
+}
+
+func TestTakesThingsOutOfTheNearestChest(t *testing.T) {
+	l := newLife(t, itemCounts{"beef": 64})
+	l.livesAt(3000)
+	l.isAtHome = false
+	l.hasInChest(itemCounts{"oak_log": 40})
+	l.chests.toItem = map[string]int{"oak_log": 50}
+	near := l.plan("stock").Ticks
+	l.chests.toItem = map[string]int{"oak_log": 2500}
+	if far := l.plan("stock").Ticks; far <= near {
+		t.Error(near, far)
+	}
+}
+
+func TestMakesAChestWhereItIs(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"chest": 1})
+	y.ends(bot.Order{Skill: "test", Title: "test", Run: putAwayHere}, 600) // the test server opens no window
+	own := thingsOf(y.Bot, aChest)
+	if len(own) != 1 || !own[0].isOwn || y.Grid.At(own[0].Cell).Name != aChest || own[0].Cell.Distance(origin) > 4 {
+		t.Error(own)
+	}
+}
+
+// On its stairs there is only a hole in the wall for it, and below stone a chest does not open.
+func TestMakesRoomAboveItsChest(t *testing.T) {
+	q := openQuarry(t, testworld.New(2, "stone"), cellAt(0, 1, 0), "iron_pickaxe")
+	fill(q.Grid, -9, 1, -9, 9, 9, 9, "stone")
+	fill(q.Grid, 0, 1, 0, 0, 2, 0, "air")
+	chest := cellAt(1, 1, 0)
+	testworld.Put(q.Grid, chest, "chest[facing=west]")
+	q.wants(q.ends(bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) { openLid(j, chest) }}, 600), "")
+	if above := q.Grid.At(chest.Offset(0, 1, 0)); above.IsFull {
+		t.Error(above)
+	}
+	fill(q.Grid, 1, 2, 0, 1, 2, 0, "stone")
+	fill(q.Grid, 1, 3, 0, 1, 3, 0, "gravel")
+	order := bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) { openLid(j, chest) }}
+	q.wants(q.ends(order, 600), routine.NotFound)
+}
+
+// Gravel would fall in from above all places around it.
+func TestLeavesNoChestThatDoesNotOpen(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"chest": 1, "iron_pickaxe": 1})
+	around := func(up int, name string) {
+		testworld.Fill(y.Grid, origin.Offset(-5, up, -5), origin.Offset(5, up, 5), name)
+	}
+	around(1, "stone")
+	around(2, "gravel")
+	testworld.Put(y.Grid, origin.Offset(0, 1, 0), "air")
+	outcome := y.ends(bot.Order{Skill: "test", Title: "test", Run: putAwayHere}, 1200)
+	if outcome.Detail != "there is no room above my chest" {
+		t.Errorf("%+v", outcome)
+	}
+	for x := -5; x <= 5; x++ {
+		for z := -5; z <= 5; z++ {
+			if cell := origin.Offset(x, 0, z); y.Grid.At(cell).Name == aChest {
+				t.Error("a chest is left at", cell)
+			}
+		}
+	}
+	y.wants("remembers", len(thingsOf(y.Bot, aChest)), 0)
+}
+
+func TestThrowsStoneAwayWhereItIs(t *testing.T) {
+	y := withBag(t, []bagItem{{"cobblestone", 64}, {"cobblestone", 64}, {"diorite", 30}, {"raw_iron", 10}, {"string", 2}})
+	y.wantsEnd(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, "", "")
+	has := y.Inventory.Counts()
+	for name, count := range map[string]int{"cobblestone": 64, "diorite": 0, "raw_iron": 10, "string": 2} {
+		y.wants(name, has[name], count)
+	}
+	if onlyRubble(map[string]int{"diorite": 1, "string": 2}) || !onlyRubble(map[string]int{"diorite": 1, "dirt": 2}) {
+		t.Error("what is rubble")
+	}
+}

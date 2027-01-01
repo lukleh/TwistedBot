@@ -89,6 +89,7 @@ type soil struct {
 	hanging map[geom.Cell]bool
 	lowest  int // the lowest floor for the bot
 	home    *home
+	isNight bool // for a bot that lives alone: it digs only under the ground
 }
 
 func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
@@ -97,6 +98,7 @@ func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 	if mine := placesOf(b).home; mine != nil && mine.Dimension == b.Dimension.Name {
 		s.home = mine
 	}
+	s.isNight = isAlone(b) && isTimeToGoIn(b)
 	replaceable, flowers := numbersIn(b.Tags["block"]["replaceable"]), numbersIn(b.Tags["block"]["flowers"])
 	ground := map[string]bool{}
 	for _, m := range minedItems {
@@ -272,6 +274,13 @@ func (s *soil) whyNotMine(cell geom.Cell) noDig {
 		return noDig{why: "it has not seen it", at: cell}
 	case !s.has(state, isWanted):
 		return noDig{why: "it does not give what the bot wants, or not with its tools", at: cell}
+	}
+	if s.isNight {
+		for _, side := range touching { // where the bot would dig it from
+			if beside := cell.Add(side); !s.At(beside).IsFull && !isUnderGround(s.View, beside) {
+				return noDig{why: "it is night, and this is under the open sky", at: beside}
+			}
+		}
 	}
 	return s.whyNotAlone(cell)
 }
