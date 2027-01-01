@@ -172,6 +172,13 @@ func standsOn(b *bot.Bot) spot {
 	return spot{cell, ok}
 }
 
+// isMostlyIn is whether the bot stands with its middle in the cell, also when a higher block beside it carries it, such as the
+// lower half of a stair: it is in the cell all the same, and reaches the same blocks from there.
+func isMostlyIn(b *bot.Bot, cell geom.Cell) bool {
+	here := standsOn(b)
+	return here.found && (here.cell == cell || feetOf(b) == cell)
+}
+
 // lands is the cell that carries the bot, if need be after a jump or a fall.
 func lands(j *bot.Job) geom.Cell {
 	var here spot
