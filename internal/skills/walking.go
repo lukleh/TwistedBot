@@ -345,7 +345,7 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			}
 		}
 		// The first step only gets the bot to the middle of the block it stands on.
-		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i)}
+		s := stride{from: way[max(0, i-1)], to: way[i], ahead: ahead(way, i), sprints: mayRun(j.Bot)}
 		if i+1 < len(way) {
 			s.after = &way[i+1]
 		}
@@ -374,6 +374,10 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 		i++
 	}
 }
+
+// mayRun is whether the bot has enough in its stomach to run where it need not. To run makes hungry, to walk does not. It
+// eats as soon as it has less, so without food it walks, and can still flee.
+func mayRun(b *bot.Bot) bool { return b.Status.Food >= healsFrom }
 
 // ahead is the cell to look at on the way to this one. The next cells are in turn straight ahead and at an angle.
 func ahead(way []geom.Cell, i int) geom.Cell { return way[min(max(0, i+cellsAhead), len(way)-1)] }
@@ -427,7 +431,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 			t.stuck(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
 		}
 		t.walksAt(b.Body.Position)
-		b.Press(physics.Keys{Direction: direction.Normalized()})
+		b.Press(physics.Keys{Direction: direction.Normalized(), Sprint: mayRun(b)})
 		lookAhead(b, ahead(way, goal-cellsAhead))
 		position := b.Body.Position
 		j.Tick()
