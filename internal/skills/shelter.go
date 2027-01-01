@@ -170,12 +170,20 @@ func hutInTheWay(b *bot.Bot) *bot.Order {
 	return &bot.Order{Skill: "open my hut", Title: "open my hut", Run: openHut}
 }
 
+// openHut and take its blocks with it. Without a pickaxe stone takes long and gives nothing, so that stays, and the bot
+// only digs its way out.
 func openHut(j *bot.Job) {
 	b, h := j.Bot, housingOf(j.Bot)
 	if h.hut == nil {
 		return
 	}
 	wasClosed := h.isClosedIn(b)
+	stays := h.hut.leaveWhatGivesNothing(b)
+	if wasClosed && len(stays) > 0 && h.hut.takeAwayAll(j) && h.isClosedIn(b) {
+		if failed := routine.Try(func() { digOut(j) }); failed != nil { // there is water behind the walls, or no floor
+			h.hut.blocks = stays
+		}
+	}
 	if !h.hut.takeAwayAll(j) {
 		h.hut.skill, h.hut.retryAt = "", b.Ticks+retryTicks
 		routine.Fail(routine.Refused, "I cannot open my hut")

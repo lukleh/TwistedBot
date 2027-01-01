@@ -1515,22 +1515,6 @@ def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
 
 # ---- in the ground
 
-@pytest.fixture
-def hill(bot, arena):
-    """Stone under two blocks of earth. The bot stands on it."""
-    y = FLOOR
-    arena(f"fill ~-9 {y} -9 ~9 {y + 9} 9 stone", f"fill ~-9 {y + 10} -9 ~9 {y + 11} 9 dirt",
-          f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block", f"tp {BOT} ~0.5 {y + 13} 0.5",
-          f"give {BOT} wooden_pickaxe", f"effect give {BOT} instant_health 1 9")
-    time.sleep(0.5)
-    # For a moment it is within the stone, and sometimes the server moves it once more for that. It cannot go up before
-    # the hill is there: it would see air below, and nothing would tell it of the stone.
-    assert bot.count("received location") - bot.teleports in (1, 2)
-    bot.teleports = bot.count("received location")
-    assert arena.health() == 20
-    return y + 13
-
-
 @pytest.mark.alone
 def test_gets_stone_out_of_a_hill(bot, arena, commander, hill):
     """Over stairs, on which it comes back to the commander."""
@@ -2361,6 +2345,20 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     bot.wait_for("I go on, health", 90)
     assert arena.health() >= 15
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
+
+
+@pytest.mark.alone
+def test_leaves_a_hut_of_stone_without_a_pickaxe(bot, arena, commander, morning):
+    """A block takes 10 seconds by hand and gives nothing. It digs two, and leaves the others."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with cobblestone 20", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true")
+    commander.say("live")
+    bot.wait_for("start: live on my own")
+    arena(f"damage {BOT} 14 minecraft:generic")
+    bot.wait_for("I go on, health", 90)
+    bot.wait_for("done: open my hut after", 130)
+    assert int(re.search(r"done: open my hut after (\d+) ticks", bot.log)[1]) < 600
+    assert not is_closed_in(arena)
 
 
 @pytest.mark.alone
