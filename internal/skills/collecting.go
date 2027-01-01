@@ -185,7 +185,7 @@ func (w wanted) drops(b *bot.Bot) (drops []*bot.Entity, left, outOfReach int) {
 		if !ok || entity.Name != "item" || !w.isItem(stack) { // a frame has an item too
 			continue
 		}
-		if isAlone(b) && isLitter(b, entity.Position()) {
+		if isAlone(b) && (isLitter(b, entity.Position()) || leavesOut(b, "what lies there", entity.Position().Cell())) {
 			continue
 		}
 		is, noPath := isGivenUp(b, entity)

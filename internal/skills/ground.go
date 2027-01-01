@@ -280,16 +280,19 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 		}
 		g.begun = nil
 	}
+	view := b.Grid.Freeze()
 	l := look{
-		soil: g.soilToDig(b.Grid.Freeze()), mined: g.mined, start: start, refused: g.refused(),
+		soil: g.soilToDig(view), mined: g.mined, start: start, refused: g.refused(),
 		useless: maps.Clone(g.useless), ore: g.ore, looksEverywhere: g.isOre() &&
-			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun, onlyHere: onlyHere}
+			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun, onlyHere: onlyHere, perils: perilsOf(b, view)}
 	isForMore := !g.isOre() || !isAlone(b) || g.looks // alone it looks for ore at the height where that is common
 	most := mostStairs
 	if g.looks {
 		most = mostToLevel
 	}
-	if g.isDeep && g.steps < most && (isForMore || leadsToMore(g.item, start.Y)) {
+	if isDown := g.isDeep && g.steps < most && (isForMore || leadsToMore(g.item, start.Y)); isDown && l.perils.has(start) {
+		placesOf(b).sayLeftOut(b, "digging down for "+g.item, start)
+	} else if isDown {
 		l.down = &digSearch{direction: g.direction, bad: maps.Clone(g.badSteps)}
 		l.bottom = g.bottom
 		if mine, ok := placesOf(b).mineNear(b, wayToMine); ok && isAlone(b) && g.steps == 0 &&
@@ -303,7 +306,7 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 	}
 	if g.looks {
 		l.levels = &levelSearch{item: g.item, old: placesOf(b).levelsHere(b), work: rockWorkOf(b), bad: maps.Clone(g.badSteps),
-			highest: highestLevel(b)}
+			highest: highestLevel(b), perils: l.perils}
 		if g.steps > 0 {
 			l.levels.goesUp = &g.goesUp
 		}
@@ -314,6 +317,9 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 		g.lookedAt, g.ore = &start, found.ore
 	}
 	g.seesMore = found.seesMore
+	if found.leftOut != nil {
+		placesOf(b).sayLeftOut(b, "the "+g.item+" there", *found.leftOut)
+	}
 	g.refuse(true, found.noWay...)
 	if found.isDeepest {
 		placesOf(b).forgetMine(b, *l.bottom)
@@ -335,6 +341,7 @@ type look struct {
 	down            *digSearch // for new stairs, nil when it must not dig any
 	bottom          *geom.Cell // of its stairs, where they have to go on
 	mine            *geom.Cell // to go to before it digs new ones
+	perils          perils
 
 	levels *levelSearch // nil when it does not look for ore with them
 	isVain bool         // it has looked long enough
@@ -347,6 +354,7 @@ type found struct {
 	ore      []geom.Cell // everywhere, when it has looked
 	noWay    []geom.Cell // ore that it gets to in no way
 	seesMore bool
+	leftOut  *geom.Cell // one of what it wants and where it does not go, because it has died there
 	// isDeepest says that the stairs do not get deeper.
 	isDeepest bool
 }
@@ -360,7 +368,7 @@ func (l *look) look(ctx context.Context) (out found) {
 		l.ore = l.everywhere(ctx)
 		out.ore = l.ore
 	}
-	wanted, isMore := l.candidates()
+	wanted, isMore := l.candidates(&out)
 	if l.onlyHere {
 		wanted = slices.DeleteFunc(wanted, func(c geom.Cell) bool { return c.Distance(l.start) > nearGround })
 	}
@@ -373,7 +381,7 @@ func (l *look) look(ctx context.Context) (out found) {
 	if out.plan = l.block(wanted, reached); out.plan != nil {
 		return out
 	}
-	goesOn := l.begun != nil && near.Has(l.begun.steps[0].from)
+	goesOn := l.begun != nil && near.Has(l.begun.steps[0].from) && !l.leadsToPeril(l.begun.steps[:1], &out)
 	if goesOn && !l.begun.isStairs && !l.begun.isLevel {
 		out.plan = l.begun
 		return out
@@ -386,7 +394,7 @@ func (l *look) look(ctx context.Context) (out found) {
 				return out
 			}
 		}
-		if steps := l.tunnel(ctx, wanted, reached); steps != nil {
+		if steps := l.tunnel(ctx, wanted, reached); steps != nil && !l.leadsToPeril(steps, &out) {
 			out.plan = &groundPlan{steps: steps, way: reached.of[steps[0].from].cost}
 			return out
 		}
@@ -408,13 +416,26 @@ func (l *look) look(ctx context.Context) (out found) {
 		out.plan = &groundPlan{mine: l.mine}
 	default:
 		l.down.seeds, l.down.isUp = l.seedsOfStairs(near, reached), stairs > 0
-		if steps := l.down.search(ctx, l.soil); len(steps) > 0 {
-			out.plan = &groundPlan{steps: l.levels.toHeight(steps), isStairs: true, isUp: l.down.isUp}
-		} else if !l.down.isUp {
+		switch steps := l.levels.toHeight(l.down.search(ctx, l.soil)); {
+		case l.leadsToPeril(steps, &out):
+		case len(steps) > 0:
+			out.plan = &groundPlan{steps: steps, isStairs: true, isUp: l.down.isUp}
+		case !l.down.isUp:
 			out.isDeepest = l.bottom != nil && ctx.Err() == nil
 		}
 	}
 	return out
+}
+
+// leadsToPeril is whether it would dig its way to where it has died.
+func (l *look) leadsToPeril(steps []digStep, found *found) bool {
+	for _, step := range steps {
+		if l.perils.leadsIn(step.from, step.to) {
+			found.leftOut = &step.to
+			return true
+		}
+	}
+	return false
 }
 
 // everywhere are the open blocks with the ore in all that the server shows.
@@ -440,7 +461,7 @@ func (l *look) everywhere(ctx context.Context) (out []geom.Cell) {
 
 // candidates are the blocks that the bot may take, without those that were refused before. IsMore says that there are
 // such.
-func (l *look) candidates() (out []geom.Cell, isMore bool) {
+func (l *look) candidates(found *found) (out []geom.Cell, isMore bool) {
 	seen := map[geom.Cell]bool{}
 	add := func(cell geom.Cell) {
 		if seen[cell] || !l.soil.has(l.soil.At(cell), isWanted) || !l.soil.isOpen(cell) {
@@ -449,6 +470,11 @@ func (l *look) candidates() (out []geom.Cell, isMore bool) {
 		seen[cell] = true
 		if no := l.soil.whyNotMine(cell); !no.isAllowed() {
 			l.notes.leavesOut(l.soil.View, cell, no)
+			return
+		}
+		if l.perils.leavesOut(l.start, cell) {
+			l.notes.leavesOut(l.soil.View, cell, noDig{why: "it has died around there", at: cell})
+			found.leftOut = &cell
 			return
 		}
 		if l.refused[cell] {
