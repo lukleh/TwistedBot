@@ -119,16 +119,27 @@ type soil struct {
 	hanging map[geom.Cell]bool
 	lowest  int // the lowest floor for the bot
 	home    *home
-	isNight bool // for a bot that lives alone: it digs only under the ground
+	isNight bool               // for a bot that lives alone: it digs only under the ground
+	laid    map[geom.Cell]bool // blocks that the bot has placed on its ways
+	stands  map[geom.Cell]bool // tables and furnaces that it has placed outside of its home
+
+	// For who may place the floor of a step where there is none, see whyNotLay.
+	mayLay func(view *grid.View, cell geom.Cell) bool // nil when it must not, or has nothing for that
+	blocks int                                        // that it has
 }
 
 func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 	s := &soil{View: view, traits: make([]traits, len(gamedata.Blocks)), hanging: hungOn(b.Entities),
-		lowest: b.Dimension.MinY + aboveTheBottom}
+		lowest: b.Dimension.MinY + aboveTheBottom, laid: placesOf(b).laidIn(b.Dimension.Name), stands: map[geom.Cell]bool{}}
 	if mine := placesOf(b).home; mine != nil && mine.Dimension == b.Dimension.Name {
 		s.home = mine
 	}
 	s.isNight = isAlone(b) && isTimeToGoIn(b)
+	for at, t := range placesOf(b).things {
+		if t.isOwn && materials[t.kind].get != "" && at.Dimension == b.Dimension.Name && !(s.home != nil && s.home.isPartOf(at.Cell)) {
+			s.stands[at.Cell] = true
+		}
+	}
 	replaceable, flowers := numbersIn(b.Tags["block"]["replaceable"]), numbersIn(b.Tags["block"]["flowers"])
 	ground, from := map[string]bool{}, minedOf(item).from
 	for _, m := range minedItems {
@@ -285,7 +296,8 @@ func (s *soil) whyUnsafe(cell geom.Cell) noDig {
 // whyNotAlone is something that depends on the block, or that somebody has built beside it.
 func (s *soil) whyNotAlone(cell geom.Cell) noDig {
 	for _, side := range touching {
-		if !s.isByNature(s.At(cell.Add(side))) {
+		if beside := cell.Add(side); !s.isByNature(s.At(beside)) && !s.hasLaid(s.View, beside) &&
+			!(s.stands[beside] && kindOf(s.At(beside)) != "") {
 			return noDig{why: "this is beside it and not from nature", at: cell.Add(side)}
 		}
 	}
@@ -362,9 +374,13 @@ func whereItLands(view *grid.View, cell geom.Cell) (at geom.Vec, ok bool) {
 // gone. It asks only about the cells beside them, whoever has made the way and whether the bot has ever gone there. As
 // it is asked before each block, there is always a way back from where the bot digs.
 func closesAWay(view *grid.View, gone []geom.Cell) bool {
-	s := &soil{View: view}
-	before, after := path.NewSpace(view), path.NewSpace(s.without(gone...))
-	for _, block := range gone {
+	return closesIn(view, (&soil{View: view}).without(gone...), gone)
+}
+
+// closesIn the world after a change, over these blocks.
+func closesIn(view, changed *grid.View, over []geom.Cell) bool {
+	before, after := path.NewSpace(view), path.NewSpace(changed)
+	for _, block := range over {
 		for up := range 2 { // a low block, such as mud, is in the cell itself
 			over := before.At(block.Offset(0, up, 0))
 			if !over.IsReachable() {
@@ -392,7 +408,7 @@ func closesAWay(view *grid.View, gone []geom.Cell) bool {
 			}
 			good := map[geom.Cell]bool{} // from where all ends can be reached
 			for _, start := range starts {
-				if !reachesAll(after, start, ends, good) {
+				if !reachesAll(after, start, ends, good, mostDetour) {
 					return true
 				}
 				good[start] = true
@@ -403,13 +419,13 @@ func closesAWay(view *grid.View, gone []geom.Cell) bool {
 }
 
 // reachesAll is whether there is a way to all ends, soon found: they are near.
-func reachesAll(space *path.Space, start geom.Cell, ends, good map[geom.Cell]bool) bool {
+func reachesAll(space *path.Space, start geom.Cell, ends, good map[geom.Cell]bool, most int) bool {
 	missing := len(ends)
 	seen, waiting := map[geom.Cell]bool{start: true}, []geom.Cell{start}
 	if ends[start] {
 		missing--
 	}
-	for missing > 0 && len(waiting) > 0 && len(seen) < mostDetour {
+	for missing > 0 && len(waiting) > 0 && len(seen) < most {
 		cell := waiting[0]
 		waiting = waiting[1:]
 		if good[cell] {

@@ -39,7 +39,7 @@ type trees struct {
 
 func newTrees(b *bot.Bot, what string) (wanted, source) {
 	return logsWanted(b, what), &trees{b: b, what: what, states: logStates(b, what), all: logStates(b, "logs"),
-		useless: map[geom.Cell]bool{}, trip: &Trip{Return: path.ByAnyWay}, batch: firstLogs, lookedAt: -lookAgainTick}
+		useless: map[geom.Cell]bool{}, trip: &Trip{Return: path.ByAnyWay, CanLeave: true}, batch: firstLogs, lookedAt: -lookAgainTick}
 }
 
 // hasRoomForLog that is there now. The item has the name of the block.
@@ -93,7 +93,7 @@ func (t *trees) look(j *bot.Job) {
 		t.logs = nil
 		walls := ownWalls(t.b)
 		for _, tree := range found {
-			if !tree.holdsUp(&t.b.Grid.View, walls) {
+			if !tree.holdsUp(&t.b.Grid.View, walls) && !leavesOut(t.b, "the trees there", tree.logs[0]) {
 				t.logs = append(t.logs, tree.logs...)
 			}
 		}
@@ -249,6 +249,7 @@ func (t *trees) get(j *bot.Job) (falls int, ok bool) {
 
 // goToLogs, the easiest to get to of the nearest ones. False when there is no way to any of them.
 func (t *trees) goToLogs(j *bot.Job) bool {
+	takeSaplings(j)
 	left := t.left()
 	if len(left) == 0 {
 		return false

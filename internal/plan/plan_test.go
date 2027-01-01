@@ -174,6 +174,12 @@ func TestFinishesWhatIsQuickFirst(t *testing.T) {
 		"urgent":             {[]Way{{Step{Key: "meat", Ticks: 500, Urgent: true}}, quick}, Question{}, "meat; 500 ticks"},
 		"it has the iron":    {[]Way{long(iron(1)), pickaxe}, Question{Has: map[string]int{"iron_ingot": 4}}, "pickaxe; 60 ticks"},
 		"the other needs it": {[]Way{long(iron(1)), pickaxe}, Question{Has: map[string]int{"iron_ingot": 3}}, "long; 500 ticks"},
+		"one between them needs it": {[]Way{long(), {iron(3), Step{Key: "sword", Ticks: 300}}, pickaxe},
+			Question{Has: map[string]int{"iron_ingot": 5}}, "long; 500 ticks"},
+		"there is enough for one between them": {[]Way{long(), {iron(3), Step{Key: "sword", Ticks: 300}}, pickaxe},
+			Question{Has: map[string]int{"iron_ingot": 6}}, "pickaxe; 60 ticks"},
+		"one between them has no way anyway": {[]Way{long(), {iron(9), Step{Key: "sword", Ticks: 300}}, pickaxe},
+			Question{Has: map[string]int{"iron_ingot": 5}}, "pickaxe; 60 ticks"},
 		"it comes of the other": {[]Way{{Step{Key: "long", Ticks: 500, Gives: []Amount{{"iron_ingot", 3}}}}, pickaxe}, Question{},
 			"long; 500 ticks"},
 		"with a tool that the other needs": {[]Way{long(table), {Tool("crafting_table"), Step{Key: "pickaxe", Ticks: 60}}},
@@ -220,6 +226,24 @@ func TestLeavesWhatIsUnderWayOnlyWhenItIsUrgent(t *testing.T) {
 	}
 }
 
+// It stood beside its furnace for a day, while that made the iron for its stock.
+func TestLeavesWhatIsUnderWayForAStock(t *testing.T) {
+	iron := Way{Step{Key: "iron", Ticks: 9, Wait: 900, Do: func(int) bot.Order { return bot.Order{} }}}
+	for _, isEndless := range []bool{false, true} {
+		p, want := toy(nil), "iron"
+		if isEndless {
+			p.EndlessGoal("stock", func(price) []Way { return []Way{iron} })
+			want = "explore"
+		} else {
+			p.Goal("pickaxe", func(price) []Way { return []Way{iron} })
+		}
+		p.EndlessGoal("new land", func(price) []Way { return []Way{{Step{Key: "explore", Ticks: 9, Leaves: true}}} })
+		if step, _ := p.Make(context.Background(), nil, Question{Together: 1, Stays: true}).Next(); step.Key != want {
+			t.Errorf("%v instead of %s", step, want)
+		}
+	}
+}
+
 // At night what is under the open sky waits for the morning. The rest goes on, also when it takes longer or is for a goal
 // that is less important.
 func TestDoesAtNightWhatIsInside(t *testing.T) {
@@ -244,5 +268,88 @@ func TestDoesAtNightWhatIsInside(t *testing.T) {
 				t.Errorf("%s: %q instead of %q", test.name, next.Key, want)
 			}
 		}
+	}
+}
+
+// Each way of an endless goal is a part of it. The quickest one waits for the morning, and the bot takes another one.
+func TestTakesOfAnEndlessGoalWhatItCanBegin(t *testing.T) {
+	ways := []Way{{Step{Key: "cut", Ticks: 9}}, {Step{Key: "dig", Ticks: 9000, Inside: true}}, {Step{Key: "saw", Ticks: 9500, Inside: true}}}
+	for _, order := range [][]Way{ways, {ways[2], ways[1], ways[0]}} {
+		p := toy(nil)
+		p.EndlessGoal("more", func(price) []Way { return order })
+		for dark, want := range map[int]string{0: "cut", 500: "dig"} {
+			if next, _ := p.Make(context.Background(), nil, Question{Dark: dark}).Next(); next.Key != want {
+				t.Errorf("%q instead of %q", next.Key, want)
+			}
+		}
+	}
+}
+
+// Of the rest nothing would come before the morning, and no goal needs it then.
+func TestBeginsNothingForAStockAtNightThatItCannotEnd(t *testing.T) {
+	p := toy(nil)
+	p.EndlessGoal("more", func(price) []Way {
+		return []Way{{Step{Key: "saw", Ticks: 9, Inside: true}, Step{Key: "build", Ticks: 9}}}
+	})
+	for dark, want := range map[int]string{0: "saw", 500: ""} {
+		if next, _ := p.Make(context.Background(), nil, Question{Dark: dark}).Next(); next.Key != want {
+			t.Errorf("%q instead of %q", next.Key, want)
+		}
+	}
+}
+
+// What an endless goal looks for waits for the other endless ones as long as the price says, and after each search in vain
+// that is longer. What a goal with an end needs does not wait for them.
+func TestLooksForAStockInBetween(t *testing.T) {
+	meat := Step{Key: "meat", Ticks: 9, Unseen: true, Elsewhere: 400}
+	for _, test := range []struct {
+		isEndless bool
+		about     Search
+		want      string
+	}{
+		{true, Search{}, "look"}, {true, Search{Failed: 7}, "look"}, {true, Search{Failed: 8}, "dig"},
+		{true, Search{Failed: 8, Rested: 500}, "look"}, {true, Search{Failed: 16, Rested: 500}, "dig"}, {false, Search{Failed: 8}, "look"},
+	} {
+		p := toy(nil)
+		p.LooksWith(Step{Key: "look", Leaves: true})
+		if test.isEndless {
+			p.EndlessGoal("meat", func(price) []Way { return []Way{{meat}} })
+		} else {
+			p.Goal("meat", func(price) []Way { return []Way{{meat}} })
+		}
+		p.EndlessGoal("more", func(price) []Way { return []Way{{Step{Key: "dig", Ticks: 500}}} })
+		next, _ := p.Make(context.Background(), nil, Question{Searches: map[string]Search{"meat": test.about}}).Next()
+		if next.Key != test.want {
+			t.Errorf("%v: %q", test, next.Key)
+		}
+	}
+}
+
+// It makes a second pickaxe, which has to wait for a table. It digs with the one that it has meanwhile. The same when it is
+// the new one that it would have to use.
+func TestDigsWithTheOldToolWhileTheNewOneWaits(t *testing.T) {
+	for has, want := range map[int]string{1: "dig", 0: ""} {
+		p := toy(nil)
+		p.Goal("spare", func(price) []Way {
+			return []Way{{Step{Key: "make", Ticks: 9, Gives: []Amount{{"iron_pickaxe", 1}}}}}
+		})
+		p.Goal("coal", func(price) []Way { return []Way{{Tool("iron_pickaxe"), Step{Key: "dig", Ticks: 9, Inside: true}}} })
+		next, _ := p.Make(context.Background(), nil, Question{Dark: 500, Has: map[string]int{"iron_pickaxe": has}}).Next()
+		if next.Key != want {
+			t.Errorf("with %d: %q instead of %q", has, next.Key, want)
+		}
+	}
+}
+
+// It makes new ones when there are some, and only by a recipe: to get them from a source, such as a chest, is no more of them.
+func TestMakesMore(t *testing.T) {
+	more := []Way{{More{Item: "stick", Count: 4}}}
+	p := toy(price{"stick": 1, "oak_planks": 9}, more)
+	made := p.Make(context.Background(), price{"stick": 1, "oak_planks": 9}, Question{Has: map[string]int{"stick": 64, "oak_planks": 1}})
+	if got := made.String(); got != "get oak_planks 1, craft stick 4; 29 ticks" {
+		t.Error(got)
+	}
+	if got := toy(nil, []Way{{More{Item: "cobblestone", Count: 4}}}).Make(context.Background(), nil, Question{}); len(got.NoWay) != 1 {
+		t.Error("nothing makes it", got)
 	}
 }

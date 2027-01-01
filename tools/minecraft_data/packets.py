@@ -1,4 +1,4 @@
-"""Regenerate the packets for the tests of the Go bot and the names in twistedbot/data/wire.json.gz.
+"""Regenerate the packets for the tests of the Go bot and the names in internal/data/wire.json.gz.
 
     uv run tools/minecraft_data/packets.py 26.4.1
     uv run tools/minecraft_data/packets.py --server-jar server.jar
@@ -19,7 +19,7 @@ import update
 
 ROOT = update.HERE.parent.parent
 PACKETS = ROOT / "internal" / "protocol" / "testdata" / "packets.txt"
-OUTPUT = ROOT / "twistedbot" / "data" / "wire.json.gz"
+OUTPUT = ROOT / "internal" / "data" / "wire.json.gz"
 
 
 def run(server_jar, java_version, out_dir):

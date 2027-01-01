@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -23,9 +25,10 @@ const (
 	fewFree    = 8 // slots; with fewer it puts things away
 	manyStacks = 6 // that the way would free, which are always worth it
 
-	enoughRubble = 256 // of one kind in the chest, or of all stones: more than the bot ever takes for its stock
-	uselessStone = 64  // of all kinds together that it never takes out again; there are more kinds than room in a chest
-	outside      = 3   // blocks before the entrance, from where on it throws the rest away
+	enoughRubble = 256             // of one kind in the chest, or of all stones: more than the bot ever takes for its stock
+	uselessStone = 64              // of all kinds together that it never takes out again; there are more kinds than room in a chest
+	keptFood     = 2 * stockOfFood // what it fills
+	outside      = 3               // blocks before the entrance, from where on it throws the rest away
 )
 
 // kept are so many of all of these together that the bot carries. At least as many as its goals want, or it would put
@@ -40,7 +43,9 @@ var kept = func() []keptItems {
 	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {stones, 64}, {[]string{"dirt"}, 32},
 		{[]string{"torch"}, 32}, {[]string{"coal", "charcoal"}, 32}, {[]string{"stick"}, 8}, {[]string{"raw_iron"}, 32},
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1},
-		{shotFromBow, 64}, {[]string{"string"}, stringInBow}, {[]string{"flint"}, wantedArrows / 4}, {[]string{"feather"}, wantedArrows / 4}}
+		{shotFromBow, 64}, {[]string{"string"}, stringInBow}, {[]string{"flint"}, wantedArrows / 4}, {[]string{"feather"}, wantedArrows / 4},
+		{itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}, {[]string{aChest}, 1},
+		{itemsNamed(isSapling), mostSaplings}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
 		"_chestplate", "_leggings", "_boots", aShield)) {
 		out = append(out, keptItems{[]string{name}, 1})
@@ -54,35 +59,59 @@ type keptItems struct {
 	most  int
 }
 
-// notNeeded is what the bot does not need to carry, with how many. Food it keeps, and what it wears does not count.
+// notNeeded is what the bot does not need to carry, with how many. What it wears it does not need a second time.
 func notNeeded(b *bot.Bot) map[string]int {
 	counts := map[string]int{}
 	for _, item := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if item.IsEmpty() {
 			continue
 		}
-		if _, isFood := item.Food(); !isFood {
-			counts[item.Name()] += item.Count
+		counts[item.Name()] += item.Count
+	}
+	more, worn := maps.Clone(counts), map[string]int{}
+	for _, item := range b.Inventory.Slots[firstArmorSlot : firstArmorSlot+len(armorPieces)] {
+		if !item.IsEmpty() {
+			worn[item.Name()] = item.Count
 		}
 	}
-	more := maps.Clone(counts)
+	keepFood(more)
 	for _, group := range kept {
+		if isSeed(group.names[0]) && placesOf(b).home == nil { // then it has no field either
+			continue
+		}
 		most := group.most
 		names := slices.DeleteFunc(slices.Clone(group.names), func(name string) bool { return counts[name] == 0 })
 		slices.SortStableFunc(names, func(a, b string) int { return counts[b] - counts[a] }) // most of what it has the most of
 		for _, name := range names {
-			keeps := min(most, counts[name])
+			keeps := min(most-worn[name], counts[name])
 			more[name] -= keeps
 			most -= keeps
 		}
 	}
-	maps.DeleteFunc(more, func(_ string, count int) bool { return count == 0 })
+	maps.DeleteFunc(more, func(_ string, count int) bool { return count <= 0 })
 	return more
+}
+
+// keepFood leaves only what is more than the bot carries. What fills the most it keeps first, and last what does harm.
+func keepFood(more map[string]int) {
+	factsOf := func(name string) know.Facts { return know.FactsOf(named("item:" + name)) }
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(more)), func(name string) bool { return factsOf(name).Food == 0 })
+	slices.SortStableFunc(names, func(a, b string) int {
+		one, other := factsOf(a), factsOf(b)
+		return cmp.Or(cmp.Compare(min(1, len(one.Effects)), min(1, len(other.Effects))), cmp.Compare(other.Food, one.Food))
+	})
+	left := keptFood
+	for _, name := range names {
+		fills := factsOf(name).Food
+		keeps := min(more[name], (left+fills-1)/fills)
+		more[name] -= keeps
+		left -= keeps * fills
+	}
 }
 
 // surplus is what is worth carrying to the chest now: how many of each item. Empty when it is not worth the way. With
 // little room it is worth it when that at least doubles the room, so the bot does not go home for each stack that it
-// finds.
+// finds. With so little room that it gets no more of its stocks, each stack is.
 func surplus(b *bot.Bot) map[string]int {
 	more, free := notNeeded(b), 0
 	var stacks []protocol.Stack
@@ -102,7 +131,7 @@ func surplus(b *bot.Bot) map[string]int {
 		if left[item.Name()] < item.Count {
 			continue
 		}
-		if !isRubble(item.Name()) { // that the bot can throw away
+		if !isPlenty(item.Name()) { // that the bot can throw away
 			if fits == 0 {
 				continue
 			}
@@ -111,7 +140,7 @@ func surplus(b *bot.Bot) map[string]int {
 		left[item.Name()] -= item.Count
 		freed++
 	}
-	if freed >= manyStacks || free < fewFree && freed >= max(1, free) {
+	if freed >= manyStacks || free < fewFree && freed >= max(1, free) || free < freeForStock && freed > 0 {
 		return more
 	}
 	return nil
@@ -161,7 +190,7 @@ func putInto(j *bot.Job, c *landmark) {
 			more := notNeeded(j.Bot)
 			for _, name := range rubbleLast(more) {
 				count := more[name]
-				if isRubble(name) {
+				if isPlenty(name) {
 					count = min(count, roomForRubble(c.store.content, name))
 				}
 				if count > 0 {
@@ -171,7 +200,7 @@ func putInto(j *bot.Job, c *landmark) {
 			}
 		}
 		put()
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(notNeeded(j.Bot))), isNoRubble) {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(notNeeded(j.Bot))), isNotPlenty) {
 			return
 		}
 		there := maps.Clone(c.store.content)
@@ -212,6 +241,9 @@ func isRubble(name string) bool {
 	return isEarthOrStone(name) || name == "cobblestone" || name == "cobbled_deepslate"
 }
 
+// isPlenty is of what the bot gets more than it will ever need: rubble, and seeds with every harvest.
+func isPlenty(name string) bool { return isRubble(name) || isSeed(name) }
+
 // roomForRubble is how much more of the rubble the bot wants in the chest, where that is there already. Below zero it is
 // too much.
 func roomForRubble(there map[string]int, name string) int {
@@ -228,7 +260,7 @@ func roomForRubble(there map[string]int, name string) int {
 	}
 	room := uselessStone
 	for other, count := range there {
-		if isRubble(other) && !isUsed(other) {
+		if isPlenty(other) && !isUsed(other) {
 			room -= count
 		}
 	}
@@ -237,21 +269,21 @@ func roomForRubble(there map[string]int, name string) int {
 
 // tooMuchRubble is how much of it has to get out of the chest where that is there.
 func tooMuchRubble(there map[string]int, name string) int {
-	if !isRubble(name) {
+	if !isPlenty(name) {
 		return 0
 	}
 	return max(0, min(-roomForRubble(there, name), there[name]))
 }
 
-func isNoRubble(name string) bool { return !isRubble(name) }
+func isNotPlenty(name string) bool { return !isPlenty(name) }
 
 func rubbleLast(items map[string]int) []string {
 	names := slices.Sorted(maps.Keys(items))
 	slices.SortStableFunc(names, func(a, b string) int {
 		switch {
-		case isRubble(a) == isRubble(b):
+		case isPlenty(a) == isPlenty(b):
 			return 0
-		case isRubble(b):
+		case isPlenty(b):
 			return -1
 		}
 		return 1
@@ -264,7 +296,7 @@ func needlessRubble(b *bot.Bot) (slots []int) {
 	more := notNeeded(b)
 	for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
 		stack := b.Inventory.Slots[slot]
-		if !stack.IsEmpty() && isRubble(stack.Name()) && more[stack.Name()] >= stack.Count {
+		if !stack.IsEmpty() && isPlenty(stack.Name()) && more[stack.Name()] >= stack.Count {
 			more[stack.Name()] -= stack.Count
 			slots = append(slots, slot)
 		}

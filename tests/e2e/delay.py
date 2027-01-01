@@ -1,5 +1,6 @@
-"""A slow connection to the server."""
+"""A connection to the server that is slow or breaks."""
 
+import contextlib
 import socket
 import threading
 import time
@@ -9,15 +10,20 @@ from queue import SimpleQueue
 class SlowConnection:
     """Listens on a port of its own and passes everything on, later by the delay in each direction."""
 
-    def __init__(self, host, port, delay):
+    def __init__(self, host, port, delay, own_port=0):
         self.target = host, port
         self.delay = delay
-        self.listener = socket.create_server((host, 0))
+        self.sockets = []
+        self.listener = socket.create_server((host, own_port))
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
 
     def close(self):
-        self.listener.close()
+        """Also what is connected breaks."""
+        for one in (self.listener, *self.sockets):
+            with contextlib.suppress(OSError):  # it has ended already
+                one.shutdown(socket.SHUT_RDWR)
+            one.close()
 
     def _accept(self):
         while True:
@@ -26,6 +32,7 @@ class SlowConnection:
             except OSError:  # closed
                 return
             server = socket.create_connection(self.target)
+            self.sockets += client, server
             for source, target in ((client, server), (server, client)):
                 queue = SimpleQueue()
                 threading.Thread(target=self._read, args=(source, queue), daemon=True).start()

@@ -405,6 +405,25 @@ func (l *look) describe(out found) {
 		}).Int("left_out_count", n.count).End()
 }
 
+// describeFinds with what each is worth, and why the bot does not get it.
+func describeFinds(all []find, from geom.Cell, took time.Duration) {
+	if !logbook.IsDebugging() {
+		return
+	}
+	logbook.Debug("finds").Cell("from", from).Num("ms", took.Seconds()*1000).Int("count", len(all)).
+		Each("all", min(len(all), mostFindsSaid), func(i int, r *logbook.Record) {
+			f := &all[i]
+			r.Text("item", f.item).Int("count", f.count).Cell("at", f.cells[0]).Int("seen", f.seen)
+			if f.count > 0 {
+				r.Int("worth", int(f.worth)).Int("ticks", f.ticks)
+			}
+			if f.plan != nil {
+				r.Cell("block", f.plan.block).Num("way", f.plan.way)
+			}
+			r.Known("why_not", f.why)
+		}).End()
+}
+
 // lookedFor is what wayToLook has found out.
 type lookedFor struct {
 	couldHide bool

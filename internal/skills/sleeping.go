@@ -243,7 +243,7 @@ func placedBed(b *bot.Bot) (cell geom.Cell, ok bool) {
 		housingOf(b).placedBed = nil
 		return cell, false
 	}
-	return placed.cell, true
+	return placed.cell, !leavesOut(b, "my bed", placed.cell)
 }
 
 // takeBed takes it. Whatever goes wrong, the bot does not come back for it.

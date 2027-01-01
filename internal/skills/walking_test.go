@@ -58,12 +58,18 @@ func (g *game) click(cell geom.Cell) {
 	if state.Property("half") == "upper" {
 		cell.Y--
 	}
-	now := strings.Replace(door, "open=false", "open="+is, 1)
-	testworld.Put(g.Grid, cell, now)
-	testworld.Put(g.Grid, cell.Offset(0, 1, 0), strings.Replace(now, "lower", "upper", 1))
+	now := state.With("open", is)
+	testworld.Put(g.Grid, cell, now.With("half", "lower").String())
+	testworld.Put(g.Grid, cell.Offset(0, 1, 0), now.With("half", "upper").String())
 }
 
 const door = "oak_door[facing=south,half=lower,hinge=left,open=false,powered=false]"
+
+func putDoor(world *grid.Grid, cell geom.Cell, facing string) {
+	lower := strings.Replace(door, "facing=south", "facing="+facing, 1)
+	testworld.Put(world, cell, lower)
+	testworld.Put(world, cell.Offset(0, 1, 0), strings.Replace(lower, "lower", "upper", 1))
+}
 
 // tick gives a search on another thread the time that it has in the game, when the bot stands and waits for it.
 func (g *game) tick() {

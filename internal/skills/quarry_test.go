@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -118,11 +119,20 @@ func (q *quarry) place(r *wire.Reader) {
 	beside, face := r.Position(), protocol.Face(r.VarInt())
 	r.Bytes(3*4 + 2) // the point, inside, at the border
 	q.Acknowledged = r.VarInt()
+	if q.Grid.At(beside).Property("open") != "" {
+		q.click(beside)
+		return
+	}
 	stack, cell := &q.Inventory.Slots[bot.FirstRowSlot+q.Inventory.ActiveSlot], beside.Add(normals[face])
 	if stack.IsEmpty() || !blockNames[stack.Name()] || len(q.Grid.At(cell).Collision) > 0 || q.Body.Box().Collides(geom.CellBox(cell)) {
 		return
 	}
-	testworld.Put(q.Grid, cell, stack.Name())
+	block := stack.Name()
+	if block == stairBlock { // it goes up to where who places it looks, by StairBlock of the official game
+		sides := []string{"south", "west", "north", "east"}
+		block += "[facing=" + sides[int(math.Floor(q.Body.Yaw/90+0.5))&3] + ",half=bottom]"
+	}
+	testworld.Put(q.Grid, cell, block)
 	if stack.Count--; stack.Count == 0 {
 		*stack = protocol.Stack{}
 	}
@@ -151,7 +161,8 @@ func (q *quarry) drop(item string, at geom.Vec) *bot.Entity {
 	return entity
 }
 
-// giveWhatIsNear by Player.aiStep: what touches the body with one block more to the sides and a half up and down.
+// giveWhatIsNear by Player.aiStep: what touches the body with one block more to the sides and a half up and down. It goes into
+// the hand first, by Inventory.getFreeSlot.
 func (q *quarry) giveWhatIsNear() {
 	body := q.Body.Box()
 	body = geom.Box{MinX: body.MinX - 1, MinY: body.MinY - 0.5, MinZ: body.MinZ - 1,
@@ -167,7 +178,9 @@ func (q *quarry) giveWhatIsNear() {
 			protocol.RemoveEntities{Entities: []int{e.ID}})
 		slot, ok := q.Inventory.Find(stack.Name())
 		if !ok {
-			slot = bot.MainSlot + slices.IndexFunc(q.Inventory.Slots[bot.MainSlot:], protocol.Stack.IsEmpty)
+			if slot = bot.FirstRowSlot + slices.IndexFunc(q.Inventory.Slots[bot.FirstRowSlot:bot.OffhandSlot], protocol.Stack.IsEmpty); slot < bot.FirstRowSlot {
+				slot = bot.MainSlot + slices.IndexFunc(q.Inventory.Slots[bot.MainSlot:], protocol.Stack.IsEmpty)
+			}
 		}
 		stack.Count += q.Inventory.Slots[slot].Count
 		q.Inventory.Slots[slot] = stack

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lukleh/TwistedBot/twistedbot/data"
+	"github.com/lukleh/TwistedBot/internal/data"
 )
 
 // BedRule says what happens to who uses a bed.

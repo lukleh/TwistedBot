@@ -1,8 +1,6 @@
 # How the bot decides
 
-The goal is a bot that lives in the world on its own and helps the player, not one that waits for orders. A planner is its core: the bot has goals, knows actions, and works out which action comes next. This describes where the code is going. The last part says what is there already.
-
-This holds for the bot in Go too. Its packages and rules are in GO.md.
+The goal is a bot that lives in the world on its own and helps the player, not one that waits for orders. A planner is its core: the bot has goals, knows actions, and works out which action comes next. This describes where the code is going, and then the packages and the rules that hold for all code. The last part says what is there already.
 
 ## Layers
 
@@ -66,7 +64,7 @@ What the bot may change is a rule beside the search, because no shape tells who 
 
 ## Plugins
 
-A plugin can add each of these with a decorator, and does not change the core: a goal, a method for one that is there, an action, a reflex, a command in the chat. When a method of a plugin fails with an error, the planner leaves it out and goes on.
+A plugin is a function that gets the bot and registers commands, needs, alarms and handlers of events. It does not change the core. There are no global tables, so each test has its own bot. The list of plugins is in `cmd/twistedbot`. The planner takes goals and methods in the same way (`GoalBefore`, `Source`). When one of them has a bug, the planner leaves it out and goes on.
 
 ## Learning and models
 
@@ -92,9 +90,67 @@ The bot decides, and beside it writes down why, into the debug log (`logbook.Deb
 
 Without the debug log a record is nil and costs nothing. What takes longer than a few microseconds is made in `logbook.DebugLater`, which does not run in the tick and so must not read the world.
 
+## Packages
+
+| Package | What |
+|---|---|
+| `data` | what `tools/minecraft_data` has generated, embedded in the program |
+| `geom`, `gamedata`, `blocks`, `wire`, `grid` | points, facts of the version, states, primitive types, the blocks around |
+| `know` | what there is in the game and how to get it, for whoever decides |
+| `protocol` | packets, components, the connection |
+| `physics` | the body, one tick at a time |
+| `logbook`, `routine` | the log to read and the one for debugging, a skill as a coroutine |
+| `sight` | what can be seen from a point |
+| `path` | steps between cells and the search for a way |
+| `bot` | the world, the tick, jobs, needs, alarms, the chat, plugins |
+| `plan` | the planner: goals taken apart into steps, which knows only the recipes |
+| `skills` | what the bot can do, its goals and the methods to reach them; `abilities.go` says which ways of `know` it has code for |
+
+A package uses only those above it in this table. `testworld` makes small worlds for the tests.
+
+## Threads
+
+- One goroutine has the world: the tick. Only it changes or reads `grid.Grid`, entities, inventory and the body.
+- A connection has its own goroutines. They decode the packets and hand over finished values. The tick applies them.
+- A search gets a `*grid.View` from `Freeze` and a `context.Context`. It gives back a result and touches nothing else.
+- A skill is a coroutine in the tick (`iter.Pull`). Nothing runs between two ticks.
+- `go test -race ./...` has to pass.
+
+## Skills
+
+- An order is made by a function with typed arguments, such as `Bring("logs", 10)`. There is no table of skills by name.
+- A skill that cannot go on calls `routine.Fail`, and who can do something about it uses `routine.Try`. See the comment of `routine`.
+- What takes long runs beside the skill: `routine.Compute` starts it, `Ready` asks, `Result` waits. The bot can walk the first part of a way meanwhile.
+- `defer j.Doing("...")()` says what the bot is at. The log shows it when the bot stands still.
+- A bug in a skill, an alarm or a plugin is written to the log with its place, and the bot goes on.
+
+## What the bot knows
+
+The bot knows what a player would know: what was in view from where it has been. The server sends more, such as ore inside the rock, closed caves and mobs behind a wall.
+
+- `Bot.Grid` and `Bot.Entities` hold what it has seen. Skills, searches and plans have nothing else, and there is no setting that changes it.
+- What the server sent is in unexported fields of `bot`. Only the physics of the body and `sight` use it, because the ground stops a body also where nobody looks.
+- What it has not seen is `blocks.Unseen`: it hides what is behind it and no way leads through it. `blocks.Unknown` is a chunk that the server has not sent.
+- Glass, leaves, water and plants can be seen through. Lava cannot.
+- What has changed out of view stays in `Grid` as it was until the bot looks there again. A mob is known for five seconds after it was last in view.
+- When there is no way, `Trip` goes where it can see more, and searches again. To find ore, the bot walks through caves or digs.
+- When somebody has built a way out of its sight, where it remembers air, it says that there is none until it looks there again. A player would too. Tests that build behind its back show it the place first (`show`).
+- What it has seen is written once a minute and at the end, into a `.seen` file next to its memory: which blocks and which signs. What the blocks are now it gets from the server.
+- Not covered: it sees also in the dark, and looks to all sides at once.
+
+## Rules for the code
+
+- `x*y + z` may be rounded once instead of twice, on some processors. In the physics write `float64(x*y) + z`.
+- The order of a map is random. Whatever the bot does next must not depend on it: sort, or keep a slice.
+- `geom.Cell` is a block, `geom.Vec` a point, `geom.Box` a body or a shape. All are values, no pointers.
+- No dependencies but the standard library.
+- Comments and names in plain English, a comment says why. Line length about 120. `gofmt` and `go vet` are clean.
+- Errors of the world, such as "no path", are values. A panic is a bug, but for `routine.Fail` in skills.
+- Methods of the official server that the code follows stand in brackets in the comment.
+
 ## What is there, and what comes next
 
-There are the world, the body, the reflexes (`@alarm` in jobs.py, and `@need`, which acts only between two parts of an action), and most actions for wood, stone, meat, crafting, smelting, sleeping and a hut (`@skill`). Orders run directly as skills, and some skills are still a whole plan in code, such as `bring`.
+There are the world, the body, the reflexes (`Bot.Alarm`, and `Bot.Need`, which acts only between two parts of an action), and most actions for wood, stone, meat, crafting, smelting, sleeping and a hut (package `skills`). Orders run directly as skills, and some skills are still a whole plan in code, such as `bring`.
 
 1. `live`: the bot lives alone, with a list of goals that is written in code.
 2. The planner makes the steps for the hut and the tools.

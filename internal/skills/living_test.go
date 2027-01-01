@@ -181,7 +181,7 @@ func TestGoesOnLookingAfterALegThatFails(t *testing.T) {
 	if len(l.refused) > 0 || l.searches["meat"].failed < looks {
 		t.Error(l.refused, l.searches["meat"])
 	}
-	l.misses(a.Bot, "meat")
+	l.misses(a.Bot, "meat", a.Body.Position)
 	if l.hasLooked(a.Bot, []string{"meat"}, false); !l.searchesNow(a.Bot)["meat"].Missing {
 		t.Error("it is still where there is none")
 	}
@@ -209,7 +209,7 @@ func TestShortWorkDoesNotPutASearchOffForEver(t *testing.T) {
 func TestForgetsWhatWasMissingAtAnotherPlace(t *testing.T) {
 	a := startAlone(t)
 	l := livingOf(a.Bot)
-	l.misses(a.Bot, "logs")
+	l.misses(a.Bot, "logs", a.Body.Position)
 	isMissing := func() bool { return l.searchesNow(a.Bot)["logs"].Missing }
 	begin := a.Ticks
 	a.Ticks += refusedTicks
@@ -225,6 +225,29 @@ func TestForgetsWhatWasMissingAtAnotherPlace(t *testing.T) {
 	}
 	if l.hasLooked(a.Bot, []string{"logs"}, true); isMissing() || l.searches["logs"].failed != 1 {
 		t.Error(l.searches["logs"])
+	}
+}
+
+// It goes from its home to its mine, finds nothing more there, and comes home.
+func TestDoesNotTryTheSameAgainWhereItHasBegun(t *testing.T) {
+	a := startAlone(t)
+	home, tries := a.Body.Position, 0
+	planner := livingOf(a.Bot).planner
+	planner.Goal("iron", func(facts) []plan.Way {
+		return []plan.Way{{plan.Step{Key: "iron", Ticks: 9, Elsewhere: 400, Do: func(int) bot.Order {
+			return bot.Order{Run: func(j *bot.Job) {
+				tries++
+				a.Body.Position = home.Offset(0, -otherPlace-8, 0)
+				routine.Fail(routine.NoPath, "no more here")
+			}}
+		}}}}
+	})
+	planner.Goal("work", func(facts) []plan.Way {
+		return []plan.Way{{simpleStep("work", 100, func(j *bot.Job) { a.Body.Position = home; j.Wait(20) })}}
+	})
+	a.lives(4 * refusedTicks)
+	if tries != 1 {
+		t.Error("it has tried", tries, "times")
 	}
 }
 
@@ -323,7 +346,7 @@ func TestFetchesItWhenItIsReady(t *testing.T) {
 	testworld.Put(a.Grid, cell, "furnace")
 	planner := livingOf(a.Bot).planner
 	planner.Source(nil, fetching)
-	planner.Goal("iron", func(facts) []plan.Way { return []plan.Way{{plan.Tool("iron_ingot")}} })
+	planner.Goal("iron", func(facts) []plan.Way { return []plan.Way{{plan.Have{Items: []string{"iron_ingot"}, Count: 3}}} }) // all of it
 	planner.Goal("other", func(facts) []plan.Way {
 		return []plan.Way{{simpleStep("other", 10, func(j *bot.Job) { a.did = append(a.did, "other"); j.Wait(20) })}}
 	})
@@ -365,21 +388,23 @@ func TestChoosesWhatToSmeltAndWithWhat(t *testing.T) {
 func TestFindsRoomForItsTable(t *testing.T) {
 	a := startAlone(t)
 	here := standsOn(a.Bot).cell
-	cell, ok := roomForBlock(a.Bot)
+	cell, ok := roomForBlock(a.Bot, false)
 	if !ok || cell.Distance(here) != 2 {
 		t.Error(cell, here)
 	}
 	testworld.Fill(a.Grid, here.Offset(-4, 0, -4), here.Offset(4, 3, 4), "stone")
 	testworld.Fill(a.Grid, here, here.Offset(0, 1, 0), "air")
-	if cell, ok := roomForBlock(a.Bot); ok {
+	if cell, ok := roomForBlock(a.Bot, false); ok {
 		t.Error("there is stone at", cell)
 	}
 }
 
 func TestSaysWhatItLivesFor(t *testing.T) {
 	names := strings.Join(newPlanner().Goals(), " ")
-	if !strings.HasPrefix(names, "hunger hut tools food bed fetch shelter stone tools") || !strings.HasSuffix(names,
-		"chestplate leggings helmet boots arrows more stock what comes new land") {
+	if !strings.HasPrefix(names, "hunger hut tools food bed fetch saplings shelter stone tools") || !strings.HasSuffix(names,
+		"chestplate leggings helmet boots bucket arrows more stock more stock, 1 ahead more stock, 2 ahead what comes stock that is not here "+
+			"more stock, 3 ahead more stock, 4 ahead more stock, 5 ahead more stock, 6 ahead more stock, 7 ahead "+
+			"more stock, 8 ahead more stock, 9 ahead new land") {
 		t.Error(names)
 	}
 }

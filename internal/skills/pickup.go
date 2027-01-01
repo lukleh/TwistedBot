@@ -19,14 +19,14 @@ const (
 )
 
 // pickUp goes near enough, and again when it turns out that the thing is elsewhere. Done when it is not there any more,
-// whoever has it. Choose can leave out some of the cells to go to, or is nil.
+// whoever has it. What lies on leaves falls down when they are broken. Choose can leave out some of the cells to go to, or is nil.
 //
 // The server says only about once a second where something flies, so the last known place can be far from it.
 func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) {
 	b := j.Bot
 	stack, _ := drop.Item()
 	defer j.Doing("pick up %v", stack)()
-	ends, place, waited := b.Ticks+mostChaseTicks, drop.Position(), 0
+	began, place, waited := b.Ticks, drop.Position(), 0
 	var cells, goals []geom.Cell
 	isChosen, hasPath, isThere := false, true, false
 	for b.Entities.Get(drop.ID) == drop {
@@ -41,7 +41,7 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 		}
 		here, canWait := standsOn(b), len(goals) > 0 && hasPath
 		switch {
-		case b.Ticks > ends:
+		case b.Ticks > began+mostChaseTicks:
 			routine.Fail(routine.Refused, "%v does not stop moving", stack)
 		case canWait && !(isThere && here.found && slices.Contains(goals, here.cell)):
 			isThere = true // in the middle of the cell, beside it can be too far
@@ -51,6 +51,10 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 			}
 			hasPath = failed == nil
 		case !canWait && waited >= mostSilence:
+			if stack, _ := drop.Item(); breakLeafUnder(j, drop, mostTicksFor(b, stack)-float64(b.Ticks-began)) {
+				waited = 0
+				continue
+			}
 			routine.Fail(routine.NoPath, "cannot get to %v", stack)
 		case waited >= mostPickUpTicks:
 			routine.Fail(routine.Refused, "cannot pick up %v", stack)

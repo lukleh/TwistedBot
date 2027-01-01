@@ -50,7 +50,7 @@ func (l *life) plan(goals ...string) *plan.Plan {
 
 func (l *life) ask(q plan.Question) *plan.Plan {
 	l.t.Helper()
-	q.Has, q.Refused, q.Searches, q.Stored = maps.Clone(l.has), l.refused, l.searches, l.stored()
+	q.Has, q.Refused, q.Searches, q.Stored, q.HasTable = maps.Clone(l.has), l.refused, l.searches, l.stored(), l.stands[aTable]
 	made := newPlanner().Make(context.Background(), l.look(), q)
 	if len(made.Bugs) > 0 {
 		l.t.Fatal(made.Bugs)
@@ -89,7 +89,7 @@ func (l *life) do(step plan.Step) {
 	what := step.Key[strings.LastIndex(step.Key, " ")+1:]
 	switch {
 	case strings.HasPrefix(step.Key, "craft at my table"):
-		if l.has[plan.Table] == 0 && !l.isAtHome {
+		if l.has[plan.Table] == 0 && !l.isAtHome && !l.stands[aTable] {
 			l.t.Fatalf("no table for %v", step)
 		}
 		l.craft(what, step.Count, true)
@@ -452,6 +452,7 @@ func TestWaitsOnlyWhenNothingElseCanBeDone(t *testing.T) {
 	for _, what := range []string{"logs", "cobblestone", "coal", "raw_iron", "meat"} {
 		l.refused["get more "+what] = true
 	}
+	l.refused["smelt at my furnace cooked_beef"] = true
 	l.wants(nextOf(l.ask(plan.Question{Together: 4, Stays: true})), "fetch iron_ingot at <9 64 0>") // and not new land
 	l.underWay = nil
 	l.wants(nextOf(l.nextGoals()), "explore")
@@ -654,14 +655,32 @@ func TestDoesTheRestWhenThereAreNoTrees(t *testing.T) {
 	if got := nextOf(l.nextGoals()); got != "get more cobblestone 8" {
 		t.Error(got)
 	}
-	for _, way := range moreStock(l.look()) {
-		if way[len(way)-1].(plan.Step).Key == "get more logs" {
+	for _, way := range allMoreStock(l.look()) {
+		if keyOf(way) == "get more logs" {
 			t.Error("there is other stock to get")
 		}
 	}
 }
 
 // ---- never idle
+
+// keyOf the step that the way is for, empty when that is a recipe.
+func keyOf(way plan.Way) string {
+	step, _ := way[len(way)-1].(plan.Step)
+	return step.Key
+}
+
+// allMoreStock is what it gets before it goes to new land.
+func allMoreStock(f facts) (ways []plan.Way) {
+	for ahead := range mostAhead {
+		for _, way := range moreStock(f, ahead) {
+			if len(way) > 0 {
+				ways = append(ways, way)
+			}
+		}
+	}
+	return ways
+}
 
 // With all that it wants it gets more, a little of each, and then looks at new land.
 func TestIsNeverIdle(t *testing.T) {
@@ -709,8 +728,8 @@ func TestGetsMoreOfTheRest(t *testing.T) {
 	l := newLife(t, itemCounts{"oak_log": 32, "cobblestone": 64, "raw_iron": 16})
 	l.refused["get more coal"] = true
 	var got []string
-	for _, way := range moreStock(l.look()) {
-		got = append(got, way[len(way)-1].(plan.Step).Key)
+	for _, way := range allMoreStock(l.look()) {
+		got = append(got, keyOf(way))
 	}
 	if !slices.Contains(got, "get more logs") || slices.Contains(got, "get more coal") {
 		t.Error(got)

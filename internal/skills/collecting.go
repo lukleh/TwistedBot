@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -154,6 +155,9 @@ func giveUpDrop(b *bot.Bot, drop *bot.Entity, why *routine.Failed) {
 		ticks = tryAgainTicks
 	}
 	g.drops[drop] = givenUpDrop{b.Ticks + ticks, drop.Position().Cell(), why.Reason == routine.NoPath}
+	stack, _ := drop.Item()
+	logbook.Debug("drop").Text("what", "given up").Int("id", drop.ID).Text("item", stack.Name()).Int("count", stack.Count).
+		Point("at", drop.Position()).Text("why", why.Detail).End()
 }
 
 // isGivenUp is whether the bot has tried to pick it up not long ago, and whether it could not get there.
@@ -185,7 +189,7 @@ func (w wanted) drops(b *bot.Bot) (drops []*bot.Entity, left, outOfReach int) {
 		if !ok || entity.Name != "item" || !w.isItem(stack) { // a frame has an item too
 			continue
 		}
-		if isAlone(b) && isLitter(b, entity.Position()) {
+		if isAlone(b) && (isLitter(b, entity.Position()) || leavesOut(b, "what lies there", entity.Position().Cell())) {
 			continue
 		}
 		is, noPath := isGivenUp(b, entity)
@@ -216,6 +220,9 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 		before := held
 		if held = w.held(b); held >= count {
 			takeAlong(j, w, from)
+			if isAlone(b) {
+				takeLeftovers(j, from)
+			}
 			return
 		}
 		gained += max(0, held-before)
@@ -232,13 +239,24 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 				near += stack.Count
 			}
 		}
+		// First it picks up what it has dug: the block is gone, so nothing would bring it back here for that.
+		isLeaving := false
+		if near == 0 {
+			mayLeave(j)
+		} else {
+			why, _ := whyLeave(j)
+			isLeaving = why != ""
+		}
 		missing := fallen - gained - all
 		isTooMuch := missing > max(mostMissing, gained)
 		hasDone := false
 		failed := routine.Try(func() {
-			if !isTooMuch && held+near < count {
+			if !isTooMuch && !isLeaving && held+near < count {
 				at, ok := from.nearest(j, lying)
 				if ok && (near == 0 || at.Distance(b.Body.Eyes()) <= farPiece) {
+					if near > 0 {
+						defer unfinished(b)()
+					}
 					falls, ok := from.get(j)
 					fallen += falls
 					if ok {
@@ -313,13 +331,17 @@ func takeAlong(j *bot.Job, w wanted, from source) {
 		for hasTaken := false; ; {
 			drops, _, _ := w.drops(b)
 			switch {
-			case hasTaken && len(drops) > 0 && drops[0].Position().Distance(b.Body.Position) <= farPiece:
+			case hasTaken && len(drops) > 0 && drops[0].Position().Distance(b.Body.Position) <= nearDrops:
 				if failed := routine.Try(func() { from.pickUp(j, drops[0]) }); failed != nil {
 					giveUpDrop(b, drops[0], failed)
 					panic(failed)
 				}
 			case b.Ticks < ends && isOfUse(b, w.name) && more.hasMoreHere(j):
-				from.get(j)
+				mayLeave(j)
+				func() {
+					defer unfinished(b)()
+					from.get(j)
+				}()
 				hasTaken = true
 			default:
 				return
@@ -333,17 +355,7 @@ func takeAlong(j *bot.Job, w wanted, from source) {
 
 // isOfUse is whether the bot would get more of the item for its stock later, when it has nothing better to do.
 func isOfUse(b *bot.Bot, item string) bool {
-	now := factsOf(b)
-	for _, stock := range stocks {
-		if stock.get == item {
-			there := 0
-			for _, name := range stock.names {
-				there += now.has[name] + now.chest[name]
-			}
-			return there < stock.count*mostStocks
-		}
-	}
-	return false
+	return slices.ContainsFunc(stocks(), func(s stock) bool { return s.get == item && s.isOfUse(factsOf(b)) })
 }
 
 // Get so many of it for the bot itself, with those it had before.

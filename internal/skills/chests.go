@@ -116,6 +116,22 @@ func inChests(b *bot.Bot) map[string]int {
 	return all
 }
 
+// inFarChests is what is in all of its own in this dimension, without what the bot can take out now.
+func inFarChests(b *bot.Bot, near map[string]int) map[string]int {
+	all := map[string]int{}
+	for _, t := range placesOf(b).all() {
+		if t.kind == aChest && t.isOwn && t.Dimension == b.Dimension.Name {
+			for name, count := range t.store.content {
+				all[name] += count
+			}
+		}
+	}
+	for name, count := range near {
+		all[name] -= count
+	}
+	return all
+}
+
 // room is how many slots are free there, or would be without the rubble that is too much. Once a day the bot goes and
 // looks again, because somebody can have made room.
 func (c *store) room(b *bot.Bot) int {

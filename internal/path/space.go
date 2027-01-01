@@ -103,8 +103,8 @@ func (p *Place) IsUnderAllOf(body geom.Box) bool {
 	return p.IsUnder(body.MinX, body.MinZ) && p.IsUnder(body.MaxX, body.MaxZ)
 }
 
-// hangs is whether only what it climbs on holds the bot there, without a floor or water.
-func (p *Place) hangs() bool { return p.CanHold && !p.CanStand && !p.Block.IsWater }
+// Hangs is whether only what it climbs on holds the bot there, without a floor or water.
+func (p *Place) Hangs() bool { return p.CanHold && !p.CanStand && !p.Block.IsWater }
 
 // Carries is whether feet at this height stand on its floor, or are in its water or on its ladder.
 func (p *Place) Carries(feetY float64) bool {
@@ -144,6 +144,7 @@ const (
 	harmful      // also what is not loaded
 	low          // nothing of it is in the way above its cell
 	empty        // nothing of it is in the way of somebody who opens doors
+	hidden       // the bot has not seen it, also where it expects stone
 )
 
 func NewSpace(view *grid.View) *Space {
@@ -192,13 +193,21 @@ func (s *Space) state(x, y, z int) *blocks.State {
 
 func (s *Space) kind(x, y, z int) kind {
 	if s.pages == nil {
-		return kindOf(s.state(x, y, z))
+		return s.readKind(x, y, z)
 	}
 	k := &s.page(x, y, z).kinds[inPage(x, y, z)]
 	if *k == 0 {
-		*k = kindOf(s.state(x, y, z))
+		*k = s.readKind(x, y, z)
 	}
 	return *k
+}
+
+func (s *Space) readKind(x, y, z int) kind {
+	k := kindOf(s.state(x, y, z))
+	if s.view.State(x, y, z) == blocks.Unseen {
+		k |= hidden
+	}
+	return k
 }
 
 func kindOf(state *blocks.State) kind {
@@ -426,7 +435,11 @@ func (s *Space) WhyNot(from, to *Place) Refusal {
 	if isDiagonal && !s.isCornerHarmless(from, to) {
 		return HarmfulCorner
 	}
-	if isDiagonal && from.hangs() && to.hangs() { // at the corner it is in neither of them, and falls
+	if isDiagonal && from.Hangs() && to.Hangs() { // at the corner it is in neither of them, and falls
+		return NothingToHold
+	}
+	// Above what holds it the bot falls before it is over there. When that goes on higher up, it goes up first, and then across.
+	if rise > 0 && from.CanHold && !from.CanStand && to.Hangs() {
 		return NothingToHold
 	}
 	if to.Block.IsClosedDoor && geom.Gt(-rise, 1) { // no hand reaches the door from above
@@ -500,7 +513,8 @@ func (s *Space) isColumnFree(p *Place, bottom, level float64) bool {
 		MaxX: x + far, MaxY: level + geom.PlayerHeight, MaxZ: z + far})
 }
 
-// isCornerHarmless looks at the two blocks beside a diagonal, which the bot brushes.
+// isCornerHarmless looks at the two blocks beside a diagonal, which the bot brushes. Who digs expects stone where it has not
+// seen anything, but walks by the same rule as everybody, so its way must not lead past such a corner.
 func (s *Space) isCornerHarmless(from, to *Place) bool {
 	start, end := from.FloorY, to.FloorY
 	head := max(start, end) + geom.PlayerHeight
@@ -513,7 +527,7 @@ func (s *Space) isCornerHarmless(from, to *Place) bool {
 	}
 	top = max(top, geom.Floor(head-geom.Tolerance))
 	for y := min(from.Cell.Y, to.Cell.Y) - 1; y <= top; y++ {
-		if s.isHarmful(from.Cell.X, y, to.Cell.Z) || s.isHarmful(to.Cell.X, y, from.Cell.Z) {
+		if (s.kind(from.Cell.X, y, to.Cell.Z)|s.kind(to.Cell.X, y, from.Cell.Z))&(harmful|hidden) != 0 {
 			return false
 		}
 	}

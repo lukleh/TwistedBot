@@ -18,7 +18,6 @@ const (
 	mostOfLoss  = 5    // deaths that it knows
 	thingsNear  = 10   // blocks; the server throws them up to 7 far on level ground
 	ticksToLoss = 7    // for a block of the way, which is not straight
-	samePeril   = 24   // blocks between two deaths by what is at the same place
 	leastDamage = 5    // of a stone sword
 	nextMeal    = 1    // of food over hungry: then it does not choose what does harm
 )
@@ -83,7 +82,7 @@ func (p *places) countLosses(b *bot.Bot, ticks int) {
 	}
 }
 
-// lossToFetch is the last one that it can get to in time. It forgets the others.
+// lossToFetch is the last one that it can get to in time. It forgets the others, but not those that it only leaves out.
 func (p *places) lossToFetch(b *bot.Bot) *loss {
 	p.losses = slices.DeleteFunc(p.losses, func(l *loss) bool {
 		if l.at.Dimension != b.Dimension.Name {
@@ -97,7 +96,7 @@ func (p *places) lossToFetch(b *bot.Bot) *loss {
 		return isLate
 	})
 	for _, l := range slices.Backward(p.losses) {
-		if l.at.Dimension == b.Dimension.Name {
+		if l.at.Dimension == b.Dimension.Name && !l.isLeftOut(b) {
 			return l
 		}
 	}
@@ -118,7 +117,7 @@ func fetchThings(j *bot.Job) {
 	}
 	defer j.Doing("fetch my things")()
 	lost.tries++
-	goFar(j, lost.at.Cell)
+	goFarFor(j, lost.at.Cell, false)
 	tried := map[int]bool{}
 	for {
 		var next *bot.Entity

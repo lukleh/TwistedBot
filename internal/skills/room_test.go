@@ -57,6 +57,22 @@ func TestMakesRoomWithoutAHome(t *testing.T) {
 	y.wants("only once", makeRoom(y.Bot) == nil, true)
 }
 
+// What it has made or got for its stocks it would only get again. It threw 17 ingots of armor away before some things of no use.
+func TestThrowsItsSparesAwayLast(t *testing.T) {
+	y := withBag(t, []bagItem{{"iron_helmet", 1}, {"iron_chestplate", 1}, {"rotten_flesh", 40}, {"leather", 9}, {"ink_sac", 12},
+		{"coal", 64}, {"cooked_beef", 30}, {"granite", 7}})
+	for i, piece := range armorPieces {
+		y.Inventory.Slots[firstArmorSlot+i] = one("iron_" + piece)
+	}
+	var got []string
+	for _, slot := range leastNeeded(y.Bot) {
+		got = append(got, y.Inventory.Slots[slot].Name())
+	}
+	if want := []string{"granite", "leather", "ink_sac", "rotten_flesh", "iron_helmet", "iron_chestplate"}; !slices.Equal(got, want) {
+		t.Errorf("%q instead of %q", got, want)
+	}
+}
+
 func TestWhatItNeedsTheLeast(t *testing.T) {
 	names := func(y *lot) (out []string) {
 		for _, slot := range leastNeeded(y.Bot) {

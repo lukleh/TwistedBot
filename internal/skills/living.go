@@ -32,15 +32,18 @@ type living struct {
 	planner  *plan.Planner[facts]
 	refused  map[string]refusedStep // by the key of the step
 	searches map[string]*search     // for what was not here
+	step     *underway              // nil between two of them
+	driven   map[string]drivenFrom  // by the key of the step
+	finds    finds
 }
 
 // search for a place where the step can be done.
 type search struct {
-	isMissing bool // here
-	at        geom.Vec
-	since     int // ticks; when it was missing
-	failed    int // legs of a way after which it was not there, or that it has not even done
-	looked    int // when the last one has ended, or when the bot has wanted it for the first time
+	isMissing bool     // here
+	from, at  geom.Vec // where the bot has begun to try, and where it has given up
+	since     int      // ticks; when it was missing
+	failed    int      // legs of a way after which it was not there, or that it has not even done
+	looked    int      // when the last one has ended, or when the bot has wanted it for the first time
 }
 
 type refusedStep struct {
@@ -52,6 +55,7 @@ func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
 		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]*search{}
+		l.driven = map[string]drivenFrom{}
 	}
 	return l
 }
@@ -86,10 +90,11 @@ func (l *living) searchFor(b *bot.Bot, key string) *search {
 }
 
 // misses it: the place is what is wrong. There are no trees, or there is no room for a table. The planner knows that until
-// the bot has gone elsewhere, for this or for something else.
-func (l *living) misses(b *bot.Bot, key string) {
+// the bot has gone elsewhere, for this or for something else. Where it has begun is not elsewhere: once it gave up at the
+// end of its stairs, 40 blocks below its home, and at home it tried the same again, for 7 minutes.
+func (l *living) misses(b *bot.Bot, key string, from geom.Vec) {
 	s := l.searchFor(b, key)
-	s.isMissing, s.at, s.since = true, b.Body.Position, b.Ticks
+	s.isMissing, s.from, s.at, s.since = true, from, b.Body.Position, b.Ticks
 }
 
 // hasLooked for them, one leg of a way. Whether something is there now shows when the bot plans and tries again. A leg that
@@ -107,7 +112,8 @@ func (l *living) searchesNow(b *bot.Bot) map[string]plan.Search {
 	out := map[string]plan.Search{}
 	for key, s := range l.searches {
 		ticks := b.Ticks - s.since
-		isElsewhere := s.at.Distance(b.Body.Position) >= otherPlace && ticks >= min(refusedTicks<<min(s.failed, 4), mostRefused)
+		away := min(s.from.Distance(b.Body.Position), s.at.Distance(b.Body.Position))
+		isElsewhere := away >= otherPlace && ticks >= min(refusedTicks<<min(s.failed, 4), mostRefused)
 		out[key] = plan.Search{Missing: s.isMissing && !isElsewhere && ticks < mostRefused, Failed: s.failed,
 			Rested: b.Ticks - s.looked}
 	}
@@ -182,30 +188,57 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
-	b, l := j.Bot, livingOf(j.Bot)
-	made := makePlan(j, nil, factsOf(b))
-	step, ok := made.Next()
-	if !ok {
-		return false
-	}
-	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
-	for _, wanted := range made.Steps() {
-		if wanted.Search > 0 {
-			l.searchFor(b, wanted.Key)
+	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
+	step, gain := l.finds.take(j)
+	if gain > 0 {
+		livingLog.Msg("next: %v, the first of 1 steps, %d ticks there and back", step, step.Ticks)
+	} else {
+		now := factsOf(b)
+		made := makePlan(j, nil, now)
+		if j.Interruptions > interruptions { // it was made for how things were before
+			return true
+		}
+		ok := false
+		if step, ok = made.Next(); !ok {
+			return false
+		}
+		step = waitsInstead(b, now, step, made.Steps())
+		livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+		for _, wanted := range made.Steps() {
+			if wanted.Search > 0 {
+				l.searchFor(b, wanted.Key)
+			}
 		}
 	}
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
 		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
 	}
-	ticks := j.Ticks
-	failed := routine.Try(func() { doStep(j, step) })
+	ticks, from, fought, before, failed := j.Ticks, b.Body.Position, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
+	why, hasLeft := routine.Leaving(func() {
+		l.step = &underway{interruptions: interruptions, gives: step.Gives, gain: gain}
+		defer func() { l.step = before }() // a step of the night is done within one of the day
+		failed = routine.Try(func() {
+			if gain == 0 && goesAway(step) { // from a find it comes back, and only that is in its price
+				takeWhatItPlaced(j)
+			}
+			doStep(j, step)
+		})
+	})
+	if hasLeft {
+		livingLog.Msg("left: %v, after %d ticks: %s", step, j.Ticks-ticks, why)
+		// Who has won is not driven off.
+		if j.Interruptions-interruptions <= dangersOf(b).fought-fought || !l.countDrivenOff(b, step.Key) {
+			return true
+		}
+		failed = &routine.Failed{Reason: routine.Danger, Detail: "a danger has driven me off it again and again"}
+	}
 	l.hasLooked(b, step.LooksFor, failed == nil)
 	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
 		if len(step.LooksFor) > 0 { // the next leg goes to another side; without any, long work would begin, also in hunger
 			j.Wait(restTicks)
 		} else if step.Elsewhere > 0 && (failed.Reason == routine.NotFound || failed.Reason == routine.NoPath) {
-			l.misses(b, step.Key)
+			l.misses(b, step.Key, from)
 		} else {
 			l.refuse(b, step.Key)
 		}
@@ -213,6 +246,7 @@ func liveOn(j *bot.Job) bool {
 	}
 	delete(l.searches, step.Key)
 	delete(l.refused, step.Key)
+	delete(l.driven, step.Key)
 	livingLog.Msg("done: %v, after %d ticks", step, j.Ticks-ticks)
 	return true
 }
@@ -231,7 +265,7 @@ func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 			return made
 		}
 	}
-	question.Table = now.hasWorkshop()
+	question.Table, question.HasTable = now.hasWorkshop(), now.stands[aTable]
 	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {

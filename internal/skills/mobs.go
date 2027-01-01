@@ -379,7 +379,7 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 
 // calmLight is with how much light a spider looks for nobody: its brightness is half of the most then, and with 11 it is less.
 // [Spider.SpiderTargetGoal, LevelReader.getLightLevelDependentMagicValue]
-const calmLight, brightest = 12, 15
+const calmLight = 12
 
 // isCalm is whether it does nothing as long as nobody hits it, where it is now.
 func isCalm(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
