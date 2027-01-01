@@ -142,7 +142,8 @@ type leg struct {
 
 // newLeg is the question, with copies of all that another thread needs.
 func newLeg(b *bot.Bot, start geom.Cell, places []geom.Cell, seen map[grid.Column]bool) *legSearch {
-	q := &legSearch{view: b.Grid.Freeze(), start: start, places: slices.Clone(places), seen: maps.Clone(seen), perils: perilsOf(b)}
+	view := b.Grid.Freeze()
+	q := &legSearch{view: view, start: start, places: slices.Clone(places), seen: maps.Clone(seen), perils: perilsOf(b, view)}
 	if q.seen == nil {
 		q.seen = map[grid.Column]bool{}
 	}
@@ -162,20 +163,15 @@ type legSearch struct {
 	edge []grid.Column // of what it has seen
 }
 
-// find a leg that does not lead to where the bot has died. When there is none, any: it has to get away from there too.
-func (q *legSearch) find(ctx context.Context) leg {
-	if len(q.perils.deaths) > 0 {
-		careful := *q
-		careful.places, careful.seen, careful.mayGetOut = slices.Clone(q.places), maps.Clone(q.seen), false
-		if out := careful.leg(ctx); out.way != nil {
-			return out
-		}
-		q.perils = perils{}
-	}
-	return q.leg(ctx)
+// terrain is what the bot gets to without the steps that lead to where it has died.
+type terrain struct {
+	perils          perils
+	andBack, anyhow *path.Reach // nil before they are needed
 }
 
-func (q *legSearch) leg(ctx context.Context) leg {
+// find a leg to where it has not been, if it can without going to where it has died. It goes there before it goes around
+// again where it has been everywhere, because the only way out can lead through there.
+func (q *legSearch) find(ctx context.Context) leg {
 	loaded := q.view.Columns()
 	q.around = columnsAround(q.view, q.start)
 	look := func() {
@@ -185,12 +181,11 @@ func (q *legSearch) leg(ctx context.Context) leg {
 		maps.DeleteFunc(q.seen, func(_ grid.Column, is bool) bool { return !is })
 	}
 	look()
-	flood := func(how path.Return) *path.Reach {
-		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth,
-			Forbids: because("there is nothing to see under water, and it does not explore where it has died"), MaxCells: cellsOfLeg, For: "where to explore"})
+	all := &terrain{}
+	terrains := []*terrain{all}
+	if len(q.perils.deaths) > 0 {
+		terrains = []*terrain{{perils: q.perils}, all}
 	}
-	andBack := flood(path.ByEachStep)
-	var anyhow *path.Reach
 	out := leg{seen: q.seen}
 	for _, isAgain := range []bool{false, true} {
 		if isAgain {
@@ -198,24 +193,39 @@ func (q *legSearch) leg(ctx context.Context) leg {
 			clear(q.seen)
 			look()
 		}
-		if out.way = q.farthest(andBack, false); out.way != nil {
-			return out
+		for _, g := range terrains {
+			if out.way = q.wayOn(ctx, g); out.way != nil {
+				return out
+			}
 		}
-		if anyhow == nil {
-			anyhow = flood(path.Anyhow)
-		}
-		if out.way = q.farthest(anyhow, false); out.way != nil {
-			return out
-		}
-		if out.way = q.farthest(andBack, true); out.way != nil {
-			return out
-		}
-		if q.mayGetOut && anyhow.IsWhole {
-			out.isCaught, out.size = true, anyhow.Len()
+		if q.mayGetOut && all.anyhow.IsWhole {
+			out.isCaught, out.size = true, all.anyhow.Len()
 			return out
 		}
 	}
 	return out
+}
+
+// wayOn to the best place on that ground: from where it can come back, else any, else in the water.
+func (q *legSearch) wayOn(ctx context.Context, g *terrain) []geom.Cell {
+	q.perils = g.perils
+	flood := func(how path.Return) *path.Reach {
+		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth,
+			Forbids: because("there is nothing to see under water, and it does not explore where it has died"), MaxCells: cellsOfLeg, For: "where to explore"})
+	}
+	if g.andBack == nil {
+		g.andBack = flood(path.ByEachStep)
+	}
+	if way := q.farthest(g.andBack, false); way != nil {
+		return way
+	}
+	if g.anyhow == nil {
+		g.anyhow = flood(path.Anyhow)
+	}
+	if way := q.farthest(g.anyhow, false); way != nil {
+		return way
+	}
+	return q.farthest(g.andBack, true)
 }
 
 // columnsAround are those that the bot would see from the cell, if nothing was in the way.

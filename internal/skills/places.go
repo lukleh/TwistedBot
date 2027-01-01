@@ -85,7 +85,7 @@ func (p *places) trailsOf(b *bot.Bot) *trails {
 		t = &trails{}
 		p.trails[b.Dimension.Name] = t
 	}
-	t.perils = perilsOf(b)
+	t.perils = perilsOf(b, &b.Grid.View)
 	return t
 }
 

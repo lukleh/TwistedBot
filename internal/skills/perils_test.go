@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -21,9 +22,14 @@ import (
 
 // cave is a wide hall under the ground, with the feet at y 1.
 func cave(radius int) *grid.Grid {
-	world, n := testworld.New(radius, "stone"), 16*radius
-	fill(world, -n, 12, -n, n-1, 12, n-1, "bedrock")
+	world := testworld.New(radius, "stone")
+	roof(world, radius, 12)
 	return world
+}
+
+func roof(world *grid.Grid, radius, y int) {
+	n := 16 * radius
+	fill(world, -n, y, -n, n-1, y, n-1, "bedrock")
 }
 
 // onItsOwn does it as a part of its life, and not for an order.
@@ -55,7 +61,7 @@ func TestOnlyADeathUnderTheGroundSaysSomethingAboutThePlace(t *testing.T) {
 		q := startWithMemory(t, c.world, cellAt(0, 1, 0))
 		diesWith(q, "diamond", cellAt(0, 1, 0))
 		isLiving(q.Bot)
-		if counts := perilsOf(q.Bot).has(cellAt(5, 1, 0)); counts != c.counts {
+		if counts := perilsOf(q.Bot, &q.Grid.View).has(cellAt(0, 1, 0)); counts != c.counts {
 			t.Errorf("%s: %v", name, counts)
 		}
 	}
@@ -69,7 +75,7 @@ func TestAvoidsAPlaceLongerAfterEachDeath(t *testing.T) {
 		q.Apply(protocol.SetTime{GameTime: int64(i*100 + 1)})
 		diesWith(q, "diamond", here)
 		isLiving(q.Bot)
-		p := perilsOf(q.Bot)
+		p := perilsOf(q.Bot, &q.Grid.View)
 		if deaths, ticks, _ := p.around(near); deaths != i+1 || ticks != days*dayTicks || p.has(far) {
 			t.Errorf("death %d: %d, %d ticks, far away %v", i+1, deaths, ticks, p.has(far))
 		}
@@ -85,7 +91,7 @@ func TestAvoidsAPlaceLongerAfterEachDeath(t *testing.T) {
 	q.Apply(protocol.SetTime{GameTime: diedLongAgo + 1000}) // all that is long ago
 	diesWith(q, "diamond", here)
 	isLiving(q.Bot)
-	if deaths, ticks, _ := perilsOf(q.Bot).around(here); deaths != 1 || ticks != dayTicks || len(placesOf(q.Bot).deaths) != 1 {
+	if deaths, ticks, _ := perilsOf(q.Bot, &q.Grid.View).around(here); deaths != 1 || ticks != dayTicks || len(placesOf(q.Bot).deaths) != 1 {
 		t.Error(deaths, ticks)
 	}
 }
@@ -166,6 +172,7 @@ func TestWhenItGoesToAPerilAllTheSame(t *testing.T) {
 	a := startAlone(t)
 	furnace := ground(a.Grid, 20, 2)
 	testworld.Put(a.Grid, furnace, "furnace")
+	fill(a.Grid, -16, 30, -16, 47, 30, 31, "bedrock")
 	a.hasStarted(furnace, 600)
 	hasDiedAt(a.Bot, furnace)
 	isLiving(a.Bot)
@@ -178,7 +185,7 @@ func TestWhenItGoesToAPerilAllTheSame(t *testing.T) {
 	}
 	a.Body.Position = middle(furnace.Offset(-18, 0, 0))
 	a.Jobs.Give(Get("logs", 3))
-	if len(arrivals(a.Bot)) != 1 || perilsOf(a.Bot).has(furnace) {
+	if len(arrivals(a.Bot)) != 1 || perilsOf(a.Bot, &a.Grid.View).has(furnace) {
 		t.Error("the player has asked for it")
 	}
 }
@@ -192,7 +199,7 @@ func TestMakesIronInAnotherFurnaceMeanwhile(t *testing.T) {
 }
 
 func TestTakesAnotherChestThanThatWhereItHasDied(t *testing.T) {
-	y := onLot(t, testworld.New(4, "stone"), origin, nil)
+	y := onLot(t, cave(4), origin, nil)
 	near, far := geom.Cell{X: 12, Y: 1}, geom.Cell{X: -25, Y: 1}
 	y.hasChest(near, 20, map[string]int{"coal": 5})
 	y.hasChest(far, 20, map[string]int{"coal": 5})
@@ -214,14 +221,14 @@ func TestItsHomeIsNoPeril(t *testing.T) {
 	y.hasChest(mine.chest(), 20, map[string]int{"coal": 5})
 	isLiving(y.Bot)
 	hasDiedAt(y.Bot, mine.door(), mine.door(), mine.door())
-	p := perilsOf(y.Bot)
+	p := perilsOf(y.Bot, &y.Grid.View)
 	for _, cell := range append(mine.furniture(), mine.Entrance, mine.chest(), mine.otherHalf()) {
 		if p.has(cell) {
 			t.Error(cell)
 		}
 	}
-	if !p.has(mine.Entrance.Offset(12, 0, 0)) {
-		t.Error("what is around is one")
+	if !p.has(mine.Entrance.Offset(0, -12, 0)) || p.has(mine.Entrance.Offset(12, 0, 0)) {
+		t.Error("what is below it is one, and not the land around it")
 	}
 	if _, _, ok := chestWith(y.Bot, "coal", 3); !ok {
 		t.Error("it does not use its chest")
@@ -245,7 +252,7 @@ func TestRemembersWhereItHasDiedWhenItIsStartedAgain(t *testing.T) {
 		time  int
 		avoid bool
 	}{{0, true}, {6000, true}, {4999 + dayTicks, true}, {5000 + dayTicks, false}} { // 0 until the server has said it
-		if again.GameTime = c.time; perilsOf(again.Bot).has(cellAt(9, 1, 0)) != c.avoid {
+		if again.GameTime = c.time; perilsOf(again.Bot, &again.Grid.View).has(cellAt(9, 1, 0)) != c.avoid {
 			t.Error(c)
 		}
 	}
@@ -259,7 +266,7 @@ func TestWayThroughAPeril(t *testing.T) {
 		goes   bool
 	}{{"the only way", 0, true}, {"another one is not much longer", 34, false}} {
 		world := testworld.New(5, "stone")
-		fill(world, -80, 1, -80, 79, 3, 79, "bedrock")
+		fill(world, -80, 1, -80, 79, 4, 79, "bedrock")
 		fill(world, -50, 1, 0, 50, 3, 0, "air")
 		if c.beside > 0 {
 			fill(world, -50, 1, c.beside, 50, 3, c.beside, "air")
@@ -291,7 +298,7 @@ func TestRouteAroundAPeril(t *testing.T) {
 	if !passes() {
 		t.Error("this is the shortest")
 	}
-	trail.perils = perils{deaths: []death{{at: knownPlace{"overworld", cellAt(0, 1, 0)}}}, dimension: "overworld"}
+	trail.perils = perils{deaths: []death{{at: knownPlace{"overworld", cellAt(0, 1, 0)}}}, dimension: "overworld", view: &cave(6).View}
 	if passes() {
 		t.Error("it goes around")
 	}
@@ -303,7 +310,7 @@ func TestRouteAroundAPeril(t *testing.T) {
 }
 
 func TestExploresAwayFromWhereItHasDied(t *testing.T) {
-	q := startWithMemory(t, testworld.New(5, "stone"), cellAt(0, 1, 0))
+	q := startWithMemory(t, cave(5), cellAt(0, 1, 0))
 	isLiving(q.Bot)
 	b := q.Bot
 	leg := func(start geom.Cell, places ...geom.Cell) (out leg) {
@@ -335,16 +342,107 @@ func TestExploresAwayFromWhereItHasDied(t *testing.T) {
 	}
 }
 
+// One old death far away had kept it in a closed cave: it went around in there instead of digging its way out.
+func TestKnowsThatItIsCaughtWhereverItHasDied(t *testing.T) {
+	world := testworld.New(6, "stone")
+	fill(world, -96, 1, -96, 95, 30, 95, "stone")
+	fill(world, -15, 1, -15, 15, 4, 15, "air")
+	q := startWithMemory(t, world, cellAt(0, 1, 0))
+	isLiving(q.Bot)
+	var been []geom.Cell
+	for x := -14; x <= 14; x += 7 {
+		for z := -14; z <= 14; z += 7 {
+			been = append(been, cellAt(x, 1, z))
+		}
+	}
+	for _, died := range []geom.Cell{cellAt(1000, 1, 1000), cellAt(30, 1, 0), cellAt(0, 1, 0)} {
+		placesOf(q.Bot).deaths = nil
+		hasDiedAt(q.Bot, died)
+		search := newLeg(q.Bot, cellAt(0, 1, 0), been, nil)
+		search.mayGetOut = true
+		if out := search.find(t.Context()); !out.isCaught || out.size == 0 {
+			t.Error(died, out.way)
+		}
+	}
+}
+
+// It went around in a valley for 20 minutes, until the time was over.
+func TestLeavesAValleyThroughWhereItHasDied(t *testing.T) {
+	world := testworld.New(8, "stone")
+	fill(world, -128, 1, -128, 127, 6, 127, "bedrock")
+	fill(world, -20, 1, -20, 0, 6, 20, "air")
+	fill(world, 1, 1, 0, 80, 3, 1, "air")
+	fill(world, 80, 1, -60, 120, 6, 60, "air")
+	q := startWithMemory(t, world, cellAt(-10, 1, 0))
+	died := cellAt(36, 1, 0)
+	hasDiedAt(q.Bot, died)
+	isLiving(q.Bot)
+	if !perilsOf(q.Bot, &q.Grid.View).has(died) {
+		t.Fatal("it does not avoid the way out")
+	}
+	legs := 0
+	for ; legs < 12 && q.Body.Position.X < 70; legs++ {
+		q.wants(q.ends(onItsOwn(explore), 6000), "")
+	}
+	if q.Body.Position.X < 70 {
+		t.Error("it is still there", legs, q.Body.Position)
+	}
+}
+
+// Each step there has three times the price, but the way to a corner is as long as elsewhere.
+func TestLooksForTheWayOutOfWhereItHasDied(t *testing.T) {
+	const length = 30
+	world := testworld.New(5, "stone")
+	fill(world, -80, 1, -80, 79, 9, 79, "bedrock")
+	fill(world, -length, 1, 0, 0, 2, 0, "air")
+	fill(world, -length, 1, 0, -length, 2, 6, "air")
+	fill(world, -length, 1, 6, 12, 2, 6, "air")
+	q := startWithMemory(t, world, cellAt(0, 1, 0))
+	for x := -length; x <= 11; x++ { // it has not seen what is behind the corner
+		for z := 1; z <= 7; z++ {
+			for y := 1; y <= 3; y++ {
+				if z > 4 || x <= -length+1 {
+					q.Grid.Change(cellAt(x, y, z), blocks.UnseenID)
+				}
+			}
+		}
+	}
+	hasDiedAt(q.Bot, cellAt(0, 1, 0))
+	trip := &Trip{Goals: []geom.Cell{cellAt(12, 1, 6)}}
+	farthest := 0
+	q.EachTick(func() { farthest = min(farthest, q.Body.Position.Cell().X) })
+	q.ends(onItsOwn(trip.Go), 3000)
+	if farthest > 2-length {
+		t.Error("it does not go to the corner", farthest, trip.looked)
+	}
+}
+
+// The world can be another one under the same address, and then its time begins again.
+func TestForgetsDeathsFromTheFuture(t *testing.T) {
+	q := startWithMemory(t, cave(2), cellAt(0, 1, 0))
+	isLiving(q.Bot)
+	q.Apply(protocol.SetTime{GameTime: 5000000})
+	hasDiedAt(q.Bot, cellAt(0, 1, 0))
+	before := perilsOf(q.Bot, &q.Grid.View).has(cellAt(0, 1, 0))
+	q.Apply(protocol.SetTime{GameTime: 1000})
+	if !before || perilsOf(q.Bot, &q.Grid.View).has(cellAt(0, 1, 0)) {
+		t.Error(before)
+	}
+}
+
 func TestGetsNothingFromWhereItHasDied(t *testing.T) {
 	t.Run("ore", func(t *testing.T) {
-		world := meadow()
-		testworld.Put(world, cellAt(8, 1, 0), "coal_ore")
-		testworld.Put(world, cellAt(-20, 1, 0), "coal_ore")
-		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
-		hasDiedAt(q.Bot, cellAt(25, -8, 0))
-		q.wants(q.ends(onItsOwn(Get("coal", 1).Run), 3000), "")
-		if len(q.broken) != 1 || q.broken[0].cell != cellAt(-20, 1, 0) {
-			t.Error(q.broken)
+		for _, c := range []struct{ first, want int }{{8, 8}, {10, -20}} { // what is right there it takes
+			world := meadow()
+			roof(world, 2, 30)
+			testworld.Put(world, cellAt(c.first, 1, 0), "coal_ore")
+			testworld.Put(world, cellAt(-20, 1, 0), "coal_ore")
+			q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+			hasDiedAt(q.Bot, cellAt(25, -8, 0))
+			q.wants(q.ends(onItsOwn(Get("coal", 1).Run), 3000), "")
+			if len(q.broken) != 1 || q.broken[0].cell != cellAt(c.want, 1, 0) {
+				t.Error(c, q.broken)
+			}
 		}
 	})
 	t.Run("stone", func(t *testing.T) { // nor does it dig down there; the planner looks elsewhere then
@@ -386,6 +484,10 @@ func TestGetsNothingFromWhereItHasDied(t *testing.T) {
 			t.Error(at)
 		}
 		hasDiedAt(y.Bot, cellAt(28, -12, 0))
+		if at := nearest(); at.X != 10.5 {
+			t.Error("the surface above a cave is not in it", at)
+		}
+		roof(y.Grid, 2, 30)
 		if at := nearest(); at.X != -11.5 {
 			t.Error(at)
 		}
@@ -400,6 +502,10 @@ func TestGetsNothingFromWhereItHasDied(t *testing.T) {
 		isLiving(q.Bot)
 		before := len(animalsNear(q.Bot))
 		hasDiedAt(q.Bot, cellAt(30, 1, 0))
+		if left := animalsNear(q.Bot); len(left) != 2 {
+			t.Error("the surface above a cave is not in it", left)
+		}
+		roof(q.Grid, 4, 12)
 		if left := animalsNear(q.Bot); before != 2 || len(left) != 1 || left[0].ID != 51 {
 			t.Error(before, left)
 		}

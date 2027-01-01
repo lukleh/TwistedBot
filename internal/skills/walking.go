@@ -208,7 +208,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	t.price = query.Price
-	goals, detour := t.Goals, t.detour
+	goals, detour, perils := t.Goals, t.detour, perilsOf(j.Bot, view)
 	query.For = "to look for a way to " + oneOf(goals)
 	way := routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
 		var l lookedFor
@@ -232,7 +232,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 			best, least = reach.WayTo(place.Cell), total
 			l.places++
 		}
-		if least > detour {
+		if least -= perils.priceOf(best); least > detour { // or it would not look for the way out of where it has died
 			return nil
 		}
 		return best

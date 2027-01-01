@@ -13,8 +13,8 @@ import (
 // Where the bot has died. For some time it wants nothing from there, whatever that is: with what killed it once it died
 // 11 times in one cave, 6 of them on its way to the same iron. Each further death there makes the time twice as long.
 //
-// Everybody who chooses a place to go to asks leavesOut, or has of perils on another thread. Ways are only more expensive
-// there, so the bot always gets out, and home.
+// Everybody who chooses a place to go to asks leavesOut, or perils on another thread. Ways are only more expensive there,
+// so the bot always gets out, and home. What is under the open sky above a cave is not in it.
 
 const (
 	avoidedFor   = dayTicks      // after the first death
@@ -55,25 +55,29 @@ type perils struct {
 	dimension string
 	now       int
 	home      *home
+	view      *grid.View
 }
 
-// perilsOf the bot. An order of the player goes before them.
-func perilsOf(b *bot.Bot) perils {
+// perilsOf the bot, in the world as the view has it. An order of the player goes before them.
+func perilsOf(b *bot.Bot, view *grid.View) perils {
 	known := placesOf(b)
 	if len(known.deaths) == 0 || !isAlone(b) {
 		return perils{}
 	}
-	return perils{known.deaths, b.Dimension.Name, b.GameTime, known.home}
+	return perils{known.deaths, b.Dimension.Name, b.GameTime, known.home, view}
 }
 
 // around the cell: how many deaths, for how many ticks the bot still does not go there, and how near the nearest was. All
-// are 0 when it may go. Its home is never such a place.
+// are 0 when it may go. Its home is never such a place, and nothing that the bot sees under the open sky.
 func (p perils) around(cell geom.Cell) (deaths, ticks int, nearest float64) {
 	last := 0
 	nearest = math.Inf(1)
 	for _, d := range p.deaths {
 		away := d.at.Cell.Distance(cell)
 		if d.at.Dimension != p.dimension || away > samePeril || p.now-d.when >= diedLongAgo {
+			continue
+		}
+		if p.now > 0 && d.when > p.now { // that was in an older world with the same address
 			continue
 		}
 		if deaths == 0 || d.when > last {
@@ -85,10 +89,15 @@ func (p perils) around(cell geom.Cell) (deaths, ticks int, nearest float64) {
 	if deaths == 0 || p.home != nil && p.home.Dimension == p.dimension && p.home.isPartOf(cell) {
 		return 0, 0, 0
 	}
-	if ticks = last + min(avoidedFor<<min(deaths-1, 8), avoidedMost) - p.now; ticks <= 0 {
+	if ticks = last + min(avoidedFor<<min(deaths-1, 8), avoidedMost) - p.now; ticks <= 0 || p.isOpen(cell) {
 		return 0, 0, 0
 	}
 	return deaths, ticks, nearest
+}
+
+// isOpen is not so for what the server does not show now: that is as the bot has left it, and it cannot look.
+func (p perils) isOpen(cell geom.Cell) bool {
+	return p.view.IsLoaded(cell.X, cell.Z) && !isBelowGround(p.view, cell)
 }
 
 func (p perils) has(cell geom.Cell) bool {
@@ -107,8 +116,23 @@ func (p perils) leadsIn(from, to geom.Cell) bool {
 }
 
 // leavesOut what is there, because the bot has died around it. Not what it reaches with a few steps.
+func (p perils) leavesOut(from, cell geom.Cell) bool {
+	return from.Distance(cell) > rightThere && p.has(cell)
+}
+
+// priceOf a way is the part of its price that is only for these places.
+func (p perils) priceOf(way []geom.Cell) (price float64) {
+	for _, cell := range way[min(1, len(way)):] {
+		if p.has(cell) {
+			price += costOfPeril
+		}
+	}
+	return price
+}
+
+// leavesOut also says it.
 func leavesOut(b *bot.Bot, what string, cell geom.Cell) bool {
-	if middle(cell).Distance(b.Body.Position) <= rightThere || !perilsOf(b).has(cell) {
+	if !perilsOf(b, &b.Grid.View).leavesOut(feetOf(b), cell) {
 		return false
 	}
 	placesOf(b).sayLeftOut(b, what, cell)
@@ -124,7 +148,7 @@ func (p *places) sayLeftOut(b *bot.Bot, what string, cell geom.Cell) {
 		p.leftOut = map[string]bool{}
 	}
 	p.leftOut[what] = true
-	deaths, ticks, _ := perilsOf(b).around(cell)
+	deaths, ticks, _ := perilsOf(b, &b.Grid.View).around(cell)
 	placesLog.Msg("I leave out %s: I have died around %v, deaths: %d, for %d s more", what, cell, deaths, ticks/20)
 	logbook.Debug("left_out").Text("what", what).Cell("cell", cell).Int("deaths", deaths).Int("for_ticks", ticks).End()
 }
@@ -134,7 +158,7 @@ func (s *started) isLeftOut(b *bot.Bot) bool { return leavesOut(b, "fetch "+s.St
 
 // isLeftOut is not so for the first try after the first death there: its things are what a death costs.
 func (l *loss) isLeftOut(b *bot.Bot) bool {
-	deaths, _, _ := perilsOf(b).around(l.at.Cell)
+	deaths, _, _ := perilsOf(b, &b.Grid.View).around(l.at.Cell)
 	return (deaths > 1 || l.tries > 0) && leavesOut(b, "my things at "+l.at.Cell.String(), l.at.Cell)
 }
 

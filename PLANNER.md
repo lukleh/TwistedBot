@@ -25,7 +25,7 @@ A goal gets only what the goals before it do not need.
 - [ ] shield, bucket, shears, bow and arrows
 - [ ] cooked food, a field with wheat, animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
-- [x] it leaves out what is where it has died under the ground: for a day after the first death, twice as long after each
+- [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
   further one. Its things it fetches once, its home it never gives up, and ways are only more expensive there (perils.go)
 - [ ] a chest at home for what it does not carry, a mine to come back to
 - [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there

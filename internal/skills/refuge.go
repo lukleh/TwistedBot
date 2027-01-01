@@ -200,7 +200,7 @@ func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Plac
 		}
 		return "it knows of no air near that water"
 	}
-	littered, mortal, hot, perils := cellsOfLitter(b, view), isMortal(b), isHot(b), perilsOf(b)
+	littered, mortal, hot, perils := cellsOfLitter(b, view), isMortal(b), isHot(b), perilsOf(b, view)
 	return func(from, to *path.Place) float64 {
 		price := 0.0
 		if littered[to.Cell] {

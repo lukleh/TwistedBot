@@ -267,10 +267,11 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 	if g.begun != nil && !g.isStillGood(g.begun.steps[0]) {
 		g.begun = nil
 	}
+	view := b.Grid.Freeze()
 	l := look{
-		soil: soilOf(b, b.Grid.Freeze(), g.item), mined: g.mined, start: start, refused: g.refused(),
+		soil: soilOf(b, view, g.item), mined: g.mined, start: start, refused: g.refused(),
 		useless: maps.Clone(g.useless), ore: g.ore, looksEverywhere: g.isOre() &&
-			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun, onlyHere: onlyHere, perils: perilsOf(b)}
+			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun, onlyHere: onlyHere, perils: perilsOf(b, view)}
 	if isDown := g.isDeep && g.steps < mostStairs; isDown && l.perils.has(start) {
 		placesOf(b).sayLeftOut(b, "digging down for "+g.item, start)
 	} else if isDown {
@@ -435,7 +436,7 @@ func (l *look) candidates(found *found) (out []geom.Cell, isMore bool) {
 			l.notes.leavesOut(l.soil.View, cell, no)
 			return
 		}
-		if l.perils.has(cell) {
+		if l.perils.leavesOut(l.start, cell) {
 			l.notes.leavesOut(l.soil.View, cell, noDig{why: "it has died around there", at: cell})
 			found.leftOut = &cell
 			return
