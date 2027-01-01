@@ -1,9 +1,12 @@
 package skills
 
 import (
+	"fmt"
+
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -16,6 +19,8 @@ const mostRestUntilAgain = 600 // ticks; what drives it off the same step later 
 type underway struct {
 	interruptions int // of the job, when the bot has looked around to plan it
 	unfinished    int // things that must not stay as they are, see unfinished
+	gives         []plan.Amount
+	gain          float64 // ticks, when it goes for a find
 }
 
 // unfinished until the returned function is called: the bot does not leave its step meanwhile, as when something that it has
@@ -33,23 +38,31 @@ func unfinished(b *bot.Bot) (done func()) {
 // else the bot goes on, so what places something, opens it or digs for it has not to know of this. It does not come back when
 // the step has to be planned anew, see routine.Leave.
 func mayLeave(j *bot.Job) {
-	if why := whyLeave(j); why != "" {
-		routine.Leave(why)
+	why, v := whyLeave(j)
+	if why == "" {
+		return
 	}
+	if v != nil {
+		f := &livingOf(j.Bot).finds
+		f.chosen, f.chosenAt = v, j.Bot.Ticks
+	}
+	routine.Leave(why)
 }
 
-// whyLeave is empty when the bot goes on with its step.
-func whyLeave(j *bot.Job) string {
+// whyLeave is empty when the bot goes on with its step. The find is that for which it would leave, if it is for one.
+func whyLeave(j *bot.Job) (why string, v *find) {
 	step := livingOf(j.Bot).step
 	if step == nil || step.unfinished > 0 || !j.IsAtWork() {
-		return ""
+		return "", nil
 	}
 	// After an alarm the bot is somewhere else, hurt, or has used up what it had.
 	if j.Interruptions > step.interruptions && isOnFirmGround(j.Bot) {
-		return "something has gone before it"
+		return "something has gone before it", nil
 	}
-	livingOf(j.Bot).finds.look(j)
-	return ""
+	if v = livingOf(j.Bot).finds.comes(j, step); v != nil && isOnFirmGround(j.Bot) {
+		return fmt.Sprintf("%v, %d ticks there and back, and worth %.0f", v, v.ticks, v.worth), v
+	}
+	return "", nil
 }
 
 // isOnFirmGround is whether it can go on from here to anywhere: not on a pillar or a bridge, with a deep fall on two sides.

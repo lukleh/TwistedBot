@@ -187,18 +187,25 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
 	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
-	made := makePlan(j, nil, factsOf(b))
-	if j.Interruptions > interruptions { // it was made for how things were before
-		return true
-	}
-	step, ok := made.Next()
-	if !ok {
-		return false
-	}
-	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
-	for _, wanted := range made.Steps() {
-		if wanted.Search > 0 {
-			l.searchFor(b, wanted.Key)
+	step, gain := l.finds.take(j)
+	if gain > 0 {
+		livingLog.Msg("next: %v, the first of 1 steps, %d ticks there and back", step, step.Ticks)
+	} else {
+		now := factsOf(b)
+		made := makePlan(j, nil, now)
+		if j.Interruptions > interruptions { // it was made for how things were before
+			return true
+		}
+		ok := false
+		if step, ok = made.Next(); !ok {
+			return false
+		}
+		step = waitsInstead(b, now, step)
+		livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+		for _, wanted := range made.Steps() {
+			if wanted.Search > 0 {
+				l.searchFor(b, wanted.Key)
+			}
 		}
 	}
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
@@ -206,7 +213,7 @@ func liveOn(j *bot.Job) bool {
 	}
 	ticks, fought, before, failed := j.Ticks, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
 	why, hasLeft := routine.Leaving(func() {
-		l.step = &underway{interruptions: interruptions}
+		l.step = &underway{interruptions: interruptions, gives: step.Gives, gain: gain}
 		defer func() { l.step = before }() // a step of the night is done within one of the day
 		failed = routine.Try(func() { doStep(j, step) })
 	})

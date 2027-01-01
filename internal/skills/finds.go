@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,11 +17,13 @@ import (
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
+	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
 // Finds are what the bot has seen and could use, whether or not a goal wants it now: ore, each vein with the way there and
-// what it is worth. Only from its own view of the world, so nothing that only the server knows gets in here.
+// what it is worth. Only from its own view of the world, so nothing that only the server knows gets in here. It goes for one
+// when that is quicker now than it usually is later: once it walked on to some logs with diamonds 3 blocks beside it.
 
 const (
 	nextFinds     = 100 // ticks between two looks when nothing new has come into sight
@@ -28,6 +31,8 @@ const (
 	farFind       = 48  // blocks; the look at the ways ends at about 35
 	ticksToPickUp = 15  // what has fallen can be picked up so long after
 	mostFindsSaid = 16
+	ticksForEarth = 40 // one block, as in the plans
+	muchMore      = 2  // times
 )
 
 // usual is what one of a kind costs at another time, in ticks, and about how many a day uses. Iron is measured, the others are
@@ -81,7 +86,12 @@ type find struct {
 	ticks int         // there, the digging, and back
 }
 
-func (f *find) isWorthIt() bool { return f.plan != nil && f.worth > float64(f.ticks) }
+// gain is what it saves to get it now, in ticks.
+func (f *find) gain() float64 { return f.worth - float64(f.ticks) }
+
+func (f *find) isWorthIt() bool { return f.plan != nil && f.gain() > 0 }
+
+func (f *find) key() string { return fmt.Sprintf("take %s at %v", f.item, f.cells[0]) }
 
 func (f *find) String() string { return fmt.Sprintf("%d %s at %v", f.count, f.item, f.cells[0]) }
 
@@ -98,6 +108,10 @@ type finds struct {
 	looks   *routine.Computation[foundOre] // that is under way, or nil
 	by      *bot.Job                       // whose it is
 	reading []grid.Column
+
+	best     *find // that is worth it for the step that it does now, or nil
+	chosen   *find // for which it has left its step
+	chosenAt int
 }
 
 func (f *finds) BlockChanged(cell geom.Cell) {
@@ -198,6 +212,160 @@ func (f *finds) end(j *bot.Job) {
 	}
 }
 
+// ---- going for one
+
+// comes returns the one for which the bot should leave its step. What the step gets anyway is no reason, so it does not go to
+// and fro between two veins. While it goes for a find, another kind has to be worth much more: it goes for coal and
+// sees diamonds.
+func (f *finds) comes(j *bot.Job, step *underway) *find {
+	if f.look(j) {
+		f.best = nil
+		if best := f.bestFor(j.Bot, step.gives); best != nil && best.gain() > muchMore*step.gain && mayTake(j.Bot, factsOf(j.Bot), best) {
+			f.best = best
+		}
+	}
+	return f.best
+}
+
+// bestFor the bot, except for what it gets anyway. Nil when none is worth it.
+func (f *finds) bestFor(b *bot.Bot, gives []plan.Amount) (best *find) {
+	refused := livingOf(b).refusedNow(b)
+	for i := range f.all {
+		v := &f.all[i]
+		if v.isWorthIt() && !refused[v.key()] && oreAt(&b.Grid.View, v.plan.block) == v.item &&
+			!slices.ContainsFunc(gives, func(g plan.Amount) bool { return g.Item == v.item }) &&
+			(best == nil || v.gain() > best.gain()) {
+			best = v
+		}
+	}
+	return best
+}
+
+// mayTake is false when something else goes first: hunger that is due, and the night with what the bot still has to get for it.
+func mayTake(b *bot.Bot, now facts, v *find) bool {
+	return !now.isShortOfFood() && !now.isShutIn && !now.hasLid && (now.isInMine || v.ticks < ticksUntilNight(b)-ticksForHut(b, now))
+}
+
+// ticksForHut is the time for the blocks that are missing for a night without a home. Twice, as some are not right here.
+func ticksForHut(b *bot.Bot, now facts) int {
+	if now.hasHome {
+		return 0
+	}
+	return 2 * ticksForEarth * max(0, blocksForRoom-amountOf(b, hutStuff))
+}
+
+// ticksUntilNight is the time that is left for work under the open sky.
+func ticksUntilNight(b *bot.Bot) int {
+	now, isKnown := timeOfDay(b)
+	if b.Dimension.Name != overworld || !isKnown {
+		return math.MaxInt
+	}
+	until := float64(duskTicks)
+	if mine, ok := homeOf(b); ok {
+		until = comesHome - ticksTo(b, mine)
+	}
+	if now >= lightTicks { // the next one
+		now -= dayTicks
+	}
+	return int(until) - now
+}
+
+// take the find that is worth it, as the next step: that for which the bot has left the last one, or the best of a new look.
+// The gain is 0 when there is none.
+func (f *finds) take(j *bot.Job) (step plan.Step, gain float64) {
+	b, v := j.Bot, f.chosen
+	f.best, f.chosen = nil, nil
+	if v == nil || b.Ticks-f.chosenAt > nextFinds {
+		if f.watch(b); f.looks == nil || f.by != j {
+			if !f.begin(j) {
+				return step, 0
+			}
+		}
+		f.end(j)
+		v = f.bestFor(b, nil)
+	}
+	if v == nil || !mayTake(b, factsOf(b), v) {
+		return step, 0
+	}
+	return plan.Step{Key: v.key(), Count: v.count, Ticks: v.ticks, Inside: true, Gives: []plan.Amount{{Item: v.item, Count: v.count}},
+		Do: func(int) bot.Order {
+			return bot.Order{Skill: "take a find", Title: "take " + v.String(), Run: func(j *bot.Job) { takeFind(j, v) }}
+		}}, v.gain()
+}
+
+// takeFind goes there and digs, with what it sees then right beside it. It is no failure when a part of it is gone.
+func takeFind(j *bot.Job, v *find) {
+	defer j.Doing("take %v", v)()
+	b := j.Bot
+	w, from := newGround(b, v.item)
+	g := from.(*groundSource)
+	askForContent(j)
+	before, ends, why := w.held(b), b.Ticks+v.ticks+mostTicksAlong, "nothing is there any more"
+	g.next = v.plan
+	for failures := 0; failures < mostFailures && b.Ticks < ends; {
+		failed := routine.Try(func() {
+			if falls, _ := g.get(j); falls > 0 {
+				j.Wait(ticksToPickUp)
+			}
+		})
+		if failed != nil { // from another place it can work, and that is what it looks for then
+			if failures++; failed.Reason == routine.Danger {
+				panic(failed)
+			}
+			why = failed.Detail
+			collectingLog.Msg("%s", why)
+		}
+		for drops, _, _ := w.drops(b); len(drops) > 0 && drops[0].Position().Distance(b.Body.Position) <= nearDrops; drops, _, _ = w.drops(b) {
+			if failed := routine.Try(func() { g.pickUp(j, drops[0]) }); failed != nil {
+				giveUpDrop(b, drops[0], failed)
+			}
+		}
+		mayLeave(j) // with nothing lying there any more
+		if !g.hasMoreHere(j) {
+			break
+		}
+	}
+	if askForContent(j); w.held(b) <= before {
+		routine.Fail(routine.NotFound, "I have got nothing: %s", why)
+	}
+}
+
+// ---- waiting
+
+const usualWayToWork = 35 // blocks; 37 is the median of 37 times that the bot left its furnace for iron
+
+// waitsInstead of going to work when something is ready so soon that to come back for it would take longer. What takes
+// it nowhere it does first. It left for its mine with the iron for its shield ready in 11 s, and made that ten minutes later.
+func waitsInstead(b *bot.Bot, now facts, step plan.Step) plan.Step {
+	if step.Urgent || now.isShutIn {
+		return step
+	}
+	back := ticksThereAndBack(livingOf(b).finds.wayToWork(now, step))
+	for _, a := range now.underWay {
+		if a.wait > 0 && a.way+a.wait <= back && (a.isIn || !now.isLate) && !now.refused[a.key] {
+			return a.step(now)
+		}
+	}
+	return step
+}
+
+// wayToWork in blocks, 0 for what it does where it is.
+func (f *finds) wayToWork(now facts, step plan.Step) float64 {
+	what, isGetting := strings.CutPrefix(step.Key, "get more ")
+	if !isGetting && !strings.HasPrefix(step.Key, lookBelowFor) || what == "cobblestone" && now.isInMine {
+		return 0
+	}
+	way := float64(usualWayToWork)
+	for _, v := range f.all {
+		if v.item == what && v.plan != nil {
+			way = min(way, v.plan.way)
+		}
+	}
+	return way
+}
+
+// ---- looking
+
 // lookForOre is what such a look needs, and what it does on another thread.
 type lookForOre struct {
 	soil    *soil
@@ -254,7 +422,7 @@ func (l *lookForOre) look(ctx context.Context) (out foundOre) {
 			out.all = append(out.all, l.judge(ctx, vein))
 		}
 	}
-	slices.SortStableFunc(out.all, func(a, b find) int { return cmp.Compare(b.worth-float64(b.ticks), a.worth-float64(a.ticks)) })
+	slices.SortStableFunc(out.all, func(a, b find) int { return cmp.Compare(b.gain(), a.gain()) })
 	return out
 }
 

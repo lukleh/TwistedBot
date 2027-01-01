@@ -237,7 +237,8 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 		if near == 0 {
 			mayLeave(j)
 		} else {
-			isLeaving = whyLeave(j) != ""
+			why, _ := whyLeave(j)
+			isLeaving = why != ""
 		}
 		missing := fallen - gained - all
 		isTooMuch := missing > max(mostMissing, gained)
