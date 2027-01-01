@@ -15,7 +15,7 @@ import (
 var placesLog = logbook.Log("PLACES")
 
 const (
-	// whereDied is the name of the place where the things of the bot lie.
+	// whereDied is the name of the last place where the bot has lost things.
 	whereDied = "where I died"
 
 	lookEvery    = 10 // ticks
@@ -25,7 +25,6 @@ const (
 	aroundPlace  = 2 // blocks
 	loadingTicks = 100
 	mostBroken   = 10 // parts of the trails that it finds broken on one way
-	thingsNear   = 6  // blocks
 )
 
 // knownPlace is in a dimension.
@@ -49,6 +48,7 @@ type places struct {
 	watched *grid.Grid
 	unwatch func()
 
+	losses      []*loss // the last one is the newest
 	hadThings   bool
 	hadThingsAt int // tick
 }
@@ -123,7 +123,8 @@ func (p *places) look(b *bot.Bot) {
 	if here := standsOn(b); here.found {
 		p.trailsOf(b).step(here.cell)
 	}
-	if len(b.Inventory.Occupied()) > 0 {
+	p.countLosses(b, lookEvery)
+	if isWorthFetching(b) {
 		p.hadThings, p.hadThingsAt = true, b.Ticks
 	}
 }
@@ -133,6 +134,7 @@ func (p *places) look(b *bot.Bot) {
 func (p *places) died(b *bot.Bot) {
 	if p.hadThings && b.Ticks-p.hadThingsAt <= justNow {
 		p.remember(b, whereDied, b.Body.Position.Cell())
+		p.lose(b, b.Body.Position.Cell())
 	}
 	p.hadThings = false
 }
@@ -233,38 +235,4 @@ func cellsAround(view *grid.View, cell geom.Cell, reach int) (out []geom.Cell) {
 		}
 	}
 	return out
-}
-
-// fetchThings from where the bot has died. It tries once: what has killed it can still be there.
-func fetchThings(j *bot.Job) {
-	defer j.Doing("fetch my things")()
-	b, known := j.Bot, placesOf(j.Bot)
-	cell, ok := known.find(b, whereDied)
-	if !ok {
-		routine.Fail(routine.NotFound, "I have lost nothing here")
-	}
-	known.forget(whereDied)
-	goFar(j, cell)
-	tried := map[int]bool{}
-	for {
-		var next *bot.Entity
-		for _, entity := range b.Entities.Near(b.Body.Position, 2*thingsNear) { // the nearest to the bot first
-			if _, isItem := entity.Item(); isItem && entity.Name == "item" && !tried[entity.ID] &&
-				entity.Position().Distance(cell.Vec()) <= thingsNear {
-				next = entity
-				break
-			}
-		}
-		if next == nil {
-			break
-		}
-		tried[next.ID] = true
-		if failed := routine.Try(func() { pickUp(j, next, nil) }); failed != nil {
-			placesLog.Msg("%s", failed.Detail)
-		}
-	}
-	if len(tried) == 0 {
-		routine.Fail(routine.NotFound, "my things are not there any more")
-	}
-	placesLog.Msg("I have been at %d of my things", len(tried))
 }

@@ -115,8 +115,12 @@ func surplus(b *bot.Bot) map[string]int {
 	return nil
 }
 
-// placeChest at home. The bot has one.
+// placeChest at home, or the other half to the one that is there. The bot has one.
 func placeChest(j *bot.Job) {
+	if c, ok := chestAtHome(j.Bot); ok {
+		placeHalf(j, c)
+		return
+	}
 	mine, ok := homeOf(j.Bot)
 	if !ok {
 		routine.Fail(routine.NotFound, "I have no home")
@@ -129,14 +133,19 @@ func placeChest(j *bot.Job) {
 	placesOf(j.Bot).hasPlaced(j.Bot, mine.chest())
 }
 
+// chestToFill is the nearest one with room, or that at home when none has any.
+func chestToFill(b *bot.Bot) (*landmark, bool) {
+	if c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 }); ok {
+		return c, true
+	}
+	return chestAtHome(b)
+}
+
 // putAway the surplus into the nearest chest with room, or at home when none has any.
 // In a full chest the rubble makes room for it: what is too much of that ends outside.
 func putAway(j *bot.Job) {
 	b, moved := j.Bot, map[string]int{}
-	c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 })
-	if !ok {
-		c, ok = chestAtHome(b)
-	}
+	c, ok := chestToFill(b)
 	if !ok {
 		routine.Fail(routine.NotFound, "I have no chest")
 	}

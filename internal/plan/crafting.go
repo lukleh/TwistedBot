@@ -37,7 +37,8 @@ func (s *search[W]) hasOrGets(d *Draft, m making, times int) bool {
 }
 
 func (s *search[W]) crafting(name string, count, times int, m making) (way Way) {
-	step := Step{Key: "craft " + name, Count: count, Gives: []Amount{{name, m.each * times}}, Ticks: ticksToCraft}
+	step := Step{Key: "craft " + name, Count: count, Gives: []Amount{{name, m.each * times}}, Ticks: ticksToCraft,
+		Inside: !m.needsTable || s.asked.Table}
 	if m.needsTable {
 		step.Key, step.Ticks, step.Elsewhere = "craft at my table "+name, ticksAtTable, ticksToRoom // where there is room for it
 		way = append(way, needs{tableNumber(), 1, true})

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -39,6 +40,7 @@ const (
 	refusedFor     = 12000 // ticks
 	sameRegion     = 24    // blocks
 	farBelow       = 16    // blocks
+	cheapHere      = 20    // blocks of a way that take as long; for more than that the bot does not stay longer
 )
 
 func isMined(item string) bool { _, ok := minedItems[item]; return ok }
@@ -81,9 +83,21 @@ type standing struct{ stand, block geom.Cell }
 type groundPlan struct {
 	block    geom.Cell
 	stands   []geom.Cell
+	way      float64 // to the first of the stands or steps
 	steps    []digStep
 	isStairs bool
 	mine     *geom.Cell
+}
+
+// cost of a block or a tunnel in blocks of a way. Stairs lead to nothing that the bot knows of.
+func (p *groundPlan) cost() float64 {
+	switch {
+	case p.isStairs || p.mine != nil:
+		return math.Inf(1)
+	case p.steps != nil:
+		return p.way + float64(len(p.steps))*(1+2*digPrice)
+	}
+	return p.way + digPrice
 }
 
 // ---- what was refused
@@ -144,7 +158,7 @@ func (g *groundSource) nearest(j *bot.Job, lying map[string]int) (at geom.Vec, o
 	if g.hasNoRoom || !g.hasTool() {
 		return at, false
 	}
-	if g.next = g.find(j); g.next == nil {
+	if g.next = g.find(j, false); g.next == nil {
 		return at, false
 	}
 	switch {
@@ -158,7 +172,7 @@ func (g *groundSource) nearest(j *bot.Job, lying map[string]int) (at geom.Vec, o
 
 func (g *groundSource) get(j *bot.Job) (falls int, ok bool) {
 	if g.next == nil {
-		if g.next = g.find(j); g.next == nil {
+		if g.next = g.find(j, false); g.next == nil {
 			return 0, false
 		}
 	}
@@ -172,6 +186,16 @@ func (g *groundSource) get(j *bot.Job) (falls int, ok bool) {
 		return g.dig(j, now), true
 	}
 	return g.mine(j, now)
+}
+
+// hasMoreHere is whether the next ore is right beside the bot, so that it costs less now than on a way of its own. Of
+// the others there is enough everywhere.
+func (g *groundSource) hasMoreHere(j *bot.Job) bool {
+	if !g.isOre() || !g.hasRoom(nil) || !g.hasTool() {
+		return false
+	}
+	g.next = g.find(j, true)
+	return g.next != nil && g.next.cost() <= cheapHere
 }
 
 func (g *groundSource) pickUp(j *bot.Job, drop *bot.Entity) { pickUp(j, drop, g.withWayBack(j)) }
@@ -232,8 +256,8 @@ func (g *groundSource) hasRoom(lying map[string]int) bool {
 
 // ---- what to do next
 
-// find is nil when there is nothing that the bot could get.
-func (g *groundSource) find(j *bot.Job) *groundPlan {
+// find is nil when there is nothing that the bot could get. OnlyHere is for what it sees right beside it.
+func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 	defer j.Doing("look for %s", g.item)()
 	b := j.Bot
 	standStill(j)
@@ -244,7 +268,7 @@ func (g *groundSource) find(j *bot.Job) *groundPlan {
 	l := look{
 		soil: soilOf(b, b.Grid.Freeze(), g.item), mined: g.mined, start: start, refused: g.refused(),
 		useless: maps.Clone(g.useless), ore: g.ore, looksEverywhere: g.isOre() &&
-			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun}
+			(g.lookedAt == nil || g.lookedAt.Distance(start) > lookAgainAfter), begun: g.begun, onlyHere: onlyHere}
 	if g.isDeep && g.steps < mostStairs {
 		l.down = &digSearch{direction: g.direction, bad: maps.Clone(g.badSteps)}
 		l.bottom = g.bottom
@@ -277,6 +301,7 @@ type look struct {
 	useless         map[standing]bool
 	ore             []geom.Cell
 	looksEverywhere bool
+	onlyHere        bool // nothing farther than nearGround, and no stairs
 	begun           *groundPlan
 	down            *digSearch // for new stairs, nil when it must not dig any
 	bottom          *geom.Cell // of its stairs, where they have to go on
@@ -304,6 +329,9 @@ func (l *look) look(ctx context.Context) (out found) {
 		out.ore = l.ore
 	}
 	wanted, isMore := l.candidates()
+	if l.onlyHere {
+		wanted = slices.DeleteFunc(wanted, func(c geom.Cell) bool { return c.Distance(l.start) > nearGround })
+	}
 	l.notes.sees(wanted)
 	out.seesMore = isMore || len(wanted) > 0
 	near := path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear,
@@ -319,7 +347,7 @@ func (l *look) look(ctx context.Context) (out found) {
 		return out
 	}
 	if l.isOre() && len(wanted) > 0 {
-		if !near.IsWhole {
+		if !near.IsWhole && !l.onlyHere {
 			reached = standsIn(path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep,
 				For: "where to dig, farther away"}))
 			if out.plan = l.block(wanted, reached); out.plan != nil {
@@ -327,17 +355,17 @@ func (l *look) look(ctx context.Context) (out found) {
 			}
 		}
 		if steps := l.tunnel(ctx, wanted, reached); steps != nil {
-			out.plan = &groundPlan{steps: steps}
+			out.plan = &groundPlan{steps: steps, way: reached.of[steps[0].from].cost}
 			return out
 		}
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !l.onlyHere {
 			out.noWay = wanted
 		}
 	}
 	switch {
 	case goesOn:
 		out.plan = l.begun
-	case l.down == nil:
+	case l.down == nil || l.onlyHere:
 	case l.mine != nil:
 		out.plan = &groundPlan{mine: l.mine}
 	default:
@@ -513,7 +541,7 @@ func (l *look) block(wanted []geom.Cell, reached stands) *groundPlan {
 			l.notes.leavesOut(l.soil.View, c.block, noDig{why: wouldClose, at: c.block})
 			continue
 		}
-		out := &groundPlan{block: c.block}
+		out := &groundPlan{block: c.block, way: c.stands[c.first].cost}
 		for _, s := range c.stands[c.first:] {
 			if s.cost > c.stands[c.first].cost+aLittleMore {
 				break
