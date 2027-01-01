@@ -525,6 +525,34 @@ func TestMakesItsBucketAfterTheArmor(t *testing.T) {
 	}
 }
 
+// A bucket is made in a moment, so it came before the logs for the iron pickaxe, out of its 3 ingots.
+func TestMakesNoBucketOfTheIronForItsTools(t *testing.T) {
+	iron := []string{"iron_pickaxe", "iron_sword", "iron_axe", "shield"}
+	armor := []string{"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"}
+	for _, c := range []struct {
+		name string
+		has  []string
+		logs int
+		want string
+	}{
+		{"no pickaxe, few logs", nil, 3, "get more logs 29"},
+		{"no pickaxe, no logs", nil, 0, "get more logs 32"},
+		{"no armor", iron, 3, "get more logs 29"},
+		{"nothing else to make of iron", append(iron, armor...), 3, "craft at my table bucket 1"},
+	} {
+		l := newLife(t, withItems(settled, itemCounts{"cobblestone": 64, "torch": 16, "iron_ingot": 3, "coal": 8, "oak_log": c.logs}))
+		for _, item := range append(c.has, "stone_pickaxe", "stone_sword", "stone_axe") {
+			l.has[item] = 1
+		}
+		l.livesAt(10)
+		l.hasChest, l.field = true, growing{needsBucket: true}
+		made := l.ask(plan.Question{Together: len(basicGoals)})
+		if got := nextOf(made); got != c.want {
+			t.Errorf("%s: %s instead of %s; %v", c.name, got, c.want, made)
+		}
+	}
+}
+
 // inGrass is a homestead with grass at these cells, where each so many of it drop a seed.
 func inGrass(t *testing.T, each int, grass ...geom.Cell) *homestead {
 	y := onField(t, grassland(), nil)
