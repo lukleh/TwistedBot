@@ -80,8 +80,8 @@ type facts struct {
 	inTime    bool     // the repair, before the night
 	// hasBedThere is whether the bed stands in the home that it can repair. It went to look for wool instead, away from there.
 	hasBedThere bool
-	stairs      int                     // steps near it where a stair is worth it
-	toStairs    int                     // ticks
+	stairs      int                     // steps on its ways where a stair would pay, and it had none
+	walks       float64                 // that are to come over them
 	below       map[string]lookingBelow // how long it would dig for an ore that it does not see
 }
 
@@ -303,16 +303,14 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{{plan.Tool(aShield)}}
 	})
-	// Before the next ways to the mine, for iron. Only with stone that it has anyway, so that it does not go for more.
+	// Before the next ways to the mine, for iron. It lays them when it comes along there, so there is no step for that. Only
+	// with stone that it has anyway, so that it does not go for more.
 	p.Goal("stairs", func(f facts) []plan.Way {
-		count := min(stairsAtOnce, f.stairs-f.stairs%fewestStairs)
-		missing := max(0, count-f.has[stairBlock])
-		if count == 0 || missing > 0 && (f.has[plan.Table] == 0 || f.has["cobblestone"] < stockOfStone/2+missing*6/4) {
+		count := stairsToMake(f.stairs, f.has["cobblestone"], f.walks, 0)
+		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 {
 			return isReached
 		}
-		step := simpleStep("lay stairs", f.toStairs+count*ticksForStair, layStairs)
-		step.Inside = f.isInMine
-		return []plan.Way{{plan.Have{Items: []string{stairBlock}, Count: count}, step}}
+		return []plan.Way{{plan.Have{Items: []string{stairBlock}, Count: count}}}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -663,9 +661,7 @@ func factsOf(b *bot.Bot) facts {
 	}
 	f.underWay = arrivals(b)
 	f.below = looksBelow(b)
-	if steps := stepsForStairs(b); len(steps) > 0 {
-		f.stairs, f.toStairs = len(steps), ticksToWalk(b, steps[0].Low)
-	}
+	f.stairs, f.walks = stairsLacking(b), walksToCome(b, feetOf(b))
 	return f
 }
 

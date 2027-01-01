@@ -401,7 +401,7 @@ func closesIn(view, changed *grid.View, over []geom.Cell) bool {
 			}
 			good := map[geom.Cell]bool{} // from where all ends can be reached
 			for _, start := range starts {
-				if !reachesAll(after, start, ends, good) {
+				if !reachesAll(after, start, ends, good, mostDetour) {
 					return true
 				}
 				good[start] = true
@@ -412,13 +412,13 @@ func closesIn(view, changed *grid.View, over []geom.Cell) bool {
 }
 
 // reachesAll is whether there is a way to all ends, soon found: they are near.
-func reachesAll(space *path.Space, start geom.Cell, ends, good map[geom.Cell]bool) bool {
+func reachesAll(space *path.Space, start geom.Cell, ends, good map[geom.Cell]bool, most int) bool {
 	missing := len(ends)
 	seen, waiting := map[geom.Cell]bool{start: true}, []geom.Cell{start}
 	if ends[start] {
 		missing--
 	}
-	for missing > 0 && len(waiting) > 0 && len(seen) < mostDetour {
+	for missing > 0 && len(waiting) > 0 && len(seen) < most {
 		cell := waiting[0]
 		waiting = waiting[1:]
 		if good[cell] {

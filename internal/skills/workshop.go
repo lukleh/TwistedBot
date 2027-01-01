@@ -57,13 +57,18 @@ func craftAtTable(item string, count int) bot.Order {
 			makePlanks(j, planksOfLog)
 			craft(j, plan.Table, 1, nil)
 		}
-		cell := placeOwn(j, plan.Table)
-		failed := routine.Try(func() { craft(j, item, count, &cell) })
-		takeAway(j, cell, isNamed(plan.Table))
-		if failed != nil {
-			panic(failed)
-		}
+		craftAtOwnTable(j, item, count)
 	}}
+}
+
+// craftAtOwnTable, which the bot carries: it puts it up where it is, and takes it again.
+func craftAtOwnTable(j *bot.Job, item string, count int) {
+	cell := placeOwn(j, plan.Table)
+	failed := routine.Try(func() { craft(j, item, count, &cell) })
+	takeAway(j, cell, isNamed(plan.Table))
+	if failed != nil {
+		panic(failed)
+	}
 }
 
 // PlaceNear is to put it on the ground near the bot, wherever there is room.

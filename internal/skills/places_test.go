@@ -248,7 +248,6 @@ func somePlaces() *places {
 		home: &home{"overworld", cellAt(1, 64, 2), geom.Cell{Z: 1}}, trails: map[string]*trails{"overworld": {}, "the_nether": {}},
 		mines:  map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}},
 		levels: map[string][]*level{"overworld": {{"raw_iron", cellAt(9, 12, -3), cellAt(50, 12, -3), 41, 3, true}}},
-		worn:   map[string][]wornStep{"overworld": {{cellAt(5, 40, 5), cellAt(6, 41, 5), 7}}},
 		open:   map[string]geom.Cell{"overworld": cellAt(8, 70, 8)}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
 	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000, true)
@@ -277,9 +276,6 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||
 		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 || !s[0].isOwn {
 		t.Error("the furnace is forgotten", s)
-	}
-	if !reflect.DeepEqual(after.worn, before.worn) {
-		t.Error("how often it goes over its steps is forgotten", after.worn)
 	}
 	if !reflect.DeepEqual(after.levels, before.levels) {
 		t.Error("its level tunnels are forgotten", after.levels)
@@ -483,5 +479,24 @@ func TestExploresNoPlaceTwiceForWhatStaysHidden(t *testing.T) {
 	}
 	if q.Body.Position.Distance(geom.Vec{Y: 1}) < 90 {
 		t.Error("it is still around where it began", q.Body.Position)
+	}
+}
+
+// A file from when the bot still counted how often it goes over its steps is as good as before, and the counts go.
+func TestLoadsAMemoryWithCountedSteps(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a.json")
+	(&memoryFile{name: file}).save(somePlaces(), true)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(data), "{", `{"worn": {"overworld": [{"low": [5, 40, 5], "high": [6, 41, 5], "walks": 7}]},`, 1)
+	if err := os.WriteFile(file, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := loadedFrom(file)
+	a, _ := somePlaces().toJSON()
+	if b, _ := after.toJSON(); string(a) != string(b) {
+		t.Errorf("%s\n%s", a, b)
 	}
 }

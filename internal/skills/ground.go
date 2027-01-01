@@ -894,9 +894,11 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 		if step.to.Y < step.from.Y && paysRoom(b, soil, step.to) {
 			digRoomToRun(j, step.to)
 		}
-		placesOf(b).dugStep(b, step)
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
+	if isNew && step.to.Y < step.from.Y {
+		laysStairBehind(j, step)
+	}
 	return falls
 }
 

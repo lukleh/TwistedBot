@@ -59,6 +59,7 @@ type Trip struct {
 	avoid  []path.Step
 	looked []geom.Cell        // where it went to see more
 	detour float64            // blocks that it may still walk for that
+	effort int                // ticks of work to make the way better
 	opened map[geom.Cell]bool // doors that it has not shut again yet. A way can end in one, and go on as another
 	worked int                // times that it has asked for a way with digging
 	caught int                // so many cells are all that it could walk to by the last search, 0 when there can be more
@@ -79,7 +80,7 @@ type drivenOff struct {
 func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
-	t.looked, t.worked, t.opened = nil, 0, nil
+	t.looked, t.worked, t.effort, t.opened = nil, 0, 0, nil
 	if !slices.Equal(t.Goals, t.driven.goals) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
@@ -220,6 +221,11 @@ func (t *Trip) once(j *bot.Job) {
 	way := result.Way
 	if t.Near != nil {
 		way = path.Shorten(way, *t.Near)
+	}
+	if t.betters(j, way) {
+		t.avoid = nil
+		t.once(j)
+		return
 	}
 	t.walk(j, way)
 	t.avoid = nil
@@ -400,13 +406,28 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 	if t.opened == nil {
 		t.opened = map[geom.Cell]bool{}
 	}
-	for i := 0; i < len(way); {
+	chores := t.choresOn(j.Bot, way)
+	for i := 0; ; {
+		for len(chores) > 0 && chores[0].at < i {
+			if c := chores[0]; c.at < i-1 || !t.does(j, way, c) { // or it is somewhere else
+				chores = nil
+			} else {
+				chores = chores[1:]
+			}
+		}
+		if i == len(way) {
+			break
+		}
 		if len(t.avoid) == 0 && len(t.opened) == 0 { // or it would run away from the door
-			if next := t.walkStraight(j, way, i); next > i {
+			clear := way
+			if len(chores) > 0 {
+				clear = way[:max(i, chores[0].at)+1]
+			}
+			if next := t.walkStraight(j, clear, i); next > i {
 				i = next
 				continue
 			}
-			if next := t.runDown(j, way, i); next > i {
+			if next := t.runDown(j, clear, i); next > i {
 				i = next
 				continue
 			}
@@ -448,7 +469,6 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 // passes the cell after the other one.
 func (t *Trip) passes(j *bot.Job, from, to geom.Cell) {
 	j.Walked()[to] = true
-	placesOf(j.Bot).wears(j.Bot, from, to)
 	if t.GoesAgain && from != to && isAlone(j.Bot) { // in an order it may be the way of a player
 		lightsTheWay(j, digStep{from, to}, true)
 	}
