@@ -265,6 +265,9 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	}
 	if mayGo && !target.kind.shoots && !target.kind.explodes { // a weak blow makes it go for the bot too
 		readyIn = 0
+		if c.shot != nil {
+			c.shot.isLess = true
+		}
 	}
 	if distance <= swordReach && readyIn == 0 && sees(&b.Grid.View, b.Body.Eyes(), target.Position(), target.kind) {
 		c.dropWay("it is near enough to hit")
@@ -433,7 +436,7 @@ func (c *combat) flee(foes []foe) {
 	if canBlock(b) && c.wouldHitBack(foes[0]) {
 		target = foes[0].ID
 	}
-	if getsNoFarther := c.run == nil && c.search == nil || c.run != nil && c.run.isAtEnd(); getsNoFarther && c.hasTimeToShoot(foes) {
+	if !c.getsAway() && c.hasTimeToShoot(foes) {
 		c.shot = c.findShot(foes[0], foes)
 	}
 	keys := c.footwork(foes, target, 0, true)
@@ -458,6 +461,14 @@ func (c *combat) flee(foes []foe) {
 		c.noted.step = "run along the way"
 	}
 	c.tick(keys)
+}
+
+// getsAway is whether it has a way, or looks for one. With its bow drawn it does not wait for that, and its own cell is no way.
+func (c *combat) getsAway() bool {
+	if c.run == nil {
+		return c.search != nil && c.drawnTicks() == 0
+	}
+	return !c.run.isAtEnd() && len(c.run.way) > 1
 }
 
 // isNew is whether the bot has not run from one of them before.
@@ -622,7 +633,9 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 	o := outlook{view: &b.Grid.View, food: b.Status.Food, isHot: isHot(b), arrows: c.d.arrows, target: -1, readyIn: readyIn,
 		flees: flees, hasShield: canBlock(b), raised: c.shieldTicks(), heldBack: c.heldBack, drawn: c.drawnTicks()}
 	if c.shot != nil {
-		o.shot, o.blowDoes = c.shot.worth(), min(1, bestWeapon(itemsCarried(b)).damage/shotDamage)
+		if o.shot, o.blowDoes = c.shot.worth(), min(1, bestWeapon(itemsCarried(b)).damage/shotDamage); c.shot.isLess {
+			o.blowDoes = 1
+		}
 	}
 	if commander := b.Commander.Entity(); commander != nil && !flees {
 		at := commander.Position()

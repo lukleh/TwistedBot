@@ -305,12 +305,7 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{{plan.Tool(aShield)}}
 	})
-	p.Goal("bow", func(f facts) []plan.Way { // as soon as there is string for it. That comes from spiders, and it does not go for them
-		if f.has["string"]+f.chest["string"] < stringInBow {
-			return isReached
-		}
-		return []plan.Way{{plan.Tool(aBow)}}
-	})
+	wants("bow", plan.Tool(aBow)) // as soon as there is string for it. That comes from spiders, and it does not go for them
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))

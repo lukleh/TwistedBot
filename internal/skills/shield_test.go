@@ -130,7 +130,9 @@ func (a *ring) step() {
 	a.yaw = a.Body.Yaw
 	wasUp := a.holdsShield
 	eyes, looks, moves := a.Body.Eyes(), geom.Direction(a.yaw, a.Body.Pitch), a.Body.Position.Sub(a.wasAt)
-	a.wasAt = a.Body.Position
+	if a.wasAt = a.Body.Position; a.Body.OnGround { // the arrow of who is in the air goes up or down with them
+		moves.Y = 0
+	}
 	a.run(1)
 	a.tick++
 	a.shoots(eyes, looks, moves)
@@ -193,7 +195,6 @@ func (a *ring) shoots(eyes, looks, moves geom.Vec) {
 	}
 	for _, ticks := range a.looses {
 		part := float64(ticks) / 20
-		moves.Y = 0
 		stray := func() float64 { return a.random.NormFloat64() * 0.008 }
 		way := looks.Offset(stray(), stray(), stray()).Mul(3 * min(1, (part*part+2*part)/3)).Add(moves)
 		a.own = append(a.own, arrow{id: 5000 + a.tick, at: eyes.Offset(0, -0.1, 0), velocity: way})

@@ -19,15 +19,16 @@ const (
 	aBow    = "bow"
 	anArrow = "arrow"
 
-	fullDraw       = 21           // ticks: with 20 the server sometimes counted 19, and the arrow was slower
-	shotSpeed      = 3            // blocks in a tick, of a full draw
-	shotDamage     = 8.2          // the mean of 24 hits
-	belowTheEyes   = 0.1          // there it begins
-	hitsAtHeight   = 0.6          // of the body, where the bot aims
-	serverLater    = 2            // ticks: the bow is let go in the next one, and the place of the mob is older than the bot hears it
-	oldPlace       = 5            // ticks: one that has not moved for so long stands
-	arrowStrays    = 0.03         // blocks beside the line for each block of the way, more than any of 20 shots did
-	keepsClear     = 0.6          // blocks around those whom it must not hit, because they walk
+	fullDraw       = 21   // ticks: with 20 the server sometimes counted 19, and the arrow was slower
+	shotSpeed      = 3    // blocks in a tick, of a full draw
+	shotDamage     = 8.2  // the mean of 24 hits
+	belowTheEyes   = 0.1  // there it begins
+	hitsAtHeight   = 0.6  // of the body, where the bot aims
+	serverLater    = 2    // ticks: the bow is let go in the next one, and the place of the mob is older than the bot hears it
+	oldPlace       = 5    // ticks: one that has not moved for so long stands
+	arrowStrays    = 0.03 // blocks beside the line for each block of the way, more than any of 20 shots did
+	keepsClear     = 0.6  // blocks around those whom it must not hit, and so much more in each tick, because they walk
+	walksAside     = 0.15
 	missesFrom     = 32           // blocks, from where on it does not shoot. In between the part that hits goes down evenly
 	shotIsWorth    = 1            // health: so much less the others do when they die one shot sooner
 	waitsForLine   = 10           // ticks that it holds the drawn bow when something is in the way
@@ -45,6 +46,9 @@ var spoils = []string{anArrow, aBow, "string"}
 
 // shotFromBow are the arrows that it has a use for.
 var shotFromBow = []string{anArrow, "spectral_arrow"}
+
+// smallThings are what a bow and arrows are made of, and the arrows. It carries them, and does not go far for them.
+var smallThings = append([]string{"string", "flint", "feather"}, shotFromBow...)
 
 // fragile are things without a life that an arrow breaks, or moves.
 var fragile = []string{"item_frame", "glow_item_frame", "painting", "leash_knot", "end_crystal"}
@@ -69,6 +73,8 @@ type shot struct {
 	foe  foe
 	hits float64  // the part of the arrows that do
 	aim  geom.Vec // where to look
+
+	isLess bool // than a blow: one that goes for the commander turns to the bot with that
 }
 
 // worth of it, in health.
@@ -194,7 +200,7 @@ func (c *combat) isFreeLine(a arrow, ticks float64) bool {
 				return false
 			}
 		}
-		wide := keepsClear + flown*arrowStrays
+		wide := keepsClear + walksAside*float64(a.age) + arrowStrays*flown
 		for _, box := range c.spares {
 			if at, _, ok := box.Expand(wide, wide, wide).Entry(a.at, a.velocity); ok && at <= part {
 				return false

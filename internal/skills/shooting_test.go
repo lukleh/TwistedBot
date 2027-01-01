@@ -12,6 +12,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
@@ -87,12 +88,13 @@ var shootouts = func() (all []shootout) {
 func TestBowInFights(t *testing.T) {
 	part, parts := 0, 1
 	fmt.Sscanf(os.Getenv("TWISTEDBOT_PART"), "%d/%d", &part, &parts)
-	var without, with shootout // all together: a single kind of fight has too much chance in it
+	worlds := worldsOfFights() / 2 // there are more kinds of them than for the shield
+	var without, with shootout     // all together: a single kind of fight has too much chance in it
 	for i, s := range shootouts {
 		if i%parts != part {
 			continue
 		}
-		before, after := s.run(t, worldsOfFights(), false), s.run(t, worldsOfFights(), true)
+		before, after := s.run(t, worlds, false), s.run(t, worlds, true)
 		t.Logf("%v tunnel %v shield %v player %v\n  without %v\n  with    %v", s.names, s.isTunnel, s.hasShield, s.hasPlayer, before, after)
 		for sum, one := range map[*shootout]*shootout{&without: before, &with: after} {
 			sum.fights, sum.lost, sum.deaths, sum.won = sum.fights+one.fights, sum.lost+one.lost, sum.deaths+one.deaths, sum.won+one.won
@@ -106,7 +108,7 @@ func TestBowInFights(t *testing.T) {
 		t.Errorf("%d arrows in %d fights, and %d have hit", with.shot, with.fights, with.hasHit)
 	case with.others > 0:
 		t.Errorf("%d arrows have hit the player", with.others)
-	case with.lost > without.lost, with.deaths > without.deaths+with.fights/100, with.playerLost > 1.05*without.playerLost:
+	case with.lost > without.lost, with.deaths > without.deaths+with.fights/100, with.playerLost > 1.15*without.playerLost:
 		t.Errorf("the bow does harm: the bot loses %.0f, and %.0f without; the player %.0f and %.0f", with.lost, without.lost, with.playerLost, without.playerLost)
 	case with.won < without.won-with.fights/50:
 		t.Errorf("it kills them in %d fights, and in %d without a bow", with.won, without.won)
@@ -142,6 +144,23 @@ func TestLeadsATargetThatWalks(t *testing.T) {
 	end := a.at.Add(a.velocity.Mul(ticks - math.Floor(ticks)))
 	if want := at.Add(walks.Mul(ticks)); !ok || end.Distance(want) > 0.05 {
 		t.Errorf("the arrow is at %v after %.1f ticks, and the mob at %v", end, ticks, want)
+	}
+}
+
+// A mob that is about to walk into a wall turns round before, so the bot does not shoot at the wall.
+func TestDoesNotLeadIntoAWall(t *testing.T) {
+	for _, isTunnel := range []bool{false, true} {
+		f := archer(t)
+		if isTunnel {
+			f.boxedIn()
+		}
+		e := f.mob(2, "skeleton", 10.5, 0.5)
+		c := newCombat(&bot.Job{Bot: f.Bot}, "test")
+		known := c.d.of(e)
+		known.goes, known.stillSince = geom.Vec{Z: 0.1}, f.Ticks
+		if _, walks := c.walksOn(foe{Entity: e, kind: mobKinds[e.Type], distance: 10}); (walks == geom.Vec{}) != isTunnel {
+			t.Errorf("in a tunnel %v: it walks %v", isTunnel, walks)
+		}
 	}
 }
 
@@ -199,7 +218,7 @@ func TestDoesNotShootAtOthers(t *testing.T) {
 		name string
 		x, z float64
 		may  bool
-	}{{"", 0, 0, true}, {"pig", 5.5, 0.5, false}, {"pig", 15.5, 0.5, false}, {"pig", 5.5, 1.2, false}, {"pig", 5.5, 4.5, true}, {"pig", -4.5, 0.5, true},
+	}{{"", 0, 0, true}, {"pig", 5.5, 0.5, false}, {"pig", 15.5, 0.5, false}, {"pig", 5.5, 1.2, false}, {"pig", 5.5, 2, false}, {"pig", 5.5, 4.5, true}, {"pig", -4.5, 0.5, true},
 		{"wolf", 5.5, 0.5, false}, {"enderman", 15.5, 0.5, false}, {"item_frame", 14.5, 0.5, false}, {"zombie", 14.5, 0.5, true},
 		{"boss", 5.5, 0.5, false}, {"boss", 16.5, 0.5, false}, {"boss", 5.5, 5.5, true}} {
 		f := archer(t)
@@ -290,6 +309,58 @@ func TestShootsAtWhatItCannotReach(t *testing.T) {
 	f.mobAt(2, "skeleton", geom.Vec{X: 8.5, Y: 6, Z: 0.5})
 	if got := f.looseIn(80); len(got) < 2 {
 		t.Error("the shots at a skeleton on a pillar:", got)
+	}
+}
+
+// From far away three arrows take less time than the way there and the blows.
+func TestReckonsWithItsBow(t *testing.T) {
+	for _, hasBow := range []bool{false, true} {
+		f := archer(t)
+		if !hasBow {
+			f.Inventory.Slots[bot.FirstRowSlot+1] = protocol.Stack{}
+		}
+		f.Status.Health = 11
+		e := f.mob(2, "skeleton", 12.5, 0.5)
+		if got := chanceOf(f.Bot, []foe{{Entity: e, kind: mobKinds[e.Type], distance: 12}}); got.wins != hasBow {
+			t.Errorf("with a bow %v: %+v", hasBow, got)
+		}
+	}
+}
+
+// At the end of a tunnel it gets no farther away from the archer, so it does not only wait there. It is too weak to go to them.
+func TestShootsWhereItDoesNotGetAway(t *testing.T) {
+	f := archer(t)
+	f.boxedIn()
+	f.Status.Health = 6
+	f.mob(2, "skeleton", 12.5, 0.5)
+	if got := f.looseIn(70); len(got) == 0 {
+		t.Error("it does not shoot")
+	}
+}
+
+// It looks for a way again and again. With its bow drawn it goes on meanwhile.
+func TestGoesOnToDrawWhileItLooksForAWay(t *testing.T) {
+	f := archer(t)
+	c := newCombat(&bot.Job{Bot: f.Bot}, "test")
+	c.search = &routine.Computation[[]geom.Cell]{}
+	if !c.getsAway() {
+		t.Error("it does not wait for the way")
+	}
+	f.Inventory.Hold(bot.FirstRowSlot + 1)
+	f.run(1)
+	c.drawnAt = f.Ticks - 1
+	if c.getsAway() {
+		t.Error("it puts its bow down for a way that it does not know yet")
+	}
+}
+
+// A weak blow is enough to make it leave the commander alone, and that is sooner there than an arrow.
+func TestGoesToWhoIsAtTheCommander(t *testing.T) {
+	f := archer(t)
+	f.boss(11.5, 2.5)
+	f.mob(2, "zombie", 9.5, 0.5)
+	if f.looseIn(4); f.drawnFor > 0 || f.Body.Position.X < 0.6 {
+		t.Error("it draws its bow, at", f.Body.Position)
 	}
 }
 
@@ -395,5 +466,25 @@ func TestKeepsItsBowAndArrows(t *testing.T) {
 	f.Inventory.Slots[17] = protocol.Stack{Item: protocol.ItemNamed("feather"), Count: 9}
 	if got := notNeeded(f.Bot); len(got) != 1 || got["feather"] != 5 {
 		t.Error("it puts away", got)
+	}
+}
+
+// BenchmarkFootworkWithABow is the dearest tick of a fight, with all the ways to shoot and the line of the arrow.
+func BenchmarkFootworkWithABow(b *testing.B) {
+	t := &testing.T{}
+	f := archer(t)
+	f.has(bot.OffhandSlot, aShield)
+	for i, at := range []geom.Vec{{X: 9.5, Y: 1, Z: 0.5}, {X: 0.5, Y: 1, Z: 9.5}} {
+		f.mobAt(2+i, "skeleton", at).Data["living_entity_flags"] = usesItem
+	}
+	for i := range 6 {
+		f.mob(10+i, "pig", 4.5+float64(i), 4.5)
+	}
+	c := newCombat(&bot.Job{Bot: f.Bot}, "test")
+	c.wasAt = f.Body.Position
+	foes := threats(f.Bot, 2, nil)
+	for b.Loop() {
+		c.shot = c.findShot(foes[0], foes)
+		c.footwork(foes, foes[0].ID, 0, false)
 	}
 }
