@@ -2428,17 +2428,14 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
     assert len(chests) == 2 and {27, 54} == {chest["slots"] for chest in chests}, chests
 
 
-@pytest.mark.alone
-def test_never_has_enough(arena, commander, morning, tmp_path):
-    """It has all of iron, and 8 times each stock in its chest: with that it once had nothing to do, day and night. It
-    makes spare tools, gets more, and puts it away. At night it goes on with that in its house."""
-    options = "--memory", str(tmp_path)
+def start_with_stocks(arena, tmp_path, options):
+    """A bot of iron at home, and 8 times each stock in its chest. A tree, coal and iron are near. It starts again."""
     bot = join(arena, options=options)
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
             "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
-            "iron_leggings", "iron_helmet", "iron_boots")))
+            "iron_leggings", "iron_helmet", "iron_boots", "shield")))
         bot.wait_for("my home is at", 100)
         arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
         bot.wait_for("thrown away {", 60)
@@ -2460,7 +2457,15 @@ def test_never_has_enough(arena, commander, morning, tmp_path):
     arena(f"fill ~{side * 12} {FLOOR} 4 ~{side * 15} {FLOOR + 2} 9 stone",
           f"fill ~{side * 12} {FLOOR} 5 ~{side * 12} {FLOOR + 1} 6 coal_ore",
           f"fill ~{side * 12} {FLOOR} 7 ~{side * 12} {FLOOR + 1} 8 iron_ore")
-    bot = Bot(options=options)
+    return Bot(options=options)
+
+
+@pytest.mark.alone
+def test_never_has_enough(arena, commander, morning, tmp_path):
+    """It has all of iron, and 8 times each stock in its chest: with that it once had nothing to do, day and night. It
+    makes spare tools, gets more, and puts it away. At night it goes on with that in its house."""
+    options = "--memory", str(tmp_path)
+    bot = start_with_stocks(arena, tmp_path, options)
     try:
         wait_until(lambda: BOT in arena.players(), 20, "it is there again")
         spares = "iron_pickaxe", "iron_sword", "iron_axe"
@@ -2474,6 +2479,24 @@ def test_never_has_enough(arena, commander, morning, tmp_path):
         wait_until(lambda: len(re.findall("LIVING.*done: (smelt|craft|take out|fetch)", bot.log[begin:])) >= 5, 300,
                    "it works at night")
         assert not bot.count("I am dead") and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
+    """There are no animals, and of meat it has the least. It once went 400 blocks away to look for some, past the tree
+    and the ore beside its home, and had no home any more then."""
+    bot = start_with_stocks(arena, tmp_path, ("--memory", str(tmp_path)))
+    try:
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        wait_until(lambda: all(bot.count(f"done: get more {what}") for what in ("logs", "coal", "raw_iron")), 300,
+                   "it gets the rest")
+        wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
+        time.sleep(60)
+        assert not bot.count("I am dead") and not bot.count("next: build my home") and "Traceback" not in bot.log
+        assert not bot.count("rest, there is nothing")
     finally:
         print(bot.log)
         bot.stop()

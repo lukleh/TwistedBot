@@ -260,7 +260,8 @@ func addGoals(p *plan.Planner[facts]) {
 			step.Inside = step.Inside && !f.throws // that goes before the house
 			ways = append(ways, plan.Way{step})
 		}
-		if f.isInHome || !f.makesRoomHere() {
+		keeps := f.hasRubble && f.stoneRoom > 0 && f.freeSlots >= freeForStock // until the morning, it would get them again
+		if f.isInHome || !f.makesRoomHere() || keeps {
 			return ways
 		}
 		here, way := simpleStep("throw away earth and stone", ticksAtChest, throwAwayHere), plan.Way{}
@@ -319,8 +320,19 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{way}
 	})
-	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
-	addMoreStock(p, mostAhead, mostDoubling) // at night, or while something is under way here
+	p.EndlessGoal("stock that is not here", func(f facts) []plan.Way {
+		if look := lookingForStock(f); look != nil {
+			return []plan.Way{f.orHome(look)}
+		}
+		return isReached
+	})
+	addMoreStock(p, mostAhead, mostDoubling)
+	p.EndlessGoal("new land", func(f facts) []plan.Way {
+		if lookingForStock(f) != nil { // it does that already
+			return isReached
+		}
+		return []plan.Way{f.orHome(plan.Way{exploringStep()})}
+	})
 }
 
 func (f facts) carries(items []string) (count int) {

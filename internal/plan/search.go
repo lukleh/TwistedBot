@@ -56,7 +56,8 @@ func (g *goals) size() int {
 }
 
 // reach the goal in the quickest way. Of an endless one each way is a part of it, so one that does not have to wait, such as
-// for the morning, goes before a quicker one that does.
+// for the morning, goes before a quicker one that does. At night it takes only what it can do to the end: no goal needs the
+// rest in the morning, and in its hut it made its logs into planks for a furnace outside.
 func (s *search[W]) reach(d *Draft, name string) *Draft {
 	at := slices.IndexFunc(s.goals, func(g goal[W]) bool { return g.name == name })
 	if at < 0 {
@@ -69,9 +70,9 @@ func (s *search[W]) reach(d *Draft, name string) *Draft {
 		ticks := -1
 		if trial := s.follow(d.copy(), way, nil, limit); trial != nil {
 			ticks = trial.ticks
-			if !s.goals[at].endless || s.canBegin(trial) {
+			if !s.goals[at].endless || s.canBegin(trial, len(d.steps)) {
 				best, limit, waits = trial, trial.ticks, false
-			} else if best == nil || waits && ticks < best.ticks {
+			} else if s.asked.Dark == 0 && (best == nil || waits && ticks < best.ticks) {
 				best = trial
 			}
 		}
@@ -80,10 +81,11 @@ func (s *search[W]) reach(d *Draft, name string) *Draft {
 	return best
 }
 
-// canBegin is whether one of the steps can be done now.
-func (s *search[W]) canBegin(d *Draft) bool {
-	first, _ := (&Plan{steps: d.steps, stays: s.asked.Stays, isDark: s.asked.Dark > 0}).ready()
-	return first >= 0
+// canBegin is whether one of the steps can be done now, and at night none from there on is under the open sky or has to be looked for.
+func (s *search[W]) canBegin(d *Draft, from int) bool {
+	isDark := s.asked.Dark > 0
+	first, _ := (&Plan{steps: d.steps, stays: s.asked.Stays, isDark: isDark}).ready()
+	return first >= 0 && !(isDark && slices.ContainsFunc(d.steps[from:], func(s planned) bool { return !s.Inside || s.Search > 0 }))
 }
 
 // ask a method. A bug in it is one of a plugin and does not stop the others.
@@ -153,6 +155,7 @@ func (s *search[W]) have(d *Draft, n need, inner *goals, limit int) *Draft {
 	if d != nil && n.stays {
 		for _, a := range taken {
 			d.items[a.item].count += a.count
+			d.items[a.item].given += a.given
 		}
 	}
 	return d

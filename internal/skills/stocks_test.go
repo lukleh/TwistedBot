@@ -26,16 +26,18 @@ type hoard struct {
 	now     int // ticks
 	done    []string
 	refused map[string]bool
-	until   int  // tick at which it tries that again
-	isHome  bool // at night, and not in its mine
-	hasNone bool // animals
+	until   int             // tick at which it tries that again
+	isHome  bool            // at night, and not in its mine
+	lacks   map[string]bool // keys of what is nowhere here
+	seeks   map[string]plan.Search
 	chests  int
 	thrown  map[string]int
 }
 
 func startHoard(t *testing.T, has itemCounts) *hoard {
 	y, _ := withChest(t, itemCounts{}, singleChest, nil)
-	h := &hoard{lot: y, planner: newPlanner(), refused: map[string]bool{}, thrown: itemCounts{}, chests: 1}
+	h := &hoard{lot: y, planner: newPlanner(), refused: map[string]bool{}, thrown: itemCounts{}, chests: 1,
+		lacks: map[string]bool{}, seeks: map[string]plan.Search{}}
 	h.carries(has)
 	return h
 }
@@ -87,9 +89,13 @@ func (h *hoard) look() (facts, plan.Question) {
 	}
 	f := factsOf(h.Bot)
 	isNight := h.isNight()
-	f.refused, f.seesMeat, f.isShutIn, f.isLate = h.refused, !h.hasNone, false, isNight
+	for key := range h.lacks {
+		h.seeks[key] = plan.Search{Missing: true, Failed: h.seeks[key].Failed, Rested: h.seeks[key].Rested}
+	}
+	f.refused, f.seesMeat, f.isShutIn, f.isLate = h.refused, !h.lacks["get more meat"], false, isNight
+	f.searches = h.seeks
 	f.isInHome, f.isInMine = isNight && h.isHome, isNight && !h.isHome
-	q := plan.Question{Has: h.has(), Refused: h.refused, Stored: f.stored(), Together: len(basicGoals), Table: f.hasWorkshop()}
+	q := plan.Question{Has: h.has(), Refused: h.refused, Searches: h.seeks, Stored: f.stored(), Together: len(basicGoals), Table: f.hasWorkshop()}
 	if isNight {
 		q.Dark = dayTicks - h.now%dayTicks
 	}
@@ -114,6 +120,14 @@ func (h *hoard) do(step plan.Step) {
 	h.t.Helper()
 	h.done = append(h.done, step.String())
 	h.now += max(20, step.Ticks)
+	for key, s := range h.seeks {
+		s.Rested += max(20, step.Ticks)
+		h.seeks[key] = s
+	}
+	for _, key := range step.LooksFor {
+		h.seeks[key] = plan.Search{Failed: h.seeks[key].Failed + 1}
+	}
+	delete(h.seeks, step.Key)
 	what := step.Key[strings.LastIndex(step.Key, " ")+1:]
 	chest := func() *store { c, _ := chestToFill(h.Bot); return c.store }
 	switch {
@@ -125,7 +139,13 @@ func (h *hoard) do(step plan.Step) {
 		h.gives(itemCounts{what: step.Count})
 	case strings.HasPrefix(step.Key, "smelt"): // it is ready at once
 		raw := slices.MaxFunc(smelted()[what], func(a, b string) int { return h.has()[a] - h.has()[b] })
-		h.gives(itemCounts{raw: -step.Count, "coal": -(step.Count*smeltingTicks + 1599) / 1600, what: step.Count})
+		burns := "coal"
+		n := (step.Count*smeltingTicks + 1599) / 1600
+		if h.has()[burns] < n {
+			burns = slices.MaxFunc(plankNames, func(a, b string) int { return h.has()[a] - h.has()[b] })
+			n = (step.Count*smeltingTicks + 299) / 300
+		}
+		h.gives(itemCounts{raw: -step.Count, burns: -n, what: step.Count})
 	case strings.HasPrefix(step.Key, "craft"):
 		l := &life{t: h.t, facts: facts{has: h.has()}}
 		l.craft(what, step.Count, strings.HasPrefix(step.Key, "craft at my table"))
@@ -255,7 +275,7 @@ func (h *hoard) owned() map[string]int {
 }
 
 var hasEverything = withItems(hasTools, ofIron, itemCounts{"white_bed": 1, "crafting_table": 1, "furnace": 1, "dirt": 24, "torch": 16,
-	"oak_log": 32, "cobblestone": 64, "coal": 9, "stick": 9, "cooked_beef": 10, "chest": 1})
+	"oak_log": 32, "cobblestone": 64, "coal": 9, "stick": 9, "cooked_beef": 10, "chest": 1, "shield": 1})
 
 // The case from the server: all of iron, and 8 times each stock. It had nothing to do, day and night.
 func TestNeverHasEnough(t *testing.T) {
@@ -270,9 +290,9 @@ func TestNeverHasEnough(t *testing.T) {
 	}
 }
 
-// Two weeks: it always has something to do, and all of its stocks grow, none far more than the others.
+// Three weeks: it always has something to do, and all of its stocks grow, none far more than the others.
 func TestItsStocksGrowForEver(t *testing.T) {
-	const days = 14
+	const days = 21
 	h := startHoard(t, hasEverything)
 	least, turns, last := slices.Min(slices.Collect(maps.Values(h.levels()))), 0, ""
 	for day := range days {
@@ -310,7 +330,7 @@ func TestItsStocksGrowForEver(t *testing.T) {
 	t.Logf("%d steps, %d turns", len(h.done), turns)
 	if stone := h.owned()["cobblestone"]; stone <= enoughRubble+stockOfStone {
 		t.Errorf("only %d stones in %d chests", stone, h.chests)
-	} else if h.thrown["cobblestone"] > stone/5 { // the night can come before it has put them away
+	} else if h.thrown["cobblestone"] > stone/3 { // a chest can be full before it has put them away
 		t.Errorf("it has thrown away what it got: %v of %d", h.thrown, stone)
 	}
 }
@@ -328,7 +348,8 @@ func TestWorksAtNightWhereverItCan(t *testing.T) {
 		t.Errorf("at home: %v", step)
 	}
 	h.isHome = false
-	homeChest(h.lot).store.content = itemCounts{"raw_iron": 192, "iron_ingot": 192, "coal": 192, "cooked_beef": 192, "torch": 192}
+	homeChest(h.lot).store.content = itemCounts{"raw_iron": 192, "iron_ingot": 192, "coal": 192, "cooked_beef": 192, "torch": 192,
+		"shield": 1}
 	for name := range ofIron {
 		homeChest(h.lot).store.content[name] = 1
 	}
@@ -339,9 +360,141 @@ func TestWorksAtNightWhereverItCan(t *testing.T) {
 		t.Errorf("far ahead with the rest: %v", step)
 	}
 	h.now = 1000
-	h.refused["get more logs"] = true // by day it goes where there may be some
-	if step, _ := h.next(); step.Key != "explore" {
-		t.Errorf("without trees: %v", step)
+	h.lacks["get more logs"] = true // by day it goes where there may be some, and makes before what it can in a moment
+	step, _ = h.next()
+	for range 40 {
+		if step.Key == "explore" {
+			break
+		}
+		if step.Ticks > 600 {
+			t.Errorf("it does %v first", step)
+		}
+		h.do(step)
+		step, _ = h.next()
+	}
+	if step.Key != "explore" || !slices.Equal(step.LooksFor, []string{"get more logs"}) {
+		t.Errorf("without trees: %v for %v", step, step.LooksFor)
+	}
+}
+
+// One thing is nowhere here. On a server it then went 400 blocks away, past the trees and the ore beside its home, until it
+// had no home any more; that was most of each day. It goes to look for it, but the rest grows as before.
+func TestGetsTheRestWhenOneThingIsNotHere(t *testing.T) {
+	const days = 10
+	for _, lacks := range []string{"meat", "logs"} {
+		h := startHoard(t, hasEverything)
+		h.lacks["get more "+lacks] = true
+		looked, byDay := 0, 0
+		for h.now < days*dayTicks {
+			if h.isHome = h.now%(2*dayTicks) > dayTicks; h.has()["cooked_beef"] < 10 { // that would be a need
+				h.gives(itemCounts{"cooked_beef": 10 - h.has()["cooked_beef"]})
+			}
+			begin, isNight := h.now, h.isNight()
+			step, ok := h.next()
+			if !ok && !h.isHome {
+				t.Fatalf("without %s: nothing to do at %d after %q", lacks, h.now%dayTicks, h.done[max(0, len(h.done)-5):])
+			}
+			if !ok { // it sleeps
+				h.now += dayTicks - h.now%dayTicks
+				continue
+			}
+			if h.do(step); !isNight {
+				byDay += h.now - begin
+				if step.Key == "explore" {
+					looked += h.now - begin
+				}
+			}
+		}
+		owned := h.owned()
+		t.Logf("without %s: %d of %d ticks of the days, and it has %v", lacks, looked, byDay, owned)
+		if looked == 0 || looked > byDay/4 {
+			t.Errorf("without %s it looks for that for %d of %d ticks", lacks, looked, byDay)
+		}
+		for name, least := range map[string]int{"coal": 128, "raw_iron": 100, "iron_ingot": 64, "torch": 64} {
+			if owned[name] < least {
+				t.Errorf("without %s it has only %d %s", lacks, owned[name], name)
+			}
+		}
+	}
+}
+
+// Farther away it would live as if it had no home. When there is no way there it looks on.
+func TestGoesHomeBeforeItIsTooFarAway(t *testing.T) {
+	for _, c := range []struct {
+		toHome      int
+		has, refuse bool
+		want        string
+	}{{1000, true, false, "explore"}, {mostTicksHome - 100, true, false, "go home"}, {mostTicksHome - 100, true, true, "explore"},
+		{0, false, false, "explore"}} {
+		for _, freeSlots := range []int{20, 0} { // it looks for meat, or only for new land
+			l := newLife(t, withItems(hasEverything, itemCounts{"oak_log": 300, "cobblestone": 64, "coal": 300,
+				"raw_iron": 300, "torch": 300}))
+			l.freeSlots, l.seesMeat, l.refused["go home"] = freeSlots, false, c.refuse
+			l.refused["smelt at my furnace iron_ingot"] = true
+			if l.toHome = c.toHome; c.has {
+				l.hasHome, l.hasChest = true, true
+			}
+			if got := mustNext(l.nextGoals()).Key; got != c.want {
+				t.Errorf("%v with %d free slots: %q", c, freeSlots, got)
+			}
+		}
+	}
+}
+
+// In the morning its chest takes them. It had thrown away 3 stacks at dusk, and then got new ones.
+func TestKeepsTheStonesThatItsChestWants(t *testing.T) {
+	for _, c := range []struct {
+		freeSlots, stoneRoom int
+		throws               bool
+	}{{10, 100, false}, {10, 0, true}, {3, 100, true}} {
+		l := newLife(t, withItems(hasEverything, itemCounts{"cobblestone": 250}))
+		l.livesAt(400)
+		l.hasInChest(itemCounts{})
+		l.isInMine, l.isLate, l.isTooFull, l.hasRubble, l.freeSlots, l.stoneRoom = true, true, true, true, c.freeSlots, c.stoneRoom
+		if got := l.nightGoals(); (got == "throw away earth and stone") != c.throws {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+}
+
+// A whole night in its mine with a new pickaxe and none to spare. The spare one has to wait for the table at home, and all
+// that it could dig waited for that: it did nothing until the morning.
+func TestDigsAllNightWithANewPickaxe(t *testing.T) {
+	h := startHoard(t, hasEverything)
+	there := itemCounts{"oak_log": 200, "cobblestone": 200, "coal": 100, "raw_iron": 50, "iron_ingot": 50, "cooked_beef": 128, "torch": 100,
+		"shield": 1}
+	for name := range ofIron {
+		there[name] = 1
+	}
+	delete(there, "iron_pickaxe")
+	homeChest(h.lot).store.content = there
+	h.countRoom(homeChest(h.lot).store)
+	for h.now = 12600; h.now < 23000; {
+		step, ok := h.next()
+		if !ok {
+			t.Fatalf("nothing to do at %d after %q", h.now, h.done)
+		}
+		h.do(step)
+	}
+}
+
+// While its furnace burned it made ten spares of 45 of its 50 ingots, and had the least of those then.
+func TestLeavesIngotsWhenItMakesSpares(t *testing.T) {
+	l := newLife(t, withItems(hasEverything, itemCounts{"oak_log": 300, "cobblestone": 64, "coal": 300, "raw_iron": 200, "iron_ingot": 50,
+		"cooked_beef": 200, "torch": 300}))
+	l.smelts(8, 50, 900)
+	for _, key := range []string{"get more raw_iron", "get more coal", "get more cobblestone", "get more logs", "get more meat"} {
+		l.refused[key] = true
+	}
+	for range 40 {
+		step, ok := l.nextGoals().Next()
+		if !ok || step.Key == "explore" || strings.HasPrefix(step.Key, "fetch") {
+			break
+		}
+		l.do(step)
+	}
+	if l.has["iron_ingot"] < 16 || l.has["iron_ingot"] == 50 {
+		t.Errorf("%d ingots are left: %q", l.has["iron_ingot"], l.done)
 	}
 }
 
