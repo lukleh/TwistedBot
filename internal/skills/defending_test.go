@@ -756,6 +756,62 @@ func TestFlightDoesNotLeadPastAMob(t *testing.T) {
 	}
 }
 
+// forkInTheRock is a long way to the right, where the bot would get the furthest from who comes from the left, and another
+// one to the side.
+func forkInTheRock(t *testing.T) *field {
+	f := newField(t)
+	testworld.Fill(f.Grid, geom.Cell{X: -8, Y: 1, Z: -2}, geom.Cell{X: 30, Y: 4, Z: 24}, "stone")
+	testworld.Fill(f.Grid, geom.Cell{X: -7, Y: 1}, geom.Cell{X: 29, Y: 2}, "air")
+	testworld.Fill(f.Grid, geom.Cell{X: 2, Y: 1}, geom.Cell{X: 2, Y: 2, Z: 20}, "air")
+	return f
+}
+
+// The creeper is too far away to run from it, but the bot sees it. Once it ran from a skeleton right up to one.
+func TestDoesNotRunToACreeperThatItSees(t *testing.T) {
+	f := forkInTheRock(t)
+	f.mob(20, "zombie", -4.5, 0.5)
+	creeper := f.mob(21, "creeper", 12.5, 0.5)
+	nearest := f.Body.Position.Distance(creeper.Position())
+	for range 60 {
+		f.run(1)
+		nearest = min(nearest, f.Body.Position.Distance(creeper.Position()))
+	}
+	if nearest < 9.5 || f.Body.Position.Z < 5 {
+		t.Error("it was", nearest, "away, and is at", f.Body.Position)
+	}
+}
+
+// Who was there from the beginning is not new a tick later. It had dropped its way at once, and ran into a corner.
+func TestKeepsItsWayFromTheSameMob(t *testing.T) {
+	f, isNew := forkInTheRock(t), true
+	f.mob(20, "creeper", -5.5, 0.5)
+	f.Jobs.Give(bot.Order{Skill: "flee for test", Title: "flee", Run: func(j *bot.Job) {
+		c, foes := newCombat(j, "test"), threats(f.Bot, 0, nil)
+		c.flee(foes)
+		isNew = len(foes) != 1 || c.isNew(foes)
+	}})
+	f.Status.GameMode = bot.Creative // no alarm
+	f.run(4)
+	if isNew {
+		t.Error("the same creeper is new again")
+	}
+}
+
+// Somebody comes round a corner in front of it. It does not run on towards them until the next look.
+func TestTurnsBackAtOnceFromSomebodyNew(t *testing.T) {
+	for wait := range lookAgainTicks { // wherever it is between two looks
+		f := forkInTheRock(t)
+		f.mob(20, "creeper", -5.5, 0.5)
+		f.run(25 + wait)
+		start := f.Body.Position
+		f.mobAt(21, "creeper", start.Offset(6, 0, 0))
+		f.run(8)
+		if on := f.Body.Position.X - start.X; on > 0.7 {
+			t.Error("after", wait, "more ticks it goes on for", on, "from", start)
+		}
+	}
+}
+
 // A creeper that has swollen for 20 ticks explodes in 10 more.
 func TestForeseesTheExplosion(t *testing.T) {
 	f := newField(t)
