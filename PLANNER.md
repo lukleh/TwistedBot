@@ -162,8 +162,10 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] fetching it is a step of its own, worth it when the bot needs it or comes near anyway. Time to wait has a price like all other time, so it waits only when nothing else is worth doing, or for a few seconds
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
-- [~] a night without a bed is such a wait too: closed in, it crafts by hand. It does not dig from its room or its house yet,
-      only in a mine
+- [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
+      down through the floor of its hut (`internal/skills/cellar.go`), and takes the hut along in the morning. It looks
+      beside it what is below, and stays in the hut where it would not get out again, such as under sand. From a room
+      with its bed or from its house it does not do that yet
 - [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
