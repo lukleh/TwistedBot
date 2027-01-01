@@ -91,7 +91,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] short protection after each hit
 - [ ] shield: blocks from the front, an axe disables it
 - [ ] armour: how much it takes away, wears out
-- [ ] bow and crossbow: draw, aim higher at a distance, collect the arrows
+- [x] bow: draw, aim higher at a distance, lead who walks, collect the arrows
+- [ ] crossbow
 - [ ] spear: stab and charge
 - [ ] mace: stronger from a height
 - [ ] trident: throw it and get it back
@@ -428,7 +429,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 - [ ] boat: acacia_boat, acacia_chest_boat, bamboo_chest_raft, bamboo_raft and 18 more
 - [x] bottle: glass_bottle
-- [ ] bow
+- [x] bow
 - [ ] bucket: axolotl_bucket, bucket, cod_bucket, lava_bucket and 6 more
 - [ ] bundle: black_bundle, blue_bundle, brown_bundle, bundle and 13 more
 - [ ] crossbow
