@@ -88,6 +88,7 @@ func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
 		{"both", []geom.Cell{near}, "diamond", []string{"stone_sword", "mutton"}, true},
 		{"somewhere else, for what it lost there", []geom.Cell{far}, "diamond", nil, true},
 		{"on the way with nothing", []geom.Cell{far}, "", nil, false},
+		{"on the way with only a bone", []geom.Cell{far}, "bone", nil, false},
 		{"on the way with nothing, now with both", []geom.Cell{far}, "", []string{"stone_sword", "mutton"}, true},
 	} {
 		q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
