@@ -34,9 +34,10 @@ const (
 	mostWayToWater  = 20 // steps
 	hazardPatience  = 100
 	waysOut         = 8
-	shore           = 10 // blocks
-	stepOutTicks    = 20 // to the next cell
-	untilNextFalls  = 10 // ticks, from one block above
+	shore           = 10  // blocks
+	stepOutTicks    = 20  // to the next cell
+	untilNextFalls  = 10  // ticks, from one block above
+	mostSunk        = 0.1 // blocks; on top of a block it is not in it
 
 	airUnknown    = 200 // ticks, when it knows of no air
 	airReserve    = 40
@@ -66,7 +67,7 @@ func findHazard(b *bot.Bot) *bot.Order {
 	switch {
 	case harmAt(&b.Grid.View, b.Body.Box(), hot) > 0 || isComing && hot:
 		return &bot.Order{Skill: "get out", Title: "get out of here", Run: getOutOfHarm}
-	case h.noWayOutUntil <= b.Ticks && isBuried(b):
+	case h.noWayOutUntil <= b.Ticks && len(blocksInside(b)) > 0:
 		return &bot.Order{Skill: "dig free", Title: "dig myself free", Run: digFree}
 	case h.noAirUntil <= b.Ticks && isShortOfAir(b):
 		return &bot.Order{Skill: "come up", Title: "come up for air", Run: comeUp}
@@ -387,8 +388,24 @@ func blocksAtHead(b *bot.Bot) (cells []geom.Cell) {
 	return cells
 }
 
-// digFree to the side when there is room, that takes the fewest ticks. Otherwise it digs away what is at its head, and what
-// falls after it.
+// blocksInside are those that the bot is in: at its head, where it suffocates, and only then at its feet. That does no harm, but
+// no way begins in a block: gravel had fallen on the bot, and with its head free it stood there for half an hour.
+func blocksInside(b *bot.Bot) []geom.Cell {
+	if isBuried(b) {
+		return blocksAtHead(b)
+	}
+	if _, sleeps := b.Status.Data["sleeping_pos"].(geom.Cell); sleeps {
+		return nil
+	}
+	feet := b.Body.Position.Cell()
+	if at := b.Grid.At(feet); at.IsFull && at.IsKnown() && b.Body.Position.Y < float64(feet.Y+1)-mostSunk {
+		return []geom.Cell{feet}
+	}
+	return nil
+}
+
+// digFree to the side when there is room, that takes the fewest ticks. Otherwise it digs away what is at its head, what falls
+// after it, and then what is at its feet.
 func digFree(j *bot.Job) {
 	getUp(j.Bot)
 	b := j.Bot
@@ -397,7 +414,7 @@ func digFree(j *bot.Job) {
 		if harmAt(&b.Grid.View, b.Body.Box(), isHot(b)) > 0 {
 			return // that is worse
 		}
-		cells := blocksAtHead(b)
+		cells := blocksInside(b)
 		if len(cells) == 0 {
 			if free++; free > untilNextFalls {
 				return
@@ -413,7 +430,7 @@ func digFree(j *bot.Job) {
 		failed := routine.Try(func() {
 			_, point, ok := aimAt(&b.Grid.View, eyes, cells[0], nil)
 			if !ok {
-				routine.Fail(routine.Blocked, "I do not see what is at my head")
+				routine.Fail(routine.Blocked, "I do not see what I am in")
 			}
 			described(j, "dig", cells[0], "", func() { digAt(j, nil, cells[0], point, always, func() physics.Keys { return physics.Keys{} }) })
 		})
@@ -442,7 +459,7 @@ func stepsOut(j *bot.Job) bool {
 			continue
 		}
 		for range stepOutTicks {
-			if !isBuried(b) && feetOf(b) == cell {
+			if len(blocksInside(b)) == 0 && feetOf(b) == cell {
 				return true
 			}
 			b.Press(physics.Keys{Direction: geom.Vec2{X: to.X - b.Body.Position.X, Z: to.Z - b.Body.Position.Z}.Normalized()})

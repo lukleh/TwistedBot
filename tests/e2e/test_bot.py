@@ -1733,7 +1733,8 @@ def test_gets_out_of_sand_that_falls_on_it(healthy, arena, place, blocks):
     assert arena.health() == health > 10, "it still suffocates"
     is_open = place == "in the open"
     assert (arena.cell() != (x, y, z)) == is_open
-    assert ("Test passed" in arena(f"execute if block ~{x} {y + 1} {z} sand")) == is_open
+    for height in (y, y + 1):  # also at its feet, or no way begins there
+        assert ("Test passed" in arena(f"execute if block ~{x} {height} {z} sand")) == is_open
 
 
 def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
