@@ -301,7 +301,8 @@ func growingNear(b *bot.Bot, h home) (g growing) {
 // sites is what the bot has found out about places for a field.
 type sites struct {
 	best   *ownField
-	looked int // tick
+	later  *ownField // with a bucket
+	looked int       // tick
 	from   geom.Cell
 	isDone bool
 	bad    map[geom.Cell]bool // by the water
@@ -332,11 +333,14 @@ func (s *sites) look(b *bot.Bot, h home, hasFull, hasBucket bool) {
 	l, view := layerOf(b, tradeOf(b)), &b.Grid.View
 	s.water, s.hasWater = sourceNear(b, h)
 	brings := hasFull || hasBucket && s.hasWater
-	s.best, s.lacksBucket = bestSite(l, view, h, brings, s.bad), false
+	s.best, s.later, s.lacksBucket = bestSite(l, view, h, brings, s.bad), nil, false
+	if s.best == nil && !brings {
+		s.later = bestSite(l, view, h, true, s.bad)
+	}
 	why := ""
 	switch {
 	case s.best != nil:
-	case brings || bestSite(l, view, h, true, s.bad) == nil:
+	case s.later == nil:
 		why = fmt.Sprintf("there is no level earth for %d plants near my home", leastField)
 	case !s.hasWater:
 		why = "I have seen no water near my home"

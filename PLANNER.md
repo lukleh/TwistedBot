@@ -32,6 +32,9 @@ A goal gets only what the goals before it do not need.
       is hungry and that is the nearest food
 - [~] the first seeds come from grass that is worth the way: on average up to 400 ticks for each of the first 4, without which
       there is no field, and 200 for up to 6 more. The harvest gives the rest. Why it makes no field is once in the log
+- [~] trees near its home (`internal/skills/grove.go`): it takes the saplings that lie within 8 blocks of way where it cuts, and
+      plants them when it is around its home, until 12 trees stand there. What has grown it cuts like any other tree. No
+      propagules, and it does not get saplings back out of its chest
 - [ ] animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each

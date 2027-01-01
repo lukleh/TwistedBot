@@ -77,6 +77,7 @@ func middleOf(cell geom.Cell) geom.Vec { return cell.Vec().Offset(0.5, 0.5, 0.5)
 // look for trees all around.
 func (t *trees) look(j *bot.Job) {
 	defer j.Doing("look for trees")()
+	rememberTrees(t.b, grownHere(t.b, t.all))
 	for range mostLooks {
 		since, stop := watchChanges(t.b.Grid)
 		found := func() []grownTree {
@@ -249,6 +250,7 @@ func (t *trees) get(j *bot.Job) (falls int, ok bool) {
 
 // goToLogs, the easiest to get to of the nearest ones. False when there is no way to any of them.
 func (t *trees) goToLogs(j *bot.Job) bool {
+	takeSaplings(j)
 	left := t.left()
 	if len(left) == 0 {
 		return false
