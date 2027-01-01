@@ -47,6 +47,7 @@ type Trip struct {
 	looked []geom.Cell // where it went to see more
 	detour float64     // blocks that it may still walk for that
 	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
+	price  priceOfStep // of the last search
 }
 
 // Go returns when the bot is there.
@@ -104,7 +105,10 @@ func (t *Trip) once(j *bot.Job) {
 	lands(j)
 	getFree(j)
 	start := lands(j)
-	result := Search(j, path.Query{Start: start, Goals: t.Goals, Avoid: t.avoid, Return: t.Return})
+	query := path.Query{Start: start, Goals: t.Goals, Avoid: t.avoid, Return: t.Return}
+	query.Price, query.Forbids = priceOfDangers(j.Bot, j.Bot.Grid.Freeze())
+	t.price = query.Price
+	result := Search(j, query)
 	t.caught = 0
 	if n := result.Reached.Len(); result.Outcome != path.Found && result.Reached.IsClosed() {
 		t.caught = n
@@ -148,6 +152,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
+	t.price = query.Price
 	goals, detour := t.Goals, t.detour
 	query.For = "to look for a way to " + oneOf(goals)
 	way := routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
@@ -290,8 +295,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			s.after = &way[i+1]
 		}
 		for _, cell := range []geom.Cell{s.from, s.to} {
-			if j.Bot.Grid.At(cell).IsClosedDoor {
+			for j.Bot.Grid.At(cell).IsClosedDoor { // again when the bot had to shut it on a danger meanwhile
 				standStill(j)
+				t.waitAtDoor(j, cell)
 				// Not from another place: the way there could lead through the same door.
 				if _, ok := onBlock(cell)(&j.Bot.Grid.View, j.Bot.Body.Eyes()); !ok {
 					t.stuck(j, s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
@@ -300,7 +306,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 				opened[cell] = true
 			}
 		}
-		t.step(j, s)
+		if !t.step(j, s) {
+			continue
+		}
 		walked[s.to] = true
 		if opened[s.from] && s.from != s.to { // behind it, so that nothing comes after it
 			delete(opened, s.from)
@@ -318,8 +326,8 @@ func ahead(way []geom.Cell, i int) geom.Cell { return way[min(max(0, i+cellsAhea
 func lookAhead(b *bot.Bot, cell geom.Cell) { b.LookTowards(middle(cell).Offset(0, eyeLevel, 0)) }
 
 // walkStraight over open ground at a cell further along, instead of from the middle of one to that of the next, as long
-// as nothing is near. It returns the index of the next cell to go to. That is left to a step of its own, which knows
-// whether the bot has to stop there.
+// as nothing is near and it costs no more than the way of the search. It returns the index of the next cell to go to.
+// That is left to a step of its own, which knows whether the bot has to stop there.
 func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	b := j.Bot
 	if middle(way[i]).Distance(b.Body.Position) > mostPush { // something has driven it off the way
@@ -331,7 +339,8 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	goal, ticks := i, 0
 	for {
 		space, before := path.NewSpace(&b.Grid.View), goal
-		for goal+1 < len(way) && isOpen(space, goal+1, path.Around) {
+		for goal+1 < len(way) && isOpen(space, goal+1, path.Around) &&
+			!isDearer(space, t.price, b.Body.Position, middle(way[goal]), middle(way[goal+1])) {
 			goal++
 		}
 		if goal == before && goal == i { // nothing to gain
@@ -375,12 +384,16 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	}
 }
 
-func (t *Trip) step(j *bot.Job, s stride) {
+// step is false when the door there has closed before the bot.
+func (t *Trip) step(j *bot.Job, s stride) bool {
 	b := j.Bot
 	for range s.mostTicks() {
 		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
 		if isThere {
-			return
+			return true
+		}
+		if s.from != s.to && b.Grid.At(s.to).IsClosedDoor {
+			return false
 		}
 		if !ok {
 			break
@@ -393,6 +406,7 @@ func (t *Trip) step(j *bot.Job, s stride) {
 		t.stuck(j, s.from, s.to, "cannot go from %v to %v: %v", s.from, s.to, why)
 	}
 	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
+	return false
 }
 
 // stride is one step of a way, from the middle of a cell to a neighbouring one.

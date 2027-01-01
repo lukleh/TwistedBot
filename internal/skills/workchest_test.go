@@ -129,7 +129,16 @@ func TestThrowsStoneAwayWhereItIs(t *testing.T) {
 	for name, count := range map[string]int{"cobblestone": 64, "diorite": 0, "raw_iron": 10, "string": 2} {
 		y.wants(name, has[name], count)
 	}
-	if onlyRubble(map[string]int{"diorite": 1, "string": 2}) || !onlyRubble(map[string]int{"diorite": 1, "dirt": 2}) {
-		t.Error("what is rubble")
+	for _, c := range []struct {
+		items map[string]int
+		want  bool
+	}{
+		{map[string]int{"diorite": 1, "dirt": 2}, true},
+		{map[string]int{"cobblestone": 101, "leather": 2, "oak_log": 1, "gravel": 1, "white_wool": 1}, true}, // from a log
+		{map[string]int{"leather": 2, "string": 2}, false},                                                   // the rest, when the stone is gone
+		{map[string]int{"cobblestone": 99, "leather": 1, "string": 1, "egg": 1, "bone": 1, "flint": 1, "arrow": 1}, false},
+		{nil, false},
+	} {
+		y.wants(listOf(c.items), isMostlyRubble(c.items), c.want)
 	}
 }

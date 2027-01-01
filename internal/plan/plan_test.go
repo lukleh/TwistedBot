@@ -152,6 +152,45 @@ func TestDoesWhatIsShortBeforeItLooks(t *testing.T) {
 	}
 }
 
+// What the bot can finish right here in a moment goes before what takes long, whatever goal it is for. But not when it needs
+// what the other goal needs too, something of it, or a search, and not before what is urgent.
+func TestFinishesWhatIsQuickFirst(t *testing.T) {
+	long := func(part ...Part) Way { return append(part, Step{Key: "long", Ticks: 500}) }
+	quick, slow := Way{Step{Key: "quick", Ticks: 150}}, Way{Step{Key: "slow", Ticks: 250}}
+	iron := func(count int) Part { return Have{Items: []string{"iron_ingot"}, Count: count} }
+	pickaxe := Way{iron(3), Step{Key: "pickaxe", Ticks: 60}}
+	for name, test := range map[string]struct {
+		ways []Way
+		q    Question
+		want string
+	}{
+		"quick":                  {[]Way{long(), quick}, Question{}, "quick; 150 ticks"},
+		"after one that is not":  {[]Way{long(), slow, quick}, Question{}, "quick; 150 ticks"},
+		"none":                   {[]Way{long(), slow}, Question{}, "long; 500 ticks"},
+		"it begins with a short": {[]Way{{Step{Key: "short", Ticks: 50}, Step{Key: "long", Ticks: 500}}, quick}, Question{}, "short, long; 550 ticks"},
+		"both are short, it is shorter": {[]Way{{Step{Key: "logs", Ticks: 160}}, pickaxe}, Question{Has: map[string]int{"iron_ingot": 3}},
+			"pickaxe; 60 ticks"},
+		"urgent":             {[]Way{{Step{Key: "meat", Ticks: 500, Urgent: true}}, quick}, Question{}, "meat; 500 ticks"},
+		"it has the iron":    {[]Way{long(iron(1)), pickaxe}, Question{Has: map[string]int{"iron_ingot": 4}}, "pickaxe; 60 ticks"},
+		"the other needs it": {[]Way{long(iron(1)), pickaxe}, Question{Has: map[string]int{"iron_ingot": 3}}, "long; 500 ticks"},
+		"it comes of the other": {[]Way{{Step{Key: "long", Ticks: 500, Gives: []Amount{{"iron_ingot", 3}}}}, pickaxe}, Question{},
+			"long; 500 ticks"},
+		"refused":          {[]Way{long(), quick}, Question{Refused: map[string]bool{"quick": true}}, "long; 500 ticks"},
+		"to look for":      {[]Way{long(), {Step{Key: "wool", Ticks: 9, Unseen: true, Elsewhere: 80}}}, Question{}, "long; 500 ticks"},
+		"to wait for":      {[]Way{long(), {Step{Key: "iron", Ticks: 9, Wait: 900}}}, Question{}, "long; 500 ticks"},
+		"too many of them": {[]Way{long(), {Step{Key: "one", Ticks: 150}, Step{Key: "two", Ticks: 150}}}, Question{}, "long; 500 ticks"},
+	} {
+		p := steps()
+		for i, way := range test.ways {
+			p.Goal(string(rune('a'+i)), func(price) []Way { return []Way{way} })
+		}
+		test.q.Together = 1
+		if got := p.Make(context.Background(), nil, test.q).String(); !strings.HasPrefix(got, test.want) {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
 // What comes of a step that has not begun cannot be fetched. The bot waits for what is under way instead.
 func TestDoesNotFetchWhatHasNotBegun(t *testing.T) {
 	run := func(int) bot.Order { return bot.Order{} }

@@ -2,6 +2,7 @@ package skills
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"testing"
 
@@ -125,6 +126,11 @@ func TestLeavesWhatItHasThrownAway(t *testing.T) {
 	litterOf(y.Bot).add(y.Bot, lies)
 	cells := way()
 	y.wants("goes around it", isOver(cells), false)
+	for _, cell := range cells {
+		if at := middle(cell); max(math.Abs(at.X-lies.X), math.Abs(at.Z-lies.Z)) < 1.9 {
+			t.Error("it goes too near", at.Sub(lies))
+		}
+	}
 	y.wants("gets there", len(cells) > 0 && cells[len(cells)-1] == origin.Offset(8, 0, 0), true)
 	y.wants("its own", isLitter(y.Bot, lies.Offset(1, 0, 0)), true)
 	y.wants("of somebody else", isLitter(y.Bot, lies.Offset(4, 0, 0)), false)
@@ -136,6 +142,19 @@ func TestLeavesWhatItHasThrownAway(t *testing.T) {
 	y.wants("rather over it than not at all", isOver(way()), true)
 	y.ticks(litterTicks)
 	y.wants("it is gone by now", isLitter(y.Bot, lies), false)
+}
+
+// In front of a house with a pond it floats to the bank, and from there the bot would take it up again.
+func TestKnowsThatWhatItThrowsFloats(t *testing.T) {
+	y := withBag(t, fullBag)
+	floor := origin.Offset(0, -1, 0)
+	testworld.Fill(y.Grid, floor.Offset(3, 0, -1), floor.Offset(5, 0, 0), "water")
+	eyes := origin.Vec().Offset(0.5, 1.62, 0.5)
+	lies := landing(&y.Grid.View, handOf(eyes), geom.Vec{X: throwSpeed, Y: throwRise})
+	if bank := origin.Vec().X + 6; lies.X < bank-0.5 || lies.X > bank || lies.Y < float64(floor.Y)+0.7 || lies.Y > float64(origin.Y) {
+		t.Error("it lies at", lies.Sub(origin.Vec()))
+	}
+	y.wants("takes it up from the bank", slices.Contains(cellsToPickUpFrom(&y.Grid.View, lies), origin.Offset(6, 0, 0)), true)
 }
 
 func TestThrowsWhereItRemembers(t *testing.T) {

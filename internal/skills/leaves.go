@@ -247,6 +247,7 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 		d.notes = newDigNotes()
 		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: d.hands(b, trade), For: "to get out"}
 		query.WalkPrice, _ = price(b, view)
+		t.price = query.WalkPrice
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return d.wayOut(ctx, view, query) }).Result()
 		if found.Outcome == path.Found && len(found.Way) == 1 { // it is not caught
 			return here != start

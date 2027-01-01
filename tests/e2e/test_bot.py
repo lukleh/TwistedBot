@@ -206,6 +206,21 @@ def test_go_beside_lava_at_the_head(bot, arena, commander):
     assert arena.health() == 20
 
 
+def test_keeps_away_from_lava_beside_a_step_up(bot, arena, commander):
+    """It jumped up right beside some, drifted to the side in the air, and burned to death. There is room elsewhere."""
+    y = FLOOR
+    arena(f"fill ~-9 {y} 4 ~9 {y} 6 stone", f"setblock ~1 {y + 1} 4 lava strict", f"setblock ~-1 {y + 1} 4 lava strict")
+    arena.sign(0, y, 10, "waypoint", BASE, block="crimson_sign")
+    show(arena, bot, 0, y, 10)
+    commander.say(f"go {BASE}")
+    nearest, end = 9, time.monotonic() + 30
+    while arena.cell() != (0, y, 10):
+        x, _, z = arena.position()
+        nearest = min(nearest, max(min(abs(x - 1.5), abs(x + 0.5)), abs(z - 4.5)))  # from the middle of the lava
+        assert time.monotonic() < end, arena.position()
+    assert nearest > 1.5 and arena.health() == 20, nearest
+
+
 def test_go_down_from_ice(bot, arena, commander):
     """The lower block is the last one before the lava."""
     y = FLOOR
@@ -811,6 +826,59 @@ def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, nig
     while time.monotonic() < end:
         assert arena.position()[0] > arena.position("@e[tag=second,limit=1]")[0]
         time.sleep(0.1)
+
+
+def put_in_a_room(bot, arena):
+    """Of 5 by 5 blocks, with an open door to the north. It returns whether the door is closed now."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"fill ~-3 {y} -3 ~3 {y + 2} 3 stone hollow", f"fill ~-2 {y} -2 ~2 {y + 1} 2 air",
+          f"tp {BOT} ~0.5 {y} -1.5")
+    bot.teleports += 1
+    for half, dy in (("lower", 0), ("upper", 1)):
+        arena(f"setblock ~0 {y + dy} -3 oak_door[facing=north,half={half},open=true] strict")
+    return lambda: "Test passed" in arena(f"execute if block ~0 {y} -3 oak_door[open=false]")
+
+
+@pytest.mark.alone
+def test_shuts_its_door_on_a_creeper(bot, arena, commander, night):
+    """It had opened it to throw something out, and ran to the back of the room. The creeper came in and exploded."""
+    arena.sign(6, FLOOR, -9, "waypoint", BASE)
+    time.sleep(0.5)
+    is_closed = put_in_a_room(bot, arena)
+    time.sleep(1)
+    summon(arena, "creeper", 0.5, -5.9)
+    wait_until(is_closed, 3, "it shuts the door")
+    commander.say(f"go {BASE}")
+    end = time.monotonic() + 8
+    while time.monotonic() < end:  # with the creeper outside, or gone out of its mind, it waits
+        assert is_closed() and arena.health() == 20 and mobs_of(arena) == 1
+        time.sleep(0.2)
+    arena("kill @e[tag=mob]")
+    wait_until(lambda: arena.distance(6.5, -8.5) < 1.5, 30, "it comes out")
+    assert is_closed() and arena.health() == 20
+
+
+@pytest.mark.alone
+def test_does_not_let_a_creeper_in_to_help_the_commander(bot, arena, commander, night):
+    """It had opened the door to them with the creeper right behind it. Both mobs stand still, and so it stays
+    like that. Through the windows it sees the zombie."""
+    still = "PersistenceRequired:1b,NoAI:1b"
+    is_closed = put_in_a_room(bot, arena)
+    for x in (-2, 1):
+        arena(f"fill ~{x} {FLOOR + 1} -3 ~{x + 1} {FLOOR + 1} -3 glass")
+    arena(f"give {BOT} iron_sword", f"summon creeper ~0.5 {FLOOR} -5.5 {{{still},Tags:[mob,creeper]}}")
+    wait_until(is_closed, 3, "it shuts the door")
+    arena(f"tp {COMMANDER} ~-9.5 {FLOOR} -8.5", f"gamemode survival {COMMANDER}",
+          f"tp @e[tag=creeper] ~0.5 {FLOOR} -3.7", f"summon zombie ~-7.5 {FLOOR} -8.5 {{{still},Tags:[mob]}}")
+    try:
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            assert is_closed() and arena.health() == 20 and mobs_of(arena) == 2
+            time.sleep(0.2)
+        arena("kill @e[tag=creeper]")
+        wait_until(lambda: mobs_of(arena) == 0, 30, "it has come out and killed the zombie")
+    finally:
+        arena(f"gamemode creative {COMMANDER}")
 
 
 @pytest.mark.alone
@@ -1903,6 +1971,37 @@ def test_makes_room_in_a_full_chest(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_walks_around_what_it_has_thrown_into_a_pond(arena, commander, morning):
+    """It floats to the bank. The bot took all of it up again on its next way."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, _, _ = arena.position()
+        arena("kill @e[type=item]")
+        x = math.floor(x)
+        for z in -5, 3:  # to both sides of where it throws, and its way goes along them
+            arena(f"fill ~{x} {FLOOR - 1} {z} ~{x} {FLOOR - 1} {z + 2} water")
+        arena(f"give {BOT} diorite 448")
+        wait_until(lambda: bot.count("thrown away {") == 2, 60, "it throws the other stone away")
+        time.sleep(4)
+        for z in -14, 14:
+            arena(f"tp {COMMANDER} ~{x}.5 {FLOOR} {z}.5")
+            commander.say("follow")
+            wait_until(lambda z=z: arena.distance(x + 0.5, z + 0.5) < 4, 40, "it comes")
+        assert held(arena, "diorite") == 0
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-12 {FLOOR - 1} -12 ~12 {FLOOR - 1} 12 grass_block replace water")
+
+
+@pytest.mark.alone
 def test_makes_room_in_a_chest_with_all_kinds_of_stone(arena, commander, morning):
     """There is not too much of any of them, but together they leave no room for what is worth more."""
     bot = join(arena, options=())
@@ -1988,10 +2087,16 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 @pytest.mark.alone
 @pytest.mark.parametrize("place", ["meadow", "mine"])
-def test_makes_a_chest_where_it_works(arena, commander, morning, place):
+def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place):
     """Far from home. In a mine there is only a hole in the wall for the chest, and stone above it."""
     trifles = ["arrow", "feather", "leather", "bone", "egg", "string", "gunpowder", "flint"]
-    bot = join(arena, options=())
+    far = 110
+    if place == "mine":  # before the bot comes: it sees as far as this, and would remember that nothing is there
+        arena(f"forceload add ~{far - 10} ~-6 ~{far + 10} ~6")
+        time.sleep(1)
+        arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
+              f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
+    bot = join(arena, options=("--memory", str(tmp_path)))
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
@@ -2001,12 +2106,7 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, place):
         arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
         bot.wait_for("thrown away {", 60)
         time.sleep(4)
-        far, count = 110, bot.count("thrown away {")
-        if place == "mine":
-            arena(f"tp {BOT} ~{far}.5 {FLOOR + 9} ~.5")
-            time.sleep(1)
-            arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
-                  f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
+        count = bot.count("thrown away {")
         arena(f"give {BOT} chest", *(f"give {BOT} {name}" for name in trifles), f"tp {BOT} ~{far}.5 {FLOOR} ~.5")
         bot.wait_for("I have a new chest at", 60)
         x, y, z = map(int, re.search(r"I have a new chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
@@ -2020,8 +2120,12 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, place):
         assert bot.count("I have a new chest at") == 1
     finally:
         print(bot.log)
+        arena(f"tp {BOT} ~.5 {FLOOR} ~.5")  # the next one begins there
+        time.sleep(1)
         bot.stop()
-        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air")
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air",  # and what it has dug and left under the floor
+              f"fill ~100 {FLOOR - 3} ~-6 ~120 {FLOOR - 2} ~6 dirt",
+              f"fill ~100 {FLOOR - 1} ~-6 ~120 {FLOOR - 1} ~6 grass_block", "forceload remove ~100 ~-6 ~120 ~6")
 
 
 @pytest.mark.alone
