@@ -45,7 +45,14 @@ func TestWhatItEats(t *testing.T) {
 		{17, 10, []string{"cooked_beef", "bread"}, "bread"},             // wastes less
 		{6, 20, []string{"rotten_flesh"}, "rotten_flesh"},
 		{6, 20, []string{"rotten_flesh", "cookie"}, "cookie"},
-		{7, 1, []string{"rotten_flesh", "chicken"}, ""},
+		{7, 20, []string{"rotten_flesh", "chicken"}, ""},
+		{7, 16, []string{"rotten_flesh"}, ""}, // well enough to go on
+		{17, 15.5, []string{"rotten_flesh"}, "rotten_flesh"},
+		{18, 1, []string{"rotten_flesh"}, ""},
+		{12, 8, []string{"rotten_flesh", "chicken"}, "rotten_flesh"},
+		{12, 8, []string{"rotten_flesh", "cookie"}, "cookie"},
+		{12, 8, []string{"rotten_flesh", "spider_eye"}, "rotten_flesh"},
+		{12, 8, []string{"spider_eye"}, ""},
 		{0, 1, []string{"spider_eye", "poisonous_potato", "pufferfish", "suspicious_stew", "chorus_fruit", "golden_apple",
 			"enchanted_golden_apple", "honey_bottle", "salmon_bucket", "oak_log"}, ""},
 		{0, 1, nil, ""},
