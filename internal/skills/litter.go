@@ -14,6 +14,7 @@ import (
 const (
 	litterTicks  = 6000 // after which the server takes away what lies on the ground (ItemEntity.tick)
 	litterNear   = 2.0  // blocks; it does not land just where the bot expects it
+	litterWide   = 0.8  // blocks to each side; the stacks do not lie in one place, and the bot cuts corners
 	costOfLitter = 60.0 // ticks for each step; rather a way around, but never no way at all
 )
 
@@ -46,8 +47,10 @@ func isLitter(b *bot.Bot, at geom.Vec) bool {
 func cellsOfLitter(b *bot.Bot, view *grid.View) map[geom.Cell]bool {
 	cells := map[geom.Cell]bool{}
 	for _, one := range litterOf(b).here(b) {
-		for _, cell := range cellsToPickUpFrom(view, one.at) {
-			cells[cell] = true
+		for _, side := range []geom.Vec{{X: 1, Z: 1}, {X: 1, Z: -1}, {X: -1, Z: 1}, {X: -1, Z: -1}} {
+			for _, cell := range cellsToPickUpFrom(view, one.at.Offset(litterWide*side.X, 0, litterWide*side.Z)) {
+				cells[cell] = true
+			}
 		}
 	}
 	return cells
