@@ -79,26 +79,32 @@ func canStarve(b *bot.Bot) bool {
 
 // hunger is a need that does not move the bot.
 func hunger(b *bot.Bot) func(*bot.Job) {
+	if item := mealOf(b); item != "" {
+		return func(j *bot.Job) { eat(j, item, nil) }
+	}
+	return nil
+}
+
+// mealOf the bot is what it carries and should eat now, or "".
+func mealOf(b *bot.Bot) string {
 	if !canStarve(b) || !b.Status.IsKnown || b.Status.Food >= healsFrom {
-		return nil
+		return ""
 	}
 	var items []protocol.Stack
 	for _, slot := range b.Inventory.Occupied() {
 		items = append(items, b.Inventory.Slots[slot])
 	}
-	if item := chooseFood(&b.Status, items); item != "" {
-		return func(j *bot.Job) { eat(j, item) }
-	}
-	return nil
+	return chooseFood(&b.Status, items)
 }
 
 func Eat(item string) bot.Order {
 	return bot.Order{Skill: "eat", Args: map[string]any{"item_name": item}, Title: "eat " + item,
-		Run: func(j *bot.Job) { eat(j, item) }}
+		Run: func(j *bot.Job) { eat(j, item, nil) }}
 }
 
-// eat one. The server ends it, after the time that the item needs.
-func eat(j *bot.Job, item string) {
+// eat one. The server ends it, after the time that the item needs. The bot stops before that when isDisturbed says so,
+// which it is asked in every tick. It can be nil.
+func eat(j *bot.Job, item string, isDisturbed func() bool) {
 	defer j.Doing("eat %s", item)()
 	b := j.Bot
 	hold(j, item)
@@ -109,6 +115,10 @@ func eat(j *bot.Job, item string) {
 	before := b.Inventory.Counts()[item]
 	eatingLog.Msg("eat %s, food %d, health %g", item, b.Status.Food, b.Status.Health)
 	b.Game.UseItem(b.NextSequence(), b.Body.Yaw, b.Body.Pitch)
-	j.Until(func() bool { return b.Inventory.Counts()[item] < before },
+	isEaten := func() bool { return b.Inventory.Counts()[item] < before }
+	j.Until(func() bool { return isEaten() || isDisturbed != nil && isDisturbed() },
 		int(math.Round(how.Seconds*ticksOfASecond))+eatAnswerTicks, routine.Refused, "the server does not let me eat %s", item)
+	if !isEaten() {
+		b.Game.LetGo()
+	}
 }

@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"math"
+	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -112,6 +113,7 @@ type combat struct {
 	place     geom.Cell
 	lookAgain int // tick
 	hits      int
+	eatAgain  int    // tick at which it tries again to eat
 	shutAgain int    // tick at which it looks for a door again
 	leftOpen  string // why it has left one open
 
@@ -207,6 +209,12 @@ func (c *combat) watch(f foe) *acquaintance {
 		known.drawsSince = tick
 	}
 	return known
+}
+
+func (c *combat) watchAll(foes []foe) {
+	for _, f := range foes {
+		c.watch(f)
+	}
 }
 
 // ---- fight
@@ -367,6 +375,10 @@ func (c *combat) flee(foes []foe) {
 		c.isFlight, c.hits, c.lookAgain = true, c.d.hits, 0
 	}
 	c.planFlight(foes)
+	if (mealOf(b) != "" || healAlone(b) != nil) && c.isInCover(foes) { // or it goes on away from them
+		c.rest(foes)
+		return
+	}
 	if c.run != nil {
 		c.openDoor()
 	}
@@ -387,6 +399,49 @@ func (c *combat) flee(foes []foe) {
 	default:
 		c.noted.step = "run along the way"
 	}
+	c.tick(keys)
+}
+
+// isInCover is whether the bot is where its way ends, and nobody sees it there or is near.
+func (c *combat) isInCover(foes []foe) bool {
+	here := standsOn(c.j.Bot)
+	return c.run != nil && here.found && here.cell == c.run.way[len(c.run.way)-1] && c.isHidden(foes)
+}
+
+// isHidden is whether nobody can hit the bot soon. An arrow in the air comes from somebody who sees it.
+func (c *combat) isHidden(foes []foe) bool {
+	b := c.j.Bot
+	return len(c.d.arrows) == 0 && !slices.ContainsFunc(foes, func(f foe) bool {
+		return f.distance <= beginsToStep || sees(&b.Grid.View, b.Body.Eyes(), f.Position(), f.kind)
+	})
+}
+
+// rest in cover, for who is hungry or hurt. A step aside would show the bot to them again, and the flight would not end.
+// It eats when nobody has hit it for a while. To get well it closes itself in, but only after the flight.
+func (c *combat) rest(foes []foe) {
+	b := c.j.Bot
+	wasHit := slices.ContainsFunc(foes, func(f foe) bool { return c.d.of(f.Entity).hasHitUntil > b.Ticks })
+	if item := mealOf(b); item != "" && !wasHit && c.eatAgain <= b.Ticks {
+		failed := routine.Try(func() {
+			eat(c.j, item, func() bool {
+				foes := threats(b, 2, c.followers)
+				c.watchAll(foes)
+				return !c.isHidden(foes)
+			})
+		})
+		if failed != nil {
+			dangerLog.Msg("%s", failed.Detail)
+			c.eatAgain = b.Ticks + retryTicks
+		}
+		return
+	}
+	c.watchAll(foes)
+	keys, ok := c.run.keys(&b.Grid.View, &b.Body)
+	if !ok {
+		c.dropWay("it does not get to the end of the way")
+		c.lookAgain = 0
+	}
+	c.noted.step = "stand still in cover, nobody sees it"
 	c.tick(keys)
 }
 
