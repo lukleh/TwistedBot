@@ -309,12 +309,18 @@ func addGoals(p *plan.Planner[facts]) {
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
 	p.Goal("iron to take along", func(f facts) []plan.Way {
-		// The way down and the first diamonds wear out more than one iron pickaxe, and down there is little iron. Who is there
-		// goes on with what it has.
-		if there := f.below["diamond"]; !f.hasAllOfIron() || there.uses >= there.blocks || there.start < farDown {
+		// The way down and the first diamonds wear out more than one iron pickaxe, and down there is little iron. There it
+		// smelts what it has for the next one, while the old one still digs. It does not go up again for it.
+		there, iron := f.below["diamond"], plan.Have{Items: []string{"iron_ingot", "raw_iron"}, Count: ironForPickaxe, Stays: true}
+		if isThere := there.start < farDown; isThere && f.carries(iron.Items) >= iron.Count {
+			iron.Items = iron.Items[:1]
+		} else if isThere {
 			return isReached
 		}
-		return []plan.Way{{plan.Have{Items: []string{"iron_ingot"}, Count: ironForPickaxe, Stays: true}}}
+		if !f.hasAllOfIron() || there.uses >= there.blocks {
+			return isReached
+		}
+		return []plan.Way{{iron}}
 	})
 	for _, kind := range ofDiamonds {
 		p.Goal("diamond "+kind, func(f facts) []plan.Way {
@@ -450,11 +456,14 @@ func diggingWay(f facts, item string, count int) plan.Way {
 
 const lookBelowFor = "look under the ground for "
 
+// needsIron is whether the bot gets it only with a pickaxe of iron or better.
+func needsIron(item string) bool { return !slices.Contains(pickaxesFor(item), "stone") }
+
 // belowWay is to dig where the bot sees none, nil when that makes no sense now.
 func belowWay(f facts, item string, count int) plan.Way {
 	found, ok := f.below[item]
-	if !ok || f.isShortOfFood() || !slices.Contains(pickaxesFor(item), "stone") && !f.hasAllOfIron() {
-		return nil // what only iron gets lies deep, so it goes there in iron
+	if !ok || f.isShortOfFood() || needsIron(item) && !f.hasAllOfIron() {
+		return nil // such ore lies deep, so it goes there in iron
 	}
 	pickaxe := toolOf("pickaxe", pickaxesFor(item))
 	pickaxe.Stays = !found.needsNew

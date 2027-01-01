@@ -355,7 +355,8 @@ func (p *places) endLevel(b *bot.Bot, to geom.Cell, why string) {
 }
 
 // lookUnderGround digs until it has so many more, or has dug for long and found nothing. That is no failure: the bot knows
-// more of the rock now, and the planner says what comes next.
+// more of the rock now, and the planner says what comes next. Deep down also anything else that stops it on its way is none, such as
+// gravel or a broken pickaxe: for the time that the step is refused it would go up again, for other things.
 func lookUnderGround(item string, more int) bot.Order {
 	return bot.Order{Skill: "look under the ground", Title: fmt.Sprintf("look for %d %s under the ground", more, inWords(item)),
 		Run: func(j *bot.Job) {
@@ -366,7 +367,7 @@ func lookUnderGround(item string, more int) bot.Order {
 			failed := routine.Try(func() { collect(j, w, w.held(b)+more, from) })
 			// It is one way to look for it, so the other one, over the land, begins to wait anew.
 			livingOf(b).searchFor(b, "get more "+item).looked = b.Ticks
-			if failed != nil && !(failed.Reason == routine.NotFound && ground.vain > 0) {
+			if failed != nil && !(failed.Reason == routine.NotFound && ground.vain > 0) && !(needsIron(item) && ground.dug > 0) {
 				panic(failed)
 			}
 			if failed != nil {

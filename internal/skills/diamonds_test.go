@@ -102,7 +102,8 @@ func TestTakesIronForAnotherPickaxe(t *testing.T) {
 		want   string
 	}{
 		{"none with it", func(*life, *lookingBelow) {}, lookBelowFor + "raw_iron 3"},
-		{"in its bag, not smelted", func(l *life, _ *lookingBelow) { l.has["raw_iron"] = 3 }, "smelt at my furnace iron_ingot 3"},
+		{"in its bag, not smelted", func(l *life, _ *lookingBelow) { l.has["raw_iron"] = 3 }, lookForDiamonds + " 3"},
+		{"down there it smelts it", func(l *life, d *lookingBelow) { l.has["raw_iron"], d.start = 3, 0 }, "smelt at my furnace iron_ingot 3"},
 		{"it has some", func(l *life, _ *lookingBelow) { l.has["iron_ingot"] = 3 }, lookForDiamonds + " 3"},
 		{"its pickaxes last", func(_ *life, d *lookingBelow) { d.uses = 750 }, lookForDiamonds + " 3"},
 		{"it is down there", func(_ *life, d *lookingBelow) { d.start = 0 }, lookForDiamonds + " 3"}, // not up and down again
@@ -198,5 +199,22 @@ func TestKnowsWhetherItsPickaxesLast(t *testing.T) {
 	q.Inventory.Slots[bot.FirstRowSlot+1] = protocol.Stack{Item: protocol.ItemNamed("diamond_pickaxe"), Count: 1}
 	if all := factsOf(q.Bot).below["diamond"]; all.uses != 250+1561 || all.blocks > all.uses {
 		t.Error(all)
+	}
+}
+
+// Its pickaxe broke on the way, and for that the step was refused: then it went up 54 blocks for more iron and came back.
+func TestABrokenPickaxeIsNoReasonToGoUp(t *testing.T) {
+	q := inRock(t, asItIs, "iron_pickaxe")
+	q.EachTick(func() {
+		if slot, ok := q.Inventory.Find("iron_pickaxe"); ok && len(q.broken) >= 9 {
+			q.Inventory.Slots[slot] = protocol.Stack{}
+		}
+	})
+	q.wants(q.looksFor("diamond", 3, 20000), "")
+	if len(q.broken) != 9 {
+		t.Error(len(q.broken), q.levels())
+	}
+	if got := q.looksFor("diamond", 3, 2000).Detail; !strings.Contains(got, "no tool") {
+		t.Errorf("without any it has not even begun: %q", got)
 	}
 }

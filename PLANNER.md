@@ -28,7 +28,8 @@ A goal gets only what the goals before it do not need.
 - [ ] a chest at home for what it does not carry, a mine to come back to
 - [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there
 - [ ] a chest in it
-- [ ] diamond tools and armor
+- [~] diamond tools and armor, when it has all of iron: pickaxe, sword, boots, chestplate, helmet, leggings. It takes iron for
+      another pickaxe with it, makes each thing where it is as soon as it has the diamonds, and wears it
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
 - [ ] Nether, brewing, End
 - [ ] something to do when all is there: more of what is used up the fastest
@@ -42,7 +43,7 @@ A goal gets only what the goals before it do not need.
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
 - [x] smelt charcoal and iron
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
-- [ ] mine down to where ores are, instead of only those in sight
+- [x] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
 - [ ] cook meat
 - [ ] gather plants, seeds, sugar cane; plant and harvest
@@ -290,6 +291,10 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
       pickaxe before it goes down
 - [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
+
+- [x] diamonds are an ore like the others, only that the bot does not count on seeing one by chance. The most are at the bottom,
+      but there the caves are full of lava: a level tunnel comes to it once in 220 steps up to y -54, and once in 2000 above.
+      The 4 % more diamonds are not worth that, so the price of lava keeps the tunnels at y -53
 
 Known limits of the level tunnels: only in the overworld; no emeralds, which are only in mountains; the numbers leave out the
 few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some. It

@@ -76,6 +76,7 @@ type groundSource struct {
 
 	looks bool // with level tunnels for what it does not see, see levels.go
 	vain  int  // steps since the last ore
+	dug   int  // steps
 	level *level
 
 	useless map[standing]bool
@@ -781,6 +782,7 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 		}
 		panic(failed)
 	}
+	g.dug++
 	if len(now.steps) > 1 {
 		g.begun = &groundPlan{steps: now.steps[1:], isStairs: now.isStairs, isUp: now.isUp, isLevel: now.isLevel}
 	}
