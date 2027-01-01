@@ -23,7 +23,6 @@ type field struct {
 	attacks []int // who was hit
 	digs    int
 	bites   int
-	letsGo  int // of the button, before it has eaten
 	wakesUp int
 }
 
@@ -41,9 +40,6 @@ func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 			f.bites++
 		case "player_action":
 			f.digs++
-			if wire.NewReader(body).VarInt() == 6 {
-				f.letsGo++
-			}
 		case "use_item_on":
 			r := wire.NewReader(body)
 			r.VarInt()
@@ -619,68 +615,34 @@ func (f *field) seesIt(e *bot.Entity) bool {
 	return sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type])
 }
 
-// It stepped out of its cover and back. So the archer was in sight again every 3 seconds, and the flight went on for
-// minutes. Hungry or hurt it waits there.
+// It stepped out of its cover and back, from an arrow that could not hit it there or only to be further away. So the archer
+// was in sight again every 3 seconds, and the flight went on for minutes.
 func TestStandsStillInCover(t *testing.T) {
-	for why, c := range map[string]struct {
-		food int
-		has  string
-	}{"hungry": {10, "porkchop"}, "hurt": {20, "cobblestone"}} {
-		f, skeleton := inCover(t, c.food)
-		f.has(bot.FirstRowSlot, c.has)
-		f.Inventory.Slots[bot.FirstRowSlot].Count = blocksForHut
-		f.Jobs.Give(alone())
-		ticks := 0
-		for ; ticks < 100 && f.isBusy(); ticks++ {
-			if f.run(1); f.seesIt(skeleton) {
-				t.Fatal(why, "it stepped out to", f.Body.Position, "after", ticks)
-			}
+	f, skeleton := inCover(t, 20)
+	ticks := 0
+	for ; ticks < 100 && f.isBusy(); ticks++ {
+		if f.run(1); f.seesIt(skeleton) {
+			t.Fatal("it stepped out to", f.Body.Position, "after", ticks)
 		}
-		if ticks == 100 {
-			t.Error(why, "the flight has not ended")
-		}
+	}
+	if ticks == 100 {
+		t.Error("the flight has not ended")
 	}
 }
 
-func TestEatsInCover(t *testing.T) {
-	f, _ := inCover(t, 10)
+// While it runs, the archer may be just behind the corner. A bot that began a meal each time that it was out of sight was
+// shot more.
+func TestEatsInCoverAfterTheFlight(t *testing.T) {
+	f, skeleton := inCover(t, 10)
+	f.Need("hunger", true, hunger)
 	f.has(bot.FirstRowSlot, "porkchop")
-	f.run(30)
-	if !f.isBusy() || f.bites != 1 || f.letsGo > 0 {
-		t.Error("during the flight:", f.isBusy(), f.bites, f.letsGo)
-	}
-}
-
-func TestStopsEatingWhenSomebodyComes(t *testing.T) {
-	for what, disturbs := range map[string]func(f *field, skeleton *bot.Entity){
-		"in sight":    func(f *field, skeleton *bot.Entity) { f.put(skeleton, geom.Vec{X: -6.5, Y: 1, Z: 0.5}) },
-		"near":        func(f *field, skeleton *bot.Entity) { f.put(skeleton, geom.Vec{X: -1.5, Y: 1, Z: 5}) },
-		"another one": func(f *field, _ *bot.Entity) { f.mob(21, "zombie", -3.5, 0.5) },
-		"an arrow": func(f *field, _ *bot.Entity) {
-			f.Apply(protocol.AddEntity{Entity: 100, Type: gamedata.EntityIDs["arrow"], Position: geom.Vec{X: -20, Y: 2, Z: 0.5},
-				Velocity: geom.Vec{X: 1}})
-		},
-	} {
-		f, skeleton := inCover(t, 10)
-		f.has(bot.FirstRowSlot, "porkchop")
-		f.run(15)
-		if f.bites != 1 || f.letsGo > 0 {
-			t.Error("before:", f.bites, f.letsGo)
-		}
-		disturbs(f, skeleton)
-		if f.run(3); f.letsGo != 1 {
-			t.Error("goes on eating:", what)
+	for ticks := 0; f.isBusy(); ticks++ {
+		if f.run(1); f.bites > 0 || f.seesIt(skeleton) || ticks == 100 {
+			t.Fatal("during the flight:", f.bites, f.Body.Position, ticks)
 		}
 	}
-}
-
-// Who has just hit it may come after it.
-func TestDoesNotEatRightAfterABlow(t *testing.T) {
-	f, _ := inCover(t, 10)
-	f.has(bot.FirstRowSlot, "porkchop")
-	f.hitBy(20)
-	if f.run(30); f.bites > 0 {
-		t.Error("it eats")
+	if f.run(10); f.bites != 1 || f.seesIt(skeleton) {
+		t.Error("after it:", f.bites, f.Body.Position)
 	}
 }
 
