@@ -13,7 +13,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
-// recorded is what the bot in Python said about random ground; see testdata/make_steps.py.
+// recorded is what the bot in Python, which was before this one, said about random ground. Its steps were proven on the
+// official server. What has made the file is gone with it, so the cases cannot be made again.
 type recorded struct {
 	Blocks [][4]int
 	Start  [3]int
@@ -60,11 +61,7 @@ func fallsIntoADoor(space *path.Space, from, to geom.Cell) bool {
 }
 
 func TestStepsAreThoseOfThePythonBot(t *testing.T) {
-	name := "testdata/steps.json.gz"
-	if other := os.Getenv("STEPS"); other != "" { // a longer one
-		name = other
-	}
-	file, err := os.Open(name)
+	file, err := os.Open("testdata/steps.json.gz")
 	if err != nil {
 		t.Fatal(err)
 	}

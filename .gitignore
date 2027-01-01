@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
-dist/
+/bin/
 *_log.*.txt
 *_debug.*.jsonl.gz
 .DS_Store

@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/lukleh/TwistedBot/internal/data"
 	"github.com/lukleh/TwistedBot/internal/geom"
-	"github.com/lukleh/TwistedBot/twistedbot/data"
 )
 
 // Block of the registry. Its states are all the combinations of its properties.
