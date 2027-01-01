@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -84,6 +86,26 @@ func leavesTheGroundAtNight(b *bot.Bot, way []geom.Cell) bool {
 	view := &b.Grid.View
 	return isAlone(b) && isTimeToGoIn(b) && isUnderGround(view, feetOf(b)) &&
 		slices.ContainsFunc(way, func(cell geom.Cell) bool { return !isUnderGround(view, cell) })
+}
+
+// staysUnder is the same for a search, or nil when nothing keeps the bot from going out. Without it the bot chose five places in a
+// row to dig at, all of them across the open ground, went to none, and stood in its mine for the rest of the night.
+func (s *soil) staysUnder(start geom.Cell) (price func(from, to *path.Place) float64, forbids func(from, to *path.Place) string) {
+	if !s.isNight || !isUnderGround(s.View, start) {
+		return nil, nil
+	}
+	isUnder := map[geom.Cell]bool{}
+	return func(_, to *path.Place) float64 {
+		is, ok := isUnder[to.Cell]
+		if !ok {
+			is = isUnderGround(s.View, to.Cell)
+			isUnder[to.Cell] = is
+		}
+		if !is {
+			return math.Inf(1)
+		}
+		return 0
+	}, because("it is night, and this is under the open sky")
 }
 
 func canBuildRoom(b *bot.Bot) bool {
