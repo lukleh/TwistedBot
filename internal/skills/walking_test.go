@@ -484,3 +484,38 @@ func TestSinksAsLongAsItTakes(t *testing.T) {
 		}
 	}}, 400)
 }
+
+// In the user's world it ran, turned and jumped up beside lava that it knew, and the speed that it still had carried its side
+// into it. It gets slow before such a corner, and is as quick as ever where there is nothing harmful.
+func TestGetsSlowBeforeACornerWithLava(t *testing.T) {
+	t.Parallel()
+	for _, rise := range []int{0, 1} {
+		for run := range 6 {
+			took := map[string]int{}
+			for _, block := range []string{"lava", "fire", "cactus", "air"} {
+				world := testworld.New(3, "stone")
+				fill(world, -3, 1, -5, 12, 9, 5, "stone")
+				fill(world, 3, 2, 0, 8, 4, 0, "air") // it comes down one step, goes on for a block and turns
+				fill(world, 1, 1, 0, 2, 4, 0, "air")
+				fill(world, 0, 1+rise, 0, 0, 4, 0, "air")
+				corner := cellAt(1, 1+rise, -1)
+				fill(world, 1, corner.Y, -1, 1, 4, -1, "air")
+				fill(world, 0, corner.Y, -1, 0, corner.Y+1, -1, block)
+				g := start(t, world, cellAt(3+run, 2, 0))
+				g.Status.Food = 20
+				g.Jobs.Give(trip(corner))
+				for standsOn(g.Bot) != (spot{corner, true}) && took[block] < 400 {
+					took[block]++
+					if g.tick(); harmAt(&g.Grid.View, g.Body.Box(), true) > 0 {
+						t.Fatal("it touches", block, "at", g.Body.Position, "rise", rise, "run", run)
+					}
+				}
+				g.wantsAt(corner)
+			}
+			if most := took["air"] + 10; took["lava"] > most || took["fire"] > most || took["cactus"] > most {
+				t.Error("rise", rise, "run", run, "ticks", took)
+			}
+			t.Log("rise", rise, "run", run, "ticks", took)
+		}
+	}
+}

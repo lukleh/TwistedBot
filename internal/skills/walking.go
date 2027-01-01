@@ -38,6 +38,7 @@ const (
 	mostExtra       = 40 // blocks, and this many times the distance to the goal
 	extraPerBlock   = 3
 	mostFall        = 3
+	mostTurnTicks   = 40   // for two steps
 	mostUpTicks     = 20   // to walk up one block, also when the bot stands still before
 	mostWorked      = 8    // times in one trip
 	cellsToWorkIn   = 3000 // to look at for a way with digging, which is slow. Those of a day needed up to 800
@@ -642,6 +643,7 @@ type stride struct {
 	after    *geom.Cell // the next one, nil at the end
 	ahead    geom.Cell  // where the bot looks
 	sprints  bool
+	isTrial  bool // with a copy of the body, to see where its speed carries it
 }
 
 // mostTicks it may take. In water the bot sinks slowly.
@@ -696,7 +698,7 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 	if max(math.Abs(away.X), math.Abs(away.Z)) > mostPush {
 		return keys, false, false
 	}
-	stops := s.hasToStop(space, from, to)
+	stops := s.hasToStop(space, view, body, from, to)
 	if to.IsUnderAllOf(body.Box()) && to.Carries(body.Position.Y) &&
 		(!stops || away.Size() < 0.1 && math.Hypot(body.Velocity.X, body.Velocity.Z) < slow) {
 		return keys, true, true
@@ -789,7 +791,7 @@ func (s stride) direction(space *path.Space, view *grid.View, body *physics.Body
 }
 
 // hasToStop is whether the bot could miss the next cell when it arrives with speed.
-func (s stride) hasToStop(space *path.Space, from, to *path.Place) bool {
+func (s stride) hasToStop(space *path.Space, view *grid.View, body *physics.Body, from, to *path.Place) bool {
 	if to.CanHold {
 		return false
 	}
@@ -805,7 +807,33 @@ func (s stride) hasToStop(space *path.Space, from, to *path.Place) bool {
 	if (rises || turn != s.turn()) && space.IsDangerBehind(to, after) {
 		return true
 	}
-	return turn.X != 0 && turn.Z != 0 && rises
+	return turn.X != 0 && turn.Z != 0 && rises || turn != s.turn() && s.isCarriedIntoHarm(view, *body)
+}
+
+// isCarriedIntoHarm is whether the body touches something harmful, or falls deep, when it takes this step and the next one with
+// all its speed. It tries that with a copy: around a corner the speed carries it on as before, and in a jump it cannot hold.
+func (s stride) isCarriedIntoHarm(view *grid.View, body physics.Body) bool {
+	isHurt := func() bool { return harmAt(view, body.Box(), true) > 0 || harmOf(body.Ground(view), true) > 0 }
+	if s.isTrial || isHurt() { // or it would take its time in the fire
+		return false
+	}
+	lowest := body.Position.Y - mostFall - 1
+	s.isTrial = true
+	for range mostTurnTicks {
+		keys, isThere, ok := s.keys(view, &body)
+		switch {
+		case !ok || isThere && s.after == nil:
+			return false
+		case isThere:
+			s.from, s.to, s.after = s.to, *s.after, nil
+			continue
+		}
+		keys.Sprint = keys.Sprint && body.CanSprint(view, keys, healsFrom)
+		if body.Tick(view, keys); isHurt() || body.Position.Y < lowest {
+			return true
+		}
+	}
+	return false
 }
 
 // walksUp is whether the body gets there without a jump, by steps that are low enough each, as over stairs. It tries that
