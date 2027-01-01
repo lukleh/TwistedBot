@@ -23,6 +23,9 @@ const (
 	// hit the bot once, and in a corner they would all the time.
 	pushedBack, keptOff = 0.5, 0.2
 	arrowsThatHit       = 0.6 // of those who shoot at somebody who comes nearer from side to side
+	// Each blow pushes an archer away, and the bot has to go after it. In 147 blows on the server there were 24 ticks
+	// between two with an iron sword and 19 with the bare hand, 10 more than each needs by itself.
+	afterAnArcher = 10
 
 	wellHealth    = 10 // with less it does not begin what it may not win
 	reserveHealth = 6  // with which the bot wants to come out of a fight
@@ -148,7 +151,11 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 		if f.kind.explodes { // it does nothing to who keeps off
 			continue
 		}
-		time += math.Ceil(healthLeft(f)/arm.damage) * float64(max(arm.ticks, mobCooldown))
+		blow := max(arm.ticks, mobCooldown)
+		if f.kind.shoots {
+			blow += afterAnArcher
+		}
+		time += math.Ceil(healthLeft(f)/arm.damage) * float64(blow)
 		damage := afterArmour(b, f.kind.damage)
 		switch {
 		case f.kind.shoots:
