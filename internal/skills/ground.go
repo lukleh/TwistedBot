@@ -991,7 +991,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	}
 	if isNew {
 		if step.to.Y < step.from.Y && paysRoom(b, soil, step.to) {
-			digRoomToRun(j, step.to)
+			digRoomToRun(j, g.spares(b.Grid.At(step.to.Offset(0, roomToRun, 0))), step.to)
 		}
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
