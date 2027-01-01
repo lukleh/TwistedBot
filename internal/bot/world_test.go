@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"reflect"
@@ -513,5 +514,50 @@ func TestTour(t *testing.T) {
 	}
 	if _, _, ok := (&Tour{Group: "none"}).Next(s.Signs, s.Grid); ok {
 		t.Error("there is no such group")
+	}
+}
+
+// A fight in the user's world ended in the air. The bot came down on a ledge with the speed that it had, nobody pressed a key,
+// and it slid over the edge and fell 19 blocks. The first case has the numbers from its log.
+func TestComesToRestBeforeTheEdge(t *testing.T) {
+	const top = 13.0
+	for _, c := range []struct {
+		name, below, beside string
+		position, velocity  geom.Vec
+		falls, isFree       bool
+	}{
+		{name: "down on a ledge", position: geom.Vec{X: 0.64, Y: top + 0.305, Z: -0.081}, velocity: geom.Vec{X: -0.038, Y: -0.652, Z: -0.167}},
+		{name: "in the run", position: geom.Vec{X: 0.5, Y: top, Z: 0.1}, velocity: geom.Vec{Y: -0.0784, Z: -0.3}},
+		{name: "on ice", below: "ice", position: geom.Vec{X: 0.5, Y: top, Z: 0.3}, velocity: geom.Vec{Y: -0.0784, Z: -0.4}},
+		{name: "a cactus", beside: "cactus", position: geom.Vec{X: 0.5, Y: top, Z: 0.45}, velocity: geom.Vec{Y: -0.0784, Z: -0.12}},
+		{name: "not deep", beside: "air", position: geom.Vec{X: 0.5, Y: top, Z: 0.1}, velocity: geom.Vec{Y: -0.0784, Z: -0.3}, falls: true, isFree: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := withServer(t)
+			s.commanderLeaves()
+			s.stands()
+			ledge := geom.Cell{Y: int(top) - 1}
+			testworld.Fill(s.Grid, ledge.Offset(-1, 0, 0), ledge.Offset(1, 0, 3), cmp.Or(c.below, "stone"))
+			if c.beside != "" {
+				testworld.Fill(s.Grid, ledge.Offset(-1, -2, -3), ledge.Offset(1, -2, -1), "stone")
+				if c.beside == "cactus" {
+					testworld.Fill(s.Grid, ledge.Offset(-1, 0, -1), ledge.Offset(1, 0, -1), "sand")
+					testworld.Fill(s.Grid, ledge.Offset(-1, 1, -1), ledge.Offset(1, 1, -1), "cactus")
+				}
+			}
+			s.Body.Position, s.Body.Velocity, s.Body.OnGround = c.position, c.velocity, c.position.Y == top
+			for range 40 {
+				s.Tick()
+				if c.isFree && s.keys != (physics.Keys{}) {
+					t.Fatal("it needs no keys here:", s.keys)
+				}
+				if c.beside == "cactus" && s.Body.Position.Z-0.3 < 0 {
+					t.Fatal("it touches the cactus at", s.Body.Position)
+				}
+			}
+			if fell := s.Body.Position.Y < top; fell != c.falls || !s.Body.OnGround || s.keys.Sneak {
+				t.Error("at the end it is at", s.Body.Position, "with", s.keys)
+			}
+		})
 	}
 }

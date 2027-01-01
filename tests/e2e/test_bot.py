@@ -206,6 +206,34 @@ def test_go_beside_lava_at_the_head(bot, arena, commander):
     assert arena.health() == 20
 
 
+@pytest.mark.parametrize("run", [0, 2, 5])
+def test_gets_slow_before_a_corner_with_lava(bot, arena, commander, run):
+    """It ran, turned and jumped up, and its speed carried its side into the lava behind the corner. The only way there."""
+    y = FLOOR
+    wait_until(lambda: not is_burning(arena), 20, "the fire of the test before is out")  # it stays over a new login
+    arena(f"fill ~-3 {y} -4 ~12 {y + 6} 4 stone", f"fill ~3 {y + 1} 0 ~9 {y + 3} 0 air", f"fill ~1 {y} 0 ~2 {y + 3} 0 air",
+          f"fill ~0 {y + 1} 0 ~0 {y + 3} 0 air", f"fill ~1 {y + 1} -1 ~1 {y + 3} -1 air",
+          f"tp {BOT} ~{3 + run}.5 {y + 1} 0.5")
+    bot.teleports += 1
+    arena.sign(1, y + 1, -1, "waypoint", BASE, block="crimson_sign")
+    arena(f"setblock ~0 {y + 1} -1 lava strict", f"setblock ~0 {y + 2} -1 lava strict")  # last, or it flows
+    time.sleep(1)
+    go(arena, commander, 1, y + 1, -1)
+    time.sleep(1)
+    assert arena.health() == 20 and not is_burning(arena)
+
+
+def test_gets_down_from_the_tip_of_a_dripstone(bot, arena, commander):
+    """It stood there until somebody attacked it, for no search found a way from a block that hurts."""
+    y = FLOOR
+    arena(f"setblock ~0 {y} 0 pointed_dripstone[thickness=tip,vertical_direction=up]", f"tp {BOT} ~0.5 {y + 0.7} 0.5")
+    bot.teleports += 1
+    arena.sign(0, y, 6, "waypoint", BASE)
+    time.sleep(1)
+    assert y + 0.6 < arena.position()[1] < y + 0.8
+    go(arena, commander, 0, y, 6)
+
+
 def test_keeps_away_from_lava_beside_a_step_up(bot, arena, commander):
     """It jumped up right beside some, drifted to the side in the air, and burned to death. There is room elsewhere."""
     y = FLOOR
@@ -373,6 +401,20 @@ def test_pushed_by_explosion_and_current(bot, arena):
     before = arena.position()
     wait_until(lambda: abs(arena.position()[0] - before[0]) > 0.3, what="the explosion throws the bot")
     time.sleep(2)
+
+
+@pytest.mark.parametrize("x", [-2.3, -1.7])
+def test_does_not_slide_over_an_edge_after_a_landing(bot, arena, commander, x):
+    """Something throws it, it lands just before the edge, and nobody steers. Its speed carried it over, 10 blocks deep."""
+    y = FLOOR + 10
+    arena("gamerule tnt_explodes true", f"fill ~-4 {y - 1} -2 ~4 {y - 1} 2 bedrock", f"effect give {BOT} resistance 10 4",
+          f"tp {BOT} ~{x} {y} 0.5")
+    bot.teleports += 1
+    time.sleep(0.8)
+    arena(f"summon tnt ~{x + 2} {y + 0.5} 0.5 {{fuse:1}}")
+    wait_until(lambda: arena.position()[0] < x - 1, what="the explosion throws the bot")
+    time.sleep(2)
+    assert arena.position()[1] == y
 
 
 # ---- groups of signs
