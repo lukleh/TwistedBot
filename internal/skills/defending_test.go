@@ -26,6 +26,8 @@ type field struct {
 	wakesUp int
 
 	holdsShield bool
+	drawnFor    int   // ticks since it has drawn its bow, 0 when it is not
+	looses      []int // the arrows of the last ticks: how long the bow was drawn
 }
 
 func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone"), geom.Cell{Y: 1}) }
@@ -33,20 +35,36 @@ func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone")
 func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 	f := &field{game: start(t, world, cell)}
 	Safety(f.Bot)
+	f.ID = 1 // an arrow says who has shot it
 	f.Status.GameMode, f.Status.IsKnown, f.Status.Health, f.Status.Food = bot.Survival, true, 20, 20
 	f.Game = protocol.NewGame(func(name string, body []byte) {
 		switch name {
 		case "attack":
 			f.attacks = append(f.attacks, wire.NewReader(body).VarInt())
 		case "use_item":
-			if protocol.Hand(wire.NewReader(body).VarInt()) == protocol.OffHand {
+			held := f.Inventory.Held()
+			switch {
+			case protocol.Hand(wire.NewReader(body).VarInt()) == protocol.OffHand:
+				if f.drawnFor > 0 {
+					t.Error("it raises its shield and its bow is drawn")
+				}
 				f.holdsShield = f.Inventory.Slots[bot.OffhandSlot].Name() == aShield
-			} else {
+			case !held.IsEmpty() && held.Name() == aBow:
+				if f.holdsShield {
+					t.Error("it draws its bow and its shield is up")
+				}
+				f.drawnFor = 1
+			default:
 				f.bites++
 			}
+		case "set_carried_item": // that stops the draw
+			f.drawnFor = 0
 		case "player_action":
 			if wire.NewReader(body).VarInt() == 6 { // it lets go
-				f.holdsShield = false
+				if f.drawnFor > 0 {
+					f.looses = append(f.looses, f.drawnFor-1)
+				}
+				f.holdsShield, f.drawnFor = false, 0
 			} else {
 				f.digs++
 			}

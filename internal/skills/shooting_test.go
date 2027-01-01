@@ -1,0 +1,343 @@
+package skills
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+)
+
+// shootout is the same as shieldFights, for a bot with or without a bow, and with a player whom it has to protect or without.
+type shootout struct {
+	names                []string
+	isTunnel, hasShield  bool
+	hasPlayer            bool
+	shot, hasHit, others int
+	playerLost           float64
+	playerHurt           int
+	tally
+}
+
+func (s *shootout) run(t *testing.T, count int, hasBow bool) *shootout {
+	out := *s
+	for seed := range count {
+		a := newRing(t, uint64(seed), s.hasShield, s.isTunnel, s.names...)
+		a.late, a.wasAt = true, a.Body.Position
+		if hasBow {
+			a.has(bot.FirstRowSlot+1, aBow)
+			a.arrowsAtFirst = 32
+			a.Inventory.Slots[20] = protocol.Stack{Item: protocol.ItemNamed(anArrow), Count: 32}
+		}
+		if s.hasPlayer {
+			a.player = a.boss(0.5+2*float64(seed%3), 2.5)
+			a.Commander.Name = "Boss"
+			a.others = append(a.others, a.player)
+		}
+		for a.tick < longestFight && len(a.mobs) > 0 && a.lost < lifeOfBot {
+			a.step()
+		}
+		out.fights++
+		out.lost += min(a.lost, lifeOfBot)
+		out.hits, out.blocked = out.hits+a.hits, out.blocked+a.blocked
+		out.shot, out.hasHit, out.others = out.shot+a.shot, out.hasHit+a.hasHit, out.others+a.hitOthers
+		out.playerLost += min(20, a.playerLost)
+		if a.playerLost > 0 {
+			out.playerHurt++
+		}
+		if a.lost >= lifeOfBot {
+			out.deaths++
+		} else if len(a.mobs) == 0 {
+			out.won++
+			out.ticks += float64(a.tick)
+		}
+	}
+	return &out
+}
+
+func (s *shootout) String() string {
+	n := float64(s.fights)
+	text := fmt.Sprintf("%3d deaths, %3d won, %5.2f lost, %4.2f hits, %4.0f ticks, %4.1f shot, %4.2f of them hit, %d others",
+		s.deaths, s.won, s.lost/n, float64(s.hits)/n, s.ticks/math.Max(1, float64(s.won)), float64(s.shot)/n, float64(s.hasHit)/math.Max(1, float64(s.shot)), s.others)
+	if s.hasPlayer {
+		text += fmt.Sprintf(", the player hurt in %d, %.2f lost", s.playerHurt, s.playerLost/n)
+	}
+	return text
+}
+
+var shootouts = func() (all []shootout) {
+	for _, c := range fightsToTry {
+		all = append(all, shootout{names: c.names, isTunnel: c.isTunnel}, shootout{names: c.names, isTunnel: c.isTunnel, hasShield: true})
+	}
+	for _, names := range [][]string{{"zombie"}, {"skeleton"}, {"creeper"}, {"creeper", "creeper"}, {"zombie", "zombie", "zombie"}, {"zombie", "skeleton", "creeper"}} {
+		all = append(all, shootout{names: names, hasShield: true, hasPlayer: true})
+	}
+	return all
+}()
+
+// With a bow it loses no more than without, and the archers and the zombies are dead sooner. Part by hand, to measure a change on
+// several cores.
+func TestBowInFights(t *testing.T) {
+	part, parts := 0, 1
+	fmt.Sscanf(os.Getenv("TWISTEDBOT_PART"), "%d/%d", &part, &parts)
+	var without, with shootout // all together: a single kind of fight has too much chance in it
+	for i, s := range shootouts {
+		if i%parts != part {
+			continue
+		}
+		before, after := s.run(t, worldsOfFights(), false), s.run(t, worldsOfFights(), true)
+		t.Logf("%v tunnel %v shield %v player %v\n  without %v\n  with    %v", s.names, s.isTunnel, s.hasShield, s.hasPlayer, before, after)
+		for sum, one := range map[*shootout]*shootout{&without: before, &with: after} {
+			sum.fights, sum.lost, sum.deaths, sum.won = sum.fights+one.fights, sum.lost+one.lost, sum.deaths+one.deaths, sum.won+one.won
+			sum.ticks, sum.playerLost = sum.ticks+one.ticks, sum.playerLost+one.playerLost
+			sum.shot, sum.hasHit, sum.others = sum.shot+one.shot, sum.hasHit+one.hasHit, sum.others+one.others
+		}
+	}
+	t.Logf("all\n  without %v\n  with    %v", &without, &with)
+	switch {
+	case with.shot < with.fights, float64(with.hasHit) < 0.9*float64(with.shot):
+		t.Errorf("%d arrows in %d fights, and %d have hit", with.shot, with.fights, with.hasHit)
+	case with.others > 0:
+		t.Errorf("%d arrows have hit the player", with.others)
+	case with.lost > without.lost, with.deaths > without.deaths+with.fights/100, with.playerLost > 1.05*without.playerLost:
+		t.Errorf("the bow does harm: the bot loses %.0f, and %.0f without; the player %.0f and %.0f", with.lost, without.lost, with.playerLost, without.playerLost)
+	case with.won < without.won-with.fights/50:
+		t.Errorf("it kills them in %d fights, and in %d without a bow", with.won, without.won)
+	}
+}
+
+// ---- the arrow
+
+// The angles are those of the recorded path, for a point so much higher than the eyes, so far away.
+func TestAimsLikeTheRecordedPath(t *testing.T) {
+	for _, c := range []struct{ up, far, pitch, ticks float64 }{{-5, 5, -43.9, 3}, {-5, 15, -16.1, 6}, {-5, 30, -4.7, 11},
+		{-0.62, 5, -5.6, 2}, {-0.62, 10, -1.8, 4}, {-0.62, 20, 1.4, 7}, {-0.62, 30, 3.6, 11}, {5, 10, 28.3, 4}, {5, 30, 14.4, 11},
+		{10, 10, 46.6, 5}, {10, 20, 29.8, 8}} {
+		from := geom.Vec{Y: -belowTheEyes}
+		look, ticks, ok := aimFrom(from, geom.Vec{}, geom.Vec{X: c.far, Y: c.up}, geom.Vec{})
+		if pitch := math.Atan2(look.Y, look.X) * 180 / math.Pi; !ok || math.Abs(pitch-c.pitch) > 0.15 || math.Ceil(ticks) != c.ticks {
+			t.Errorf("%v: pitch %.2f, %.1f ticks, ok %v", c, pitch, ticks, ok)
+		}
+	}
+	if _, _, ok := aimFrom(geom.Vec{}, geom.Vec{}, geom.Vec{X: 200}, geom.Vec{}); ok {
+		t.Error("it aims at something that no arrow reaches")
+	}
+}
+
+// One that walks gets the arrow where it is then, also when the bot walks too.
+func TestLeadsATargetThatWalks(t *testing.T) {
+	at, walks, moves := geom.Vec{X: 15, Y: -0.5}, geom.Vec{Z: 0.15}, geom.Vec{X: 0.05, Z: -0.04}
+	look, ticks, ok := aimFrom(geom.Vec{}, moves, at, walks)
+	a := arrow{velocity: look.Normalized().Mul(shotSpeed).Add(moves)}
+	for range int(ticks) {
+		a = a.next()
+	}
+	end := a.at.Add(a.velocity.Mul(ticks - math.Floor(ticks)))
+	if want := at.Add(walks.Mul(ticks)); !ok || end.Distance(want) > 0.05 {
+		t.Errorf("the arrow is at %v after %.1f ticks, and the mob at %v", end, ticks, want)
+	}
+}
+
+// ---- when it shoots
+
+// archer is a bot with a sword, a bow and arrows.
+func archer(t *testing.T) *field {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	f.has(bot.FirstRowSlot+1, aBow)
+	f.Inventory.Slots[20] = protocol.Stack{Item: protocol.ItemNamed(anArrow), Count: 16}
+	return f
+}
+
+// looseIn so many ticks: how long the bow was drawn for each arrow.
+func (f *field) looseIn(ticks int) []int {
+	for range ticks {
+		if f.run(1); f.drawnFor > 0 {
+			f.drawnFor++
+			f.Status.Data["living_entity_flags"] = usesItem
+		} else {
+			f.Status.Data["living_entity_flags"] = 0
+		}
+	}
+	return f.looses
+}
+
+func TestShootsWithAFullDraw(t *testing.T) {
+	f := archer(t)
+	f.mob(2, "zombie", 11.5, 0.5)
+	if got := f.looseIn(70); len(got) < 3 || slices.Min(got) < fullDraw || slices.Max(got) > fullDraw+3 {
+		t.Error("the bow was drawn for so many ticks:", got)
+	}
+}
+
+// Without arrows, or without a bow, everything is as it was: who is so far away is no danger yet.
+func TestDoesNothingWithoutArrows(t *testing.T) {
+	for _, slot := range []int{20, bot.FirstRowSlot + 1} {
+		f := archer(t)
+		f.Inventory.Slots[slot] = protocol.Stack{}
+		f.mob(2, "zombie", 11.5, 0.5)
+		if f.isBusy() {
+			t.Error("a zombie far away is a danger, without what is in", slot)
+		}
+		f.mob(3, "skeleton", 8.5, 0.5)
+		if f.looseIn(40); f.drawnFor > 0 || len(f.looses) > 0 || f.Inventory.Held().Name() == aBow {
+			t.Error("it takes its bow, without what is in", slot)
+		}
+	}
+}
+
+// Who must not be hit, on the way, behind the target, or beside it. The pig and the wolf that nobody has hit too.
+func TestDoesNotShootAtOthers(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		x, z float64
+		may  bool
+	}{{"", 0, 0, true}, {"pig", 5.5, 0.5, false}, {"pig", 15.5, 0.5, false}, {"pig", 5.5, 1.2, false}, {"pig", 5.5, 4.5, true}, {"pig", -4.5, 0.5, true},
+		{"wolf", 5.5, 0.5, false}, {"enderman", 15.5, 0.5, false}, {"item_frame", 14.5, 0.5, false}, {"zombie", 14.5, 0.5, true},
+		{"boss", 5.5, 0.5, false}, {"boss", 16.5, 0.5, false}, {"boss", 5.5, 5.5, true}} {
+		f := archer(t)
+		e := f.mob(2, "creeper", 10.5, 0.5)
+		switch c.name {
+		case "":
+		case "boss":
+			f.boss(c.x, c.z)
+		default:
+			f.mob(3, c.name, c.x, c.z)
+		}
+		co := newCombat(&bot.Job{Bot: f.Bot}, "test")
+		co.wasAt = f.Body.Position
+		target := foe{Entity: e, kind: mobKinds[e.Type], distance: 10}
+		if got := co.findShot(target, []foe{target}) != nil; got != c.may {
+			t.Errorf("%s at %v %v: it can shoot: %v", c.name, c.x, c.z, got)
+		}
+	}
+}
+
+func TestDoesNotShootThroughAWall(t *testing.T) {
+	for height, may := range map[int]bool{0: true, 1: true, 2: false} {
+		f := archer(t)
+		if height > 0 {
+			testworld.Fill(f.Grid, geom.Cell{X: 5, Y: 1, Z: -3}, geom.Cell{X: 5, Y: height, Z: 3}, "stone")
+		}
+		e := f.mob(2, "creeper", 10.5, 0.5)
+		c := newCombat(&bot.Job{Bot: f.Bot}, "test")
+		c.wasAt = f.Body.Position
+		target := foe{Entity: e, kind: mobKinds[e.Type], distance: 10}
+		if got := c.findShot(target, []foe{target}) != nil; got != may {
+			t.Errorf("a wall of %d: it can shoot: %v", height, got)
+		}
+	}
+}
+
+// It sees a creeper far away under a beam, and the arrow would fly into that.
+func TestDoesNotShootIntoABeam(t *testing.T) {
+	for _, hasBeam := range []bool{false, true} {
+		f := archer(t)
+		if hasBeam {
+			testworld.Fill(f.Grid, geom.Cell{X: 17, Y: 2, Z: -3}, geom.Cell{X: 17, Y: 2, Z: 3}, "stone_slab[type=top]")
+		}
+		e := f.mob(2, "creeper", 28.5, 0.5)
+		c := newCombat(&bot.Job{Bot: f.Bot}, "test")
+		c.wasAt = f.Body.Position
+		if got := c.shotAt(foe{Entity: e, kind: mobKinds[e.Type], distance: 28}) != nil; got == hasBeam {
+			t.Errorf("a beam %v: it can shoot: %v", hasBeam, got)
+		}
+	}
+}
+
+// It holds the arrow back when somebody comes into its line just then, and shoots when they are gone.
+func TestLooksAgainBeforeItShoots(t *testing.T) {
+	f := archer(t)
+	f.mob(2, "zombie", 11.5, 0.5)
+	f.looseIn(fullDraw - 2)
+	pig := f.mob(3, "pig", 5.5, 0.5)
+	if got := f.looseIn(6); len(got) > 0 {
+		t.Fatal("it shoots at the pig:", got)
+	}
+	f.put(pig, geom.Vec{X: 5.5, Y: 1, Z: 8.5})
+	if got := f.looseIn(4); len(got) != 1 {
+		t.Error("the line is free, and it has shot", got)
+	}
+}
+
+// What gets near while it draws gets the sword.
+func TestTakesItsSwordWhenSomebodyIsNear(t *testing.T) {
+	f := archer(t)
+	e := f.mob(2, "zombie", 9.5, 0.5)
+	if f.looseIn(5); f.drawnFor == 0 {
+		t.Fatal("it does not draw its bow")
+	}
+	f.put(e, f.Body.Position.Offset(2.2, 0, 0))
+	if f.looseIn(2); f.drawnFor > 0 || f.Inventory.Held().Name() != "iron_sword" {
+		t.Error("the bow is drawn and a zombie stands before the bot")
+	}
+	if f.looseIn(25); len(f.attacks) == 0 || len(f.looses) > 0 {
+		t.Error("it has hit", len(f.attacks), "times, and shot", f.looses)
+	}
+}
+
+// An archer on a pillar, to whom there is no way.
+func TestShootsAtWhatItCannotReach(t *testing.T) {
+	f := archer(t)
+	testworld.Fill(f.Grid, geom.Cell{X: 8, Y: 1}, geom.Cell{X: 8, Y: 5}, "stone")
+	f.mobAt(2, "skeleton", geom.Vec{X: 8.5, Y: 6, Z: 0.5})
+	if got := f.looseIn(80); len(got) < 2 {
+		t.Error("the shots at a skeleton on a pillar:", got)
+	}
+}
+
+// ---- its arrows
+
+func (f *field) arrowAt(id, by int, x float64) {
+	f.Apply(protocol.AddEntity{Entity: id, Type: gamedata.EntityIDs[anArrow], Position: geom.Vec{X: x, Y: 1, Z: 0.5}, Extra: by})
+}
+
+// It picks up its own ones, and those of a skeleton cannot be taken. Only near ones, and only when nobody is a danger.
+func TestPicksUpItsArrows(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		by    int
+		x     float64
+		foe   string
+		takes bool
+	}{{"its own", 1, 5.5, "", true}, {"of a skeleton", 9, 5.5, "", false}, {"far away", 1, 14.5, "", false}, {"in a fight", 1, 5.5, "zombie", false}} {
+		f := archer(t)
+		f.arrowAt(40, c.by, c.x)
+		if spoilsOf(f.Bot) != nil {
+			t.Error(c.name, "- it goes there and the arrow still flies")
+		}
+		if c.by == 1 && len(dangersOf(f.Bot).arrows) > 0 {
+			t.Error(c.name, "- it is afraid of it")
+		}
+		f.Ticks += arrowHasLanded + 1
+		if c.foe != "" {
+			f.mob(2, c.foe, 9.5, 0.5)
+		}
+		if got := spoilsOf(f.Bot) != nil; got != c.takes {
+			t.Error(c.name, "- it picks it up:", got)
+		}
+	}
+}
+
+// The bow lies in the bag: then it comes into the row, and not into the place of the sword.
+func TestTakesItsBowIntoTheRow(t *testing.T) {
+	f := archer(t)
+	f.Inventory.Slots[bot.FirstRowSlot+1] = protocol.Stack{}
+	f.has(15, aBow)
+	for row := bot.FirstRowSlot + 1; row < bot.OffhandSlot; row++ {
+		f.has(row, "dirt")
+	}
+	if slot, row, ok := bowToRow(f.Bot); !ok || slot != 15 || row != 1 {
+		t.Error("from", slot, "to", row, ok)
+	}
+	f.has(bot.FirstRowSlot+3, aBow)
+	if bowAtHand(f.Bot) != nil {
+		t.Error("it has one in the row and wants another one there")
+	}
+}

@@ -138,11 +138,12 @@ type acquaintance struct {
 	flightsUntil       int
 	at                 geom.Vec
 	shutOutBy          geom.Cell
-	staysWithCommander bool // a creeper, whatever the bot does
-	drawsSince         int  // tick; the bow
-	stillSince         int  // tick
-	seenUntil          int  // as a danger, and a little longer
-	swelling           int  // ticks that a creeper has swollen, as far as the bot has seen it
+	staysWithCommander bool     // a creeper, whatever the bot does
+	drawsSince         int      // tick; the bow
+	stillSince         int      // tick
+	goes               geom.Vec // blocks in a tick, as it has gone last
+	seenUntil          int      // as a danger, and a little longer
+	swelling           int      // ticks that a creeper has swollen, as far as the bot has seen it
 }
 
 // dangers is what the bot remembers of them, by the number of the entity. It ends with the entity.
@@ -155,6 +156,10 @@ type dangers struct {
 	killed   int
 	lastBlow int // tick
 	held     string
+
+	shots       int
+	ownArrows   map[int]int // by the number, the tick in which the bot has shot it
+	spoilsUntil int         // tick; what lies around comes from a fight
 }
 
 func dangersOf(b *bot.Bot) *dangers { return bot.State[dangers](b) }
@@ -183,23 +188,32 @@ func (d *dangers) about(e *bot.Entity) *acquaintance {
 // watchDangers keeps up what the bot remembers.
 func watchDangers(b *bot.Bot) {
 	d := dangersOf(b)
-	bot.On(b, func(bot.NewSurroundings) { d.known, d.arrows = nil, nil })
+	bot.On(b, func(bot.NewSurroundings) { d.known, d.arrows, d.ownArrows = nil, nil, nil })
 	bot.On(b, func(e protocol.RemoveEntities) {
 		for _, id := range e.Entities {
 			delete(d.known, id)
+			delete(d.ownArrows, id)
 		}
 		forgetAtDoors(b, e.Entities)
 		d.arrows = slices.DeleteFunc(d.arrows, func(a arrow) bool { return slices.Contains(e.Entities, a.id) })
 	})
 	bot.On(b, func(e protocol.AddEntity) {
 		delete(d.known, e.Entity)
-		if name := gamedata.Entities[e.Type]; name == "arrow" || name == "spectral_arrow" {
+		switch name := gamedata.Entities[e.Type]; {
+		case name != "arrow" && name != "spectral_arrow":
+		case e.Extra == b.ID: // who has shot it [AbstractArrow.getAddEntityPacket]
+			if d.ownArrows == nil {
+				d.ownArrows = map[int]int{}
+			}
+			d.ownArrows[e.Entity] = b.Ticks
+		default:
 			d.arrows = append(d.arrows, arrow{id: e.Entity, at: e.Position, velocity: e.Velocity})
 		}
 	})
 	bot.On(b, func(e protocol.SetEntityData) {
 		if o := b.Entities.Get(e.Entity); o != nil && isDying(o) && d.about(o).isAngryUntil > b.Ticks {
 			d.killed++
+			d.spoilsUntil = b.Ticks + spoilsTicks
 			d.of(o).isAngryUntil = 0 // more about the same one can come
 		}
 	})
@@ -306,6 +320,9 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		notice = max(notice, shotFrom)
 	} else if hasHit {
 		notice = max(notice, hitFrom)
+	}
+	if distance > notice+extra && distance <= shootsFrom+extra && (kind.canFight || kind.explodes) && canShoot(b) {
+		notice = shootsFrom
 	}
 	switch {
 	case distance > notice+extra:

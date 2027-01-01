@@ -33,20 +33,35 @@ type ring struct {
 	lost      float64
 	blocked   int
 	hits      int
+
+	own       []arrow // of the bot
+	shot      int
+	hasHit    int
+	hitOthers int
+	others    []*bot.Entity // whom it must not hit
+	late      bool          // the bot hears of a place every third tick, as from a server
+	wasAt     geom.Vec
+
+	arrowsAtFirst int
+	player        *bot.Entity // for whom they go first, or nil
+	playerLost    float64
 }
 
 // fighter is one of the monsters.
 type fighter struct {
 	*bot.Entity
-	kind    *mobKind
-	health  float64
-	thrown  geom.Vec
-	hitAt   int
-	waits   int // ticks until it can hit or draw its bow
-	draws   int // ticks
-	swell   int
-	isSwell bool
-	side    float64 // to which an archer walks
+	at             geom.Vec
+	kind           *mobKind
+	health         float64
+	thrown         geom.Vec
+	hitAt          int
+	waits          int // ticks until it can hit or draw its bow
+	draws          int // ticks
+	swell          int
+	isSwell        bool
+	side           float64 // to which an archer walks
+	wasAfterPlayer bool
+	isAngry        bool // the bot has hit it, and it leaves the player alone
 }
 
 const (
@@ -78,7 +93,7 @@ func newRing(t *testing.T, seed uint64, hasShield, isTunnel bool, names ...strin
 			angle, far := a.random.Float64()*2*math.Pi, 5+a.random.Float64()*7
 			at := geom.Vec{X: 0.5 + far*math.Cos(angle), Y: 1, Z: 0.5 + far*math.Sin(angle)}
 			if kind := mobKinds[gamedata.EntityIDs[name]]; a.Grid.IsFree(geom.BodyBox(at, kind.height, kind.width/2)) {
-				a.mobs = append(a.mobs, &fighter{Entity: a.mobAt(20+i, name, at), kind: kind, health: kind.health, hitAt: -20,
+				a.mobs = append(a.mobs, &fighter{Entity: a.mobAt(20+i, name, at), at: at, kind: kind, health: kind.health, hitAt: -20,
 					waits: a.random.IntN(20), side: float64(2*a.random.IntN(2) - 1)})
 				break
 			}
@@ -114,8 +129,11 @@ func (a *ring) step() {
 	sprints := a.Body.IsSprinting
 	a.yaw = a.Body.Yaw
 	wasUp := a.holdsShield
+	eyes, looks, moves := a.Body.Eyes(), geom.Direction(a.yaw, a.Body.Pitch), a.Body.Position.Sub(a.wasAt)
+	a.wasAt = a.Body.Position
 	a.run(1)
 	a.tick++
+	a.shoots(eyes, looks, moves)
 	if wasUp && a.holdsShield {
 		a.raisedFor++
 	} else {
@@ -124,6 +142,8 @@ func (a *ring) step() {
 	a.Status.Data["living_entity_flags"] = 0
 	if a.holdsShield {
 		a.Status.Data["living_entity_flags"] = 3
+	} else if a.drawnFor > 0 {
+		a.Status.Data["living_entity_flags"] = usesItem
 	}
 	for _, id := range a.attacks[attacks:] {
 		i := slices.IndexFunc(a.mobs, func(m *fighter) bool { return m.ID == id })
@@ -137,17 +157,13 @@ func (a *ring) step() {
 		if a.tick-m.hitAt < mobCooldown {
 			continue
 		}
-		m.health -= 6 * (0.2 + 0.8*strength*strength)
 		m.hitAt = a.tick
-		away := m.Position().Sub(a.Body.Position)
+		away := m.at.Sub(a.Body.Position)
 		m.thrown = geom.Vec{X: away.X, Z: away.Z}.Normalized().Mul(0.25)
 		if sprints && strength > 0.9 {
 			m.thrown = m.thrown.Mul(1.8)
 		}
-		if m.health <= 0 {
-			a.Apply(protocol.RemoveEntities{Entities: []int{m.ID}})
-			a.mobs = slices.Delete(a.mobs, i, i+1)
-		}
+		a.damages(m, 6*(0.2+0.8*strength*strength))
 	}
 	if len(a.attacks) > attacks {
 		a.lastBlow = a.tick
@@ -169,13 +185,78 @@ func (a *ring) step() {
 	a.shots = slices.DeleteFunc(a.shots, func(shot arrow) bool { return a.Entities.Get(shot.id) == nil })
 }
 
+// shoots what the bot has let go, and its arrows fly on. As recorded: where it looked in the tick before, with its own speed,
+// and with a spread of half a degree.
+func (a *ring) shoots(eyes, looks, moves geom.Vec) {
+	if a.drawnFor > 0 {
+		a.drawnFor++
+	}
+	for _, ticks := range a.looses {
+		part := float64(ticks) / 20
+		moves.Y = 0
+		stray := func() float64 { return a.random.NormFloat64() * 0.008 }
+		way := looks.Offset(stray(), stray(), stray()).Mul(3 * min(1, (part*part+2*part)/3)).Add(moves)
+		a.own = append(a.own, arrow{id: 5000 + a.tick, at: eyes.Offset(0, -0.1, 0), velocity: way})
+		a.Apply(protocol.AddEntity{Entity: 5000 + a.tick, Type: gamedata.EntityIDs["arrow"], Position: eyes, Velocity: way, Extra: a.ID})
+		if a.shot++; a.shot >= a.arrowsAtFirst {
+			a.Inventory.Slots[20] = protocol.Stack{}
+		}
+	}
+	a.looses = nil
+	a.own = slices.DeleteFunc(a.own, func(shot arrow) bool {
+		_, isStopped := a.Grid.Ray(shot.at, shot.velocity, 1, true)
+		hits := func(at geom.Vec, height, width float64) bool {
+			part, _, ok := geom.BodyBox(at, height, width/2).Expand(arrowWidth, arrowWidth, arrowWidth).Entry(shot.at, shot.velocity)
+			return ok && part <= 1
+		}
+		for _, e := range a.others {
+			if hits(e.Position(), 1.8, 0.6) {
+				a.hitOthers++
+				return true
+			}
+		}
+		for _, m := range a.mobs {
+			if !hits(m.at, m.kind.height, m.kind.width) {
+				continue
+			}
+			if a.tick-m.hitAt >= mobCooldown {
+				a.hasHit++
+				a.damages(m, math.Ceil(2*shot.velocity.Size())+float64(a.random.IntN(5)))
+				m.hitAt = a.tick
+				m.thrown = geom.Vec{X: shot.velocity.X, Z: shot.velocity.Z}.Normalized().Mul(0.2)
+			}
+			return true
+		}
+		return isStopped || shot.age > mostFlight
+	})
+	for i := range a.own {
+		a.own[i] = a.own[i].next()
+	}
+}
+
+// damages one of them, and it is gone when it dies.
+func (a *ring) damages(m *fighter, harm float64) {
+	m.health -= harm
+	m.isAngry = true
+	if m.health <= 0 {
+		a.Apply(protocol.RemoveEntities{Entities: []int{m.ID}})
+		a.mobs = slices.DeleteFunc(a.mobs, func(o *fighter) bool { return o == m })
+	}
+}
+
 // act is what one monster does in a tick.
 func (a *ring) act(m *fighter) {
-	at := m.Position()
-	way := a.Body.Position.Sub(at)
-	far, isSeen := way.Size(), sees(&a.Grid.View, a.Body.Eyes(), at, m.kind)
+	at := m.at
+	prey, eyes, hurt := a.Body.Position, a.Body.Eyes(), a.hurt
+	if a.player != nil && (!m.isAngry || m.kind.explodes && m.wasAfterPlayer) {
+		prey, eyes = a.player.Position(), a.player.Eyes()
+		m.wasAfterPlayer = true
+		hurt = func(_ geom.Vec, damage float64, _ *bot.Entity, _ bool) { a.playerLost += damage }
+	}
+	way := prey.Sub(at)
+	far, isSeen := way.Size(), sees(&a.Grid.View, eyes, at, m.kind)
 	goes := geom.Vec{}
-	if a.Body.Position.Distance(at) < 16 {
+	if far < 16 {
 		goes = geom.Vec{X: way.X, Z: way.Z}.Normalized().Mul(m.kind.pace(m.Entity))
 	}
 	m.waits--
@@ -197,7 +278,14 @@ func (a *ring) act(m *fighter) {
 			m.draws++ // it waits with its bow drawn until it sees the bot
 			m.Data["living_entity_flags"] = usesItem
 			if m.draws > drawTicks+1 && isSeen && far < 15 {
-				a.shoot(m)
+				if prey != a.Body.Position {
+					m.draws, m.waits = 0, 40
+					if a.random.Float64() < 0.7 {
+						hurt(at, 4, nil, false)
+					}
+				} else {
+					a.shoot(m)
+				}
 			}
 		}
 	case m.kind.explodes:
@@ -210,9 +298,12 @@ func (a *ring) act(m *fighter) {
 			m.Data["swell_dir"] = -1
 		}
 		if m.swell >= fuseTicks {
-			if damage := 43 * max(0, 1-far/6); damage > 0 {
+			if damage := 43 * max(0, 1-a.Body.Position.Distance(at)/6); damage > 0 {
 				a.safeUntil = 0
 				a.hurt(at, damage, m.Entity, true)
+			}
+			if a.player != nil {
+				a.playerLost += 43 * max(0, 1-a.player.Position().Distance(at)/6)
 			}
 			a.Apply(protocol.RemoveEntities{Entities: []int{m.ID}})
 			a.mobs = slices.DeleteFunc(a.mobs, func(o *fighter) bool { return o == m })
@@ -223,7 +314,7 @@ func (a *ring) act(m *fighter) {
 		if gap < clawReach && math.Abs(way.Y) < 1.5 {
 			if m.waits <= 0 {
 				m.waits = mobAttackTicks
-				a.hurt(at, m.kind.damage, m.Entity, true)
+				hurt(at, m.kind.damage, m.Entity, true)
 			}
 		}
 		if gap < 0 {
@@ -235,15 +326,20 @@ func (a *ring) act(m *fighter) {
 	}
 	for _, step := range []geom.Vec{goes, {X: goes.X}, {Z: goes.Z}, {X: goes.Z, Z: goes.X}} { // along what is in its way
 		if to := at.Add(step); a.Grid.IsFree(geom.BodyBox(to, m.kind.height, m.kind.width/2)) {
-			a.put(m.Entity, to)
+			m.at = to
 			break
+		}
+	}
+	if !a.late || (a.tick+m.ID)%3 == 0 {
+		if m.at != m.Position() {
+			a.put(m.Entity, m.at)
 		}
 	}
 }
 
 func (a *ring) shoot(m *fighter) {
 	m.draws, m.waits = 0, 40
-	at := m.Position().Offset(0, 1.64, 0)
+	at := m.at.Offset(0, 1.64, 0)
 	way := a.Body.Position.Offset(0, 0.6, 0).Sub(at)
 	stray := func() float64 { return archersStray * (a.random.Float64() - a.random.Float64()) }
 	to := way.Offset(0, math.Hypot(way.X, way.Z)*0.2, 0).Normalized().Add(geom.Vec{X: stray(), Y: stray(), Z: stray()})

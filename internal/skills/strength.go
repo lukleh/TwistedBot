@@ -146,6 +146,7 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 		}
 	}
 	loss, time, hasShield := 0.0, 0.0, canBlock(b)
+	_, canShoot := bowSlot(b)
 	for _, f := range foes {
 		if f.kind.explodes { // it does nothing to who keeps off
 			continue
@@ -154,11 +155,17 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 		if f.kind.shoots {
 			blow += afterAnArcher
 		}
-		time += math.Ceil(healthLeft(f)/arm.damage) * float64(blow)
+		takes := math.Ceil(healthLeft(f)/arm.damage) * float64(blow)
+		if f.kind.shoots {
+			takes += max(0, f.distance-swordReach) / approachPace
+			if hits := hitsFrom(f.distance); canShoot && hits > 0 {
+				takes = min(takes, math.Ceil(healthLeft(f)/shotDamage)*fullDraw/hits)
+			}
+		}
+		time += takes
 		damage := afterArmour(b, f.kind.damage)
 		switch {
 		case f.kind.shoots:
-			time += max(0, f.distance-swordReach) / approachPace
 			arrows := arrowsThatHit
 			if hasShield && !f.kind.passesShield {
 				arrows = arrowsPastShield

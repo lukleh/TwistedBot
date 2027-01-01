@@ -39,6 +39,7 @@ type noted struct {
 	wayHarm      float64
 	wayUnease    float64
 	hasWay       bool
+	shooting     float64 // what it would cost to draw the bow
 }
 
 // describe one tick of the combat: whom the bot sees, who of them counts and why, and what it does about that.
@@ -55,6 +56,9 @@ func (c *combat) describe(keys physics.Keys) {
 	r.Bool("can_win", n.chance.wins).Known("chance", n.chance.why).Num("loses", n.chance.loss).Num("reserve", n.chance.reserve)
 	r.Num("direction_x", keys.Direction.X).Num("direction_z", keys.Direction.Z).Bool("sprint", keys.Sprint).Bool("jump", keys.Jump)
 	r.Bool("has_shield", canBlock(b)).Bool("shield_up", c.raisedAt > 0)
+	if c.shot != nil {
+		r.Int("shot_at", c.shot.foe.ID).Num("shot_worth", c.shot.worth()).Num("shooting", n.shooting).Int("drawn", c.drawnTicks())
+	}
 	r.Num("harm", n.harm).Num("unease", n.unease)
 	if n.hasWay {
 		r.Num("way_harm", n.wayHarm).Num("way_unease", n.wayUnease).Known("aside", n.aside)

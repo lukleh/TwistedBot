@@ -55,7 +55,7 @@ func defendMyself(b *bot.Bot) *bot.Order {
 func defend(j *bot.Job) {
 	getUp(j.Bot)
 	c, followers := newCombat(j, "defend myself"), map[int]bool{}
-	defer c.lowerShield()
+	defer c.lowerHands()
 	c.followers = followers
 	blows, flees := c.d.blows, false
 	c.judge = func(e *bot.Entity) (foe, bool, string) { return judge(j.Bot, e, 2, followers) }
@@ -127,6 +127,10 @@ type combat struct {
 	hands      stance       // for this tick
 	raisedAt   int          // tick, 0 when the shield is down
 	heldBack   int          // ticks since the last blow in which it could have hit, and held its shield
+	shot       *shot        // that it could do in this tick, or nil
+	spares     []geom.Box   // whom the arrow must not hit
+	drawnAt    int          // tick, 0 when the bow is down
+	wasAt      geom.Vec     // in the tick before
 
 	// for the debug log
 	what      string
@@ -210,6 +214,10 @@ func (c *combat) isAngry(f foe) bool {
 func (c *combat) watch(f foe) *acquaintance {
 	known, tick, at := c.d.of(f.Entity), c.j.Bot.Ticks, f.Position()
 	if at != known.at {
+		known.goes = geom.Vec{}
+		if ticks := tick - known.stillSince; ticks <= oldPlace {
+			known.goes = geom.Vec{X: at.X - known.at.X, Z: at.Z - known.at.Z}.Mul(1 / float64(max(1, ticks)))
+		}
 		known.at, known.stillSince = at, tick
 	}
 	if f.kind.explodes && isSwelling(f.Entity) {
@@ -245,9 +253,16 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	}
 	isNear := isNearCommander(b, target.Entity)
 	mayGo := target.kind.shoots || target.kind.explodes && !isNear || isNear && !c.isAngry(target)
-	arm := takeWeapon(c.j, nil)
+	arm := bestWeapon(itemsCarried(b))
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
 	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
+	if c.shot = c.findShot(target, foes); c.shot == nil {
+		c.lowerBow()
+		takeWeapon(c.j, nil)
+		readyIn = max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
+	} else if held := b.Inventory.Held(); arm.name != "" && (held.IsEmpty() || held.Name() != arm.name) { // it would take it first
+		readyIn = max(arm.ticks, mobCooldown)
+	}
 	if mayGo && !target.kind.shoots && !target.kind.explodes { // a weak blow makes it go for the bot too
 		readyIn = 0
 	}
@@ -258,6 +273,11 @@ func (c *combat) fight(target foe, foes []foe) bool {
 			c.heldBack++
 			c.noted.step = "first block what comes, and hit then"
 			b.LookTowards(chestOf(b, target.Entity, target.kind))
+			c.tick(keys)
+			return true
+		}
+		if c.hands.draws {
+			c.noted.step = "shoot, it is not worth a blow"
 			c.tick(keys)
 			return true
 		}
@@ -272,7 +292,7 @@ func (c *combat) fight(target foe, foes []foe) bool {
 		blow(b, target.Entity, target.kind)
 		return true
 	}
-	if mayGo && distance > swordReach && !c.goTo(target) {
+	if mayGo && distance > swordReach && !c.goTo(target) && c.shot == nil {
 		return false
 	}
 	if mayGo && c.run != nil {
@@ -290,6 +310,8 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	}
 	keys := c.footwork(foes, aim, readyIn, false)
 	switch {
+	case c.hands.draws:
+		c.noted.step = "shoot at it"
 	case distance > swordReach && mayGo:
 		c.noted.step = "go to it"
 	case distance > swordReach:
@@ -411,6 +433,9 @@ func (c *combat) flee(foes []foe) {
 	if canBlock(b) && c.wouldHitBack(foes[0]) {
 		target = foes[0].ID
 	}
+	if getsNoFarther := c.run == nil && c.search == nil || c.run != nil && c.run.isAtEnd(); getsNoFarther && c.hasTimeToShoot(foes) {
+		c.shot = c.findShot(foes[0], foes)
+	}
 	keys := c.footwork(foes, target, 0, true)
 	if target >= 0 && c.hands.waits {
 		c.heldBack++
@@ -421,6 +446,8 @@ func (c *combat) flee(foes []foe) {
 		lookAhead(b, ahead(c.run.way, c.run.next))
 	}
 	switch {
+	case c.hands.draws:
+		c.noted.step = "shoot, it does not get away"
 	case c.run == nil && c.search != nil:
 		c.noted.step = "run, and look for a way meanwhile"
 	case c.run == nil:
@@ -593,7 +620,10 @@ func (c *combat) openDoor() {
 func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.Keys {
 	b := c.j.Bot
 	o := outlook{view: &b.Grid.View, food: b.Status.Food, isHot: isHot(b), arrows: c.d.arrows, target: -1, readyIn: readyIn,
-		flees: flees, hasShield: canBlock(b), raised: c.shieldTicks(), heldBack: c.heldBack}
+		flees: flees, hasShield: canBlock(b), raised: c.shieldTicks(), heldBack: c.heldBack, drawn: c.drawnTicks()}
+	if c.shot != nil {
+		o.shot, o.blowDoes = c.shot.worth(), min(1, bestWeapon(itemsCarried(b)).damage/shotDamage)
+	}
 	if commander := b.Commander.Entity(); commander != nil && !flees {
 		at := commander.Position()
 		o.commander = &at
@@ -643,13 +673,26 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 			along, ofWay = cost, hands
 		}
 	}
-	c.noted.harm, c.noted.unease = aside.harm, aside.unease
+	shoots, shooting, ofBow := press(nil), outcome{unease: math.Inf(1)}, stance{}
+	for _, hands := range o.shots(down) {
+		if step, cost := o.bestStep(b.Body, false, hands, sidesBehind); cost.sum() < shooting.sum() {
+			shoots, shooting, ofBow = step, cost, hands
+		}
+	}
+	c.noted.harm, c.noted.unease, c.noted.shooting = aside.harm, aside.unease, shooting.sum()
 	c.hands = ofFree
 	if c.run == nil {
+		if shooting.sum() < aside.standing() {
+			c.hands = ofBow
+			return shoots(&b.Body)
+		}
 		return free(&b.Body)
 	}
 	c.noted.wayHarm, c.noted.wayUnease, c.noted.hasWay = along.harm, along.unease, true
 	switch {
+	case shooting.sum() < along.standing() && shooting.sum() < aside.standing():
+		c.noted.aside, c.hands = "a shot is worth more than the way", ofBow
+		return shoots(&b.Body)
 	case along.harm > aside.harm+worthLeaving:
 		c.noted.aside = "the way would cost more health"
 		return free(&b.Body)
@@ -678,15 +721,38 @@ func (c *combat) costOfWay(o *outlook, hands stance) (cost outcome, isOpen bool,
 }
 
 func (c *combat) tick(keys physics.Keys) {
-	if c.hands.raises && c.hands.from == 0 {
+	switch {
+	case c.hands.draws:
 		keys = slowedDown(keys)
+		c.lowerShield()
+		c.drawBow()
+	case c.hands.raises && c.hands.from == 0:
+		keys = slowedDown(keys)
+		c.takeSword()
 		c.raiseShield()
-	} else {
+	default:
+		c.takeSword()
 		c.lowerShield()
 	}
 	c.describe(keys)
+	c.shot, c.wasAt = nil, c.j.Bot.Body.Position
 	c.j.Bot.Press(keys)
 	c.j.Tick()
+}
+
+func (c *combat) lowerHands() {
+	c.lowerShield()
+	c.lowerBow()
+}
+
+// takeSword, or what else it fights with, when it could have shot or still holds its bow.
+func (c *combat) takeSword() {
+	held := c.j.Bot.Inventory.Held()
+	if c.shot == nil && (held.IsEmpty() || held.Name() != aBow) {
+		return
+	}
+	c.lowerBow()
+	takeWeapon(c.j, nil)
 }
 
 // ---- the shield
