@@ -42,6 +42,7 @@ type places struct {
 	named  map[string]knownPlace
 	trails map[string]*trails     // by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
+	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
 	underWay underWay
 
@@ -122,6 +123,12 @@ func (p *places) look(b *bot.Bot) {
 	}
 	if here := standsOn(b); here.found {
 		p.trailsOf(b).step(here.cell)
+		if p.open[b.Dimension.Name] != here.cell && !isUnderGround(&b.Grid.View, here.cell) {
+			if p.open == nil {
+				p.open = map[string]geom.Cell{}
+			}
+			p.open[b.Dimension.Name] = here.cell
+		}
 	}
 	p.countLosses(b, lookEvery)
 	if isWorthFetching(b) {
