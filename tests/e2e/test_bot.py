@@ -1969,8 +1969,9 @@ def test_makes_armor_of_its_iron_before_it_goes_for_more(arena, commander, morni
         commander.say("live")
         bot.wait_for("next: smelt at my furnace iron_ingot 8", 30)
         wait_until(lambda: "chestplate" in arena.data(BOT, "equipment.chest"), 150, "it wears its chestplate")
-        assert "next: get more raw_iron" not in bot.log and "next: look under" not in bot.log
         bot.wait_for("next: get more raw_iron", 200)  # with nothing better to do it goes, or after the night
+        before = bot.log[:bot.log.index("I wear iron_chestplate")]  # it can go in the same moment
+        assert "next: get more raw_iron" not in before and "next: look under" not in before
         assert arena.health() == 20
     finally:
         print(bot.log)
