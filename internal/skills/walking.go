@@ -34,6 +34,10 @@ const (
 	mostExtra       = 40 // blocks, and this many times the distance to the goal
 	extraPerBlock   = 3
 	mostFall        = 3
+
+	mostDrivenOff   = 3 // times off the same way by a danger, without getting nearer to the goal
+	mostForAnyOrder = 8 // the same for an order of the player
+	nearerBy        = 1 // blocks, that count as getting nearer
 )
 
 // Trip is a way to somewhere. It remembers between which cells the bot could not get, for the next attempt.
@@ -48,6 +52,15 @@ type Trip struct {
 	detour  float64     // blocks that it may still walk for that
 	reached int         // cells, by the last search
 	price   priceOfStep // of the last search
+	driven  drivenOff
+}
+
+// drivenOff is how the trip gets on between dangers.
+type drivenOff struct {
+	goals   []geom.Cell
+	nearest float64 // to a goal, that the bot has been
+	before  float64 // the same when it had got nearer the last time
+	times   int     // without getting nearer
 }
 
 // Go returns when the bot is there.
@@ -55,10 +68,15 @@ func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	t.looked = nil
+	if !slices.Equal(t.Goals, t.driven.goals) {
+		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
+		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
+	}
 	for hasGotOut := false; ; {
-		interruptions, start := j.Interruptions, standsOn(j.Bot)
+		interruptions, fought, start := j.Interruptions, dangersOf(j.Bot).fought, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
 		if failed == nil {
+			t.driven = drivenOff{}
 			return
 		}
 		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
@@ -69,10 +87,41 @@ func (t *Trip) Go(j *bot.Job) {
 			failed.Reason == routine.NoPath && start == standsOn(j.Bot) { // another search would find the same
 			panic(failed)
 		}
+		if j.Interruptions-interruptions > dangersOf(j.Bot).fought-fought { // who has won is not driven off
+			t.countDrivenOff(j, failed)
+		}
 		movingLog.Msg("on the way again after a danger: %s", failed.Detail)
 		t.avoid = nil
 		j.Tick()
 		j.LookAfterItself() // the danger can have hurt it, and the way can be long
+	}
+}
+
+// countDrivenOff fails when it has happened too often. The same danger is still there then, and would be the next time.
+func (t *Trip) countDrivenOff(j *bot.Job, failed *routine.Failed) {
+	d, most := &t.driven, mostForAnyOrder
+	if isAlone(j.Bot) { // it has other things to do
+		most = mostDrivenOff
+	}
+	d.times++
+	isNearer := d.nearest <= d.before-nearerBy
+	if isNearer {
+		d.times = 1
+	}
+	d.describe(most, failed)
+	if isNearer { // not each time, or many small steps would never count
+		d.before = d.nearest
+	}
+	if d.times >= most {
+		routine.Fail(routine.Danger, "a danger has driven me off %d times on the way to %s, and I get no nearer than %.0f blocks",
+			d.times, oneOf(t.Goals), d.nearest)
+	}
+}
+
+// walksAt is called before each step.
+func (t *Trip) walksAt(at geom.Vec) {
+	for _, goal := range t.driven.goals {
+		t.driven.nearest = min(t.driven.nearest, middle(goal).Distance(at))
 	}
 }
 
@@ -366,6 +415,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 			k := max(i, 1)
 			t.stuck(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
 		}
+		t.walksAt(b.Body.Position)
 		b.Press(physics.Keys{Direction: direction.Normalized()})
 		lookAhead(b, ahead(way, goal-cellsAhead))
 		position := b.Body.Position
@@ -393,6 +443,7 @@ func (t *Trip) step(j *bot.Job, s stride) bool {
 		if !ok {
 			break
 		}
+		t.walksAt(b.Body.Position)
 		b.Press(keys)
 		lookAhead(b, s.ahead)
 		j.Tick()

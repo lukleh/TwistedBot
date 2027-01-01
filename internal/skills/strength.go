@@ -1,9 +1,12 @@
 package skills
 
 import (
+	"fmt"
 	"math"
+	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 )
@@ -26,6 +29,8 @@ const (
 	desperate     = 2  // the same when an archer is so near that it would hit the bot in the back
 	nearArcher    = 6  // blocks
 	roomToFight   = 6  // of the eight cells around one, that are free and level
+	cellsBack     = 5  // behind the bot: a creeper swells from 3 blocks on and stops beyond 7, and it has to be 6 away by then
+	fewBlows      = 4  // for a creeper in the way, each of them is a step into the reach of its explosion
 	guardedRadius = 16 // blocks around the commander; most monsters see a player from there
 	approachPace  = 0.22
 )
@@ -106,19 +111,35 @@ type chance struct {
 
 func chanceOf(b *bot.Bot, foes []foe) chance {
 	health, hasCreeper, isBesideArcher, isForCommander := healthOf(b), false, false, false
+	var inTheWay []foe // creepers
 	for _, f := range foes {
 		isNear := isNearCommander(b, f.Entity)
-		// A creeper only for the commander, and then to the end, also when it has followed the bot far away.
-		mayExplode := f.kind.explodes && (isNear || dangersOf(b).about(f.Entity).isAngryUntil > b.Ticks)
-		if !f.kind.canFight && !mayExplode {
-			return chance{why: "it does not fight with a " + f.Name}
+		// A creeper only for the commander, and then to the end, also when it has followed the bot far away. Or when the bot
+		// does not get past it.
+		blocksTheWay := isInTheWay(b, f)
+		mayExplode := f.kind.explodes && (isNear || blocksTheWay || dangersOf(b).about(f.Entity).isAngryUntil > b.Ticks)
+		if blocksTheWay {
+			inTheWay = append(inTheWay, f)
+		} else if f.kind.explodes {
+			hasCreeper = true
 		}
-		hasCreeper = hasCreeper || f.kind.explodes
+		if !f.kind.canFight && !mayExplode {
+			why := "it does not fight with a " + f.Name
+			if f.kind.explodes {
+				why += fmt.Sprintf(" before it has run from it %d times", creeperFlights)
+			}
+			return chance{why: why}
+		}
 		isBesideArcher = isBesideArcher || f.kind.shoots && f.distance < nearArcher
 		isForCommander = isForCommander || isNear
 	}
 	arm := bestWeapon(itemsCarried(b))
 	canStepBack := arm.name != "" && hasRoomToFight(b)
+	if len(inTheWay) > 0 {
+		if why := whyNotPast(b, inTheWay, arm); why != "" {
+			return chance{why: why}
+		}
+	}
 	if hasCreeper && (!canStepBack || health <= wellHealth) {
 		return chance{why: "for a creeper it needs a weapon, room and health"}
 	}
@@ -127,11 +148,7 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 		if f.kind.explodes { // it does nothing to who keeps off
 			continue
 		}
-		left, ok := f.Data["health"].(float64)
-		if !ok {
-			left = f.kind.health
-		}
-		time += math.Ceil(left/arm.damage) * float64(max(arm.ticks, mobCooldown))
+		time += math.Ceil(healthLeft(f)/arm.damage) * float64(max(arm.ticks, mobCooldown))
 		damage := afterArmour(b, f.kind.damage)
 		switch {
 		case f.kind.shoots:
@@ -149,6 +166,61 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 	}
 	return chance{wins: health-loss >= reserve || isForCommander && arm.name != "" && health > wellHealth, loss: loss,
 		reserve: reserve}
+}
+
+// whyNotPast is why the bot cannot kill the creepers in its way, empty when it can.
+func whyNotPast(b *bot.Bot, creepers []foe, arm weapon) string {
+	blows := 0
+	for _, f := range creepers {
+		blows += int(math.Ceil(healthLeft(f) / arm.damage))
+	}
+	switch {
+	case arm.name == "" || blows > fewBlows:
+		return fmt.Sprintf("the creeper in its way would take %d blows, and %d are too many", blows, fewBlows+1)
+	case healthOf(b) <= wellHealth:
+		return "for the creeper in its way it waits until it is well"
+	case !hasRoomToFight(b) && slices.ContainsFunc(creepers, func(f foe) bool { return !hasWayBack(b, f.Position()) }):
+		return "it could not step back from the creeper in its way"
+	}
+	return ""
+}
+
+// healthLeft of a mob. The server does not say it as long as it is whole.
+func healthLeft(f foe) float64 {
+	if left, ok := f.Data["health"].(float64); ok {
+		return left
+	}
+	return f.kind.health
+}
+
+// hasWayBack is whether there is a straight level way behind the bot, seen from there, long enough to get away.
+func hasWayBack(b *bot.Bot, from geom.Vec) bool {
+	here := standsOn(b)
+	if !here.found {
+		return false
+	}
+	space := path.NewSpaceFrom(&b.Grid.View, here.cell)
+	away := geom.Vec2{X: b.Body.Position.X - from.X, Z: b.Body.Position.Z - from.Z}.Normalized()
+	isFree := func(x, z int) bool {
+		at := space.At(here.cell)
+		for range cellsBack {
+			to := space.At(at.Cell.Offset(x, 0, z))
+			if !to.CanStand || to.FloorY != at.FloorY || !space.CanGo(at, to) {
+				return false
+			}
+			at = to
+		}
+		return true
+	}
+	for x := -1; x <= 1; x++ {
+		for z := -1; z <= 1; z++ {
+			side := geom.Vec2{X: float64(x), Z: float64(z)}.Normalized()
+			if side.X*away.X+side.Z*away.Z > straightAt && isFree(x, z) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hasRoomToFight is whether there is room for steps back.

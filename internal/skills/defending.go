@@ -53,6 +53,7 @@ func defend(j *bot.Job) {
 	getUp(j.Bot)
 	c, followers := newCombat(j, "defend myself"), map[int]bool{}
 	c.followers = followers
+	blows, flees := c.d.blows, false
 	c.judge = func(e *bot.Entity) (foe, bool, string) { return judge(j.Bot, e, 2, followers) }
 	ending := "it has fought for long enough"
 	for range mostDefendTicks {
@@ -79,12 +80,16 @@ func defend(j *bot.Job) {
 				followers[f.ID] = true
 			}
 		}
+		flees = true
 		c.flee(foes)
 	}
 	c.describeEnd(ending)
 	d := dangersOf(j.Bot)
-	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer for ever
-		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && kind.shoots {
+	if d.blows > blows && !flees {
+		d.fought++
+	}
+	for _, e := range j.Bot.Entities.All() { // so that it does not run from the same archer or creeper for ever
+		if kind := mobKinds[e.Type]; followers[e.ID] && kind != nil && (kind.shoots || kind.explodes) {
 			known := d.of(e)
 			if known.flightsUntil <= j.Bot.Ticks {
 				known.flights = 0
@@ -206,8 +211,9 @@ func (c *combat) watch(f foe) *acquaintance {
 
 // ---- fight
 
-// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, and to those near the commander,
-// because they may go there. The others come. False when it should go nearer and there is no way; nothing is done then.
+// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, to a creeper in its way, and to those
+// near the commander, because they may go there. The others come. False when it should go nearer and there is no way;
+// nothing is done then.
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
 	target, isTooLate := c.fuses(target, foes)
@@ -218,7 +224,7 @@ func (c *combat) fight(target foe, foes []foe) bool {
 		c.tick(c.footwork(foes, -1, 0, true))
 		return true
 	}
-	mayGo := target.kind.shoots || isNearCommander(b, target.Entity) && !c.isAngry(target)
+	mayGo := target.kind.shoots || isInTheWay(b, target) || isNearCommander(b, target.Entity) && !c.isAngry(target)
 	arm := takeWeapon(c.j, nil)
 	distance := distanceBetween(b.Body.Eyes(), target.Entity, target.kind)
 	readyIn := max(0, c.d.lastBlow+max(arm.ticks, mobCooldown)-b.Ticks)
@@ -511,7 +517,7 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 	sprints := flees
 	for _, f := range foes[:min(len(foes), mostFoes)] {
 		if f.ID == target {
-			o.target, o.shields = len(o.foes), f.kind.explodes && !c.isAngry(f)
+			o.target, o.shields = len(o.foes), f.kind.explodes && isNearCommander(b, f.Entity) && !c.isAngry(f)
 		}
 		known := c.watch(f)
 		g := ghost{kind: f.kind, at: f.Position(), pace: f.kind.pace(f.Entity), swelling: known.swelling, shootsIn: -1,
@@ -611,6 +617,7 @@ func blow(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
 	d := dangersOf(b)
 	describeBlow(b, e, kind, b.Ticks-d.lastBlow)
 	d.lastBlow = b.Ticks
+	d.blows++
 	d.of(e).isAngryUntil = b.Ticks + angryTicks
 	return true
 }

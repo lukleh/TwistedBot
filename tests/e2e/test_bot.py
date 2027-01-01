@@ -847,6 +847,54 @@ def test_does_not_run_through_a_creeper_in_a_corridor(bot, arena, commander, nig
         time.sleep(0.1)
 
 
+@pytest.fixture
+def tunnel(bot, arena, night):
+    """1 wide and 2 high, longer than the place of the test. The bot is near the middle and the sign at the closed end.
+    The function summons the creeper between them, which moves on its own."""
+    y = FLOOR
+    arena(f"clear {BOT}", *[f"fill ~-52 {y - 3} {z} ~20 {y + 3} {z} stone" for z in (-1, 1)],
+          f"fill ~-52 {y + 2} 0 ~20 {y + 3} 0 stone", f"fill ~-52 {y - 3} 0 ~20 {y - 1} 0 stone",
+          f"fill ~19 {y} 0 ~20 {y + 1} 0 stone")
+    arena.sign(17, y, 0, "waypoint", BASE)
+    for x in (17, 4, -9):  # it remembers the blocks that were there before
+        show(arena, bot, x, y, 0)
+    bot.teleports += 1
+    arena(f"tp {BOT} ~-8.5 {y} 0.5")
+    time.sleep(0.5)
+    yield lambda: summon(arena, "creeper", 4.5, 0.5)
+    arena.rcon("kill @e[tag=mob]")  # it may be dead
+    arena(f"fill ~-52 {y} -6 ~-20 {y + 3} 6 air", f"fill ~-52 {y - 1} -6 ~-20 {y - 1} 6 grass_block",
+          f"fill ~-52 {y - 3} -6 ~-20 {y - 2} 6 dirt")
+
+
+@pytest.mark.alone
+def test_gets_past_a_creeper_in_a_tunnel(bot, arena, commander, tunnel):
+    """It saw the creeper, ran, came back the same way and saw it again, for minutes."""
+    arena(f"give {BOT} iron_sword")
+    tunnel()
+    commander.say(f"go {BASE}")
+    lowest, end = 20, time.monotonic() + 90
+    while arena.cell() != (17, FLOOR, 0):
+        lowest = min(lowest, arena.health())
+        assert time.monotonic() < end, (arena.position(), lowest, bot.count("else: defend myself"))
+        time.sleep(0.1)
+    print(f"lowest health {lowest}, {bot.count('else: defend myself')} times in danger")
+    assert lowest >= 10 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_gives_up_a_way_with_a_creeper_without_a_weapon(bot, arena, commander, tunnel):
+    """It does not run there and back for ever, and says so. This one stays where it is."""
+    tunnel()
+    arena("data merge entity @e[tag=mob,limit=1] {NoAI:1b}")
+    before = commander.say(f"go {BASE}")
+    answer(commander, before, "has driven me off", 120)
+    flights = bot.count("else: defend myself")
+    time.sleep(8)
+    assert bot.count("else: defend myself") == flights <= 10
+    assert arena.health() == 20 and mobs_of(arena) == 1
+
+
 def put_in_a_room(bot, arena):
     """Of 5 by 5 blocks, with an open door to the north. It returns whether the door is closed now."""
     y = FLOOR

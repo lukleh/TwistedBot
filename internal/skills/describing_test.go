@@ -23,15 +23,15 @@ import (
 // What the debug log has to answer, see cmd/debuglog.
 
 type entry struct {
-	Kind, Event, Type, Name, Step, Why, Was, Now, Result, With, Doing, Waits, Code, Outcome string
-	Mobs                                                                                    []any
-	Refused                                                                                 []any
-	Palette                                                                                 []string
-	Next                                                                                    string
-	Steps, Ways                                                                             []any
-	Decides, What, Aside, Dropped                                                           string
-	Left_out                                                                                []refusedInLog
-	Goal_places                                                                             []struct{ Why, Below string }
+	Kind, Event, Type, Name, Step, Why, Chance, Was, Now, Result, With, Doing, Waits, Code, Outcome string
+	Mobs                                                                                            []any
+	Refused                                                                                         []any
+	Palette                                                                                         []string
+	Next                                                                                            string
+	Steps, Ways                                                                                     []any
+	Decides, What, Aside, Dropped                                                                   string
+	Left_out                                                                                        []refusedInLog
+	Goal_places                                                                                     []struct{ Why, Below string }
 }
 
 func openLog(t testing.TB) (entries func() []entry) {
