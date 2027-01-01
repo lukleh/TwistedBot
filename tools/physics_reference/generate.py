@@ -5,8 +5,7 @@ import random
 from dataclasses import replace
 
 from arena import Arena
-
-from twistedbot import blocks, gamedata
+from ours import STATES
 
 TICKS = 60
 FLOOR = 100
@@ -16,7 +15,7 @@ HALF_WIDTH = 0.30000001192092896  # of the player, a float in the official code
 # Where the middle of the arena is: negative coordinates, a border of chunks, and where doubles are less exact
 ORIGINS = [(0, 0), (-8, -8), (1_000_003, -3_000_005)]
 
-STONE = next(b["first_state"] for b in gamedata.BLOCKS if b["name"] == "stone")
+STONE = next(i for i, s in enumerate(STATES) if s.name == "stone")
 
 # Name of the arena -> beginnings and ends of the names of its blocks; the others that it has are stone
 FAMILIES = {
@@ -51,8 +50,8 @@ SPECIAL = ("piston_head", "moving_piston")  # the second one exists only while a
 
 def _by_name():
     out = {}
-    for i in range(gamedata.STATE_COUNT):
-        out.setdefault(blocks.state(i).name, []).append(i)
+    for i, s in enumerate(STATES):
+        out.setdefault(s.name, []).append(i)
     return out
 
 
@@ -63,13 +62,12 @@ def kinds_of_states():
     """
     with_rules = {"scaffolding", "honey_block", "slime_block", "shelf_mushroom", "ladder"}
     kinds = {}
-    for i in range(gamedata.STATE_COUNT):
-        s = blocks.state(i)
+    for i, s in enumerate(STATES):
         if s.is_harmful or s.is_air or s.name in SPECIAL:
             continue
         rule = s.name if s.name in with_rules else s.name.endswith("_bed") and s.name.startswith("straw")
-        key = (tuple(s.collision), s.is_water, s.fluid_height, s.is_falling_fluid, s.is_climbable, s.friction,
-               s.speed_factor, s.jump_factor, rule, s.name.endswith("_bed"),
+        key = (tuple(map(tuple, s.collision)), s.is_water, s.fluid_height, s.is_falling_fluid, s.is_climbable,
+               s.friction, s.speed_factor, s.jump_factor, rule, s.name.endswith("_bed"),
                s.properties.get("open") if s.name.endswith("trapdoor") else None)
         if s.name == "scaffolding":
             key += s.properties["bottom"], s.properties["distance"] == "0"
@@ -84,8 +82,7 @@ class Generator:
         self.random = random.Random(seed)
         self.states = _by_name()
         self.kinds = kinds_of_states()
-        self.harmless = [i for i in range(gamedata.STATE_COUNT)
-                         if not (s := blocks.state(i)).is_harmful and s.name not in SPECIAL]
+        self.harmless = [i for i, s in enumerate(STATES) if not s.is_harmful and s.name not in SPECIAL]
 
     def arenas(self, count, rounds):
         """`rounds` arenas for each kind of a state, and `count` for each of the other sorts of arenas."""
@@ -117,7 +114,7 @@ class Generator:
         yield self.arena("stone", [STONE])
         for name, blocks_of in FAMILIES.items():
             yield self.arena(name, [self.pick(n) for n in blocks_of for _ in range(2)])
-        dry = [state for state in self.harmless if not blocks.state(state).is_water]
+        dry = [state for state in self.harmless if not STATES[state].is_water]
         yield self.arena("sprinting", self.random.sample(dry, 6), keys=self.keys(jumps=0, sneaks=0, sprints=0.7))
         yield self.arena("knockback", self.random.sample(self.kinds, 4), velocities=self.velocities())
         yield self.arena("far away", self.random.sample(self.kinds, 4), origin=ORIGINS[2])
@@ -141,16 +138,16 @@ class Generator:
 
     def left_out(self):
         """Names of the blocks that are in no arena at all, neither counted nor not."""
-        used = {blocks.state(i).name for i in self.harmless} | set(UNCOUNTED)
+        used = {STATES[i].name for i in self.harmless} | set(UNCOUNTED)
         return sorted(name for name, states in self.states.items()
-                      if name not in used and not blocks.state(states[0]).is_air)
+                      if name not in used and not STATES[states[0]].is_air)
 
     def pick(self, name):
         return self.random.choice(self.states[name])
 
     def pick_dry(self, name):
         """Without water in the same block, which would hide what the block itself does."""
-        return self.random.choice([s for s in self.states[name] if not blocks.state(s).is_water])
+        return self.random.choice([s for s in self.states[name] if not STATES[s].is_water])
 
     # ---- parts of an arena
 
@@ -228,9 +225,9 @@ class Generator:
                     for y in range(1, height + 1):
                         cells[x, FLOOR + y, z] = state
                     if self.random.random() < 0.5:
-                        facing = blocks.state(state).properties.get("facing")
+                        facing = STATES[state].properties.get("facing")
                         cells[x, FLOOR + height + 1, z] = self.random.choice([
-                            s for s in self.states["oak_trapdoor"] if blocks.state(s).properties["facing"] == facing
+                            s for s in self.states["oak_trapdoor"] if STATES[s].properties["facing"] == facing
                         ] or [STONE])
                 elif r < 0.45 and (x, z) != (0, 0):
                     for y in range(1, self.random.randrange(2, 6)):
@@ -255,7 +252,7 @@ class Generator:
     def exact(self):
         """Built by hand, for rules that a random arena seldom needs."""
         def find(name, **properties):
-            return next(i for i in self.states[name] if properties.items() <= blocks.state(i).properties.items())
+            return next(i for i in self.states[name] if properties.items() <= STATES[i].properties.items())
 
         def build(kind, cells, x, z, jump=False, sneak=False, start=(0.5, FLOOR + 1.0, 0.5), wait=0, **more):
             """With the same keys all the time, after `wait` ticks without any."""

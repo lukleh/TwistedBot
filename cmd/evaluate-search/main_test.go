@@ -165,7 +165,7 @@ func TestTable(t *testing.T) {
 	if got := table(now, nil); got != strings.Join(want, "\n") {
 		t.Error("\n" + got)
 	}
-	before := []result{{Kind: "closed", Seconds: 2.5}} // of Python, which does not say that it gave up
+	before := []result{{Kind: "closed", Seconds: 2.5}} // an old one, which does not say that it gave up
 	if got := strings.Join(strings.Fields(table(now, before)), " "); !strings.Contains(got, "closed 1/1 > 1/2 - 2.5000 > 2.0000") {
 		t.Error("\n" + got)
 	}

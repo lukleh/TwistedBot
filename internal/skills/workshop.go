@@ -221,6 +221,17 @@ func craftAtTable(item string, count int) bot.Order {
 	}}
 }
 
+// craftAtOwnTable, which the bot carries: it puts it up where it is, and takes it again. Only for stairs while it digs them:
+// it goes on at once, and needs the table again some steps farther.
+func craftAtOwnTable(j *bot.Job, item string, count int) {
+	cell := placeOwn(j, plan.Table)
+	failed := routine.Try(func() { craft(j, item, count, &cell) })
+	takeAway(j, cell, isNamed(plan.Table))
+	if failed != nil {
+		panic(failed)
+	}
+}
+
 // PlaceNear is to put it on the ground near the bot, wherever there is room.
 func PlaceNear(item string) bot.Order {
 	return bot.Order{Skill: "place near", Args: map[string]any{"item_name": item}, Title: "place " + item + " near me",

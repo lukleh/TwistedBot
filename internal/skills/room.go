@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 )
 
 // Room in the inventory, wherever the bot is. With a chest at home it puts away what it does not need. Without one, or
@@ -51,7 +52,8 @@ func canPutAway(b *bot.Bot) bool {
 	return ok && !livingOf(b).refusedNow(b)["put away"]
 }
 
-// leastNeeded are the slots with whole stacks of what the bot does not need: first the rubble, then the small stacks.
+// leastNeeded are the slots with whole stacks of what the bot does not need: first the rubble, then the small stacks, and
+// last what it would only get again for its stocks, such as a second helmet.
 func leastNeeded(b *bot.Bot) (slots []int) {
 	more := notNeeded(b)
 	for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
@@ -63,6 +65,15 @@ func leastNeeded(b *bot.Bot) (slots []int) {
 		more[item.Name()] -= item.Count
 		slots = append(slots, slot)
 	}
+	all := stocks()
+	worth := func(stack protocol.Stack) float64 { // in first stocks, 0 when it gets no more of it
+		for _, s := range all {
+			if slices.Contains(s.names, stack.Name()) && !isRubble(stack.Name()) {
+				return float64(stack.Count) / float64(s.first)
+			}
+		}
+		return 0
+	}
 	slices.SortStableFunc(slots, func(a, c int) int {
 		one, other := b.Inventory.Slots[a], b.Inventory.Slots[c]
 		if isRubble(one.Name()) != isRubble(other.Name()) {
@@ -71,7 +82,7 @@ func leastNeeded(b *bot.Bot) (slots []int) {
 			}
 			return 1
 		}
-		return cmp.Compare(one.Count, other.Count)
+		return cmp.Or(cmp.Compare(worth(one), worth(other)), cmp.Compare(one.Count, other.Count))
 	})
 	return slots
 }

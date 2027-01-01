@@ -62,7 +62,7 @@ func fromHex(t testing.TB, text string) []byte {
 }
 
 func examples(t testing.TB, file string) (out map[string][]string) {
-	text, err := os.ReadFile("../../tests/unit/" + file)
+	text, err := os.ReadFile("testdata/" + file)
 	if err == nil {
 		err = json.Unmarshal(text, &out)
 	}
