@@ -375,6 +375,20 @@ def test_pushed_by_explosion_and_current(bot, arena):
     time.sleep(2)
 
 
+@pytest.mark.parametrize("x", [-2.3, -1.7])
+def test_does_not_slide_over_an_edge_after_a_landing(bot, arena, commander, x):
+    """Something throws it, it lands just before the edge, and nobody steers. Its speed carried it over, 10 blocks deep."""
+    y = FLOOR + 10
+    arena("gamerule tnt_explodes true", f"fill ~-4 {y - 1} -2 ~4 {y - 1} 2 bedrock", f"effect give {BOT} resistance 10 4",
+          f"tp {BOT} ~{x} {y} 0.5")
+    bot.teleports += 1
+    time.sleep(0.8)
+    arena(f"summon tnt ~{x + 2} {y + 0.5} 0.5 {{fuse:1}}")
+    wait_until(lambda: arena.position()[0] < x - 1, what="the explosion throws the bot")
+    time.sleep(2)
+    assert arena.position()[1] == y
+
+
 # ---- groups of signs
 
 def visits(server, cells, count, timeout=60):
