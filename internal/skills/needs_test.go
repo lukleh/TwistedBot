@@ -365,6 +365,7 @@ func TestGoesHomeOnlyToMakeRoom(t *testing.T) {
 		{0, map[string]int{"cobblestone": 64}, false}, {1, map[string]int{"dirt": 34}, false}, // that frees nothing
 	} {
 		y := onLot(t, testworld.Flat(), origin, test.items)
+		y.hasChest(origin.Offset(5, 0, 0), singleChest, map[string]int{})
 		for slot := bot.MainSlot; slot < bot.OffhandSlot-test.free; slot++ { // food, which the bot keeps
 			if y.Inventory.Slots[slot].IsEmpty() {
 				y.Inventory.Slots[slot] = protocol.Stack{Item: protocol.ItemNamed("beef"), Count: 64}

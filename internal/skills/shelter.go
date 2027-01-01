@@ -31,12 +31,15 @@ type housing struct {
 	meanwhile        func(*bot.Job)
 	meanwhileRetryAt int
 
+	restedAt  int // tick at which it was in a bed
 	placedBed *placedThing
 	badBeds   map[geom.Cell]int // until which tick
 	light     lightWatch
 	shutIn    shutInWatch
 
-	healRetryAt int
+	healRetryAt    int
+	roomRetryAt    int // in the inventory
+	respawnRetryAt int
 }
 
 type placedThing struct {
@@ -193,21 +196,37 @@ func passTime(j *bot.Job, ticks int, whatFor string, isOver func() bool) {
 	b, h := j.Bot, housingOf(j.Bot)
 	for end := b.Ticks + ticks; b.Ticks < end && !isOver(); {
 		j.LookAfterItself()
-		if h.meanwhile != nil && h.meanwhileRetryAt <= b.Ticks {
-			if failed := routine.Try(func() { h.meanwhile(j) }); failed != nil {
-				shelterLog.Msg("nothing to do in here: %s", failed.Detail)
-				h.meanwhileRetryAt = b.Ticks + retryTicks
-			}
-		}
+		h.doesSomething(j)
 		j.Tick()
 	}
 }
 
-// stayInHut until the morning. What has opened it, such as a creeper, does not leave it open.
+// doesSomething of what can be done in there.
+func (h *housing) doesSomething(j *bot.Job) bool {
+	if h.meanwhile == nil || h.meanwhileRetryAt > j.Bot.Ticks {
+		return false
+	}
+	failed := routine.Try(func() { h.meanwhile(j) })
+	if failed != nil {
+		shelterLog.Msg("nothing to do in here: %s", failed.Detail)
+		h.meanwhileRetryAt = j.Bot.Ticks + retryTicks
+	}
+	return failed == nil
+}
+
+// stayInHut until the morning, or under the ground until it can go on with its work. What has opened it, such as a creeper,
+// does not leave it open.
 func stayInHut(j *bot.Job) {
 	b, h := j.Bot, housingOf(j.Bot)
 	defer h.use()()
-	isOver := func() bool { return !isDark(b) }
+	next, canWork := b.Ticks+lookForWork, false
+	isOver := func() bool {
+		if isDark(b) && !canWork && b.Ticks >= next && isUnderGround(&b.Grid.View, feetOf(b)) {
+			next = b.Ticks + lookForWork
+			canWork = hasWork(j, func(f *facts) { f.isShutIn = false })
+		}
+		return canWork || !isDark(b)
+	}
 	for !isOver() {
 		if h.isClosedIn(b) {
 			passTime(j, dayTicks, "the morning, as long as the hut is closed", func() bool { return isOver() || !h.isClosedIn(b) })

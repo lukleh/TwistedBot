@@ -1727,6 +1727,23 @@ def test_lives_alone(bot, arena, commander, morning):
     assert is_closed_in(arena)
 
 
+@pytest.mark.alone
+def test_works_under_the_ground_at_night(bot, arena, commander, hill):
+    """It has all for a night in bed. But the night changes nothing in its mine, so it digs on there, day and night."""
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in (
+        "white_bed", "cooked_beef 20", "oak_planks 32", "dirt 24", "stone_pickaxe 2", "stone_sword", "stone_axe",
+        "torch 32")))
+    arena(f"fill ~-1 {FLOOR + 1} -1 ~1 {FLOOR + 2} 1 air", f"tp {COMMANDER} ~0.5 {hill} -4.5 0 0",
+          f"tp {BOT} ~0.5 {FLOOR + 1} 0.5", "time set midnight")
+    bot.teleports += 1
+    commander.say("live")
+    for count in (8, 30):  # more than an answer to the first look
+        wait_until(lambda count=count: held(arena, "cobblestone") >= count, 90, f"it has {count} cobblestone")
+        assert not is_closed_in(arena) and not bot.count("sleep in the bed")
+        assert arena.cell()[1] < hill - 2, "it is still under the ground"
+    assert arena.health() == 20 and "Traceback" not in bot.log
+
+
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, options=options)
@@ -1836,6 +1853,79 @@ def test_uses_a_chest_at_home(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_room_in_its_bag_without_a_home(arena, commander, morning):
+    """No slot is free for the table that it needs to build one. What it needs the least goes, and nothing precious."""
+    bot = join(arena, options=())
+    try:
+        bag = ["oak_planks 64", "white_bed 1", "furnace 1", "oak_log 32", "torch 20", "cobblestone 64",
+               "cooked_beef 20", "iron_pickaxe 1", "iron_sword 1", "iron_axe 1", "dirt 24", "oak_door 1",
+               "stick 4", "diamond 1", "granite 7", "andesite 8", "diorite 19", "tuff 3", "gunpowder 2",
+               "redstone 5", "wheat_seeds 1", "string 2", "feather 1", "bone 3", "arrow 4", "egg 1",
+               "leather 1", "flint 2", "raw_copper 9", "lapis_lazuli 3", "white_banner 1", "sand 5", "gravel 6",
+               "clay_ball 4", "ink_sac 1", "sugar 2"]
+        slots = [f"hotbar.{n}" for n in range(9)] + [f"inventory.{n}" for n in range(27)]
+        assert len(bag) == len(slots)
+        arena(*(f"item replace entity {BOT} {slot} with {item}" for slot, item in zip(slots, bag, strict=True)))
+        bot.wait_for("to have room", 60)
+        bot.wait_for("my home is at", 150)
+        assert held(arena, "diamond") == 1
+        thrown = re.search(r"thrown away \{(.*)\} to have room", bot.log)[1]
+        assert "diamond" not in thrown and thrown.count(":") == 3, thrown
+        for name in re.findall(r"(\w+):", thrown):  # it has not walked over them
+            assert held(arena, name) == 0, (name, thrown)
+        assert "I have no room for crafting_table" not in bot.log.split("to have room", 1)[1]
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_goes_back_and_repairs_its_home(arena, commander, morning):
+    """It is some way off when parts of its home are gone. It builds no second one there."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace 2", "crafting_table 2", "oak_door 2",
+            "iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
+        x, y, z = map(int, re.search(home, bot.log).groups())
+        arena(f"tp {BOT} ~{x - MIDDLE + 40} {y} {z}")
+        for block in ("crafting_table", "furnace", "oak_door"):
+            arena(f"fill ~{x - MIDDLE - 5} {y} {z - 5} ~{x - MIDDLE + 5} {y + 3} {z + 5} air replace {block}")
+        wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
+        assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_comes_back_to_its_home_after_a_death(arena, commander, morning):
+    """It has never slept in its new home. It clicks on the bed there by day, so a death does not take it far away."""
+    bot = join(arena, options=())
+    try:
+        arena(f"spawnpoint {BOT} ~-14 {FLOOR} ~14", *(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
+        bot.wait_for("my home is at", 100)
+        bot.wait_for("after a death I come back to", 60)
+        assert "server: block.minecraft.set_spawn" in bot.log
+        x, y, z = map(int, re.search(home, bot.log).groups())
+        count = bot.count("received location")
+        arena(f"kill {BOT}")
+        wait_until(lambda: bot.count("received location") > count, 30, "it comes back")
+        at = [float(n) for n in re.findall(r"received location <(\S+) (\S+) (\S+)>", bot.log)[-1]]
+        assert max(abs(at[0] - x), abs(at[2] - z)) < 6 and abs(at[1] - y) < 3, (at, x, y, z)
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_room_in_a_full_chest(arena, commander, morning):
     """The chest is full of stone. What is worth more goes in, and the stone that is too much ends outside."""
     bot = join(arena, options=())
@@ -1899,6 +1989,131 @@ def test_makes_room_in_a_chest_with_all_kinds_of_stone(arena, commander, morning
 
 
 @pytest.mark.alone
+def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning, tmp_path):
+    """It remembers a second, larger one. What has no room at home goes there, and it gets things from there."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+    finally:
+        print(bot.log)
+        bot.stop()
+    file, = tmp_path.glob("*.json")
+    memory = json.loads(file.read_text())
+    dimension = memory["home"][0]
+    own = {thing["kind"]: thing for thing in memory["things"] if thing["own"]}
+    assert own.keys() == {"chest", "furnace", "crafting_table", "bed"}, own
+    assert own["chest"]["at"] == [dimension, [x, y, z]], own
+    assert own["chest"]["chest"]["slots"] == 27 and own["chest"]["chest"]["content"] == memory["chest"], own
+    arena(*(f"item replace block ~{x - MIDDLE} {y} {z} container.{slot} with leather 64" for slot in range(27)))
+    far = -16 if x - MIDDLE > 0 else 16
+    arena(f"setblock ~{far} {FLOOR} -16 chest[facing=north,type=left]",
+          f"setblock ~{far + 1} {FLOOR} -16 chest[facing=north,type=right]",
+          f"item replace block ~{far} {FLOOR} -16 container.0 with cobblestone 64")
+    own["chest"]["chest"] |= {"content": {"leather": 27 * 64}, "free": 0}
+    memory["things"].append({"kind": "chest", "at": [dimension, [MIDDLE + far, FLOOR, -16]], "own": True,
+                             "chest": {"content": {}}})
+    file.write_text(json.dumps(memory))
+    bot = Bot(options=options)
+    try:
+        wait_until(lambda: BOT in arena.players(), 20, "it is there again")
+        arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
+        bot.wait_for("raw_copper: 7", 90)
+        assert held(arena, "raw_copper") == 0 and "my chest is full" not in bot.log
+        there = [*content(arena, far, FLOOR, -16).values(), *content(arena, far + 1, FLOOR, -16).values()]
+        assert ("raw_copper", 7) in there, there
+        arena(f"clear {BOT} cobblestone")
+        bot.wait_for("next: take out cobblestone 64", 90)
+        wait_until(lambda: held(arena, "cobblestone") == 64, 60, "it gets them from there")
+    finally:
+        print(bot.log)
+        bot.stop()
+    chests = [thing["chest"] for thing in json.loads(file.read_text())["things"] if thing["kind"] == "chest"]
+    assert len(chests) == 2 and {27, 54} == {chest["slots"] for chest in chests}, chests
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("place", ["meadow", "mine"])
+def test_makes_a_chest_where_it_works(arena, commander, morning, place):
+    """Far from home. In a mine there is only a hole in the wall for the chest, and stone above it."""
+    trifles = ["arrow", "feather", "leather", "bone", "egg", "string", "gunpowder", "flint"]
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        time.sleep(4)
+        far, count = 110, bot.count("thrown away {")
+        if place == "mine":
+            arena(f"tp {BOT} ~{far}.5 {FLOOR + 9} ~.5")
+            time.sleep(1)
+            arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
+                  f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
+        arena(f"give {BOT} chest", *(f"give {BOT} {name}" for name in trifles), f"tp {BOT} ~{far}.5 {FLOOR} ~.5")
+        bot.wait_for("I have a new chest at", 60)
+        x, y, z = map(int, re.search(r"I have a new chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        assert abs(x - MIDDLE - far) < 12, (x, y, z)
+        wait_until(lambda: held(arena, "string") == 0, 30, "it puts them away")
+        there = {name for name, _ in content(arena, x - MIDDLE, y, z).values()}
+        assert {"gunpowder", "arrow", "string"} <= there, there
+        arena(f"give {BOT} diorite 512")
+        wait_until(lambda: bot.count("thrown away {") > count, 60, "it leaves the stone there")
+        assert abs(arena.position()[0] - MIDDLE - far) < 40, arena.position()
+        assert bot.count("I have a new chest at") == 1
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air")
+
+
+@pytest.mark.alone
+def test_makes_a_double_chest_when_its_chest_is_full(arena, commander, morning, tmp_path):
+    """Nothing in it is rubble. Until there is room the bot does not go home for nothing, and it remembers the room."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    trifles = ["arrow", "feather", "leather", "bone", "bow", "egg", "acacia_door", "black_wool", "white_wool",
+               "oak_sapling", "acacia_sapling", "white_banner", "string", "gunpowder", "clay_ball", "flint", "ink_sac",
+               "glowstone_dust", "redstone", "lapis_lazuli", "quartz", "paper", "book", "slime_ball", "blaze_rod",
+               "ghast_tear", "gold_nugget"]
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
+        bot.wait_for("thrown away {", 60)
+        x, y, z = map(int, re.search(r"put away .* in the chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+        chest = f"~{x - MIDDLE} {y} {z}"
+        arena(*(f"item replace block {chest} container.{slot} with {name}" for slot, name in enumerate(trifles)))
+        arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
+        bot.wait_for("made a double chest at", 90)
+        arena(*(f"give {BOT} {name}" for name in trifles[:6]))  # that is worth the way
+        wait_until(lambda: held(arena, "raw_copper") == 0, 60, "it puts away what had no room")
+        assert any("passed" in arena(f"execute if block {chest} chest[type={side}]") for side in ("left", "right"))
+        assert bot.count("made a double chest at") == 1
+        assert bot.count("my chest is full") <= 1, "it goes home for nothing"
+        assert held(arena, "chest") == 0 and bot.count("my home is at") == 1
+    finally:
+        print(bot.log)
+        bot.stop()
+    file, = tmp_path.glob("*.json")
+    things = json.loads(file.read_text())["things"]
+    assert [thing["chest"]["slots"] for thing in things if thing["kind"] == "chest"] == [54]
+
+
+@pytest.mark.alone
 def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, tmp_path):
     """The furnace burns while the bot is not there. It has to know of it, and that the iron in it is its own."""
     options = "--memory", str(tmp_path)
@@ -1933,6 +2148,28 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
         if not bot.count("my home is at"):  # there they stay
             wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
         assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_takes_all_the_ore_that_is_right_beside(arena, commander, morning):
+    """It needs four for its torches, and sees twelve in one wall."""
+    ore = f"~6 {FLOOR + 1} -3 ~6 {FLOOR + 2} 2"
+    arena(f"fill ~6 {FLOOR} -4 ~8 {FLOOR + 3} 3 stone", f"fill {ore} coal_ore")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "crafting_table")))
+        commander.say("live")
+        bot.wait_for("next: get more coal 4", 30)
+        bot.wait_for("done: get more coal", 60)
+        left = arena.rcon(f"execute positioned {MIDDLE} 0 0 run fill {ore} stone replace coal_ore")
+        assert "No blocks" in left, f"it has left some: {left}"
+        assert held(arena, "coal") == 12
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
     finally:
         print(bot.log)
         bot.stop()
@@ -2091,6 +2328,24 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
         bot.stop()
 
 
+def test_fetches_the_things_of_two_deaths(arena, commander, morning):
+    """It dies again before it has fetched what it lost first. Both places are worth the way."""
+    bot = join(arena, options=())
+    try:
+        arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
+        bot.wait_for("start: live on my own")
+        for item, x in (("iron_sword", 9), ("diamond", -9)):
+            arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
+            time.sleep(1)
+            lives = bot.count("start: live on my own")
+            arena(f"kill {BOT}")
+            wait_until(lambda n=lives: bot.count("start: live on my own") > n, 10, "it is back")
+        wait_until(lambda: held(arena, "diamond") == 1 and held(arena, "iron_sword") == 2, 90, "it has its things")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
 @pytest.mark.parametrize("facing", ["north", "west"])
 def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
     """There and back, in a wall round the bot."""
@@ -2154,6 +2409,21 @@ def test_hunts(bot, arena, commander, name, item, sword):
 
 
 @pytest.mark.alone
+def test_goes_on_after_an_animal_behind_a_wall(bot, arena, commander):
+    """It goes round the end of the wall after the bot has seen it, and the way there takes longer than the five seconds
+    for which the bot remembers it."""
+    y = FLOOR
+    arena(f"fill ~-20 {y} 4 ~14 {y + 4} 4 stone", f"tp {BOT} ~-17.5 {y} 0.5")
+    bot.teleports += 1
+    animal(arena, "cow", 17.5, 2.5, ",NoAI:1b")
+    time.sleep(1)
+    before = commander.say("debug get 1 beef")
+    wait_until(lambda: arena.position()[0] > -15, 10, "it goes to the cow")
+    arena(f"tp @e[tag=mob] ~13.5 {y} 8.5")
+    answer(commander, before, "get 1 beef finished", 40)
+
+
+@pytest.mark.alone
 def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~4 {y} 4 ~9 {y} 9 oak_fence", f"fill ~5 {y} 5 ~8 {y} 8 air", f"setblock ~-6 {y} 6 oak_fence")
@@ -2165,6 +2435,28 @@ def test_leaves_animals_that_somebody_keeps(bot, arena, commander):
     before = commander.say("debug get 1 beef")
     answer(commander, before, "cannot get to the other beef", 60)
     assert mobs_of(arena) == 4
+
+
+@pytest.mark.alone
+def test_opens_no_barn_to_hunt(arena, commander):
+    """It sees the cow through a window and not all of the barn, and on the way round to the door it does not see it."""
+    y = FLOOR
+    arena(f"fill ~10 {y} -4 ~18 {y + 3} 4 stone", f"fill ~11 {y} -3 ~17 {y + 2} 3 air",
+          f"fill ~11 {y} 0 ~13 {y + 2} 0 stone",
+          f"setblock ~10 {y + 1} -2 glass", f"fill ~13 {y} 4 ~15 {y + 1} 4 glass",
+          f"setblock ~14 {y} 4 oak_door[facing=south,half=lower]",
+          f"setblock ~14 {y + 1} 4 oak_door[facing=south,half=upper]")
+    animal(arena, "cow", 12.5, -1.8, ",NoAI:1b")
+    bot = join(arena, x=-7)  # now: it would remember an open field there
+    try:
+        before = commander.say("debug get 1 beef")
+        answer(commander, before, "I have 0 and ", 60)
+        assert healths(arena) == ["10.0"]
+        door = arena.rcon(f"execute if block {MIDDLE + 14} {y} 4 oak_door[open=false]")
+        assert "passed" in door, f"it has opened the barn: {door}"
+    finally:
+        print(bot.log)
+        bot.stop()
 
 
 def healths(arena):

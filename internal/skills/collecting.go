@@ -23,6 +23,8 @@ const (
 	usualStack    = 64
 	givenUpTicks  = 2400 // until the bot tries again what it could not get to
 	tryAgainTicks = 100  // when something was only in the way
+
+	mostTicksAlong = 600 // for more than it needs now; something may wait for that
 )
 
 // wanted is what the bot collects: one kind of item, or some that are as good as each other.
@@ -168,6 +170,9 @@ func (w wanted) drops(b *bot.Bot) (drops []*bot.Entity, left, outOfReach int) {
 		if !ok || entity.Name != "item" || !w.isItem(stack) { // a frame has an item too
 			continue
 		}
+		if isAlone(b) && isLitter(b, entity.Position()) {
+			continue
+		}
 		is, noPath := isGivenUp(b, entity)
 		if is {
 			left += stack.Count
@@ -195,6 +200,7 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 	for held := w.held(b); ; askForContent(j) {
 		before := held
 		if held = w.held(b); held >= count {
+			takeAlong(j, w, from)
 			return
 		}
 		gained += max(0, held-before)
@@ -265,6 +271,60 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 		reason, why := from.whyNoMore()
 		routine.Fail(reason, "I have %d and %s%s", held, why, where)
 	}
+}
+
+// deposit is a source where the next piece can be right beside the last one.
+type deposit interface {
+	// hasMoreHere is whether it is, and costs little. Then get takes that one.
+	hasMoreHere(j *bot.Job) bool
+}
+
+// takeAlong what is right beside the bot when it has enough for the moment: it would come back for it later. Only what it
+// can use and not for long, and only when it lives on its own: somebody who asks for a number gets that. What does not
+// work is left there.
+func takeAlong(j *bot.Job, w wanted, from source) {
+	b := j.Bot
+	more, ok := from.(deposit)
+	if !ok || !isAlone(b) {
+		return
+	}
+	defer j.Doing("take more %s along", w.name)()
+	ends := b.Ticks + mostTicksAlong
+	failed := routine.Try(func() {
+		for hasTaken := false; ; {
+			drops, _, _ := w.drops(b)
+			switch {
+			case hasTaken && len(drops) > 0 && drops[0].Position().Distance(b.Body.Position) <= farPiece:
+				if failed := routine.Try(func() { from.pickUp(j, drops[0]) }); failed != nil {
+					giveUpDrop(b, drops[0], failed)
+					panic(failed)
+				}
+			case b.Ticks < ends && isOfUse(b, w.name) && more.hasMoreHere(j):
+				from.get(j)
+				hasTaken = true
+			default:
+				return
+			}
+		}
+	})
+	if failed != nil {
+		collectingLog.Msg("I leave the rest: %s", failed.Detail)
+	}
+}
+
+// isOfUse is whether the bot would get more of the item for its stock later, when it has nothing better to do.
+func isOfUse(b *bot.Bot, item string) bool {
+	now := factsOf(b)
+	for _, stock := range stocks {
+		if stock.get == item {
+			there := 0
+			for _, name := range stock.names {
+				there += now.has[name] + now.chest[name]
+			}
+			return there < stock.count*mostStocks
+		}
+	}
+	return false
 }
 
 // Get so many of it for the bot itself, with those it had before.

@@ -128,6 +128,9 @@ type acquaintance struct {
 	checkedUntil       int
 	outOfReachUntil    int // the bot has no way to it
 	shutOutUntil       int // by the door at shutOutBy, as long as it is closed
+	inVainUntil        int // the bot has hunted it and lost it
+	inVain             int // so many times
+	inVainAt           int // tick of the last time
 	flights            int // of the bot from it
 	flightsUntil       int
 	at                 geom.Vec

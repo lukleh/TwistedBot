@@ -13,7 +13,11 @@
     slow        searches for a way that took more than five seconds
     failed%     part of the steps of its plans that did not work
     same        how often in a row the same step has failed at most; many mean that it goes in circles
-    house, wood, stone, iron    after how many minutes it had a house, and began to make the first tool of that
+    meat%       part of the time, without the nights, in which it went for meat
+    wool%       the same for the wool of its bed
+    look%       the same for all the ways that it went because it did not see what it wanted
+    house       after how many minutes it had a house
+    pick, wood, stone, iron    after how many minutes it began to make the first pickaxe, and the first tool of that
     errors      errors in the code
 
 With --why it also lists what it did when it stood the longest, and the steps that failed most often.
@@ -33,9 +37,11 @@ LINE = re.compile(r"(\d\d):(\d\d):(\d\d\.\d+) \[([^\]]*)\] (.*)")
 DAY = 24 * 60 * 60
 SLOW = 5  # seconds
 NIGHT = "sleep in the bed", "closed in at"  # after these it stands because it should
-SCORES = ["min", "deaths", "hits", "stood%", "longest", "slow", "failed%", "same", "house", "wood", "stone", "iron",
-          "errors"]
+SCORES = ["min", "deaths", "hits", "stood%", "longest", "slow", "failed%", "same", "meat%", "wool%", "look%",
+          "house", "pick", "wood", "stone", "iron", "errors"]
 TOOLS = {"wooden": "wood", "stone": "stone", "iron": "iron"}
+# Why it goes elsewhere.
+PLACE = re.compile("no animals with|cannot get to|see no more|there is no room|lie where I cannot")
 
 
 @dataclass
@@ -47,21 +53,52 @@ class Run:
     stood: list = field(default_factory=list)  # (seconds, what it did)
     failed: Counter = field(default_factory=Counter)
     same: int = 0
+    night: float = 0  # seconds that it stood then
+    spent: Counter = field(default_factory=Counter)  # seconds, by what for
 
     def scores(self):
         steps = self.counts["steps"]
         total = sum(seconds for seconds, _ in self.stood)
+        awake = max(1, self.seconds - self.night)
         return {"min": self.seconds / 60, "deaths": self.counts["deaths"], "hits": self.counts["hits"],
                 "stood%": 100 * total / self.seconds if self.seconds else 0,
                 "longest": max((seconds for seconds, _ in self.stood), default=0), "slow": self.counts["slow"],
                 "failed%": 100 * sum(self.failed.values()) / steps if steps else 0, "same": self.same,
-                **{name: self.first.get(name) for name in ("house", "wood", "stone", "iron")},
+                **{f"{what}%": 100 * self.spent[what] / awake for what in ("meat", "wool", "look")},
+                **{name: self.first.get(name) for name in ("house", "pick", "wood", "stone", "iron")},
                 "errors": self.counts["errors"]}
+
+
+@dataclass
+class Step:
+    """One that the bot does, to know where the time goes."""
+
+    name: str
+    goal: str  # what it explores for
+    begin: float
+    looks_from: float | None = None  # when it did not find here what it wants
+    night: float = 0  # seconds that it stood in a night meanwhile
+    before: float = 0  # how much of that was before it began to look
+
+    def count(self, run, now):
+        seconds = max(0, now - self.begin - self.night)
+        name = self.goal if self.name == "explore" else self.name
+        run.spent["meat" if "more meat" in name else "wool" if "_wool" in name else "rest"] += seconds
+        if self.name == "explore":
+            run.spent["look"] += seconds
+        elif self.looks_from is not None:
+            run.spent["look"] += max(0, min(seconds, now - self.looks_from - self.night + self.before))
+
+
+def goal_of(plan):
+    """Older logs do not say what the bot explores for. It is the wool when the plan makes a bed of what it finds."""
+    return "white_wool" if re.match(r"explore, .*_bed", plan) else ""
 
 
 def read(path):
     run, begin, before = Run(path.name), None, 0
     is_night, doing, stands_for, step, in_row = False, None, 0, None, (None, 0)
+    plan, doing_now = "", None
     for line in path.read_text(errors="replace").splitlines():
         if line.lstrip().startswith(("Traceback", "goroutine ")):  # of Python and of Go, in the log they are indented
             run.counts["errors"] += 1
@@ -72,24 +109,39 @@ def read(path):
         begin = now if begin is None else begin
         now = (now - begin) % DAY
         run.seconds = before = max(before, now)
+        if source == "PLANNING" and text.startswith("plan: "):
+            plan = text.removeprefix("plan: ")
         if text.startswith(NIGHT):
             is_night = True
         elif source == "LIVING" and text.startswith("next: "):
             is_night, step = False, re.match(r"next: (.*?)(?: \d+)?, the first of", text)
             step = step and step[1]
+            if doing_now:
+                doing_now.count(run, now)
+            doing_now = Step(step or "", goal_of(plan), now)
             run.counts["steps"] += 1
+            if re.search(r"\b[a-z]+_pickaxe", text):
+                run.first.setdefault("pick", now / 60)
             for kind, name in TOOLS.items():
                 if re.search(rf"\b{kind}_(sword|axe|pickaxe)", text):
                     run.first.setdefault(name, now / 60)
+        elif source == "LIVING" and doing_now and text.startswith("I look for "):
+            doing_now.goal = text
         elif source == "LIVING" and step and re.match(re.escape(step) + r"(?: \d+)?: ", text):
             run.failed[step] += 1
+            if PLACE.search(text):
+                doing_now.looks_from, doing_now.before = now, doing_now.night
             in_row = step, in_row[1] + 1 if in_row[0] == step else 1
             run.same = max(run.same, in_row[1])
         elif source == "STANDING" and (stands := re.match(r"for (\d+) s at <[^>]*>: (.*)", text)):
             stands_for, doing = int(stands[1]), stands[2]
         elif source == "STANDING" and (goes_on := re.match(r"goes on after (\d+) s", text)):
             stands_for = 0
-            if not is_night:
+            if is_night:
+                run.night += int(goes_on[1])
+                if doing_now:
+                    doing_now.night += int(goes_on[1])
+            else:
                 run.stood.append((int(goes_on[1]), doing))
         elif source == "ASTAR" and (took := re.search(r"([\d.]+) sec", text)) and float(took[1]) > SLOW:
             run.counts["slow"] += 1
@@ -101,6 +153,10 @@ def read(path):
             run.counts["hits"] += 1
     if stands_for and not is_night:  # it still does at the end of the log
         run.stood.append((stands_for, doing))
+    elif stands_for:
+        run.night += stands_for
+    if doing_now and not is_night:
+        doing_now.count(run, run.seconds)
     return run
 
 
