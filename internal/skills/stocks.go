@@ -182,11 +182,15 @@ func lookingForStock(f facts) (way plan.Way) {
 
 func (f facts) isFarOut() bool { return f.hasHome && f.toHome+ticksToExplore > mostTicksHome }
 
+// goesBack to the home that it has, however it got so far away, and builds no other one. When that did not work just now it
+// lives as if it had none.
+func (f facts) goesBack() bool { return f.wayBack > 0 && !f.refused["go home"] }
+
 // goingHome is nil when that did not work just now.
 func goingHome(f facts) plan.Way {
-	step := simpleStep("go home", f.toHome, func(j *bot.Job) {
-		if mine, ok := homeOf(j.Bot); ok {
-			goHome(j, mine)
+	step := simpleStep("go home", max(f.toHome, f.wayBack), func(j *bot.Job) {
+		if mine := placesOf(j.Bot).home; mine != nil && mine.Dimension == j.Bot.Dimension.Name {
+			goHome(j, *mine)
 		}
 	})
 	if step.Leaves = true; f.refused[step.Key] {

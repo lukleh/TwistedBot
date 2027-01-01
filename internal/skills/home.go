@@ -22,6 +22,7 @@ const (
 	homeAttempts    = 4    // when a danger comes
 	ticksPerBlock   = 7    // on the way, which is not straight
 	mostTicksHome   = 3000 // farther away it lives as if it had none
+	mostTicksBack   = 8000 // about what a new one costs, with its chests, the field and the way to a mine
 	mostWayToRepair = 2400 // on the way to its old home, before it builds a new one
 	mostWayToOld    = 48   // blocks, to go on with the one that it has begun
 	lateForBuilding = 9500 // of the day; it takes about a minute and a half
@@ -39,6 +40,18 @@ func homeOf(b *bot.Bot) (h home, ok bool) {
 		return h, false
 	}
 	return *mine, placesOf(b).brokenHome(b) == nil && homePlan(*mine).isWhole(&b.Grid.View)
+}
+
+// wayBackHome in ticks, when it has a home farther away than homeOf allows and that is worth the way. Otherwise 0.
+func wayBackHome(b *bot.Bot) int {
+	mine := placesOf(b).home
+	if mine == nil || mine.Dimension != b.Dimension.Name || placesOf(b).brokenHome(b) != nil {
+		return 0
+	}
+	if ticks := ticksTo(b, *mine); ticks > mostTicksHome && ticks <= mostTicksBack {
+		return int(ticks)
+	}
+	return 0
 }
 
 // brokenHome is what is missing in its home, nil for nothing. From far away the bot does not see it, and then it knows it
