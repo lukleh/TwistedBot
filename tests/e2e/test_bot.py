@@ -3111,6 +3111,48 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
         bot.stop()
 
 
+def test_leaves_out_where_it_has_died_under_the_ground(arena, commander, morning, tmp_path):
+    """It fetches its things once. After the second death it does not go there, also not with a sword and food and when
+    it is started again, but the player can send it."""
+    y, options = FLOOR, ("--memory", str(tmp_path))
+    arena(f"fill ~-20 {y + 4} -20 ~20 {y + 5} 20 stone",  # and a chamber, so that no way leads past there
+          f"fill ~5 {y} 5 ~13 {y + 3} 13 stone", f"fill ~6 {y} 6 ~12 {y + 3} 12 air", f"fill ~5 {y} 9 ~5 {y + 1} 9 air")
+    bot = join(arena, options=options)
+    log = ""
+    try:
+        arena(f"spawnpoint {BOT} ~ {y} ~")
+        bot.wait_for("start: live on my own")
+        arena(f"tp {BOT} ~9 {y} ~9")
+        time.sleep(1)
+        commander.say("remember trap")
+        for is_first in (True, False):
+            arena(f"clear {BOT}", f"give {BOT} diamond 3")
+            time.sleep(1)
+            lives = bot.count("start: live on my own")
+            arena(f"tp {BOT} ~9 {y} ~9")
+            time.sleep(0.2)  # until it knows that, but it walks on
+            arena(f"kill {BOT}")
+            wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+            if is_first:
+                wait_until(lambda: held(arena, "diamond") == 3, 60, "it has its things")
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
+        bot.wait_for("I leave out my things at", 20)
+        time.sleep(10)  # it needs about 6 to get there
+        assert held(arena, "diamond") == 0
+        log = bot.log
+        bot.stop()
+        wait_until(lambda: BOT not in arena.players(), what="the bot left")
+        bot = join(arena, options=options)
+        bot.wait_for("I leave out my things at", 20)
+        assert "I have died around" in bot.log and held(arena, "diamond") == 0
+        commander.say("go trap")
+        bot.wait_for("go to trap finished", 30)
+    finally:
+        print(log, bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {y + 4} -20 ~20 {y + 5} 20 air strict")
+
+
 def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, morning):
     """It is hurt and hungry and has nothing to eat. It fetches them once it has had a meal."""
     arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}", f"spawnpoint {BOT} ~ {FLOOR} ~",

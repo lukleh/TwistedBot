@@ -170,7 +170,7 @@ func (g *groundSource) moreIn(j *bot.Job, h *hole) *groundPlan {
 	l := look{soil: g.soilToDig(j.Bot.Grid.Freeze()), mined: g.mined, start: lands(j), refused: g.refused(), useless: g.useless,
 		hole: h, worth: worthOf(j.Bot, g.item, true)}
 	return routine.Compute(j.Routine, func(ctx context.Context) *groundPlan {
-		wanted, _ := l.candidates()
+		wanted, _ := l.candidates(&found{})
 		wanted = slices.DeleteFunc(wanted, func(c geom.Cell) bool { return !h.touches(c) })
 		if len(wanted) == 0 {
 			return nil
