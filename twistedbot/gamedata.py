@@ -2,9 +2,9 @@
 
 import gzip
 import json
-from importlib.resources import files
+from pathlib import Path
 
-_data = json.loads(gzip.decompress(files(__package__).joinpath("data", "minecraft.json.gz").read_bytes()))
+_data = json.loads(gzip.decompress((Path(__file__).parent.parent / "internal/data/minecraft.json.gz").read_bytes()))
 
 VERSION = _data["version"]
 PROTOCOL = _data["protocol"]

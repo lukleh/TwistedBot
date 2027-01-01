@@ -119,7 +119,7 @@ Not always the same is the movement of a player with another size (`scale`), suc
 The unit tests notice most mistakes, but not all of them, so after a change in physics.py or collisions.py run it with a few seeds. `--save` writes some of the arenas to tests/unit/physics_cases.json.gz, which the unit tests repeat without Java.
 
 #### Another version of Minecraft
-Packet numbers, blocks, items and other registries are in twistedbot/data/minecraft.json.gz, generated from the official server. Docker is needed.
+Packet numbers, blocks, items and other registries are in internal/data/minecraft.json.gz, generated from the official server. Docker is needed.
 
 	uv run tools/minecraft_data/update.py 26.4.1
 
@@ -127,7 +127,7 @@ The bytes that the tests of the Go code read and write, and data that the server
 
 	uv run tools/minecraft_data/packets.py --server-jar /path/to/server.jar
 
-The same makes twistedbot/data/know.json.gz: all things of the game, what they are good for, and all ways to get them. The bot in Go asks it through `internal/know`, people with `go run ./cmd/know get iron_pickaxe` and `go run ./cmd/know uses stick`; `go run ./cmd/know plan cake` prints the cheapest way from empty hands. [KNOWLEDGE.md](KNOWLEDGE.md), made by `go run ./cmd/know -write`, says how much of the game is known and shows some plans; read them after a change of the data. How common the blocks are was counted in worlds with random seeds by `tools/minecraft_data/count`. With `--work DIR` the output of the generators stays there, and `uv run tools/minecraft_data/know.py DIR` makes know.json.gz again without Docker.
+The same makes internal/data/know.json.gz: all things of the game, what they are good for, and all ways to get them. The bot in Go asks it through `internal/know`, people with `go run ./cmd/know get iron_pickaxe` and `go run ./cmd/know uses stick`; `go run ./cmd/know plan cake` prints the cheapest way from empty hands. [KNOWLEDGE.md](KNOWLEDGE.md), made by `go run ./cmd/know -write`, says how much of the game is known and shows some plans; read them after a change of the data. How common the blocks are was counted in worlds with random seeds by `tools/minecraft_data/count`. With `--work DIR` the output of the generators stays there, and `uv run tools/minecraft_data/know.py DIR` makes know.json.gz again without Docker.
 
 The layout of packets, components of items and the physics are written by hand in packets.py, control.py, components.py, entity_data.py, physics.py and collisions.py, and the names of harmful blocks in blocks.py, so check those against the new version too, the physics with tools/physics_reference/run.py. The unit tests find blocks, components, particles and values of entities that are missing or have another name, and components with a new layout when some item has them from the start.
 

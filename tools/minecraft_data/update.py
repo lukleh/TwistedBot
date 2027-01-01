@@ -1,4 +1,4 @@
-"""Regenerate the data in twistedbot/data and the examples for the tests from Mojang's official server jar.
+"""Regenerate the data in internal/data and the examples for the tests from Mojang's official server jar.
 
     uv run tools/minecraft_data/update.py 26.4.1
 
@@ -23,7 +23,7 @@ from pathlib import Path
 import know
 
 HERE = Path(__file__).resolve().parent
-OUTPUT = HERE.parent.parent / "twistedbot" / "data" / "minecraft.json.gz"
+OUTPUT = HERE.parent.parent / "internal" / "data" / "minecraft.json.gz"
 BODIES = OUTPUT.with_name("bodies.json")
 EXAMPLES = HERE.parent.parent / "tests" / "unit" / "components.json"
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
