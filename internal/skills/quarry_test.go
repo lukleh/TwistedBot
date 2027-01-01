@@ -83,10 +83,13 @@ func openQuarry(t *testing.T, world *grid.Grid, at geom.Cell, tools ...string) *
 	}
 	q.Game = protocol.NewGame(func(name string, body []byte) {
 		q.isAsked = q.isAsked || name == "container_click"
+		r := wire.NewReader(body)
+		if name == "use_item_on" {
+			q.place(r)
+		}
 		if name != "player_action" {
 			return
 		}
-		r := wire.NewReader(body)
 		action, cell := protocol.DigAction(r.VarInt()), r.Position()
 		state := q.Grid.At(cell)
 		isAtOnce := digProgress(q.Bot, state, q.Inventory.Held()) >= 1
@@ -107,6 +110,22 @@ func openQuarry(t *testing.T, world *grid.Grid, at geom.Cell, tools ...string) *
 		}
 	})
 	return q
+}
+
+// place what the bot holds beside the block on which it clicks.
+func (q *quarry) place(r *wire.Reader) {
+	r.VarInt()
+	beside, face := r.Position(), protocol.Face(r.VarInt())
+	r.Bytes(3*4 + 2) // the point, inside, at the border
+	q.Acknowledged = r.VarInt()
+	stack, cell := &q.Inventory.Slots[bot.FirstRowSlot+q.Inventory.ActiveSlot], beside.Add(normals[face])
+	if stack.IsEmpty() || !blockNames[stack.Name()] || len(q.Grid.At(cell).Collision) > 0 || q.Body.Box().Collides(geom.CellBox(cell)) {
+		return
+	}
+	testworld.Put(q.Grid, cell, stack.Name())
+	if stack.Count--; stack.Count == 0 {
+		*stack = protocol.Stack{}
+	}
 }
 
 func (q *quarry) breakBlock(cell geom.Cell, state *blocks.State) {

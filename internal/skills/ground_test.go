@@ -495,12 +495,14 @@ func TestGoesBackToItsMine(t *testing.T) {
 }
 
 // hide all of the ground that nobody could see from above. A block shows itself when one beside it is broken.
-func (q *quarry) hide() {
-	hidden := map[geom.Cell]int{}
-	for x := -20; x < 20; x++ {
-		for z := -20; z < 20; z++ {
-			for y := -15; y < 0; y++ {
-				if cell := cellAt(x, y, z); !soilOf(q.Bot, &q.Grid.View, "coal").isOpen(cell) && len(q.Grid.At(cell).Collision) > 0 || q.Grid.At(cell).FluidAmount > 0 {
+func (q *quarry) hide() { q.hideFrom(cellAt(-20, -15, -20), cellAt(19, -1, 19)) }
+
+func (q *quarry) hideFrom(low, high geom.Cell) {
+	hidden, soil := map[geom.Cell]int{}, soilOf(q.Bot, &q.Grid.View, "coal")
+	for x := low.X; x <= high.X; x++ {
+		for z := low.Z; z <= high.Z; z++ {
+			for y := low.Y; y <= high.Y; y++ {
+				if cell := cellAt(x, y, z); !soil.isOpen(cell) && len(q.Grid.At(cell).Collision) > 0 || q.Grid.At(cell).FluidAmount > 0 {
 					hidden[cell] = q.Grid.At(cell).ID
 				}
 			}
