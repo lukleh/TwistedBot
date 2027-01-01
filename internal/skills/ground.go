@@ -144,9 +144,13 @@ func (g *groundSource) refuse(isNoWay bool, cells ...geom.Cell) {
 	if !g.isOre() { // of the others there is enough
 		return
 	}
-	known, from := refusalsOf(g.bot), g.bot.Body.Position.Cell()
+	b := g.bot
+	known, from, ticks := refusalsOf(b), b.Body.Position.Cell(), refusedFor
+	if now, ok := timeOfDay(b); ok && isNoWay && isAlone(b) && isTimeToGoIn(b) && isUnderGround(&b.Grid.View, feetOf(b)) {
+		ticks = min(ticks, lightTicks-now) // by day there can be a way over the open ground, see staysUnder
+	}
 	for _, cell := range cells {
-		known[cell] = refusal{until: g.bot.Ticks + refusedFor, from: from, isNoWay: isNoWay}
+		known[cell] = refusal{until: b.Ticks + ticks, from: from, isNoWay: isNoWay}
 	}
 }
 
@@ -386,8 +390,9 @@ func (l *look) look(ctx context.Context) (out found) {
 	}
 	l.notes.sees(wanted)
 	out.seesMore = isMore || len(wanted) > 0
-	near := path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear,
-		For: "where to dig"})
+	query := path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear, For: "where to dig"}
+	query.Price, query.Forbids = l.soil.staysUnder(l.start)
+	near := path.Flood(ctx, l.soil.View, query)
 	reached := standsIn(near)
 	l.notes.gets(near)
 	if out.plan = l.block(ctx, wanted, reached); out.plan != nil && (!l.isOre() || out.plan.cost() <= cheapHere) {
@@ -401,8 +406,8 @@ func (l *look) look(ctx context.Context) (out found) {
 	}
 	if l.isOre() && len(wanted) > 0 {
 		if out.plan == nil && !near.IsWhole && !l.onlyHere {
-			reached = standsIn(path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep,
-				For: "where to dig, farther away"}))
+			query.MaxCells, query.For = 0, "where to dig, farther away"
+			reached = standsIn(path.Flood(ctx, l.soil.View, query))
 			out.plan = l.block(ctx, wanted, reached)
 		}
 		tunnel, isDear := l.tunnel(ctx, wanted, reached)
