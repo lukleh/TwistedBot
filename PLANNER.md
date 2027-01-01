@@ -323,8 +323,9 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       a stair has paid, it lays one. It leaves the stairs of a player as they are.
       Only with a table that it carries and with more than half of its stock of stone left
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
-- [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
-      pickaxe before it goes down
+- [~] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
+      pickaxe before it goes down. So far only on the way to diamonds, where it takes up to three pickaxes of stone along: for iron
+      and coal it digs with the quickest one that it has
 - [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
 
 - [x] diamonds are an ore like the others, only that the bot does not count on seeing one by chance. The most are at the bottom,
@@ -334,6 +335,13 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       came down on its head, and it did not dig that away and suffocated, with a pickaxe in its bag
 - [ ] with the bag full deep down it throws rubble away in its tunnel, takes it up again on its way back, and then has to stop
       looking for ore for some seconds
+- [ ] on stairs it finds no place to throw rubble away, because all of it would fall back to its feet. When its work ends there
+      with a full bag it goes home with that by day
+- [ ] the last tunnels at one height can be cut off by caves. Then it digs at the nearest height where there is rock, and not
+      farther to the side
+- [ ] in the dark many skeletons at once are still too much for it in full iron, and the price of a height knows nothing of monsters
+- [ ] after a death at night it waits for the morning before it gets its things, which now can be diamonds and full iron
+- [ ] any place with rock up to 128 blocks above it, and around it, counts as under the ground, also below a high overhang
 
 Known limits of the level tunnels: only in the overworld; no emeralds, which are only in mountains; the numbers leave out the
 few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some. It

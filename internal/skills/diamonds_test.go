@@ -331,3 +331,19 @@ func TestLooksNoMoreWhereItComesNoCloser(t *testing.T) {
 		}
 	}
 }
+
+// Otherwise it would put them into its chest, and make new ones.
+func TestKeepsThePickaxesForTheWay(t *testing.T) {
+	q := inRock(t, asItIs, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe", "iron_pickaxe")
+	if more := notNeeded(q.Bot); more["stone_pickaxe"] != 2 { // as before
+		t.Error(more)
+	}
+	for i, name := range slices.Sorted(maps.Keys(allOfIron)) {
+		if name != "iron_pickaxe" {
+			q.Inventory.Slots[bot.MainSlot+i] = protocol.Stack{Item: protocol.ItemNamed(name), Count: 1}
+		}
+	}
+	if more := notNeeded(q.Bot); len(more) > 0 {
+		t.Error(more)
+	}
+}
