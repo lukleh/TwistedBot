@@ -2431,6 +2431,25 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_looks_only_for_food_when_it_cannot_heal(bot, arena, commander, morning):
+    """It is hurt and has only spider eyes, which are poison. The tree beside it has to wait until it has a meal."""
+    grow(arena, (6, 5))
+    arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}",
+          f"effect give {BOT} instant_health 1 4", f"effect give {BOT} hunger 60 100 true")
+    try:
+        wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+        arena(f"effect clear {BOT} hunger", f"give {BOT} spider_eye 5", f"damage {BOT} 12 minecraft:generic")
+        commander.say("live")
+        bot.wait_for("I look for get more meat", 20)
+        time.sleep(8)
+        assert "next: get more logs" not in bot.log
+        arena(f"give {BOT} cooked_beef 5")
+        bot.wait_for("next: get more logs", 120)
+    finally:
+        arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
+
+
+@pytest.mark.alone
 def test_leaves_a_hut_of_stone_without_a_pickaxe(bot, arena, commander, morning):
     """A block takes 10 seconds by hand and gives nothing. It digs two, and leaves the others."""
     arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with cobblestone 20", f"effect clear {BOT}",
@@ -2529,7 +2548,8 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
 
 
 def test_fetches_the_things_of_two_deaths(arena, commander, morning):
-    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart."""
+    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart.
+    For the first one it needs a weapon and food by then."""
     bot = join(arena, options=())
     try:
         arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
@@ -2540,6 +2560,7 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 10, "it is back")
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         wait_until(lambda: held(arena, "diamond") == 1 and held(arena, "iron_sword") == 2, 90, "it has its things")
     finally:
         print(bot.log)
@@ -2547,7 +2568,8 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
 
 
 def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
-    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword."""
+    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword. With empty
+    hands it does not go again."""
     bot = join(arena, options=())
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
@@ -2558,6 +2580,9 @@ def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+        time.sleep(6)
+        assert "I have been at" not in bot.log and held(arena, "iron_sword") == 0
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         wait_until(lambda: held(arena, "iron_sword") == 1, 60, "it has its sword")
         assert held(arena, "string") == 0
     finally:

@@ -28,14 +28,16 @@ type loss struct {
 	at     knownPlace
 	loaded int // ticks that the bot has seen the place since then
 	tries  int
-	deaths int // near there since then
+	deaths int // since then, wherever that was
 }
 
-// diesAgainAt counts it for what lies near there, and returns how often that has happened by now.
+// diesAgainAt counts it for all that still lies somewhere, and returns how often it has died by now since it lost what
+// is near there. A death on the way to its things counts for them too: it ran the same way three times with empty
+// hands, and skeletons got it 100 blocks before the place.
 func (p *places) diesAgainAt(b *bot.Bot, cell geom.Cell) (deaths int) {
 	for _, l := range p.losses {
+		l.deaths++
 		if l.at.Dimension == b.Dimension.Name && l.at.Cell.Distance(cell) <= samePeril {
-			l.deaths++
 			deaths = max(deaths, l.deaths)
 		}
 	}
@@ -102,8 +104,8 @@ func (p *places) lossToFetch(b *bot.Bot) *loss {
 	return nil
 }
 
-// fetchThings from where the bot has died, when it can be there in time. It goes at once, with empty hands. But where it
-// has died again, it goes only with a weapon and food, and does other things until it has them.
+// fetchThings from where the bot has died, when it can be there in time. It goes at once, with empty hands. But when it
+// has died again since then, it goes only with a weapon and food, and does other things until it has them.
 func fetchThings(j *bot.Job) {
 	b, known := j.Bot, placesOf(j.Bot)
 	lost := known.lossToFetch(b)
