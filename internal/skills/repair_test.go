@@ -106,3 +106,21 @@ func TestTriesToRepairBeforeItBuildsANewHome(t *testing.T) {
 		t.Error("it has forgotten its home")
 	}
 }
+
+// Without its home it has no bed, and it repairs a few blocks in less time than it builds a whole one.
+func TestRepairsItsHomeAlsoLateInTheDay(t *testing.T) {
+	y, h, _ := furnished(t, func(h home, c geom.Cell) bool { return c == h.table().Offset(0, 2, 0) })
+	for _, c := range []struct {
+		time int
+		far  int // blocks from home
+		want string
+	}{{1000, 0, repairKey}, {lateForBuilding + 500, 0, repairKey}, {lateForBuilding + 500, 150, ""}, {duskTicks - 1000, 150, ""},
+		{duskTicks - 1000, 20, repairKey}, {darkTicks - 3343, 155, repairKey}, {duskTicks + 100, 0, ""}, {darkTicks + 100, 0, ""}, {lightTicks + 10, 0, repairKey}} {
+		y.setTime(c.time)
+		y.Body.Position = middle(h.Entrance.Offset(c.far, 0, 0))
+		made := newPlanner().Make(t.Context(), factsOf(y.Bot), plan.Question{Has: y.Inventory.Counts(), Goals: []string{"home"}})
+		if got := strings.Join(textsOf(made), ", "); got != c.want {
+			t.Errorf("at %d, %d blocks away: %q instead of %q", c.time, c.far, got, c.want)
+		}
+	}
+}
