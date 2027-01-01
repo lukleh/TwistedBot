@@ -17,6 +17,9 @@ const (
 	mostOfLoss  = 5    // deaths that it knows
 	thingsNear  = 10   // blocks; the server throws them up to 7 far on level ground
 	ticksToLoss = 7    // for a block of the way, which is not straight
+	samePeril   = 24   // blocks between two deaths by what is at the same place
+	leastDamage = 5    // of a stone sword
+	nextMeal    = 1    // of food over hungry: then it does not choose what does harm
 )
 
 // loss is what lies at one place.
@@ -24,10 +27,22 @@ type loss struct {
 	at     knownPlace
 	loaded int // ticks that the bot has seen the place since then
 	tries  int
+	deaths int // near there since then
 }
 
-func (p *places) lose(b *bot.Bot, cell geom.Cell) {
-	p.losses = append(p.losses, &loss{at: knownPlace{b.Dimension.Name, cell}})
+// diesAgainAt counts it for what lies near there, and returns how often that has happened by now.
+func (p *places) diesAgainAt(b *bot.Bot, cell geom.Cell) (deaths int) {
+	for _, l := range p.losses {
+		if l.at.Dimension == b.Dimension.Name && l.at.Cell.Distance(cell) <= samePeril {
+			l.deaths++
+			deaths = max(deaths, l.deaths)
+		}
+	}
+	return deaths
+}
+
+func (p *places) lose(b *bot.Bot, cell geom.Cell, deaths int) {
+	p.losses = append(p.losses, &loss{at: knownPlace{b.Dimension.Name, cell}, deaths: deaths})
 	p.losses = p.losses[max(0, len(p.losses)-mostOfLoss):]
 }
 
@@ -39,6 +54,13 @@ func isWorthFetching(b *bot.Bot) bool {
 		}
 	}
 	return false
+}
+
+// isReadyForPeril is whether it has a weapon and something to eat.
+func isReadyForPeril(b *bot.Bot) bool {
+	items := itemsCarried(b)
+	wouldBeHungry := bot.Status{IsKnown: true, Health: fullHealth, Food: hungry + nextMeal}
+	return bestWeapon(items).damage >= leastDamage && chooseFood(&wouldBeHungry, items) != ""
 }
 
 func (p *places) countLosses(b *bot.Bot, ticks int) {
@@ -70,11 +92,12 @@ func (p *places) lossToFetch(b *bot.Bot) *loss {
 	return nil
 }
 
-// fetchThings from where the bot has died, when it can be there in time.
+// fetchThings from where the bot has died, when it can be there in time. It goes at once, with empty hands. But where it has
+// died again, it goes only with a weapon and food, and does other things until it has them.
 func fetchThings(j *bot.Job) {
 	b, known := j.Bot, placesOf(j.Bot)
 	lost := known.lossToFetch(b)
-	if lost == nil {
+	if lost == nil || lost.deaths > 0 && !isReadyForPeril(b) {
 		return
 	}
 	defer j.Doing("fetch my things")()

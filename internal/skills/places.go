@@ -132,9 +132,11 @@ func (p *places) look(b *bot.Bot) {
 // died: the server takes the things out of the inventory before it says that the bot is dead. Nothing is remembered when
 // it dies again on the way to them, without any.
 func (p *places) died(b *bot.Bot) {
+	here := b.Body.Position.Cell()
+	deaths := p.diesAgainAt(b, here)
 	if p.hadThings && b.Ticks-p.hadThingsAt <= justNow {
-		p.remember(b, whereDied, b.Body.Position.Cell())
-		p.lose(b, b.Body.Position.Cell())
+		p.remember(b, whereDied, here)
+		p.lose(b, here, deaths)
 	}
 	p.hadThings = false
 }

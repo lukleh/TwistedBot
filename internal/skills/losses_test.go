@@ -31,11 +31,11 @@ func diesWith(q *quarry, item string, cell geom.Cell) {
 
 func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
 	q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
-	for _, cell := range []geom.Cell{cellAt(12, 1, 0), cellAt(0, 1, 14)} {
+	for _, cell := range []geom.Cell{cellAt(24, 1, 0), cellAt(-24, 1, 0)} {
 		diesWith(q, "diamond", cell)
-		q.drop("diamond", middle(cell.Offset(5, 0, 5)))
+		q.drop("diamond", middle(cell.Offset(-4, 0, 5)))
 	}
-	diesWith(q, "cobblestone", cellAt(-9, 1, 0)) // is everywhere
+	diesWith(q, "cobblestone", cellAt(0, 1, 30)) // is everywhere
 	for left := 2; left > 0; left-- {
 		if got := len(placesOf(q.Bot).losses); got != left {
 			t.Fatal(got, left)
@@ -44,6 +44,60 @@ func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
 	}
 	if got := q.Inventory.Counts()["diamond"]; got != 2 {
 		t.Error(got)
+	}
+}
+
+// It died three times in one cave: it ran back there with empty hands each time.
+func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
+	first, near, far := cellAt(20, 1, 0), cellAt(12, 1, 10), cellAt(-20, 1, 0)
+	for _, c := range []struct {
+		name    string
+		deaths  []geom.Cell // after the first one
+		with    string      // in its hands at those
+		carries []string
+		goes    bool
+	}{
+		{"the first time at once", nil, "", nil, true},
+		{"again with its things", []geom.Cell{near}, "diamond", nil, false},
+		{"again with nothing", []geom.Cell{near}, "", nil, false},
+		{"a sword and no food", []geom.Cell{near}, "diamond", []string{"stone_sword"}, false},
+		{"food and no sword", []geom.Cell{near}, "diamond", []string{"mutton"}, false},
+		{"food that does harm", []geom.Cell{near}, "diamond", []string{"stone_sword", "rotten_flesh"}, false},
+		{"a weak sword", []geom.Cell{near}, "diamond", []string{"wooden_sword", "mutton"}, false},
+		{"both", []geom.Cell{near}, "diamond", []string{"stone_sword", "mutton"}, true},
+		{"somewhere else", []geom.Cell{far}, "diamond", nil, true},
+	} {
+		q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
+		diesWith(q, "diamond", first)
+		for _, cell := range c.deaths {
+			if c.with != "" {
+				diesWith(q, c.with, cell)
+				continue
+			}
+			home := q.Body.Position
+			q.Body.Position = middle(cell)
+			q.Apply(protocol.SetHealth{Health: 20}, protocol.SetHealth{Health: 0})
+			q.IsDead, q.Body.Position = false, home
+		}
+		for i, item := range c.carries {
+			q.Inventory.Slots[20+i] = protocol.Stack{Item: protocol.ItemNamed(item), Count: 1}
+		}
+		known := placesOf(q.Bot)
+		text, err := known.toJSON() // a restart changes nothing
+		if err == nil {
+			err = known.fromJSON(text)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost := known.losses[len(known.losses)-1]
+		q.ends(goingForThings(), 600)
+		if goes := lost.tries == 1; goes != c.goes {
+			t.Errorf("%s: goes %v", c.name, goes)
+		}
+		if !c.goes && len(known.losses) == 0 {
+			t.Errorf("%s: it has forgotten them", c.name)
+		}
 	}
 }
 
@@ -83,7 +137,7 @@ func TestGoesForItsThingsOnlyInTime(t *testing.T) {
 		{lostFor / 5, 0, false},   // far
 	} {
 		known.losses = nil
-		known.lose(q.Bot, cellAt(c.x, 1, 0))
+		known.lose(q.Bot, cellAt(c.x, 1, 0), 0)
 		known.countLosses(q.Bot, c.ticks)
 		if goes := known.lossToFetch(q.Bot) != nil; goes != c.goes || goes != (len(known.losses) == 1) {
 			t.Error(c, goes)
