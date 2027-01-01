@@ -42,10 +42,15 @@ const (
 	afloatStill     = 0.15 // blocks in a tick, up or down
 )
 
-// settle until the bot keeps its place at the cell.
+// settle until the bot keeps its place at the cell. On a ladder or a vine it holds on when it does nothing, also right above
+// the floor, and it cannot work like that.
 func settle(j *bot.Job, cell geom.Cell) {
 	b := j.Bot
 	if !b.Body.InWater(&b.Grid.View) {
+		for i := 0; i < mostLandingTicks && !b.Body.OnGround; i++ {
+			b.Press(physics.Keys{})
+			j.Tick()
+		}
 		standStill(j)
 		return
 	}

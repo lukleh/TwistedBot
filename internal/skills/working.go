@@ -36,6 +36,9 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		from, to := way[at-1], way[at]
 		settle(j, from)
 		if !isAt(b, from) {
+			if at > 1 { // it does not stay there
+				t.avoid = append(t.avoid, path.Step{From: way[at-2], To: from})
+			}
 			routine.Fail(routine.Moved, "I am not at %v any more", from)
 		}
 		check(at)
@@ -87,7 +90,8 @@ func jumpDown(j *bot.Job, cell geom.Cell) {
 	}
 }
 
-// digAway the block, with what is before it, from the cell. It is all right when it has gone already.
+// digAway the block, with what is before it, from the cell. It is all right when it has gone already, or when it does not
+// stop anybody and the bot must not touch it.
 func digAway(j *bot.Job, hands func() *path.Hands, from, cell geom.Cell) {
 	b := j.Bot
 	view := &b.Grid.View
@@ -99,10 +103,15 @@ func digAway(j *bot.Job, hands func() *path.Hands, from, cell geom.Cell) {
 	}
 	for range mostCuts {
 		settle(j, from)
-		if state := view.At(cell); len(state.Passage) == 0 && !state.IsHarmful {
+		state := view.At(cell)
+		stops := len(state.Passage) > 0 || state.IsHarmful
+		if !stops && isNothing(state) {
 			return
 		}
 		if !mayDig(cell) {
+			if !stops {
+				return
+			}
 			routine.Fail(routine.Blocked, "I must not dig at %v", cell)
 		}
 		hit, point, ok := aimAt(view, b.Body.Eyes(), cell, func(block grid.Block) bool { return mayDig(block.Cell) })

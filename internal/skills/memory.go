@@ -301,11 +301,21 @@ type remembered struct {
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
+	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
 	Home    *homeInFile              `json:"home"`
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
+	Losses  []lossInFile             `json:"losses,omitempty"`
+}
+
+// lossInFile is where things of the bot lie. Only the ticks count in which the place was loaded.
+type lossInFile struct {
+	At     placeInFile `json:"at"`
+	Loaded int         `json:"loaded"`
+	Tries  int         `json:"tries"`
+	Deaths int         `json:"deaths"`
 }
 
 type thingInFile struct {
@@ -378,12 +388,21 @@ func (p *places) toJSON() ([]byte, error) {
 			out.Laid[dimension] = toFile(laid)
 		}
 	}
+	for dimension, cell := range p.open {
+		if out.Open == nil {
+			out.Open = map[string]cellInFile{}
+		}
+		out.Open[dimension] = cellInFile(cell)
+	}
 	for _, s := range p.underWay.all {
 		if out.Burning == nil {
 			out.Burning = &burningInFile{Last: p.underWay.last}
 		}
 		out.Burning.Furnaces = append(out.Burning.Furnaces,
 			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready, s.isOwn})
+	}
+	for _, l := range p.losses {
+		out.Losses = append(out.Losses, lossInFile{placeInFile(l.at), l.loaded, l.tries, l.deaths})
 	}
 	return json.Marshal(out)
 }
@@ -396,8 +415,8 @@ func toFile(cells []geom.Cell) []cellInFile {
 	return out
 }
 
-// fromJSON changes nothing when there is an error. Mines, the blocks on its ways, the chest and the furnaces came later
-// than the rest, so they can be missing.
+// fromJSON changes nothing when there is an error. Mines, the blocks on its ways, the chest, the furnaces and the losses came
+// later than the rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -443,6 +462,10 @@ func (p *places) fromJSON(text []byte) error {
 			laid[dimension] = append(laid[dimension], geom.Cell(cell))
 		}
 	}
+	open := map[string]geom.Cell{}
+	for dimension, cell := range in.Open {
+		open[dimension] = geom.Cell(cell)
+	}
 	seen := places{}
 	for _, one := range in.Things {
 		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen}
@@ -476,9 +499,13 @@ func (p *places) fromJSON(text []byte) error {
 		s.dimension = f.Dimension
 		burning.all = append(burning.all, s)
 	}
+	p.losses = nil
+	for _, l := range in.Losses {
+		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
+	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.laid = laid
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
-	p.respawn = (*knownPlace)(in.Respawn)
+	p.respawn, p.open = (*knownPlace)(in.Respawn), open
 	return nil
 }

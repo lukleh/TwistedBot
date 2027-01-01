@@ -91,25 +91,30 @@ func (l *layer) hasLaid(view *grid.View, cell geom.Cell) bool {
 // isBuilt is whether somebody else has placed the block. It can only tell that of one that is not there by nature.
 func (l *layer) isBuilt(view *grid.View, cell geom.Cell) bool {
 	state := view.At(cell)
-	return len(state.Collision) > 0 && !l.isByNature(state) && !l.hasLaid(view, cell) && !(l.things[cell] && kindOf(state) != "")
+	return !state.IsAir && !l.isByNature(state) && !isEarthOrStone(state.Name) && !l.hasLaid(view, cell) &&
+		!(l.things[cell] && kindOf(state) != "")
+}
+
+// isBesideBuilt is whether something that somebody has built is right beside the block, also at a corner. A torch or a rail
+// counts for who digs under it, but not for a block that is placed beside it.
+func (l *layer) isBesideBuilt(view *grid.View, cell geom.Cell, onlySolid bool) bool {
+	for x := -1; x <= 1; x++ {
+		for y := -1; y <= 1; y++ {
+			for z := -1; z <= 1; z++ {
+				beside := cell.Offset(x, y, z)
+				if l.isBuilt(view, beside) && (!onlySolid || len(view.At(beside).Collision) > 0) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // mayLay a block there: into air, water and grass, and never where it touches what somebody has built, also over a
 // corner.
 func (l *layer) mayLay(view *grid.View, cell geom.Cell) bool {
-	if !l.replaces.isFor(view.At(cell), "") || l.hanging[cell] {
-		return false
-	}
-	for x := -1; x <= 1; x++ {
-		for y := -1; y <= 1; y++ {
-			for z := -1; z <= 1; z++ {
-				if l.isBuilt(view, cell.Offset(x, y, z)) {
-					return false
-				}
-			}
-		}
-	}
-	return true
+	return l.replaces.isFor(view.At(cell), "") && !l.hanging[cell] && !l.isBesideBuilt(view, cell, true)
 }
 
 // hasLaid remembers the block, so that the bot does not take it for one of a player. Also over a restart.

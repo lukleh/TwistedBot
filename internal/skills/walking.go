@@ -73,6 +73,7 @@ func (t *Trip) Go(j *bot.Job) {
 		movingLog.Msg("on the way again after a danger: %s", failed.Detail)
 		t.avoid = nil
 		j.Tick()
+		j.LookAfterItself() // the danger can have hurt it, and the way can be long
 	}
 }
 

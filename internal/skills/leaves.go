@@ -20,22 +20,26 @@ import (
 // Getting out of where no way leads out: the leaves of a tree, the rest of its trunk, a pit, a closed cave. The search for
 // a way does that, with what the bot may dig (see path.Hands). Here is only the rule for that, and the call.
 //
-// It cuts through leaves, but not through those that a player has placed, or that hold something, and through the logs
-// of trees that it knows. When it lives alone it also digs through earth and stone as they are in nature, where nobody has
-// built anything beside them, and through the rubble that it has placed itself. And then it jumps down from where it gets hurt, when that is better than all other ways, and places the earth and the rubble that it
-// has: under its feet, or over a gap. See laying.go.
+// It cuts through leaves, but not through those that a player has placed, or that hold something, through the logs of
+// trees that it knows, and through what gives way to any other block, such as grass, vines and a layer of snow. When it
+// lives alone it also digs through earth and stone, and through the rubble that it has placed itself, and goes a long way
+// around those beside which somebody has built. And then it jumps down from where it gets hurt, when that is better than
+// all other ways, and places the earth and the rubble that it has: under its feet, or over a gap. See laying.go.
 //
 // A trip does this by itself when it has looked at everything that it can walk to, and what it looks for is not there.
 
 var leavesLog = logbook.Log("LEAVES")
 
 const (
-	mostPocket      = 300 // cells. When it can walk to fewer, nobody has to ask whether it is caught
-	mostWaysOut     = 5   // when something is in the way that it did not know
-	ticksAround     = 8   // to turn to a block, to wait for the answer of the server and for the next one
-	caughtAnewTicks = 200 // until it tries again to get out from the same cell
-	fullBreath      = 300 // ticks
-	breathingTicks  = 100 // until it has its breath again
+	mostPocket  = 300 // cells. When it can walk to fewer, nobody has to ask whether it is caught
+	mostWaysOut = 5   // when something is in the way that it did not know
+	ticksAround = 8   // to turn to a block, to wait for the answer of the server and for the next one
+	// Rather so much longer, for each block, than to dig where somebody has built. Not never: else it would stay for ever
+	// in a place where they have built on all sides.
+	ticksAroundBuilt = 600
+	caughtAnewTicks  = 200 // until it tries again to get out from the same cell
+	fullBreath       = 300 // ticks
+	breathingTicks   = 100 // until it has its breath again
 )
 
 var fallingEnds = []string{"sand", "gravel", "_powder", "anvil"}
@@ -68,9 +72,9 @@ func whyUnsafe(view *grid.View, cell geom.Cell) noDig {
 // digger knows through what the bot may get out, as values for other threads. The rest of what its hands can do is in
 // trade.
 type digger struct {
-	*layer                   // nil when it does not live alone
+	*layer                   // what is there by nature, and what the bot itself has placed
 	logs    grid.Places[int] // of trees
-	hanging []hanging
+	held    []hanging        // what hangs on other blocks
 	isAlone bool
 	hurts   int // points of health that a fall may cost
 
@@ -78,9 +82,9 @@ type digger struct {
 }
 
 func newDigger(b *bot.Bot, t *trade) digger {
-	d := digger{logs: knownLogs(b), hanging: hangingAround(b), isAlone: isAlone(b)}
+	d := digger{layer: layerOf(b, t), logs: knownLogs(b), held: hangingAround(b), isAlone: isAlone(b)}
 	if d.isAlone {
-		d.layer, d.hurts = layerOf(b, t), int(healthOf(b)/2)
+		d.hurts = int(healthOf(b) / 2)
 	}
 	return d
 }
@@ -90,40 +94,33 @@ func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 }
 
 func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
-	state := view.At(cell)
-	if log, isLog := d.logs[cell]; !isGrownLeaf(state) && !(isLog && log == state.ID) {
-		if !d.isAlone {
-			return noDig{why: "it cuts only leaves and trees that it knows while it has an order", at: cell}
-		}
-		if no := d.whyNotGround(view, cell); !no.isAllowed() {
-			return no
-		}
-	}
-	if isHeldBy(view, d.hanging, cell) {
+	if isHeldBy(view, d.held, cell) {
 		return noDig{why: "something hangs on it", at: cell}
 	}
-	return noDig{}
+	state := view.At(cell)
+	if log, isLog := d.logs[cell]; isGrownLeaf(state) || isLog && log == state.ID ||
+		d.replaces[state.BlockID] && !isNothing(state) && !state.IsHarmful && state.FluidAmount == 0 {
+		return noDig{}
+	}
+	if !d.isAlone {
+		return noDig{why: "it cuts only plants, leaves and trees that it knows while it has an order", at: cell}
+	}
+	if d.home != nil && d.home.isPartOf(cell) {
+		return noDig{why: "it is a part of the home of the bot, or right under it", at: cell}
+	}
+	if state == blocks.Unseen || d.hasLaid(view, cell) { // what it has not seen is mostly stone
+		return whyUnsafe(view, cell)
+	}
+	return whyNoEarth(view, cell)
 }
 
-// whyNotGround for earth and stone, for what the bot has not seen, which is mostly that, and for its own rubble. What
-// somebody has built stands on the ground beside it.
-func (d digger) whyNotGround(view *grid.View, cell geom.Cell) (no noDig) {
-	switch {
-	case view.At(cell) == blocks.Unseen:
-	case d.hasLaid(view, cell):
-		no = whyUnsafe(view, cell)
-	default:
-		no = whyNoEarth(view, cell)
+// ticksAround what somebody has built, which stands on the ground beside it. From below, the floor of a house is only earth
+// with planks on it, and the ground before its door is only earth.
+func (d digger) ticksAround(view *grid.View, cell geom.Cell) float64 {
+	if state := view.At(cell); (state == blocks.Unseen || isRubble(state.Name)) && d.isBesideBuilt(view, cell, false) {
+		return ticksAroundBuilt
 	}
-	for _, side := range touching {
-		if beside := cell.Add(side); no.isAllowed() && d.isBuilt(view, beside) {
-			no = noDig{why: "this is beside it and not from nature", at: beside}
-		}
-	}
-	if no.isAllowed() && d.home != nil && d.home.standsOn(cell) {
-		no = noDig{why: "the home of the bot stands on it", at: cell}
-	}
-	return no
+	return 0
 }
 
 // trade is what the hands of the bot can do, with what it has. It does not change while the bot gets out of one place,
@@ -165,17 +162,21 @@ func handsOf(b *bot.Bot, t *trade) *path.Hands { return newDigger(b, t).hands(b,
 
 func (d digger) hands(b *bot.Bot, t *trade) *path.Hands {
 	d.logs = maps.Clone(d.logs)
+	noted := map[geom.Cell]bool{}
 	h := &path.Hands{Rock: min(t.ticksToDig(stone.BlockID, path.Stance{}), mostDigTicks), Hurt: d.hurts, Breath: breathOf(b),
 		Dig: func(view *grid.View, cell geom.Cell, how path.Stance) float64 {
 			if no := d.whyNotCut(view, cell); !no.isAllowed() {
-				d.notes.add(view, cell, cell, no)
+				if d.notes != nil && !noted[cell] { // the search asks more than once
+					noted[cell] = true
+					d.notes.add(view, cell, cell, no)
+				}
 				return math.Inf(1)
 			}
 			state := view.At(cell)
-			if state == blocks.Unseen { // most of what is hidden is stone
+			if state == blocks.Unseen {
 				state = stone
 			}
-			return t.ticksToDig(state.BlockID, how)
+			return t.ticksToDig(state.BlockID, how) + d.ticksAround(view, cell)
 		}}
 	if _, count := toLay(b); count > 0 && d.isAlone {
 		h.Put, h.PutFor, h.Blocks, h.MayPut = laidState, ticksToLay+ticksToGetAgain, count, d.mayLay
@@ -198,7 +199,8 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 	out := map[int]float64{}
 	for number := range gamedata.Blocks {
 		kind := &gamedata.Blocks[number]
-		if strings.HasSuffix(kind.Name, "_leaves") || isRubble(kind.Name) || b.IsInTag("block", "logs", number) {
+		if strings.HasSuffix(kind.Name, "_leaves") || isRubble(kind.Name) || b.IsInTag("block", "logs", number) ||
+			b.IsInTag("block", "replaceable", number) {
 			out[number] = ticksOnGround(b, blocks.Of(kind.FirstState))
 		}
 	}
@@ -211,6 +213,7 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 type caughtAt struct {
 	cell  geom.Cell
 	until int
+	avoid []path.Step // that it could not take, as long as it is caught; else each call would try the same ones again
 }
 
 // priceRule is a price for the bot as it is now, with why it is infinite.
@@ -232,7 +235,8 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 		return false
 	}
 	defer j.Doing("get out of %v", start.cell)()
-	t, trade := &Trip{}, tradeOf(b)
+	t, trade := &Trip{avoid: last.avoid}, tradeOf(b)
+	last.avoid = nil // when they leave no way, the next call tries them again: the world can have changed
 	hands := func() *path.Hands { return handsOf(b, trade) }
 	for range mostWaysOut {
 		for waited := 0; waited < breathingTicks && !isUnderWater(b) && b.Status.Air() < fullBreath; waited++ {
@@ -268,13 +272,15 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 			whatIsCut(view, found.Work), blocksToPut(found.Work))
 		failed := routine.Try(func() { t.walkAndWork(j, hands, found.Way, found.Work) })
 		if failed == nil {
+			last.avoid = nil
 			break
 		}
 		leavesLog.Msg("%s", failed.Detail)
+		last.avoid = t.avoid
 		j.Tick() // whatever is wrong, the world can be another one then
 	}
 	if isAt(b, start.cell) {
-		*last = caughtAt{start.cell, b.Ticks + caughtAnewTicks}
+		last.cell, last.until = start.cell, b.Ticks+caughtAnewTicks
 		return false
 	}
 	return true

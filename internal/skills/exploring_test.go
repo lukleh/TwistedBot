@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -34,6 +35,36 @@ func TestExploresAlwaysAnotherPlace(t *testing.T) {
 			}
 		}
 		places = append(places, here)
+	}
+}
+
+// It looked for animals in a cave, and went deeper and deeper. What is closed behind it does not stop it: it digs out, and
+// where it cannot dig it goes on in the cave.
+func TestExploresUnderTheOpenSky(t *testing.T) {
+	for _, c := range []struct {
+		rock            string
+		isClosed, stays bool
+	}{{"stone", false, false}, {"stone", true, false}, {"bedrock", true, true}} {
+		world := testworld.New(6, "stone")
+		fill(world, -90, 1, -90, 20, 9, 90, c.rock)
+		fill(world, -85, 1, -3, 20, 3, 3, "air")
+		q := startWithMemory(t, world, cellAt(30, 1, 0))
+		into := bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{cellAt(-50, 1, 0)}}).Go(j) }}
+		q.wants(q.ends(into, 3000), "")
+		seen := map[grid.Column]bool{} // the land where it has come from, so that there is more to see beyond the end of the cave
+		for _, c := range q.Grid.Columns() {
+			for far := range 12 {
+				seen[grid.Column{X: c.X + far, Z: c.Z}] = true
+			}
+		}
+		exploredBy(q.Bot).seen["overworld"] = seen
+		if c.isClosed {
+			fill(world, 10, 1, -3, 10, 3, 3, "bedrock")
+		}
+		q.wants(q.ends(bot.Order{Skill: liveAlone, Title: "test", Run: explore}, 10000), "")
+		if here := standsOn(q.Bot).cell; isUnderGround(&q.Grid.View, here) != c.stays {
+			t.Errorf("%+v: %v", c, here)
+		}
 	}
 }
 

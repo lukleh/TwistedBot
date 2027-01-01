@@ -43,6 +43,7 @@ type places struct {
 	trails map[string]*trails     // by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 	laid   map[string][]geom.Cell // blocks that it has placed on its ways, the oldest first, by the dimension
+	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
 	underWay underWay
 
@@ -123,6 +124,12 @@ func (p *places) look(b *bot.Bot) {
 	}
 	if here := standsOn(b); here.found {
 		p.trailsOf(b).step(here.cell)
+		if p.open[b.Dimension.Name] != here.cell && !isUnderGround(&b.Grid.View, here.cell) {
+			if p.open == nil {
+				p.open = map[string]geom.Cell{}
+			}
+			p.open[b.Dimension.Name] = here.cell
+		}
 	}
 	p.countLosses(b, lookEvery)
 	if isWorthFetching(b) {
@@ -133,9 +140,11 @@ func (p *places) look(b *bot.Bot) {
 // died: the server takes the things out of the inventory before it says that the bot is dead. Nothing is remembered when
 // it dies again on the way to them, without any.
 func (p *places) died(b *bot.Bot) {
+	here := b.Body.Position.Cell()
+	deaths := p.diesAgainAt(b, here)
 	if p.hadThings && b.Ticks-p.hadThingsAt <= justNow {
-		p.remember(b, whereDied, b.Body.Position.Cell())
-		p.lose(b, b.Body.Position.Cell())
+		p.remember(b, whereDied, here)
+		p.lose(b, here, deaths)
 	}
 	p.hadThings = false
 }

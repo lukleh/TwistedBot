@@ -516,7 +516,8 @@ func TestWhereItMayLayBlocks(t *testing.T) {
 	}
 }
 
-// Earth it digs where nobody has built beside it. Its own rubble and its own table do not count, and the rubble it digs too.
+// To dig earth beside what somebody has built costs a lot. Its own rubble and its own table do not count, and the rubble it
+// digs too.
 func TestWhereItMayDig(t *testing.T) {
 	world := testworld.Flat()
 	for cell, block := range map[geom.Cell]string{{X: 5, Y: 1}: "cobblestone", {X: -5, Y: 1}: "cobblestone", {X: 5, Y: 1, Z: 5}: "crafting_table",
@@ -529,10 +530,18 @@ func TestWhereItMayDig(t *testing.T) {
 	d.Jobs.Give(alone())
 	d.tick()
 	dig := handsOf(d.Bot, tradeOf(d.Bot)).Dig
-	for cell, want := range map[geom.Cell]bool{{X: 5, Y: 1}: true, {X: 5}: true, {X: -5, Y: 1}: false, {X: -5}: false, {X: -4}: true,
-		{X: 5, Z: 5}: true, {X: 5, Y: 1, Z: 5}: false, {X: -5, Z: 5}: false, {Z: 5}: false, {Z: -5}: true, {X: 1}: true} {
-		if got := !math.IsInf(dig(&d.Grid.View, cell, path.Stance{}), 1); got != want {
-			t.Errorf("%v: %v", cell, got)
+	const usual, dear, never = "usual", "dear", "never"
+	for cell, want := range map[geom.Cell]string{{X: 5, Y: 1}: usual, {X: 5}: usual, {X: -5, Y: 1}: never, {X: -5}: dear, {X: -4}: dear,
+		{X: -3}: usual, {X: 5, Z: 5}: usual, {X: 5, Y: 1, Z: 5}: never, {X: -5, Z: 5}: dear, {Z: 5}: dear, {Z: -5}: usual, {X: 1}: usual} {
+		got, price := usual, dig(&d.Grid.View, cell, path.Stance{})
+		switch {
+		case math.IsInf(price, 1):
+			got = never
+		case price >= ticksAroundBuilt:
+			got = dear
+		}
+		if got != want {
+			t.Errorf("%v: %v and not %v", cell, got, want)
 		}
 	}
 }

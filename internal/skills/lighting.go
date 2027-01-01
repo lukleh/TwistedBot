@@ -47,11 +47,14 @@ func isLight(state *blocks.State) bool {
 	return is && state.Property("lit") != "false"
 }
 
-func hasLight(b *bot.Bot, middle geom.Cell) bool {
+func hasLight(b *bot.Bot, middle geom.Cell) bool { return hasBlockNear(b, middle, isLight) }
+
+// hasBlockNear is whether there is such a block around the cell.
+func hasBlockNear(b *bot.Bot, middle geom.Cell, isRight func(*blocks.State) bool) bool {
 	for x := -nearLight; x <= nearLight; x++ {
 		for z := -nearLight; z <= nearLight; z++ {
 			for y := -lightUpOrDown; y <= lightUpOrDown; y++ {
-				if isLight(b.Grid.At(middle.Offset(x, y, z))) {
+				if isRight(b.Grid.At(middle.Offset(x, y, z))) {
 					return true
 				}
 			}

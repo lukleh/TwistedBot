@@ -294,10 +294,10 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 	if jump == 1 { // honey holds the bot
 		p.maxRise = JumpHeight
 	}
-	hasFloor, isFilled := false, false
+	hasFloor, isFilled, isLow := false, false, false
 	if top := heightOf(here, isStart); !math.IsNaN(top) { // a slab, a carpet, soul sand...
 		if isFilled = top >= 1; !isFilled {
-			p.FloorY, hasFloor = p.FloorY+top, true
+			p.FloorY, hasFloor, isLow = p.FloorY+top, true, true
 		}
 	} else if top := heightOf(below, isStart); top >= 1 && !math.IsInf(top, 1) { // more than 1 for fences and walls
 		p.FloorY, hasFloor = p.FloorY+top-1, true
@@ -308,7 +308,8 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 			return p
 		}
 	}
-	if here.IsHarmful || hasFloor && below.IsHarmful || s.isHarmful(c.X, c.Y+1, c.Z) {
+	// Whoever stands on something low, such as mud, need not have seen what is under that. Nobody sees it.
+	if here.IsHarmful || hasFloor && below.IsHarmful && !(isLow && below == blocks.Unseen) || s.isHarmful(c.X, c.Y+1, c.Z) {
 		p.Why = Harmful
 		if here.ID < 0 || s.view.State(c.X, c.Y+1, c.Z).ID < 0 {
 			p.Why = Unseen
