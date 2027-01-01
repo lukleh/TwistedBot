@@ -564,7 +564,7 @@ func factsOf(b *bot.Bot) facts {
 		f.isBurning = isInUse(b, home.furnace())
 		if atHome, ok := chestAtHome(b); ok {
 			more := surplus(b)
-			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, isMostlyRubble(more)
+			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, hasRubbleToThrow(b, more)
 			f.chests = chestWaysOf(b)
 			f.needsHalf = needsHalf(b, atHome)
 			into, _ := chestToFill(b)

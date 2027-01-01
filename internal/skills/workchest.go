@@ -53,6 +53,12 @@ func isMostlyRubble(items map[string]int) bool {
 	return others < len(items) && others <= fewThings
 }
 
+// hasRubbleToThrow is whether that is what makes the bag too full. It throws only whole stacks: of 65 stones in stacks
+// of 54, 9 and 2 one was too much, and it threw away nothing, for ever.
+func hasRubbleToThrow(b *bot.Bot, items map[string]int) bool {
+	return isMostlyRubble(items) && len(needlessRubble(b)) > 0
+}
+
 // putAwayHere what the bot does not need, in a new chest.
 func putAwayHere(j *bot.Job) {
 	b := j.Bot
