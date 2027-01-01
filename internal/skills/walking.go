@@ -284,8 +284,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			s.after = &way[i+1]
 		}
 		for _, cell := range []geom.Cell{s.from, s.to} {
-			if j.Bot.Grid.At(cell).IsClosedDoor {
+			for j.Bot.Grid.At(cell).IsClosedDoor { // again when the bot had to shut it on a danger meanwhile
 				standStill(j)
+				t.waitAtDoor(j, cell)
 				// Not from another place: the way there could lead through the same door.
 				if _, ok := onBlock(cell)(&j.Bot.Grid.View, j.Bot.Body.Eyes()); !ok {
 					t.stuck(j, s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
@@ -294,7 +295,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 				opened[cell] = true
 			}
 		}
-		t.step(j, s)
+		if !t.step(j, s) {
+			continue
+		}
 		walked[s.to] = true
 		if opened[s.from] && s.from != s.to { // behind it, so that nothing comes after it
 			delete(opened, s.from)
@@ -369,12 +372,16 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	}
 }
 
-func (t *Trip) step(j *bot.Job, s stride) {
+// step is false when the door there has closed before the bot.
+func (t *Trip) step(j *bot.Job, s stride) bool {
 	b := j.Bot
 	for range mostStepTicks {
 		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
 		if isThere {
-			return
+			return true
+		}
+		if s.from != s.to && b.Grid.At(s.to).IsClosedDoor {
+			return false
 		}
 		if !ok {
 			break
@@ -384,6 +391,7 @@ func (t *Trip) step(j *bot.Job, s stride) {
 		j.Tick()
 	}
 	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
+	return false
 }
 
 // stride is one step of a way, from the middle of a cell to a neighbouring one.

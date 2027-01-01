@@ -175,6 +175,9 @@ func (s *State) with(name, value string) int {
 	return s.ID + (slices.Index(values, value)-slices.Index(values, s.Property(name)))*step
 }
 
+// With is the state in which only this property is different.
+func (s *State) With(name, value string) *State { return Of(s.with(name, value)) }
+
 func (s *State) String() string {
 	if s.Block == nil || len(s.Block.Properties) == 0 {
 		return s.Name
