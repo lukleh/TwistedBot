@@ -112,8 +112,8 @@ func roomForBlock(b *bot.Bot) (best geom.Cell, ok bool) {
 }
 
 // digRoom in a wall beside the bot, such as on its stairs, where no cell is free. It takes the hole from the last time
-// when there is one. Without a tool that gets the block it digs with its hands, and the block is lost: the bot stood in its
-// shaft for a night, as its pickaxe had broken and there was no room for the table to make another one.
+// when there is one. Without a tool that gets the block it digs with its hands, and the block is lost: the bot stood in
+// its shaft for a night, as its pickaxe had broken and there was no room for the table to make another one.
 func digRoom(j *bot.Job) (cell geom.Cell, ok bool) {
 	b := j.Bot
 	again(j, func() {
@@ -137,7 +137,8 @@ func digRoom(j *bot.Job) (cell geom.Cell, ok bool) {
 }
 
 // holeBeside the bot is the one that is dug the soonest with what it has, of those the nearest to its eyes. Only right
-// beside it, or it would not get back what it places there. One for which it has no tool is only for when there is no other.
+// beside it, or it would not get back what it places there. One for which it has no tool is only for when there is no
+// other.
 func holeBeside(b *bot.Bot, here spot) (best geom.Cell, ok bool) {
 	if !here.found || housingOf(b).isClosedIn(b) {
 		return best, false
@@ -181,8 +182,8 @@ func holeIn(b *bot.Bot, here spot, ground *soil, what string) (best geom.Cell, o
 	return best, ok
 }
 
-// byHand is the same ground for a bot that digs without getting anything. By hand stone takes 150 ticks and deepslate, the
-// hardest of these, 300. Ores are too good for that.
+// byHand is the same ground for a bot that digs without getting anything. By hand stone takes 150 ticks and deepslate,
+// the hardest of these, 300. Ores are too good for that.
 func (s *soil) byHand() *soil {
 	other := *s
 	other.traits = slices.Clone(s.traits)
