@@ -242,9 +242,9 @@ func (c *combat) watch(f foe) *acquaintance {
 
 // ---- fight
 
-// fight is one tick of it, or one blow. The bot goes nearer only to those who shoot, to creepers, and to those near the
-// commander, because they may go there. The others come. False when it should go nearer and there is no way;
-// nothing is done then.
+// fight is one tick of it, or one blow. The bot looks for a way only to those who shoot, to creepers, and to those near the
+// commander, because they may go there. The others come, and it steps towards them. False when it should go nearer and there is
+// no way; nothing is done then.
 func (c *combat) fight(target foe, foes []foe) bool {
 	b := c.j.Bot
 	target, isTooLate := c.fuses(target, foes)
@@ -311,18 +311,14 @@ func (c *combat) fight(target foe, foes []foe) bool {
 			return true
 		}
 	}
-	aim := -1
-	if mayGo || distance < beginsToStep {
-		aim = target.ID
-	}
-	keys := c.footwork(foes, aim, readyIn, false)
+	keys := c.footwork(foes, target.ID, readyIn, false)
 	switch {
 	case c.hands.draws:
 		c.noted.step = "shoot at it"
 	case distance > swordReach && mayGo:
 		c.noted.step = "go to it"
 	case distance > swordReach:
-		c.noted.step = "let it come"
+		c.noted.step = "go to meet it"
 	case readyIn > 0:
 		c.noted.step = "keep the right distance until the blow has its strength"
 	default:

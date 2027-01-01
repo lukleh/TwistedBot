@@ -440,14 +440,14 @@ func TestWaitsBetweenTwoBlows(t *testing.T) {
 	}
 }
 
-// Alone it waits until the mob comes.
-func TestDoesNotGoToAZombie(t *testing.T) {
+// It does not wait until the mob comes: in a night of logs it stood for 3000 ticks because of that. This one stands still, and
+// it is 2.5 blocks to where the bot can hit it.
+func TestGoesToMeetAZombie(t *testing.T) {
 	f := newField(t)
 	f.has(bot.FirstRowSlot, "iron_sword")
 	f.mob(20, "zombie", 6, 0.5)
-	f.run(40)
-	if len(f.attacks) > 0 || f.Body.Position.Distance(geom.Vec{X: 0.5, Y: 1, Z: 0.5}) > 1 {
-		t.Error(f.attacks, f.Body.Position)
+	if f.run(25); len(f.attacks) == 0 {
+		t.Error("it is still at", f.Body.Position)
 	}
 }
 
@@ -850,18 +850,22 @@ func TestLeavesOneThatItCannotGetTo(t *testing.T) {
 }
 
 // Two zombies stood 9 blocks from the bot and came no nearer. It was at the end of a tunnel with 20 health and waited for them
-// for three hours. It waited in the same way with a sword, for one that stood in front of it. Who does not come is no danger
-// until it does, and who is right beside the bot always is.
+// for three hours. It waited in the same way with a sword, for one behind fences, who could have gone around them. Who does not come is no danger until it does,
+// and who is right beside the bot always is.
 func TestDoesNotWaitForWhoDoesNotCome(t *testing.T) {
 	for _, item := range []string{"oak_log", "iron_sword"} {
 		f := newField(t)
-		f.boxedIn()
 		f.has(bot.FirstRowSlot, item)
+		if item == "oak_log" {
+			f.boxedIn()
+		} else {
+			testworld.Fill(f.Grid, geom.Cell{X: 2, Y: 1, Z: -3}, geom.Cell{X: 2, Y: 1, Z: 3}, "oak_fence")
+		}
 		e := f.mob(20, "zombie", 6.2, 0.5)
 		for tick := range 120 {
 			f.run(1)
 			f.put(e, geom.Vec{X: 6.2 + 0.03*float64(tick%3), Y: 1, Z: 0.5}) // it is stuck and presses on
-			if isBusy := f.isBusy(); tick < 30 && !isBusy || tick > 60 && isBusy {
+			if isBusy := f.isBusy(); tick < 15 && !isBusy || tick > 60 && isBusy {
 				t.Fatalf("%s: after %d ticks it is in a fight: %v", item, tick, isBusy)
 			}
 		}
