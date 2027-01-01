@@ -930,6 +930,20 @@ func TestTakesCoverFromAnArcherThatItCannotGetTo(t *testing.T) {
 	}
 }
 
+// As on the official server: the cover is further away than the 15 blocks from which an archer shoots, and on the way there the
+// bot took it for harmless, stood still in the open and was hit.
+func TestGoesAllTheWayToTheCover(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 9, Y: 1}, geom.Cell{X: 9, Y: 4}, "stone")
+	testworld.Fill(f.Grid, geom.Cell{X: -5, Y: 1, Z: -4}, geom.Cell{X: -5, Y: 4, Z: 4}, "stone")
+	e := f.mobAt(20, "skeleton", geom.Vec{X: 9.5, Y: 5, Z: 0.5})
+	f.run(60)
+	if sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type]) {
+		t.Error("the archer sees it at", f.Body.Position)
+	}
+}
+
 // It jumps down, and there is a way to it.
 func TestGoesToAnArcherThatHasComeDown(t *testing.T) {
 	f := newField(t)

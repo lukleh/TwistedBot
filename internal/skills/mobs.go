@@ -73,7 +73,8 @@ func (k *mobKind) pace(e *bot.Entity) float64 {
 var (
 	zombieKind = mobKind{damage: 3, health: 20, height: 1.95, width: 0.6, notice: 6, safe: 40, speed: 0.23, fromAfar: 2,
 		canFight: true, followsFar: true} // it follows from 35
-	archerKind = mobKind{damage: 4, health: 20, height: 1.99, width: 0.6, notice: 15, safe: 20, speed: 0.25, fromAfar: 15,
+	// An archer shoots from 15, and the bot has to get further away than that to be safe from one that cannot come.
+	archerKind = mobKind{damage: 4, health: 20, height: 1.99, width: 0.6, notice: 15, safe: 20, speed: 0.25, fromAfar: 17,
 		canFight: true, shoots: true}
 	// strangerKind is for others that have hit the bot, such as a polar bear, or a blaze that shoots.
 	strangerKind = mobKind{damage: 7, health: 30, height: 1.4, width: 1.4, notice: 22, safe: 22, speed: 0.31, fromAfar: 2,
