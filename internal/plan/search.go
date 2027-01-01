@@ -55,6 +55,8 @@ func (g *goals) size() int {
 	return g.depth
 }
 
+// reach the goal in the quickest way. Of an endless one each way is a part of it, so one that does not have to wait, such as
+// for the morning, goes before a quicker one that does.
 func (s *search[W]) reach(d *Draft, name string) *Draft {
 	at := slices.IndexFunc(s.goals, func(g goal[W]) bool { return g.name == name })
 	if at < 0 {
@@ -62,16 +64,26 @@ func (s *search[W]) reach(d *Draft, name string) *Draft {
 	}
 	s.trials = 0
 	var best *Draft
-	limit := math.MaxInt
+	limit, waits := math.MaxInt, true
 	for _, way := range s.ask(name, func() []Way { return s.goals[at].ways(s.facts) }) {
 		ticks := -1
 		if trial := s.follow(d.copy(), way, nil, limit); trial != nil {
-			best, limit = trial, trial.ticks
 			ticks = trial.ticks
+			if !s.goals[at].endless || s.canBegin(trial) {
+				best, limit, waits = trial, trial.ticks, false
+			} else if best == nil || waits && ticks < best.ticks {
+				best = trial
+			}
 		}
 		s.tried = append(s.tried, Tried{name, way, ticks})
 	}
 	return best
+}
+
+// canBegin is whether one of the steps can be done now.
+func (s *search[W]) canBegin(d *Draft) bool {
+	first, _ := (&Plan{steps: d.steps, stays: s.asked.Stays, isDark: s.asked.Dark > 0}).ready()
+	return first >= 0
 }
 
 // ask a method. A bug in it is one of a plugin and does not stop the others.
@@ -111,6 +123,8 @@ func (s *search[W]) follow(d *Draft, way Way, inner *goals, limit int) *Draft {
 			d = s.have(d, need{numbersOf(part.Items), part.Count, part.Stays}, inner, limit)
 		case needs:
 			d = s.have(d, need(part), inner, limit)
+		case More:
+			d = s.more(d, part, inner, limit)
 		case There:
 			d.give(part, 0)
 		case Step:
@@ -175,6 +189,22 @@ func (s *search[W]) supply(d *Draft, n need, inner *goals, limit int) (*Draft, [
 		}
 	}
 	return best, append(taken, rest...)
+}
+
+// more new ones, with the recipe that is the quickest now.
+func (s *search[W]) more(d *Draft, n More, inner *goals, limit int) (best *Draft) {
+	item := numberOf(n.Item)
+	this := &goals{item, inner, inner.size() + 1, nil}
+	for _, m := range makings()[item] {
+		times := (n.Count + m.each - 1) / m.each
+		if !s.hasOrGets(d, m, times) {
+			continue
+		}
+		if trial := s.follow(d.copy(), s.crafting(n.Item, n.Count, times, m), this, limit); trial != nil {
+			best, limit = trial, trial.ticks
+		}
+	}
+	return best
 }
 
 // givesOneByOne is whether each piece needs a whole piece of what it is made of.

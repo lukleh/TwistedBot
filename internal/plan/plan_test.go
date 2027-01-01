@@ -246,3 +246,30 @@ func TestDoesAtNightWhatIsInside(t *testing.T) {
 		}
 	}
 }
+
+// Each way of an endless goal is a part of it. The quickest one waits for the morning, and the bot takes another one.
+func TestTakesOfAnEndlessGoalWhatItCanBegin(t *testing.T) {
+	ways := []Way{{Step{Key: "cut", Ticks: 9}}, {Step{Key: "dig", Ticks: 9000, Inside: true}}, {Step{Key: "saw", Ticks: 9500, Inside: true}}}
+	for _, order := range [][]Way{ways, {ways[2], ways[1], ways[0]}} {
+		p := toy(nil)
+		p.EndlessGoal("more", func(price) []Way { return order })
+		for dark, want := range map[int]string{0: "cut", 500: "dig"} {
+			if next, _ := p.Make(context.Background(), nil, Question{Dark: dark}).Next(); next.Key != want {
+				t.Errorf("%q instead of %q", next.Key, want)
+			}
+		}
+	}
+}
+
+// It makes new ones when there are some, and only by a recipe: to get them from a source, such as a chest, is no more of them.
+func TestMakesMore(t *testing.T) {
+	more := []Way{{More{Item: "stick", Count: 4}}}
+	p := toy(price{"stick": 1, "oak_planks": 9}, more)
+	made := p.Make(context.Background(), price{"stick": 1, "oak_planks": 9}, Question{Has: map[string]int{"stick": 64, "oak_planks": 1}})
+	if got := made.String(); got != "get oak_planks 1, craft stick 4; 29 ticks" {
+		t.Error(got)
+	}
+	if got := toy(nil, []Way{{More{Item: "cobblestone", Count: 4}}}).Make(context.Background(), nil, Question{}); len(got.NoWay) != 1 {
+		t.Error("nothing makes it", got)
+	}
+}

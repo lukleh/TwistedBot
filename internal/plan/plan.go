@@ -36,7 +36,7 @@ const (
 // Way is one way to do something: parts that are done one after another.
 type Way []Part
 
-// Part of a way: Have, Step or There.
+// Part of a way: Have, More, Step or There.
 type Part interface{ isPart() }
 
 // Have so many of any of these items. They are used up then, except for those that only have to be there, such as a tool.
@@ -45,6 +45,9 @@ type Have struct {
 	Count int
 	Stays bool
 }
+
+// More is to make so many more of the item by a recipe, also when there are some.
+type More Amount
 
 // There is something that the bot can use without a step, such as the crafting table at home.
 type There []Amount
@@ -73,6 +76,7 @@ type Step struct {
 }
 
 func (Have) isPart()  {}
+func (More) isPart()  {}
 func (There) isPart() {}
 func (Step) isPart()  {}
 
@@ -226,6 +230,8 @@ func (w Way) String() string {
 				items += fmt.Sprintf(" or %d others", len(part.Items)-3)
 			}
 			out = append(out, fmt.Sprintf("have %d %s", part.Count, items))
+		case More:
+			out = append(out, fmt.Sprintf("make %d %s", part.Count, part.Item))
 		case Step:
 			out = append(out, part.String())
 		case There:
