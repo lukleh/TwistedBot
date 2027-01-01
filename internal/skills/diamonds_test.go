@@ -88,10 +88,15 @@ func TestWhatItMakesOfDiamonds(t *testing.T) {
 	}
 }
 
-// Two of three diamonds are no sword before the pickaxe.
+// Two of three diamonds are no sword before the pickaxe. Also not as what it can finish in a moment while it is at something else:
+// two of four bots did that while they had iron in the furnace.
 func TestKeepsTheFirstDiamondsForThePickaxe(t *testing.T) {
 	l := inMineWithIron(t, itemCounts{"diamond": 2})
 	l.wants(nextOf(l.atNight()), lookForDiamonds+" 1")
+	l.smelts(3, 300, 0)
+	l.underWay[0].isIn = true
+	l.has["iron_ingot"] = 0
+	l.wants(nextOf(l.atNight()), "fetch iron_ingot at <9 64 0>")
 }
 
 // Down there is little iron, and one pickaxe of iron does not last for the stairs and the first diamonds.

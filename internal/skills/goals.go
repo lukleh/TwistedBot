@@ -322,9 +322,12 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{{iron}}
 	})
-	for _, kind := range ofDiamonds {
+	for i, kind := range ofDiamonds {
 		p.Goal("diamond "+kind, func(f facts) []plan.Way {
-			if !f.hasAllOfIron() { // at night there can be no way to those, but to diamonds
+			// At night there can be no way to iron, but to diamonds. And two diamonds are not for the sword when it has no pickaxe.
+			if !f.hasAllOfIron() || slices.ContainsFunc(ofDiamonds[:i], func(before string) bool {
+				return f.carries(toolOf(before, diamondOrBetter).Items) == 0
+			}) {
 				return isReached
 			}
 			return []plan.Way{{toolOf(kind, diamondOrBetter)}}
