@@ -845,8 +845,8 @@ def test_shuts_its_door_on_a_creeper(bot, arena, commander, night):
 
 @pytest.mark.alone
 def test_does_not_let_a_creeper_in_to_help_the_commander(bot, arena, commander, night):
-    """It had opened the door to them with the creeper right behind it. Both mobs stand still, so that it stays like
-    that. Through the windows it sees the zombie."""
+    """It had opened the door to them with the creeper right behind it. Both mobs stand still, and so it stays
+    like that. Through the windows it sees the zombie."""
     still = "PersistenceRequired:1b,NoAI:1b"
     is_closed = put_in_a_room(bot, arena)
     for x in (-2, 1):
@@ -2041,10 +2041,16 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 @pytest.mark.alone
 @pytest.mark.parametrize("place", ["meadow", "mine"])
-def test_makes_a_chest_where_it_works(arena, commander, morning, place):
+def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place):
     """Far from home. In a mine there is only a hole in the wall for the chest, and stone above it."""
     trifles = ["arrow", "feather", "leather", "bone", "egg", "string", "gunpowder", "flint"]
-    bot = join(arena, options=())
+    far = 110
+    if place == "mine":  # before the bot comes: it sees as far as this, and would remember that nothing is there
+        arena(f"forceload add ~{far - 10} ~-6 ~{far + 10} ~6")
+        time.sleep(1)
+        arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
+              f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
+    bot = join(arena, options=("--memory", str(tmp_path)))
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
@@ -2054,12 +2060,7 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, place):
         arena(f"give {BOT} granite 576", f"give {BOT} leather 5")
         bot.wait_for("thrown away {", 60)
         time.sleep(4)
-        far, count = 110, bot.count("thrown away {")
-        if place == "mine":
-            arena(f"tp {BOT} ~{far}.5 {FLOOR + 9} ~.5")
-            time.sleep(1)
-            arena(f"fill ~{far - 5} {FLOOR} ~-5 ~{far + 5} {FLOOR + 6} ~5 stone",
-                  f"fill ~{far} {FLOOR} ~ ~{far + 5} {FLOOR + 1} ~ air")
+        count = bot.count("thrown away {")
         arena(f"give {BOT} chest", *(f"give {BOT} {name}" for name in trifles), f"tp {BOT} ~{far}.5 {FLOOR} ~.5")
         bot.wait_for("I have a new chest at", 60)
         x, y, z = map(int, re.search(r"I have a new chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
@@ -2073,8 +2074,10 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, place):
         assert bot.count("I have a new chest at") == 1
     finally:
         print(bot.log)
+        arena(f"tp {BOT} ~.5 {FLOOR} ~.5")  # the next one begins there
+        time.sleep(1)
         bot.stop()
-        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air")
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air", "forceload remove ~100 ~-6 ~120 ~6")
 
 
 @pytest.mark.alone
