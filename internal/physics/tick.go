@@ -25,6 +25,7 @@ const (
 	jumpInLiquid        = float64(float32(0.04))
 	jumpOutOfLiquid     = float64(float32(0.3))
 	outOfLiquid         = float64(float32(0.6)) // how high the edge may be
+	leap                = 0.2                   // is added to the speed by a jump from a sprint, to where it looks
 	jumpDelay           = 10                    // ticks between jumps when the key is held
 	climbUp             = 0.2
 	climbMax            = float64(float32(0.15))
@@ -124,6 +125,11 @@ func (t tick) jump(depth float64) {
 		}
 		if power := f32(f32(t.Attributes.JumpStrength) * factor); power > nothing {
 			t.Velocity.Y = max(power, t.Velocity.Y)
+			if t.keys.Sprint {
+				angle := float64(t.Yaw * math.Pi / 180)
+				t.Velocity.X -= float64(math.Sin(angle) * leap)
+				t.Velocity.Z += float64(math.Cos(angle) * leap)
+			}
 		}
 		t.jumpDelay = jumpDelay
 	}

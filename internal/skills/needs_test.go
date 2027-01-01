@@ -35,14 +35,28 @@ func TestWhatItEats(t *testing.T) {
 		has    []string
 		eats   string
 	}{
-		{18, 1, []string{"bread"}, ""},  // it heals
-		{17, 20, []string{"bread"}, ""}, // it would waste two
+		{18, 1, []string{"bread"}, "bread"},  // it heals without, but eight times slower
+		{17, 20, []string{"bread"}, "bread"}, // two of eleven points are wasted, and from 18 on it heals and runs
+		{18, 20, []string{"bread", "cookie"}, ""},
+		{20, 1, []string{"bread"}, ""}, // the server does not let it
+		{19, 8, []string{"cooked_beef"}, "cooked_beef"},
+		{19, 19, []string{"cooked_beef"}, ""},
+		{19, 20, []string{"cooked_beef"}, ""},
+		{17, 20, []string{"cooked_beef", "beef"}, "beef"}, // that fits in
+		{17, 8, []string{"cooked_beef", "beef"}, "cooked_beef"},
+		{13, 20, []string{"cooked_beef", "beef"}, "cooked_beef"},
+		{19, 8, []string{"cookie"}, ""}, // it brings less than the time to eat it
+		{18, 8, []string{"chicken"}, ""},
+		{17, 20, []string{"chicken"}, ""},
+		{17, 8, []string{"chicken"}, "chicken"},
+		{17, 8, []string{"chicken", "beef"}, "beef"},
+		{17, 8, []string{"chicken", "cooked_chicken"}, "cooked_chicken"},
 		{17, 19.5, []string{"bread"}, "bread"},
 		{17, 20, []string{"bread", "cookie"}, "cookie"},
 		{15, 20, []string{"bread", "cookie"}, "bread"},
 		{15, 20, []string{"cookie", "bread"}, "bread"},
 		{12, 20, []string{"cooked_beef", "pumpkin_pie"}, "cooked_beef"}, // as much, but for longer
-		{17, 10, []string{"cooked_beef", "bread"}, "bread"},             // wastes less
+		{17, 10, []string{"cooked_beef", "bread"}, "cooked_beef"},       // twice as much saturation
 		{6, 20, []string{"rotten_flesh"}, "rotten_flesh"},
 		{6, 20, []string{"rotten_flesh", "cookie"}, "cookie"},
 		{7, 20, []string{"rotten_flesh", "chicken"}, ""},
@@ -70,6 +84,37 @@ func TestWhatItEats(t *testing.T) {
 			t.Error("the server has not said how hungry it is")
 		}
 	}
+}
+
+// The body heals fast only with a full stomach, and then it uses the saturation that is left from before.
+func TestCountsTheSaturationThatIsLeft(t *testing.T) {
+	for _, c := range []struct {
+		saturation, health float64
+		has, eats          string
+	}{
+		{0, 8, "cookie", ""}, {6, 8, "cookie", "cookie"}, {19, 19, "cooked_beef", ""}, {0, 12, "cooked_beef", "cooked_beef"},
+	} {
+		status := bot.Status{IsKnown: true, Food: 19, Health: c.health, Saturation: c.saturation}
+		if got := chooseFood(&status, []protocol.Stack{one(c.has)}); got != c.eats {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+}
+
+// Hurt and with a stomach that is nearly full it eats one after another, until the server says that it is full.
+func TestEatsUntilItIsFullWhenItIsHurt(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, map[string]int{"cooked_beef": 3})
+	y.Apply(protocol.SetHealth{Health: 8, Food: 19})
+	y.Jobs.Give(nothing())
+	y.ticks(30)
+	y.wants("bites", y.bites, 1)
+	y.Inventory.Slots[bot.FirstRowSlot+y.Inventory.ActiveSlot].Count--
+	y.Apply(protocol.SetHealth{Health: 9, Food: 20, Saturation: 12.8})
+	y.ticks(300)
+	y.wants("bites", y.bites, 1)
+	y.Apply(protocol.SetHealth{Health: 16, Food: 19})
+	y.ticks(30)
+	y.wants("bites", y.bites, 2)
 }
 
 func (y *lot) isHungry(food int) { y.Apply(protocol.SetHealth{Health: 20, Food: food}) }

@@ -473,6 +473,7 @@ func TestCanSprint(t *testing.T) {
 		{"on the ground", ground, dry, Keys{Direction: east}, 7, true},
 		{"hungry", ground, dry, Keys{Direction: east}, 6, false},
 		{"jumping", ground, dry, Keys{Jump: true}, 20, false},
+		{"leaping", ground, dry, Keys{Jump: true, Leap: true}, 20, true},
 		{"sneaking", ground, dry, Keys{Sneak: true}, 20, false},
 		{"in the air", air, dry, Keys{}, 20, false},
 		{"over a hole in a run", running, dry, Keys{}, 20, true},

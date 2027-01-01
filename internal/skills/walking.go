@@ -25,8 +25,12 @@ const (
 	mostSqueezeTicks = 40
 	cellsAhead       = 5   // where the bot looks
 	nearCell         = 1.5 // blocks
+	leapHeight       = 1.3 // blocks, a jump and a little more
+	leastLeap        = 3   // the first one, from the speed of a run, is not the longest
+	mostLeapTicks    = 20
 	slow             = 0.02
 	mostPush         = 3 // blocks in what is one tick for the job
+	mostMoved        = 3 // searches for the same way
 	eyeLevel         = 1.62
 
 	mostLookouts    = 40 // on one way
@@ -58,6 +62,7 @@ type Trip struct {
 	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
 	price  priceOfStep // of the last search
 	driven drivenOff
+	moved  int // times one after the other that it was somewhere else when a search was done
 }
 
 // drivenOff is how the trip gets on between dangers.
@@ -199,9 +204,15 @@ func (t *Trip) once(j *bot.Job) {
 		routine.Fail(routine.NoPath, "no path from %v to %s: %v after %d cells", start, oneOf(t.Goals), result.Outcome,
 			result.Reached.Len())
 	}
-	if standsOn(j.Bot) != (spot{start, true}) {
-		routine.Fail(routine.Moved, "the bot has moved during the search")
+	if standsOn(j.Bot) != (spot{start, true}) { // it still slid, after a run, or something has pushed it
+		if t.moved++; t.moved > mostMoved {
+			t.moved = 0
+			routine.Fail(routine.Moved, "the bot has moved during the search")
+		}
+		t.once(j)
+		return
 	}
+	t.moved = 0
 	way := result.Way
 	if t.Near != nil {
 		way = path.Shorten(way, *t.Near)
@@ -417,11 +428,17 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	if middle(way[i]).Distance(b.Body.Position) > mostPush { // something has driven it off the way
 		return i
 	}
+	floorY := b.Body.Position.Y
 	isOpen := func(space *path.Space, k int, near float64) bool {
-		return space.IsOpenWay(b.Body.Position, way[k], near)
+		at := b.Body.Position
+		at.Y = floorY // also in a leap
+		return space.IsOpenWay(at, way[k], near)
 	}
-	goal, ticks := i, 0
+	goal, ticks, leaps := i, 0, false
 	for {
+		if b.Body.OnGround {
+			floorY, leaps = b.Body.Position.Y, false
+		}
 		space, before := path.NewSpace(&b.Grid.View), goal
 		for goal+1 < len(way) && isOpen(space, goal+1, path.Around) &&
 			!isDearer(space, t.price, b.Body.Position, middle(way[goal]), middle(way[goal+1])) {
@@ -436,10 +453,11 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 		}
 		target := middle(way[goal])
 		direction := geom.Vec2{X: target.X - b.Body.Position.X, Z: target.Z - b.Body.Position.Z}
-		if direction.Size() < nearCell {
+		if direction.Size() < nearCell && b.Body.OnGround {
 			return goal
 		}
-		if goal == before && !isOpen(space, goal, path.Touched) { // it has drifted, or there is a change
+		// It has drifted, or there is a change. In a leap it may be over something, what counts is where it comes down.
+		if goal == before && !leaps && !isOpen(space, goal, path.Touched) {
 			nearest := i
 			for k := i; k <= goal; k++ {
 				if middle(way[k]).Distance(b.Body.Position) < middle(way[nearest]).Distance(b.Body.Position) {
@@ -456,8 +474,13 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 			t.stuck(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
 		}
 		t.walksAt(b.Body.Position)
-		b.Press(physics.Keys{Direction: direction.Normalized(), Sprint: t.mayRun(b)})
 		lookAhead(b, ahead(way, goal-cellsAhead))
+		keys := physics.Keys{Direction: direction.Normalized(), Sprint: t.mayRun(b)}
+		if landing, ok := leapTo(&b.Grid.View, b.Body, target); keys.Sprint && ok && space.IsOpenWay(landing, way[goal], path.Touched) {
+			b.LookAlong(geom.Vec{X: direction.X, Z: direction.Z})
+			keys.Jump, keys.Leap, leaps = true, true, true
+		}
+		b.Press(keys)
 		position := b.Body.Position
 		j.Tick()
 		if b.Body.Position.Distance(position) > mostPush { // what goes before the job has run meanwhile
@@ -467,6 +490,34 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 			j.Walked()[here.cell] = true
 		}
 	}
+}
+
+// leapTo is where the body, which sprints on an open way to the target, comes down when it jumps now. Not ok when that is
+// not well before the target and as high as here, or when there is a wall. A ceiling would cut the jump, which makes hungry,
+// and a field is spoilt by who comes down on it. After a bend it drifts to the side, so look at the way from there too.
+func leapTo(view *grid.View, body physics.Body, target geom.Vec) (landing geom.Vec, ok bool) {
+	to := func() geom.Vec2 { return geom.Vec2{X: target.X - body.Position.X, Z: target.Z - body.Position.Z} }
+	if to().Size() < leastLeap+nearCell || !body.OnGround || !body.IsSprinting ||
+		!view.IsFree(body.Box().ExtendTo(0, leapHeight, 0)) {
+		return landing, false
+	}
+	floorY, keys := body.Position.Y, physics.Keys{Sprint: true, Jump: true, Leap: true}
+	body.Yaw, _ = geom.Vec{X: to().X, Z: to().Z}.Angles()
+	for range mostLeapTicks {
+		if to().Size() < nearCell {
+			return landing, false
+		}
+		keys.Direction = to().Normalized()
+		body.Tick(view, keys)
+		keys.Jump = false
+		if body.HitsWall {
+			return landing, false
+		}
+		if body.OnGround {
+			return body.Position, geom.Eq(body.Position.Y, floorY) && !path.IsField(body.Ground(view)) && to().Size() > nearCell
+		}
+	}
+	return landing, false
 }
 
 // step is false when the door there has closed before the bot.

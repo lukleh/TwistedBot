@@ -11,7 +11,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// Eating when the bot is hungry. With less than 18 of 20 it does not heal, with 6 it cannot run, with 0 it starves.
+// Eating when the bot is hungry. With less than 18 of 20 it does not heal, with 6 it cannot run, with 0 it starves. With a
+// full stomach and saturation left it heals eight times faster. [FoodData.tick]
 
 var eatingLog = logbook.Log("EATING")
 
@@ -24,19 +25,24 @@ const (
 	ticksOfASecond  = 20
 	strangeFood     = "suspicious_stew" // its effects are not in the data that the server sends
 	effectOfBadFood = "hunger"
+
+	// What a meal is worth, in ticks.
+	slowHealing   = 80 // for a point of health
+	fastHealing   = 10 // the same with a full stomach and saturation
+	foodPerHealth = 1.5
+	lackOfFood    = 100 // for each point less than it heals and runs from; a guess
 )
 
-// chooseFood is what to eat now, or "". Nothing that does harm, and no golden apple. What can only make the bot hungrier,
-// such as rotten flesh, just when there is nothing else and it could not run or is not well: it fills more than the
-// effect costs. Without it the bot did not heal and did not hide, and died with 18 of them. Not more than it needs,
-// unless it is hurt.
+// chooseFood is what to eat now, or "": what is worth the most. Nothing that does harm, and no golden apple. What can only
+// make the bot hungrier, such as rotten flesh, just when there is nothing else and it could not run or is not well: it
+// fills more than the effect costs. Without it the bot did not heal and did not hide, and died with 18 of them.
 func chooseFood(status *bot.Status, items []protocol.Stack) string {
-	if !status.IsKnown || status.Food >= healsFrom {
+	if !status.IsKnown || status.Food >= fullFood { // then the server does not let it
 		return ""
 	}
 	type choice struct {
-		name  string
-		fills protocol.Food
+		name          string
+		worth, points float64
 	}
 	var good, bad []choice
 	for _, item := range items {
@@ -46,30 +52,38 @@ func chooseFood(status *bot.Status, items []protocol.Stack) string {
 			slices.ContainsFunc(how.Effects, func(effect string) bool { return effect != effectOfBadFood }) {
 			continue
 		}
-		if len(how.Effects) > 0 {
-			bad = append(bad, choice{item.Name(), food})
-		} else {
-			good = append(good, choice{item.Name(), food})
+		c := choice{item.Name(), worthOfMeal(status, food, how.Seconds*ticksOfASecond), float64(food.Nutrition) + food.Saturation}
+		switch {
+		case c.worth <= 0:
+		case len(how.Effects) > 0:
+			bad = append(bad, c)
+		default:
+			good = append(good, c)
 		}
 	}
-	isUrgent := status.Food <= hungry
-	if len(good) == 0 && (isUrgent || status.Health < healedAt) {
+	if len(good) == 0 && (status.Food <= hungry || status.Food < healsFrom && status.Health < healedAt) {
 		good = bad
 	}
 	if len(good) == 0 {
 		return ""
 	}
-	better := func(a, b choice) int {
-		return cmp.Or(cmp.Compare(a.fills.Nutrition, b.fills.Nutrition), cmp.Compare(a.fills.Saturation, b.fills.Saturation))
+	return slices.MaxFunc(good, func(a, b choice) int {
+		return cmp.Or(cmp.Compare(a.worth, b.worth), cmp.Compare(a.points, b.points))
+	}).name
+}
+
+// worthOfMeal is what it brings now, without the time to eat and to get again what does not fit in. Saturation counts as
+// what it fills, as the body uses up one like the other.
+func worthOfMeal(status *bot.Status, food protocol.Food, ticks float64) float64 {
+	after := min(fullFood, status.Food+food.Nutrition)
+	saturation := min(float64(after), status.Saturation+food.Saturation)
+	worth := float64(lackOfFood * max(0, min(after, healsFrom)-status.Food))
+	if after == fullFood {
+		worth += (slowHealing - fastHealing) * max(0, min(fullHealth-status.Health, saturation/foodPerHealth))
 	}
-	fitting := slices.DeleteFunc(slices.Clone(good), func(c choice) bool { return c.fills.Nutrition > fullFood-status.Food })
-	switch {
-	case len(fitting) > 0:
-		return slices.MaxFunc(fitting, better).name
-	case isUrgent || status.Health < fullHealth:
-		return slices.MinFunc(good, better).name
-	}
-	return ""
+	fits := float64(after-status.Food) + max(0, saturation-status.Saturation)
+	wasted := 1 - fits/(float64(food.Nutrition)+food.Saturation)
+	return math.Round(worth - ticks - ticksForAnimal*wasted)
 }
 
 // canStarve is not so in the creative mode, where the bot also needs no armor.
@@ -79,7 +93,7 @@ func canStarve(b *bot.Bot) bool {
 
 // hunger is a need that does not move the bot.
 func hunger(b *bot.Bot) func(*bot.Job) {
-	if !canStarve(b) || !b.Status.IsKnown || b.Status.Food >= healsFrom {
+	if !canStarve(b) || !b.Status.IsKnown || b.Status.Food >= fullFood {
 		return nil
 	}
 	var items []protocol.Stack
