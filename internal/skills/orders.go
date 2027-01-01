@@ -212,29 +212,3 @@ func DropInventory() bot.Order {
 		routine.Fail(routine.Refused, "drop inventory failed, the server did not accept it")
 	}}
 }
-
-func HoldItem(name string) bot.Order {
-	return bot.Order{Skill: "hold item", Args: map[string]any{"item_name": name}, Title: "hold item " + name,
-		Run: func(j *bot.Job) { hold(j, name) }}
-}
-
-func hold(j *bot.Job, name string) {
-	inventory := j.Bot.Inventory
-	holds := func() bool { s := inventory.Held(); return !s.IsEmpty() && s.Name() == name }
-	if holds() {
-		return
-	}
-	slot, ok := inventory.Find(name)
-	if !ok {
-		routine.Fail(routine.Missing, "don't have %s in my inventory", name)
-	}
-	inventory.Hold(slot)
-	if !bot.IsInRow(slot) { // once: before the answer comes, another click would undo it
-		var found int
-		j.Until(func() bool { found, ok = inventory.Find(name); return ok && bot.IsInRow(found) }, mostAnswerTicks,
-			routine.Refused, "hold item %s failed, the server did not accept it", name)
-		if !holds() {
-			inventory.Hold(found)
-		}
-	}
-}

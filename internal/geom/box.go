@@ -83,3 +83,30 @@ func (b Box) Hits(origin, direction Vec) bool {
 	}
 	return enter <= leave
 }
+
+// Entry is where the ray gets into the box: so many times the direction from the origin, and the side through which, as the
+// step to the cell before it. Not ok when it does not hit the box. Who is inside is there at 0.
+func (b Box) Entry(origin, direction Vec) (at float64, side Cell, ok bool) {
+	enter, leave := math.Inf(-1), math.Inf(1)
+	for axis, a := range [3][4]float64{
+		{b.MinX - origin.X, b.MaxX - origin.X, direction.X},
+		{b.MinY - origin.Y, b.MaxY - origin.Y, direction.Y},
+		{b.MinZ - origin.Z, b.MaxZ - origin.Z, direction.Z},
+	} {
+		low, high, step := a[0], a[1], a[2]
+		if step == 0 {
+			if low > 0 || high < 0 {
+				return 0, Cell{}, false
+			}
+			continue
+		}
+		near, far, back := low/step, high/step, -1
+		if near > far {
+			near, far, back = far, near, 1
+		}
+		if leave = min(leave, far); near > enter {
+			enter, side = near, [3]Cell{{X: back}, {Y: back}, {Z: back}}[axis]
+		}
+	}
+	return max(0, enter), side, max(0, enter) <= leave
+}

@@ -229,13 +229,26 @@ func IsInRow(slot int) bool { return FirstRowSlot <= slot && slot < OffhandSlot 
 
 // Find is a slot with the item, one in the bottom row if possible.
 func (v *Inventory) Find(name string) (slot int, ok bool) {
-	for _, i := range v.Occupied() {
-		if i >= MainSlot && v.Slots[i].Name() == name {
-			if slot, ok = i, true; IsInRow(i) {
-				break
-			}
+	return v.Best(func(stack protocol.Stack) bool { return stack.Name() == name }, nil)
+}
+
+// Best is the slot with the stack that is right, and better than all others that are. Of those that are as good as each
+// other it is the one in the hand, then one in the bottom row, and that in the other hand comes last. isBetter is nil when
+// all are as good. What somebody wears does not count.
+func (v *Inventory) Best(isRight func(protocol.Stack) bool, isBetter func(a, b protocol.Stack) bool) (slot int, ok bool) {
+	try := func(i int) {
+		if stack := v.Slots[i]; !stack.IsEmpty() && isRight(stack) && (!ok || isBetter != nil && isBetter(stack, v.Slots[slot])) {
+			slot, ok = i, true
 		}
 	}
+	try(FirstRowSlot + v.ActiveSlot)
+	for i := FirstRowSlot; i < OffhandSlot; i++ {
+		try(i)
+	}
+	for i := MainSlot; i < FirstRowSlot; i++ {
+		try(i)
+	}
+	try(OffhandSlot)
 	return slot, ok
 }
 

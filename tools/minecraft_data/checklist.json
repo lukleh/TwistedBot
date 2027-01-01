@@ -41,6 +41,17 @@
    "test_breaks"
   ]
  },
+ "item with: block_transformer": {
+  "tests": [
+   "test_tills_the_ground_it_finds",
+   "test_uses_a_tool_on_a_block"
+  ]
+ },
+ "item with: compostable": {
+  "tests": [
+   "test_makes_bone_meal_in_a_composter"
+  ]
+ },
  "place: barrier": {
   "left_out": "only an operator or creative mode"
  },
@@ -104,6 +115,11 @@
  "place: vault": {
   "left_out": "only an operator or creative mode"
  },
+ "recipe: campfire_cooking": {
+  "tests": [
+   "test_lights_a_campfire_and_cooks"
+  ]
+ },
  "use block: bed": {
   "first": true,
   "tests": [
@@ -118,6 +134,11 @@
  },
  "use block: command": {
   "left_out": "only an operator or creative mode"
+ },
+ "use block: composter": {
+  "tests": [
+   "test_makes_bone_meal_in_a_composter"
+  ]
  },
  "use block: crafting table": {
   "first": true,
@@ -141,14 +162,29 @@
  "use block: jigsaw": {
   "left_out": "only an operator or creative mode"
  },
+ "use block: lever": {
+  "tests": [
+   "test_sets_a_state"
+  ]
+ },
  "use block: light": {
   "left_out": "only an operator or creative mode"
  },
  "use block: moving piston": {
   "left_out": "a piston moves it, nothing to use"
  },
+ "use block: repeater": {
+  "tests": [
+   "test_sets_a_state"
+  ]
+ },
  "use block: structure": {
   "left_out": "only an operator or creative mode"
+ },
+ "use block: sweet berry bush": {
+  "tests": [
+   "test_picks_berries"
+  ]
  },
  "use block: test": {
   "left_out": "only an operator or creative mode"
@@ -157,13 +193,57 @@
   "left_out": "only an operator or creative mode"
  },
  "use item on block: bone meal": {
-  "first": true
+  "first": true,
+  "tests": [
+   "test_bone_meal_until_it_is_ripe"
+  ]
+ },
+ "use item on block: campfire": {
+  "tests": [
+   "test_lights_a_campfire_and_cooks"
+  ]
+ },
+ "use item on block: candle": {
+  "tests": [
+   "test_uses_a_tool_on_a_block"
+  ]
+ },
+ "use item on block: cauldron": {
+  "tests": [
+   "test_pours_into_a_slab_and_a_cauldron"
+  ]
+ },
+ "use item on block: composter": {
+  "tests": [
+   "test_makes_bone_meal_in_a_composter"
+  ]
  },
  "use item on block: debug stick": {
   "left_out": "only an operator or creative mode"
  },
+ "use item on block: flint and steel": {
+  "tests": [
+   "test_lights_a_campfire_and_cooks",
+   "test_lights_a_portal"
+  ]
+ },
+ "use item on block: honeycomb": {
+  "tests": [
+   "test_uses_a_tool_on_a_block"
+  ]
+ },
+ "use item on block: solid bucket": {
+  "tests": [
+   "test_pours_and_fills_a_bucket"
+  ]
+ },
  "use item on block: spawn egg": {
   "left_out": "only an operator or creative mode"
+ },
+ "use item: bottle": {
+  "tests": [
+   "test_fills_a_bottle"
+  ]
  },
  "use item: knowledge book": {
   "left_out": "only an operator or creative mode"
@@ -742,7 +822,11 @@
   "first": true
  },
  "world: water source: two make a third one": {},
- "world: bucket: take and pour water, lava and powder snow": {},
+ "world: bucket: take and pour water, lava and powder snow": {
+  "tests": [
+   "test_pours_and_fills_a_bucket"
+  ]
+ },
  "world: lava and water: obsidian, cobblestone, stone, basalt": {},
  "world: sponge soaks up water": {},
  "world: concrete powder gets hard in water": {},

@@ -11,20 +11,20 @@ Done means that a test on the official server shows it. Things that work alike s
 | Own body and inventory | 8 | 11 | 0 |
 | Moving | 6 | 19 | 0 |
 | Fighting | 2 | 28 | 0 |
-| What happens by itself | 2 | 31 | 0 |
+| What happens by itself | 3 | 30 | 0 |
 | Living from the world | 1 | 21 | 0 |
 | Redstone and machines | 0 | 7 | 0 |
 | Other dimensions | 0 | 5 | 0 |
 | Breaking blocks, by the tool | 6 | 6 | 1 |
 | Placing blocks, by how they turn and join | 9 | 87 | 9 |
-| Using a block | 7 | 38 | 7 |
-| Using an item on a block | 0 | 44 | 2 |
-| Using an item | 0 | 25 | 2 |
-| What else items do, by their data | 2 | 47 | 7 |
+| Using a block | 11 | 34 | 7 |
+| Using an item on a block | 8 | 36 | 2 |
+| Using an item | 1 | 24 | 2 |
+| What else items do, by their data | 4 | 45 | 7 |
 | Using an entity | 0 | 51 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
 | Windows | 4 | 22 | 0 |
-| Recipes, by type | 3 | 19 | 0 |
+| Recipes, by type | 4 | 18 | 0 |
 | Blocks that act on who touches them | 2 | 34 | 0 |
 | Blocks that react to a hit or a projectile | 0 | 14 | 0 |
 | Blocks that give a redstone signal | 0 | 17 | 0 |
@@ -32,7 +32,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 25 | 25 | 19 |
-| **All** | **81** | **686** | **53** |
+| **All** | **98** | **669** | **53** |
 
 ## Own body and inventory
 
@@ -131,7 +131,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] blocks that need a support drop without it, such as torches and plants
 - [ ] water and lava flow: how far, how fast *first*
 - [ ] water source: two make a third one
-- [ ] bucket: take and pour water, lava and powder snow
+- [x] bucket: take and pour water, lava and powder snow
 - [ ] lava and water: obsidian, cobblestone, stone, basalt
 - [ ] sponge soaks up water
 - [ ] concrete powder gets hard in water
@@ -338,7 +338,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] chiseled book shelf: chiseled_bookshelf
 - [ ] command: chain_command_block, command_block, repeating_command_block (left out: only an operator or creative mode)
 - [ ] comparator
-- [ ] composter
+- [x] composter
 - [ ] crafter
 - [x] crafting table *first*
 - [ ] daylight detector
@@ -357,20 +357,20 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] jigsaw (left out: only an operator or creative mode)
 - [ ] jukebox
 - [ ] lectern
-- [ ] lever
+- [x] lever
 - [ ] light (left out: only an operator or creative mode)
 - [ ] loom
 - [ ] moving piston (left out: a piston moves it, nothing to use)
 - [ ] note: note_block
 - [ ] redstone wire
-- [ ] repeater
+- [x] repeater
 - [ ] respawn anchor
 - [ ] shulker box: black_shulker_box, blue_shulker_box, brown_shulker_box, cyan_shulker_box and 13 more
 - [ ] sign: acacia_hanging_sign, acacia_sign, acacia_wall_hanging_sign, acacia_wall_sign and 48 more
 - [ ] smithing table
 - [ ] stonecutter
 - [ ] structure: structure_block (left out: only an operator or creative mode)
-- [ ] sweet berry bush
+- [x] sweet berry bush
 - [ ] test: test_block (left out: only an operator or creative mode)
 - [ ] test instance: test_instance_block (left out: only an operator or creative mode)
 - [x] trap door: acacia_trapdoor, bamboo_trapdoor, birch_trapdoor, cherry_trapdoor and 18 more
@@ -379,17 +379,17 @@ Done means that a test on the official server shows it. Things that work alike s
 
 - [ ] armor stand
 - [ ] beehive: bee_nest, beehive
-- [ ] bone meal *first*
+- [x] bone meal *first*
 - [ ] brush
 - [ ] cake
-- [ ] campfire: campfire, soul_campfire
-- [ ] candle: black_candle, blue_candle, brown_candle, candle and 13 more
+- [x] campfire: campfire, soul_campfire
+- [x] candle: black_candle, blue_candle, brown_candle, candle and 13 more
 - [ ] candle cake: black_candle_cake, blue_candle_cake, brown_candle_cake, candle_cake and 13 more
-- [ ] cauldron: cauldron, lava_cauldron, powder_snow_cauldron, water_cauldron
+- [x] cauldron: cauldron, lava_cauldron, powder_snow_cauldron, water_cauldron
 - [ ] ceiling hanging sign: acacia_hanging_sign, bamboo_hanging_sign, birch_hanging_sign, cherry_hanging_sign and 9 more
 - [ ] chiseled book shelf: chiseled_bookshelf
 - [ ] compass
-- [ ] composter
+- [x] composter
 - [ ] copper golem statue: waxed_copper_golem_statue, waxed_exposed_copper_golem_statue, waxed_oxidized_copper_golem_statue, waxed_weathered_copper_golem_statue
 - [ ] cushion: black_cushion, blue_cushion, brown_cushion, cyan_cushion and 12 more
 - [ ] debug stick (left out: only an operator or creative mode)
@@ -398,10 +398,10 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] ender eye
 - [ ] fire charge
 - [ ] firework rocket
-- [ ] flint and steel
+- [x] flint and steel
 - [ ] flower pot: flower_pot, potted_acacia_sapling, potted_allium, potted_azalea_bush and 36 more
 - [ ] hanging entity: glow_item_frame, item_frame, painting
-- [ ] honeycomb
+- [x] honeycomb
 - [ ] jukebox
 - [ ] lead
 - [ ] lectern
@@ -416,7 +416,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] shears
 - [ ] shelf: acacia_shelf, bamboo_shelf, birch_shelf, cherry_shelf and 9 more
 - [ ] sign: acacia_sign, acacia_wall_sign, bamboo_sign, bamboo_wall_sign and 22 more
-- [ ] solid bucket: powder_snow_bucket
+- [x] solid bucket: powder_snow_bucket
 - [ ] spawn egg: allay_spawn_egg, armadillo_spawn_egg, axolotl_spawn_egg, bat_spawn_egg and 85 more (left out: only an operator or creative mode)
 - [ ] sweet berry bush
 - [ ] tnt
@@ -427,7 +427,7 @@ Done means that a test on the official server shows it. Things that work alike s
 ## Using an item
 
 - [ ] boat: acacia_boat, acacia_chest_boat, bamboo_chest_raft, bamboo_raft and 18 more
-- [ ] bottle: glass_bottle
+- [x] bottle: glass_bottle
 - [ ] bow
 - [ ] bucket: axolotl_bucket, bucket, cod_bucket, lava_bucket and 6 more
 - [ ] bundle: black_bundle, blue_bundle, brown_bundle, bundle and 13 more
@@ -460,14 +460,14 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] banner patterns: black_banner, blue_banner, brown_banner, cyan_banner and 13 more (left out: only how it looks)
 - [ ] bees: bee_nest, beehive
 - [ ] block state: bee_nest, beehive, copper_golem_statue, exposed_copper_golem_statue and 8 more
-- [ ] block transformer: copper_axe, copper_hoe, copper_shovel, diamond_axe and 17 more
+- [x] block transformer: copper_axe, copper_hoe, copper_shovel, diamond_axe and 17 more
 - [ ] blocks attacks: shield
 - [ ] brewing fuel: blaze_powder
 - [ ] bucket entity data: axolotl_bucket, cod_bucket, pufferfish_bucket, salmon_bucket and 3 more
 - [ ] bundle contents: black_bundle, blue_bundle, brown_bundle, bundle and 13 more
 - [ ] charged projectiles: crossbow
 - [ ] chicken/variant: blue_egg, brown_egg, egg
-- [ ] compostable: acacia_leaves, acacia_sapling, allium, apple and 118 more
+- [x] compostable: acacia_leaves, acacia_sapling, allium, apple and 118 more
 - [ ] consumable: apple, baked_potato, beef, beetroot and 39 more *first*
 - [ ] container: acacia_shelf, bamboo_shelf, barrel, birch_shelf and 41 more
 - [x] cooking fuel: acacia_boat, acacia_button, acacia_chest_boat, acacia_door and 343 more *first*
@@ -613,7 +613,7 @@ Done means that a test on the official server shows it. Things that work alike s
 
 - [ ] blasting: coal_from_blasting_coal_ore, coal_from_blasting_deepslate_coal_ore, copper_ingot_from_blasting_copper_ore, copper_ingot_from_blasting_deepslate_copper_ore and 21 more
 - [ ] brewing: brewing/lingering_potion_awkward_blaze_powder, brewing/lingering_potion_awkward_breeze_rod, brewing/lingering_potion_awkward_cobweb, brewing/lingering_potion_awkward_ghast_tear and 288 more
-- [ ] campfire cooking: baked_potato_from_campfire_cooking, cooked_beef_from_campfire_cooking, cooked_chicken_from_campfire_cooking, cooked_cod_from_campfire_cooking and 5 more
+- [x] campfire cooking: baked_potato_from_campfire_cooking, cooked_beef_from_campfire_cooking, cooked_chicken_from_campfire_cooking, cooked_cod_from_campfire_cooking and 5 more
 - [ ] crafting decorated pot: decorated_pot
 - [ ] crafting dye: leather_boots_dyed, leather_chestplate_dyed, leather_helmet_dyed, leather_horse_armor_dyed and 2 more
 - [ ] crafting imbue: tipped_arrow

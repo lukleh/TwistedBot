@@ -25,12 +25,33 @@ type ability struct {
 }
 
 var abilities = map[string]ability{
-	"none":  {can: func(*know.Way) bool { return true }}, // one thing is the other one too
-	"find":  {can: canFind},
-	"mine":  {can: canFind},
-	"place": {can: func(w *know.Way) bool { return givesAny(w, "block:"+plan.Table, "block:furnace") }},
-	"dig":   {can: canDig, step: getsMore},
-	"kill":  {can: canKill, step: getsMore},
+	"none": {can: func(*know.Way) bool { return true }}, // one thing is the other one too
+	"find": {can: canFind},
+	"mine": {can: canMine},
+	"place": {can: canPlace, step: func(w *know.Way, _ string, _ int) plan.Step {
+		item := nameOf(w.Needs[0].Of[0])
+		if givesAny(w, "block:"+plan.Table, "block:furnace") { // whoever needs it places it
+			return plan.Step{}
+		}
+		return plan.Step{Key: "place " + item, Ticks: int(w.Ticks), Do: func(int) bot.Order { return PlaceNear(item) }}
+	}},
+	"use on block": {can: func(w *know.Way) bool { _, ok := makingBy(w); return ok }, step: func(w *know.Way, item string, count int) plan.Step {
+		runs := 1.0
+		for _, g := range w.Gives {
+			if nameOf(g.Thing) == item {
+				runs = math.Ceil(float64(count) / g.Mean)
+			}
+		}
+		count = int(math.Ceil(runs * w.Gives[0].Mean))
+		return plan.Step{Key: "make " + w.Gives[0].Thing.String(), Count: count, Ticks: int(runs * w.Ticks), Elsewhere: ticksToFind,
+			Do: func(count int) bot.Order { return makeBy(w, count) }}
+	}},
+	"cook on fire": {can: func(*know.Way) bool { return true }, step: func(w *know.Way, item string, count int) plan.Step {
+		return plan.Step{Key: "cook on fire " + item, Count: count, Ticks: cookingTicks, Elsewhere: ticksToFind,
+			Do: func(count int) bot.Order { return CookOnFire(item, count) }}
+	}},
+	"dig":  {can: canDig, step: getsMore},
+	"kill": {can: canKill, step: getsMore},
 	"craft": {can: canCraft, step: func(w *know.Way, item string, count int) plan.Step {
 		if needsAny(w, "block:"+plan.Table) {
 			return plan.Step{Key: "craft at my table " + item, Count: count, Ticks: int(w.Ticks),
@@ -65,7 +86,8 @@ func stepOf(s *know.Step) (step plan.Step, ok bool) {
 	if !strings.HasPrefix(wanted.String(), "item:") { // the points that come with it, say
 		wanted = s.Way.Gives[0].Thing
 	}
-	return a.step(s.Way, nameOf(wanted), int(math.Ceil(s.Count))), true
+	step = a.step(s.Way, nameOf(wanted), int(math.Ceil(s.Count)))
+	return step, step.Do != nil
 }
 
 // Prepare reads what is known about the game. It takes a while, and nobody should wait for it in the middle of a fight.
@@ -130,13 +152,31 @@ func allGives(w *know.Way, is func(item string) bool) bool {
 	})
 }
 
-// canFind is for what it looks for when it gets something: trees, animals and what is in the ground. It does not go to
-// other dimensions, nor into buildings.
+// canFind is for what it looks for when it gets something: trees, animals, what is in the ground, and what it uses something
+// on. It does not go to other dimensions, nor into buildings.
 func canFind(w *know.Way) bool {
+	return findsOnly(w, func(block string) bool { return isDug(block) || usedBlocks()[block] })
+}
+
+// canMine is for what it digs stairs for. What it uses something on it does not look for under the ground.
+func canMine(w *know.Way) bool { return findsOnly(w, isDug) }
+
+func findsOnly(w *know.Way, isWanted func(block string) bool) bool {
 	return needsAny(w, "place:overworld") && !needsAny(w, "other:dark") && !slices.ContainsFunc(w.Gives, func(g know.Gift) bool {
 		kind, name, _ := strings.Cut(g.Thing.String(), ":")
-		return !(kind == "block" && isDug(name) || kind == "mob" && isHunted(name))
+		return !(kind == "block" && isWanted(name) || kind == "mob" && isHunted(name))
 	})
+}
+
+// canPlace its table and its furnace, and what it uses something on, when that stands by itself on any ground.
+func canPlace(w *know.Way) bool {
+	if givesAny(w, "block:"+plan.Table, "block:furnace") {
+		return true
+	}
+	kind, name, _ := strings.Cut(w.Gives[0].Thing.String(), ":")
+	state := firstStates()[name]
+	return kind == "block" && usedBlocks()[name] && len(w.Needs) == 1 && w.Needs[0].Count == 1 && len(state.Collision) > 0 &&
+		state.Property("half") == "" && !slices.ContainsFunc(w.Needs[0].Of, func(t know.Thing) bool { return nameOf(t) != name })
 }
 
 func isDug(block string) bool {
