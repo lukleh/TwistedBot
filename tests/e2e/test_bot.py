@@ -2616,9 +2616,9 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
 
 @pytest.mark.alone
 def test_heals_fast_with_steaks(bot, arena, commander, morning):
-    """The server heals one point in half a second when nothing more fits into the stomach and saturation is left, otherwise
-    one in four seconds. A steak is eaten in 1.6 seconds and gives the saturation for 8 points: that is 6 seconds from 8 to 16.
-    Who eats only with less than 18 food waits at least 8 seconds before that."""
+    """The server heals one point in half a second when nothing more fits into the stomach and saturation is left,
+    otherwise one in four seconds. A steak is eaten in 1.6 seconds and gives the saturation for 8 points: that is
+    6 seconds from 8 to 16. Who eats only with less than 18 food waits at least 8 seconds before that."""
     arena(f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",
           "difficulty easy", f"effect give {BOT} hunger 60 100 true")  # in peace it is never hungry
     try:
@@ -2629,7 +2629,8 @@ def test_heals_fast_with_steaks(bot, arena, commander, morning):
         wait_until(lambda: arena.health() >= 16, 90, "it is well")
         took = time.monotonic() - start
         wait_until(lambda: arena.health() >= 19, 90, "it is quite well")
-        print("TOOK", round(took, 1), round(time.monotonic() - start, 1), "STEAKS", 5 - held(arena, "cooked_beef"), "FOOD", food)
+        print("TOOK", round(took, 1), round(time.monotonic() - start, 1), "STEAKS", 5 - held(arena, "cooked_beef"),
+              "FOOD", food)
         assert took < 11 and held(arena, "cooked_beef") >= 2
         arena(f"effect give {BOT} instant_health 1 4")
         time.sleep(2)  # until it knows that, and a meal that it has begun is over
@@ -2664,8 +2665,8 @@ def test_cooks_its_meat_beside_other_work(arena, commander, morning):
 
 @pytest.mark.alone
 def test_gets_well_while_its_meat_cooks(arena, commander, morning):
-    """It is hit when its meat is in the furnace. With 18 food the server heals, and each point of health costs 1.5 food: so
-    after a few it needs something to eat, and does not get well before that."""
+    """It is hit when its meat is in the furnace. With 18 food the server heals, and each point of health costs 1.5
+    food: so after a few it needs something to eat, and does not get well before that."""
     bot = join(arena, options=())
     arena("gamerule natural_health_regeneration true", "difficulty easy")
     try:
