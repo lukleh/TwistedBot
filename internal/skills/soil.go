@@ -92,7 +92,11 @@ const (
 	mostItemFall   = 8 // blocks
 )
 
-var stone = blocks.Of(gamedata.Blocks[slices.IndexFunc(gamedata.Blocks[:], func(b gamedata.Block) bool { return b.Name == "stone" })].FirstState)
+var stone, deepslate = firstState("stone"), firstState("deepslate")
+
+func firstState(block string) *blocks.State {
+	return blocks.Of(gamedata.Blocks[slices.IndexFunc(gamedata.Blocks[:], func(b gamedata.Block) bool { return b.Name == block })].FirstState)
+}
 
 var touching = [...]geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}}
 

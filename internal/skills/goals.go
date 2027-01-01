@@ -79,6 +79,7 @@ type facts struct {
 	inTime    bool     // the repair, before the night
 	// hasBedThere is whether the bed stands in the home that it can repair. It went to look for wool instead, away from there.
 	hasBedThere bool
+	below       map[string]lookingBelow // how long it would dig for an ore that it does not see
 }
 
 // arriving is something under way as the planner sees it.
@@ -220,7 +221,12 @@ func addGoals(p *plan.Planner[facts]) {
 			{plan.Have{Items: f.forRoom, Count: blocksForRoom}}}
 	})
 	addTools(p, "stone", stoneOrBetter)
-	wants("torches", plan.Have{Items: []string{"torch"}, Count: wantedTorches, Stays: true})
+	p.Goal("torches", func(f facts) []plan.Way {
+		if f.isInMine && f.has["torch"] >= leastTorches { // not a way to the trees for each one that it places in a tunnel
+			return isReached
+		}
+		return []plan.Way{{plan.Have{Items: []string{"torch"}, Count: wantedTorches, Stays: true}}}
+	})
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
 		if f.hasHome {
 			return isReached
@@ -321,7 +327,11 @@ func moreStock(f facts) (ways []plan.Way) {
 				there += f.has[name] + f.chest[name]
 			}
 			switch {
-			case there >= stock.count*times || f.refused["get more "+stock.get] || f.searches["get more "+stock.get].Missing:
+			case there >= stock.count*times:
+			case f.refused["get more "+stock.get] || f.searches["get more "+stock.get].Missing:
+				if way := belowWay(f, stock.get, stock.count); way != nil && !f.refused[lookBelowFor+stock.get] {
+					ways = append(ways, way)
+				}
 			case stock.get == "logs":
 				ways = append(ways, plan.Way{gettingStep("logs", "", stock.count, ticksForLog)})
 			default:
@@ -401,6 +411,21 @@ func diggingWay(f facts, item string, count int) plan.Way {
 	return nil
 }
 
+const lookBelowFor = "look under the ground for "
+
+// belowWay is to dig where the bot sees none, nil when that makes no sense now.
+func belowWay(f facts, item string, count int) plan.Way {
+	found, ok := f.below[item]
+	if !ok || f.isShortOfFood() {
+		return nil
+	}
+	pickaxe := toolOf("pickaxe", pickaxesFor(item))
+	pickaxe.Stays = !found.needsNew
+	return plan.Way{pickaxe, plan.Step{Key: lookBelowFor + item, Count: count, Ticks: found.start + found.each*count, Adds: true,
+		Gives: []plan.Amount{{Item: item, Count: count}}, Inside: f.canDig(),
+		Do: func(count int) bot.Order { return lookUnderGround(item, count) }}}
+}
+
 // ---- where things come from
 
 func addSources(p *plan.Planner[facts]) {
@@ -422,10 +447,13 @@ func addSources(p *plan.Planner[facts]) {
 		names = append(names, m.item)
 	}
 	p.Source(names, func(f facts, _ *plan.Draft, item string, count int) []plan.Way {
-		if way := diggingWay(f, item, count); way != nil {
-			return []plan.Way{way}
+		var ways []plan.Way
+		for _, way := range []plan.Way{diggingWay(f, item, count), belowWay(f, item, count)} {
+			if way != nil {
+				ways = append(ways, way)
+			}
 		}
-		return nil
+		return ways
 	})
 	p.Source(smeltedForGoals, smelting)
 	p.Source(itemsEnding("_wool"), wool)
@@ -605,6 +633,7 @@ func factsOf(b *bot.Bot) facts {
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
 	f.underWay = arrivals(b)
+	f.below = looksBelow(b)
 	return f
 }
 
