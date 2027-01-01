@@ -117,7 +117,7 @@ func fetchThings(j *bot.Job) {
 	}
 	defer j.Doing("fetch my things")()
 	lost.tries++
-	goFar(j, lost.at.Cell)
+	goFarFor(j, lost.at.Cell, false)
 	tried := map[int]bool{}
 	for {
 		var next *bot.Entity
