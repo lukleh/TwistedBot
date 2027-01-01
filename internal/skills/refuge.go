@@ -174,8 +174,8 @@ func priceOfDangers(b *bot.Bot, view *grid.View) (price func(from, to *path.Plac
 	d, mobs := dangersOf(b), []lurker(nil)
 	for _, e := range b.Entities.All() {
 		kind := mobKinds[e.Type]
-		if kind == nil || kind.isNeutral || isDying(e) || !isMortal(b) ||
-			e.Position().Distance(b.Body.Position) > watchedRadius {
+		if kind == nil || isDying(e) || !isMortal(b) || e.Position().Distance(b.Body.Position) > watchedRadius ||
+			isCalm(b, e, kind) {
 			continue
 		}
 		known := d.about(e)

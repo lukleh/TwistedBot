@@ -166,6 +166,48 @@ func TestWhoIsADanger(t *testing.T) {
 	}
 }
 
+// A spider goes for players where it is dark: in the night, and under the ground at any time. In a night of logs 19 of 45 bites
+// came from one that the bot thought to be harmless. With a light of 12 it does nothing. An enderman stays calm.
+func TestSpiderIsADangerInTheDark(t *testing.T) {
+	light := func(f *field, blocks, sky int) {
+		section := func(light int) map[int]protocol.LightSection {
+			out := make(protocol.LightSection, 2048)
+			for i := range out {
+				out[i] = byte(light | light<<4)
+			}
+			return map[int]protocol.LightSection{1: out}
+		}
+		f.Dimension.HasSky, f.Dimension.MinY = true, 0
+		f.Apply(protocol.LevelChunk{Chunk: f.Grid.Chunk(grid.Column{}), Light: protocol.Light{Sky: section(sky), Block: section(blocks)}})
+	}
+	roof := func(f *field) {
+		testworld.Fill(f.Grid, geom.Cell{X: -9, Y: 4, Z: -9}, geom.Cell{X: 15, Y: 4, Z: 9}, "stone")
+	}
+	night := func(f *field) {
+		f.Apply(protocol.SetTime{Clocks: map[string]protocol.Clock{"overworld": {Ticks: 18000}}})
+	}
+	for name, c := range map[string]struct {
+		change   func(f *field)
+		isDanger bool
+	}{
+		"day":                       {func(*field) {}, false},
+		"night":                     {night, true},
+		"day, under a roof":         {roof, true},
+		"day, a roof since then":    {func(f *field) { light(f, 0, 15); roof(f) }, true},
+		"day, light of the sky":     {func(f *field) { light(f, 0, 12) }, false},
+		"day, in the shade":         {func(f *field) { light(f, 0, 11) }, true},
+		"night, light of the sky":   {func(f *field) { night(f); light(f, 0, 15) }, true},
+		"night, right at the torch": {func(f *field) { night(f); light(f, 13, 15) }, false},
+	} {
+		f := newField(t)
+		f.mob(20, "spider", 4.5, 0.5)
+		f.mob(21, "enderman", 4.5, 3.5)
+		if c.change(f); f.isDangerous("spider") != c.isDanger || f.isDangerous("enderman") {
+			t.Errorf("%s: the spider %v, the enderman %v", name, f.isDangerous("spider"), f.isDangerous("enderman"))
+		}
+	}
+}
+
 func TestWallHidesAMobAndPlantsDoNot(t *testing.T) {
 	for block, isSeen := range map[string]bool{"stone": false, "short_grass": true, "cobweb": true, "torch": true} {
 		f := newField(t)

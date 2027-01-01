@@ -50,7 +50,8 @@ type mobKind struct {
 	speed         float64 // the attribute, with what it adds when it is after somebody
 	fromAfar      float64 // what cannot come nearer than this to the bot is harmless
 	canFight      bool
-	isNeutral     bool // until somebody hits it, or in the light
+	isNeutral     bool // until somebody hits it
+	huntsInDark   bool // and is neutral only where it is light
 	shoots        bool
 	explodes      bool // the bot steps back after each blow
 	passesShield  bool // what it throws is magic
@@ -80,7 +81,7 @@ var (
 		"zombie": zombieKind, "husk": zombieKind, "zombie_villager": zombieKind, "drowned": zombieKind,
 		"skeleton": archerKind, "stray": archerKind, "bogged": archerKind, "pillager": archerKind,
 		"spider": {damage: 2, health: 16, height: 0.9, width: 1.4, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
-			canFight: true, isNeutral: true},
+			canFight: true, isNeutral: true, huntsInDark: true},
 		"cave_spider": {damage: 5, health: 12, height: 0.5, width: 0.7, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
 			canFight: true},
 		"silverfish": {damage: 1, health: 8, height: 0.3, width: 0.4, notice: 6, safe: 12, speed: 0.25, fromAfar: 2,
@@ -339,7 +340,7 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 	switch {
 	case distance > notice+extra:
 		return f, false, "too far"
-	case kind.isNeutral && !isAngry:
+	case isCalm(b, e, kind) && !isAngry:
 		return f, false, "it does nothing as long as nobody hits it"
 	case distance > kind.fromAfar && isHarmless:
 		return f, false, "it has no way to the bot"
@@ -355,6 +356,27 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, true, "it is near and was in sight a moment ago"
 	}
 	return f, false, "something stands between it and the bot"
+}
+
+// calmLight is with how much light a spider looks for nobody: its brightness is half of the most then, and with 11 it is less.
+// [Spider.SpiderTargetGoal, LevelReader.getLightLevelDependentMagicValue]
+const calmLight, brightest = 12, 15
+
+// isCalm is whether it does nothing as long as nobody hits it, where it is now.
+func isCalm(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
+	return kind.isNeutral && !(kind.huntsInDark && isDarkAt(b, e.Position().Cell()))
+}
+
+// isDarkAt the place, for a mob there. In the night the sky gives 4 at most. The server does not say when a roof has come over it.
+func isDarkAt(b *bot.Bot, cell geom.Cell) bool {
+	blocks, sky, ok := b.SentLight(cell)
+	if !ok {
+		sky = brightest
+	}
+	if isDark(b) || isUnderGround(&b.Grid.View, cell) {
+		sky = 0
+	}
+	return max(blocks, sky) < calmLight
 }
 
 // guardsACub: a grown polar bear goes for a player within 10 blocks when a cub is near it.

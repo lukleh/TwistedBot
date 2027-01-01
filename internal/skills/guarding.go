@@ -66,7 +66,7 @@ func judgeForCommander(b *bot.Bot, commander, e *bot.Entity) (f foe, isDanger bo
 		return f, false, "it dies"
 	case dangersOf(b).about(e).isOutOfReach(b, e):
 		return f, false, "the bot has found no way to it"
-	case kind.isNeutral && !isDark(b): // a spider in the light
+	case isCalm(b, e, kind): // a spider in the light
 		return f, false, "it does nothing in the light"
 	case f.distance > mostWayToFoe:
 		return f, false, "too far from the bot"

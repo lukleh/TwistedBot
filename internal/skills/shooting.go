@@ -219,7 +219,7 @@ func (c *combat) isFreeLine(a arrow, ticks float64) bool {
 func sparedFrom(b *bot.Bot, foes []foe) (boxes []geom.Box) {
 	for _, e := range b.Entities.All() {
 		kind := mobKinds[e.Type]
-		isFoe := kind != nil && !kind.isNeutral || slices.ContainsFunc(foes, func(f foe) bool { return f.ID == e.ID })
+		isFoe := kind != nil && !isCalm(b, e, kind) || slices.ContainsFunc(foes, func(f foe) bool { return f.ID == e.ID })
 		if isFoe || isDying(e) || !isAlive[e.Type] && !slices.Contains(fragile, e.Name) {
 			continue
 		}

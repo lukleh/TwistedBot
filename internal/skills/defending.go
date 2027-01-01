@@ -489,7 +489,7 @@ func (c *combat) withOthers(foes []foe) []foe {
 	b, all := c.j.Bot, slices.Clone(foes)
 	for _, e := range b.Entities.All() {
 		kind, distance := mobKinds[e.Type], e.Position().Distance(b.Body.Position)
-		if kind == nil || kind.isNeutral || isDying(e) || distance > watchedRadius ||
+		if kind == nil || isCalm(b, e, kind) || isDying(e) || distance > watchedRadius ||
 			slices.ContainsFunc(foes, func(f foe) bool { return f.ID == e.ID }) {
 			continue
 		}
