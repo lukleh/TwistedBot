@@ -144,6 +144,7 @@ const (
 	harmful      // also what is not loaded
 	low          // nothing of it is in the way above its cell
 	empty        // nothing of it is in the way of somebody who opens doors
+	hidden       // the bot has not seen it, also where it expects stone
 )
 
 func NewSpace(view *grid.View) *Space {
@@ -192,13 +193,21 @@ func (s *Space) state(x, y, z int) *blocks.State {
 
 func (s *Space) kind(x, y, z int) kind {
 	if s.pages == nil {
-		return kindOf(s.state(x, y, z))
+		return s.readKind(x, y, z)
 	}
 	k := &s.page(x, y, z).kinds[inPage(x, y, z)]
 	if *k == 0 {
-		*k = kindOf(s.state(x, y, z))
+		*k = s.readKind(x, y, z)
 	}
 	return *k
+}
+
+func (s *Space) readKind(x, y, z int) kind {
+	k := kindOf(s.state(x, y, z))
+	if s.view.State(x, y, z) == blocks.Unseen {
+		k |= hidden
+	}
+	return k
 }
 
 func kindOf(state *blocks.State) kind {
@@ -500,7 +509,8 @@ func (s *Space) isColumnFree(p *Place, bottom, level float64) bool {
 		MaxX: x + far, MaxY: level + geom.PlayerHeight, MaxZ: z + far})
 }
 
-// isCornerHarmless looks at the two blocks beside a diagonal, which the bot brushes.
+// isCornerHarmless looks at the two blocks beside a diagonal, which the bot brushes. Who digs expects stone where it has not
+// seen anything, but walks by the same rule as everybody, so its way must not lead past such a corner.
 func (s *Space) isCornerHarmless(from, to *Place) bool {
 	start, end := from.FloorY, to.FloorY
 	head := max(start, end) + geom.PlayerHeight
@@ -513,7 +523,7 @@ func (s *Space) isCornerHarmless(from, to *Place) bool {
 	}
 	top = max(top, geom.Floor(head-geom.Tolerance))
 	for y := min(from.Cell.Y, to.Cell.Y) - 1; y <= top; y++ {
-		if s.isHarmful(from.Cell.X, y, to.Cell.Z) || s.isHarmful(to.Cell.X, y, from.Cell.Z) {
+		if (s.kind(from.Cell.X, y, to.Cell.Z)|s.kind(to.Cell.X, y, from.Cell.Z))&(harmful|hidden) != 0 {
 			return false
 		}
 	}

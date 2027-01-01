@@ -261,7 +261,7 @@ func (d *duel) shoots(m *rival) {
 func (d *duel) fly() {
 	d.arrows = slices.DeleteFunc(d.arrows, func(a arrow) bool {
 		_, isOver := d.Grid.View.Ray(a.at, a.velocity, 1, true)
-		if isHit := a.hitsNow(d.Body.Box()); isHit {
+		if isHit := a.hitsNow(d.Body.Box(), 0); isHit {
 			if isOver = true; d.tick-d.hurtAt >= mobCooldown {
 				d.hurt(4, a.at)
 			}

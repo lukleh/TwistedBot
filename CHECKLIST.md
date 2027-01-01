@@ -20,7 +20,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Using a block | 11 | 34 | 7 |
 | Using an item on a block | 8 | 36 | 2 |
 | Using an item | 1 | 24 | 2 |
-| What else items do, by their data | 4 | 45 | 7 |
+| What else items do, by their data | 5 | 44 | 7 |
 | Using an entity | 11 | 40 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
 | Windows | 4 | 22 | 0 |
@@ -32,7 +32,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 25 | 25 | 19 |
-| **All** | **117** | **650** | **53** |
+| **All** | **118** | **649** | **53** |
 
 ## Own body and inventory
 
@@ -461,7 +461,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] bees: bee_nest, beehive
 - [ ] block state: bee_nest, beehive, copper_golem_statue, exposed_copper_golem_statue and 8 more
 - [x] block transformer: copper_axe, copper_hoe, copper_shovel, diamond_axe and 17 more
-- [ ] blocks attacks: shield
+- [x] blocks attacks: shield
 - [ ] brewing fuel: blaze_powder
 - [ ] bucket entity data: axolotl_bucket, cod_bucket, pufferfish_bucket, salmon_bucket and 3 more
 - [ ] bundle contents: black_bundle, blue_bundle, brown_bundle, bundle and 13 more

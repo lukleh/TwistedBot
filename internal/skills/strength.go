@@ -21,6 +21,7 @@ const (
 	// hit the bot once, and in a corner they would all the time.
 	pushedBack, keptOff = 0.5, 0.2
 	arrowsThatHit       = 0.6 // of those who shoot at somebody who comes nearer from side to side
+	arrowsPastShield    = 0.2 // the same with a shield
 	// Each blow pushes an archer away, and the bot has to go after it. In 147 blows on the server there were 24 ticks
 	// between two with an iron sword and 19 with the bare hand, 10 more than each needs by itself.
 	afterAnArcher = 10
@@ -144,7 +145,7 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 			isCornered = true
 		}
 	}
-	loss, time := 0.0, 0.0
+	loss, time, hasShield := 0.0, 0.0, canBlock(b)
 	for _, f := range foes {
 		if f.kind.explodes { // it does nothing to who keeps off
 			continue
@@ -158,7 +159,11 @@ func chanceOf(b *bot.Bot, foes []foe) chance {
 		switch {
 		case f.kind.shoots:
 			time += max(0, f.distance-swordReach) / approachPace
-			loss += damage * arrowsThatHit * time / shotTicks
+			arrows := arrowsThatHit
+			if hasShield && !f.kind.passesShield {
+				arrows = arrowsPastShield
+			}
+			loss += damage * arrows * time / shotTicks
 		case canStepBack:
 			loss += damage * keptOff * time / mobAttackTicks
 		default:
