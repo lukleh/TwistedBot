@@ -2108,7 +2108,9 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place
         arena(f"tp {BOT} ~.5 {FLOOR} ~.5")  # the next one begins there
         time.sleep(1)
         bot.stop()
-        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air", "forceload remove ~100 ~-6 ~120 ~6")
+        arena(f"fill ~100 {FLOOR} ~-6 ~120 {FLOOR + 9} ~6 air",  # and what it has dug and left under the floor
+              f"fill ~100 {FLOOR - 3} ~-6 ~120 {FLOOR - 2} ~6 dirt",
+              f"fill ~100 {FLOOR - 1} ~-6 ~120 {FLOOR - 1} ~6 grass_block", "forceload remove ~100 ~-6 ~120 ~6")
 
 
 @pytest.mark.alone
