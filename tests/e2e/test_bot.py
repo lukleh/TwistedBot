@@ -253,6 +253,18 @@ def test_go_up_a_ladder_that_starts_higher(bot, arena, commander):
     assert "stuck" not in bot.log
 
 
+def test_gets_out_of_the_water_under_a_vine(bot, arena, commander):
+    """Each jump takes it above the shore, and there it holds on to the vine."""
+    y = FLOOR
+    arena(f"fill ~-3 {y} 2 ~3 {y} 9 stone", f"fill ~0 {y} 4 ~0 {y} 5 water", f"fill ~-1 {y + 1} 5 ~-1 {y + 7} 5 stone",
+          f"fill ~0 {y + 1} 5 ~0 {y + 7} 5 vine[west=true]", f"fill ~1 {y + 1} 4 ~3 {y + 3} 5 stone",
+          f"fill ~-3 {y + 1} 4 ~-1 {y + 3} 4 stone")
+    arena.sign(0, y + 1, 8, "waypoint", BASE)
+    show(arena, bot, 0, y + 1, 8)
+    go(arena, commander, 0, y + 1, 8)
+    assert "stuck" not in bot.log
+
+
 def test_go_over_a_lantern(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-1 {y} 1 ~1 {y + 4} 10 stone", f"fill ~0 {y} 1 ~0 {y + 4} 9 air", f"setblock ~0 {y} 5 lantern")
