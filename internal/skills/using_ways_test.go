@@ -534,3 +534,22 @@ func TestStopsWhenNothingComesOfIt(t *testing.T) {
 		t.Errorf("%s %s, %d uses", end.Reason, end.Detail, len(s.uses))
 	}
 }
+
+// A composter with bad luck takes more than that, and each layer starts to count again.
+func TestGoesOnWhileItGrows(t *testing.T) {
+	s := using(t, "composter[level=4]", some(64, "wheat_seeds"))
+	s.answers = func(u used) []protocol.Event {
+		level := s.Grid.At(u.cell)
+		if u.number%(mostUsesInVain-10) == mostUsesInVain-11 {
+			level = level.With("level", string(level.Property("level")[0]+1))
+		}
+		if level.Property("level") == "7" {
+			level = level.With("level", "8")
+		}
+		return []protocol.Event{changed(u.cell, level.ID), s.is(u.side()), inHandNow(some(s.Inventory.Held().Count-1, "wheat_seeds"))}
+	}
+	order, _ := makeOrder(s.Bot, "make", []string{"1", "block:composter{level=8}"})
+	if end := s.run(order.Run); end.Reason != "" || len(s.uses) != 3*(mostUsesInVain-10) {
+		t.Errorf("%s, %d uses", end.Detail, len(s.uses))
+	}
+}
