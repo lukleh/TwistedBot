@@ -17,6 +17,7 @@ const (
 	// Of a death in a way of 2500 ticks, for who can take nothing. In 39 logs of two days 1 of 4 such times under y 50 ended with
 	// one where the price was over 3000, mostly without armor and food, and 1 of 70 where it was lower.
 	mostRisk    = 0.6
+	usualWay    = 2500            // the same ticks
 	lastsWell   = 50              // of damage, with a sword of iron; who can take so much loses nothing by going
 	usualHit    = 4               // of a zombie or an arrow
 	goodBlows   = 6.0 / 13        // of an iron sword: damage in a tick

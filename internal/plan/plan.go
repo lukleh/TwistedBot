@@ -37,7 +37,7 @@ const (
 // Way is one way to do something: parts that are done one after another.
 type Way []Part
 
-// Part of a way: Have, Step or There.
+// Part of a way: Have, More, Step or There.
 type Part interface{ isPart() }
 
 // Have so many of any of these items. They are used up then, except for those that only have to be there, such as a tool.
@@ -46,6 +46,9 @@ type Have struct {
 	Count int
 	Stays bool
 }
+
+// More is to make so many more of the item by a recipe, also when there are some.
+type More Amount
 
 // There is something that the bot can use without a step, such as the crafting table at home.
 type There []Amount
@@ -75,6 +78,7 @@ type Step struct {
 }
 
 func (Have) isPart()  {}
+func (More) isPart()  {}
 func (There) isPart() {}
 func (Step) isPart()  {}
 
@@ -115,7 +119,7 @@ func (p *Planner[W]) Goal(name string, ways func(W) []Way) {
 }
 
 // EndlessGoal is one that is never reached for long, such as more of a stock. The bot does not work for it while it could
-// look for what another goal needs: it would never go.
+// look for what a goal with an end needs: it would never go.
 func (p *Planner[W]) EndlessGoal(name string, ways func(W) []Way) {
 	p.goals = append(p.goals, goal[W]{name, ways, true})
 }
@@ -159,7 +163,7 @@ type Question struct {
 	Searches map[string]Search
 	Goals    []string // all of the planner when it is nil
 	Together int      // the first ones that are planned at once
-	Stays    bool     // the bot does not go far away now
+	Stays    bool     // the bot does not go far away now when a goal with an end still needs something
 	Late     bool     // it goes to look for something only when nothing else can be done, such as in the evening
 	Dark     int      // ticks until the morning when it is night, otherwise 0. What is under the open sky waits so long
 	Table    bool     // it can make something at a table without going under the open sky
@@ -234,6 +238,8 @@ func (w Way) String() string {
 				items += fmt.Sprintf(" or %d others", len(part.Items)-3)
 			}
 			out = append(out, fmt.Sprintf("have %d %s", part.Count, items))
+		case More:
+			out = append(out, fmt.Sprintf("make %d %s", part.Count, part.Item))
 		case Step:
 			out = append(out, part.String())
 		case There:
@@ -344,7 +350,8 @@ func (p *Plan) looking() Step {
 //
 // It does the same while something for this one has to be looked for, as long as the next goal takes less time than the
 // price of the search. So the bot first does what it can do from here, and what it sees comes in its order again. A long
-// goal does not put the search off for ever, nor does an endless one.
+// goal does not put the search off for ever, nor does an endless one. What an endless one itself looks for has to wait for
+// the others like it: the price rises with each search in vain, and so most of the time goes into what can be had here.
 //
 // At night it goes on in the same way while this one needs something from under the open sky.
 //
@@ -352,8 +359,8 @@ func (p *Plan) looking() Step {
 // it makes its pickaxe before it goes for two more logs.
 //
 // When the next step leads into danger, and the bot can first get something that saves more there than it takes, it does that
-// and what else is safe. It takes nothing for that from a goal before it that can be reached safely too, see takenFrom. With
-// nothing of that the danger puts nothing off: it does not get less by waiting.
+// and what else is safe. What goes before that all the same says keepPlace. With nothing of that the danger puts nothing off:
+// it does not get less by waiting.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	plan := p.makeFor(newSearch(ctx, p, w, q))
 	next, ok := plan.Next()
@@ -371,7 +378,7 @@ func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	if q.Goals == nil {
 		q.Goals = p.Goals()
 	}
-	before := s.takenFrom(first, q.Goals)
+	before := s.keepPlace(first, q.Goals, next.Danger > 0)
 	if next.Danger == 0 && len(before) == 0 {
 		return plan
 	}
@@ -407,11 +414,13 @@ func (s *search[W]) safer() (best string) {
 	return best
 }
 
-// takenFrom are the goals before this one that the bot can reach safely with what it finds here, but not any more when it
-// has reached this one: they need the same few things. They keep their place, also when they have to wait for something
-// under way. Otherwise it took two of its three ingots out of the furnace for a sword, and had none for its first iron
-// pickaxe.
-func (s *search[W]) takenFrom(goal string, names []string) (out []string) {
+// keepPlace before this one the goals that the bot can reach safely with what it finds here, but not any more when it has
+// reached this one: they need the same few things. They keep it also when they have to wait for something under way.
+// Otherwise it took two of its three ingots out of the furnace for a sword, and had none for its first iron pickaxe.
+//
+// With quicker also those that take less time than this one. With the first ingot of a full furnace it makes its shield, and
+// does not wait for the eight of its chestplate.
+func (s *search[W]) keepPlace(goal string, names []string, quicker bool) (out []string) {
 	kept := newDraft(s.asked)
 	for _, name := range names[:max(0, slices.Index(names, goal))] {
 		with := s.reach(kept, name)
@@ -419,7 +428,7 @@ func (s *search[W]) takenFrom(goal string, names []string) (out []string) {
 			slices.ContainsFunc(with.steps, func(s planned) bool { return s.Search > 0 }) {
 			continue
 		}
-		if after := s.reach(kept, goal); after != nil && s.reach(after, name) == nil {
+		if after := s.reach(kept, goal); after != nil && (quicker && with.ticks < after.ticks || s.reach(after, name) == nil) {
 			out, kept = append(out, name), with
 		}
 	}
@@ -435,7 +444,11 @@ func (p *Planner[W]) makeFor(s *search[W]) *Plan {
 		names = p.Goals()
 	}
 	var before []string
+	wanted := 0 // steps that are for goals with an end
 	for number, name := range names {
+		if wanted == 0 && p.isEndless(name) { // what is under way for a stock can wait until the bot comes back
+			plan.stays, s.asked.Stays = false, false
+		}
 		first, looks := plan.ready()
 		if number >= q.Together && first >= 0 {
 			if quick, done := s.quickOne(names[number:], before, draft.ticks, plan, first); done != nil {
@@ -446,7 +459,7 @@ func (p *Planner[W]) makeFor(s *search[W]) *Plan {
 		if first >= 0 || q.Late {
 			looks = -1
 		}
-		if looks >= 0 && p.isEndless(name) {
+		if 0 <= looks && looks < wanted && p.isEndless(name) {
 			continue
 		}
 		done := s.reach(draft, name)
@@ -463,6 +476,9 @@ func (p *Planner[W]) makeFor(s *search[W]) *Plan {
 		before = append(before, name)
 		draft = done
 		plan.steps = draft.steps
+		if !p.isEndless(name) {
+			wanted = len(draft.steps)
+		}
 	}
 	plan.Ticks, plan.Trials, plan.Bugs, plan.Tried = draft.ticks, s.all, s.bugs, s.tried
 	return plan
@@ -534,7 +550,8 @@ type Draft struct {
 
 type stock struct {
 	count int32
-	giver int32 // 1 + the last step that has given some, 0 for none
+	given int32 // so many of them come from steps, the others the bot has
+	giver int32 // 1 + the last of those steps
 }
 
 type planned struct {
@@ -587,9 +604,11 @@ func (d *Draft) Planned(key string) (steps, count int) {
 type amount struct {
 	item  int32
 	count int32
+	given int32 // of those
 }
 
-// take up to so many, of what there is the most. It returns how many are missing.
+// take up to so many, of what there is the most, and first what the bot has: a new pickaxe that has to wait for the morning
+// does not keep it from digging with the old one. It returns how many are missing.
 func (d *Draft) take(items []int32, count int) (taken []amount, missing int) {
 	for count > 0 {
 		best := int32(-1)
@@ -603,10 +622,12 @@ func (d *Draft) take(items []int32, count int) (taken []amount, missing int) {
 		}
 		from := &d.items[best]
 		n := min(int32(count), from.count)
+		given := max(0, n-(from.count-from.given))
 		from.count -= n
+		from.given -= given
 		count -= int(n)
-		taken = append(taken, amount{best, n})
-		if from.giver > 0 {
+		taken = append(taken, amount{best, n, given})
+		if given > 0 {
 			d.uses = append(d.uses, int(from.giver)-1)
 		}
 	}
@@ -618,6 +639,7 @@ func (d *Draft) give(amounts []Amount, giver int32) {
 		to := &d.items[numberOf(a.Item)]
 		to.count += int32(a.Count)
 		if giver > 0 {
+			to.given += int32(a.Count)
 			to.giver = giver
 		}
 	}

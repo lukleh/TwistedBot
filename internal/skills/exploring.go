@@ -100,7 +100,7 @@ func explore(j *bot.Job) {
 					found.seen[column] = true
 				}
 			}()
-			return routine.Try(func() { (&Trip{}).walk(j, found.way) })
+			return routine.Try(func() { (&Trip{CanLeave: true}).walk(j, found.way) })
 		}()
 		switch {
 		case failed != nil && j.Interruptions == interruptions:

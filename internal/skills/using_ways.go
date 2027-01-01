@@ -117,7 +117,6 @@ func Quench(cell geom.Cell) bot.Order {
 // [LiquidBlock.shouldSpreadLiquid]
 func quench(j *bot.Job, lava geom.Cell) (made int) {
 	defer j.Doing("make obsidian of the lava at %v", lava)()
-	defer unfinished(j.Bot)() // the water has to come back into the bucket
 	b := j.Bot
 	if state := b.Grid.At(lava); !state.IsLava || !state.IsSource() {
 		routine.Fail(routine.NotFound, "there is no source of lava at %v, but %s", lava, state.Name)

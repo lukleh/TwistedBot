@@ -23,7 +23,6 @@ const (
 // changed since the search, and behind each block that it digs it sees something new. When something is wrong the step is
 // among those to avoid, and the bot fails where it is. From there it can search again.
 func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell, work []path.Work) {
-	defer unfinished(j.Bot)() // it can stand on what it has laid
 	b, at := j.Bot, 0
 	check := func(next int) {
 		if k := path.Check(&b.Grid.View, hands(), way, work, next, t.Return); k < len(way) {
@@ -67,7 +66,7 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		}
 		land(j)
 		if !isAt(b, to) {
-			t.stuck(j, from, to, "I have come to %v and not to %v", standsOn(b).cell, to)
+			t.failed(j, from, to, "I have come to %v and not to %v", standsOn(b).cell, to)
 		}
 	}
 	t.walk(j, way[at:])

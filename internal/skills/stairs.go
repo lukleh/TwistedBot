@@ -105,7 +105,6 @@ func layStair(j *bot.Job, f stepUp) {
 	if !ok || !isGood() {
 		routine.Fail(routine.Blocked, "I must not change the step to %v", f.high)
 	}
-	defer unfinished(b)() // it digs up its way
 	dig(j, cell, point, isGood)
 	if why := shutsOutWhatFlows(j, cell); why != "" {
 		routine.Fail(routine.Blocked, "%s", why)

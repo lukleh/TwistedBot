@@ -864,8 +864,17 @@
  "world: sponge soaks up water": {},
  "world: concrete powder gets hard in water": {},
  "world: water freezes, ice and snow melt": {},
- "world: farmland: wet near water, dries out, trampled by a fall": {},
- "world: crops: need light, grow in stages, harvest when ripe, plant again": {},
+ "world: farmland: wet near water, dries out, trampled by a fall": {
+  "partly": [
+   "test_brings_the_water_for_its_field"
+  ]
+ },
+ "world: crops: need light, grow in stages, harvest when ripe, plant again": {
+  "partly": [
+   "test_grows_wheat_from_the_grass_to_the_bread",
+   "test_remembers_its_field_when_it_is_started_again"
+  ]
+ },
  "world: melon and pumpkin grow beside their stem": {},
  "world: saplings grow to trees with light and room, some only as four": {},
  "world: leaves decay without a log and drop saplings": {},

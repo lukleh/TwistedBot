@@ -212,7 +212,6 @@ func craftAtTable(item string, count int) bot.Order {
 			makePlanks(j, planksOfLog)
 			craft(j, plan.Table, 1, nil)
 		}
-		defer unfinished(j.Bot)() // it can stand in the way
 		cell := placeForWork(j, plan.Table)
 		failed := routine.Try(func() { craft(j, item, count, &cell) })
 		leaveOrTake(j, cell)
@@ -225,7 +224,6 @@ func craftAtTable(item string, count int) bot.Order {
 // craftAtOwnTable, which the bot carries: it puts it up where it is, and takes it again. Only for stairs while it digs them:
 // it goes on at once, and needs the table again some steps farther.
 func craftAtOwnTable(j *bot.Job, item string, count int) {
-	defer unfinished(j.Bot)()
 	cell := placeOwn(j, plan.Table)
 	failed := routine.Try(func() { craft(j, item, count, &cell) })
 	takeAway(j, cell, isNamed(plan.Table))
@@ -444,7 +442,6 @@ func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
 	}
 	before, falls := held(), isDroppedWith(b, b.Grid.At(cell))
 	breakBlock(j, cell, false)
-	defer unfinished(b)() // until it has it
 	j.Wait(tableFallTicks)
 	pickUpSeen()
 	places := cellsToPickUpFrom(&b.Grid.View, middle(cell))

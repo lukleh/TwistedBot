@@ -19,7 +19,7 @@ import (
 )
 
 // What the bot remembers when it is started again: its places, the ways between them, its mines and its home. The file
-// is the same as that of the bot in Python. What it has seen is in a file next to it.
+// is as the bot in Python, which was before this one, has written it. What it has seen is in a file next to it.
 
 var memoryLog = logbook.Log("MEMORY")
 

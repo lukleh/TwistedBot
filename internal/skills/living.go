@@ -34,6 +34,7 @@ type living struct {
 	searches map[string]*search     // for what was not here
 	step     *underway              // nil between two of them
 	driven   map[string]drivenFrom  // by the key of the step
+	finds    finds
 }
 
 // search for a place where the step can be done.
@@ -187,20 +188,26 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
-	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
-	now := factsOf(b)
-	made := makePlan(j, nil, now)
-	if j.Interruptions > interruptions { // it was made for how things were before
-		return true
-	}
-	step, ok := made.Next()
-	if !ok {
-		return false
-	}
-	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
-	for _, wanted := range made.Steps() {
-		if wanted.Search > 0 {
-			l.searchFor(b, wanted.Key)
+	b, l, interruptions, begun := j.Bot, livingOf(j.Bot), j.Interruptions, newUnderway(j)
+	step, gain := l.finds.take(j)
+	if gain > 0 {
+		livingLog.Msg("next: %v, the first of 1 steps, %d ticks there and back", step, step.Ticks)
+	} else {
+		now := factsOf(b)
+		made := makePlan(j, nil, now)
+		if j.Interruptions > interruptions { // it was made for how things were before
+			return true
+		}
+		ok := false
+		if step, ok = made.Next(); !ok {
+			return false
+		}
+		step = waitsInstead(b, now, step, made.Steps())
+		livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+		for _, wanted := range made.Steps() {
+			if wanted.Search > 0 {
+				l.searchFor(b, wanted.Key)
+			}
 		}
 	}
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
@@ -208,10 +215,11 @@ func liveOn(j *bot.Job) bool {
 	}
 	ticks, from, fought, before, failed := j.Ticks, b.Body.Position, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
 	why, hasLeft := routine.Leaving(func() {
-		l.step = newUnderway(j, interruptions, now)
+		begun.gives, begun.gain, begun.leadsToDanger = step.Gives, gain, step.Danger > 0
+		l.step = begun
 		defer func() { l.step = before }() // a step of the night is done within one of the day
 		failed = routine.Try(func() {
-			if goesAway(step) {
+			if gain == 0 && goesAway(step) { // from a find it comes back, and only that is in its price
 				takeWhatItPlaced(j)
 			}
 			doStep(j, step)

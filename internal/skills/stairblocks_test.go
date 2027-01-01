@@ -217,16 +217,21 @@ func TestPlansStairs(t *testing.T) {
 		name          string
 		stairs, stone int
 		table         bool
+		isInHome      bool
 		want          string
 	}{
-		{"plenty of stone", 9, 64, true, "craft at my table " + stairBlock + " 8"},
-		{"less stone", 9, 30, true, "craft at my table " + stairBlock + " 4"},
-		{"hardly any stone", 9, 12, true, ""},
-		{"no table", 9, 64, false, ""},
-		{"too few steps", 3, 64, true, ""},
+		{"plenty of stone", 9, 64, true, false, "craft at my table " + stairBlock + " 8"},
+		{"less stone", 9, 30, true, false, "craft at my table " + stairBlock + " 4"},
+		{"hardly any stone", 9, 12, true, false, ""},
+		{"no table", 9, 64, false, false, ""},
+		{"the table in its home", 9, 64, false, true, "craft at my table " + stairBlock + " 8"},
+		{"too few steps", 3, 64, true, false, ""},
 	} {
 		l := newLife(t, itemCounts{"cobblestone": c.stone})
 		l.stairs, l.walks = c.stairs, walksNearHome
+		if c.isInHome {
+			l.hasHome, l.isAtHome, l.isInHome = true, true, true
+		}
 		if c.table {
 			l.has["crafting_table"] = 1
 		}

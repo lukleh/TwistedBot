@@ -124,6 +124,9 @@ func (l *life) do(step plan.Step) {
 		l.has[what] += step.Count
 	case strings.HasPrefix(step.Key, "get more"):
 		l.has[what] += step.Count
+	case strings.HasPrefix(step.Key, "take out"):
+		l.chest[what] -= step.Count
+		l.has[what] += step.Count
 	default:
 		l.t.Fatalf("what is %v?", step)
 	}
@@ -452,6 +455,7 @@ func TestWaitsOnlyWhenNothingElseCanBeDone(t *testing.T) {
 	for _, what := range []string{"logs", "cobblestone", "coal", "raw_iron", "meat"} {
 		l.refused["get more "+what] = true
 	}
+	l.refused["smelt at my furnace cooked_beef"] = true
 	l.wants(nextOf(l.ask(plan.Question{Together: 4, Stays: true})), "fetch iron_ingot at <9 64 0>") // and not new land
 	l.underWay = nil
 	l.wants(nextOf(l.nextGoals()), "explore")
@@ -654,14 +658,32 @@ func TestDoesTheRestWhenThereAreNoTrees(t *testing.T) {
 	if got := nextOf(l.nextGoals()); got != "get more cobblestone 8" {
 		t.Error(got)
 	}
-	for _, way := range moreStock(l.look()) {
-		if way[len(way)-1].(plan.Step).Key == "get more logs" {
+	for _, way := range allMoreStock(l.look()) {
+		if keyOf(way) == "get more logs" {
 			t.Error("there is other stock to get")
 		}
 	}
 }
 
 // ---- never idle
+
+// keyOf the step that the way is for, empty when that is a recipe.
+func keyOf(way plan.Way) string {
+	step, _ := way[len(way)-1].(plan.Step)
+	return step.Key
+}
+
+// allMoreStock is what it gets before it goes to new land.
+func allMoreStock(f facts) (ways []plan.Way) {
+	for ahead := range mostAhead {
+		for _, way := range moreStock(f, ahead) {
+			if len(way) > 0 {
+				ways = append(ways, way)
+			}
+		}
+	}
+	return ways
+}
 
 // With all that it wants it gets more, a little of each, and then looks at new land.
 func TestIsNeverIdle(t *testing.T) {
@@ -709,8 +731,8 @@ func TestGetsMoreOfTheRest(t *testing.T) {
 	l := newLife(t, itemCounts{"oak_log": 32, "cobblestone": 64, "raw_iron": 16})
 	l.refused["get more coal"] = true
 	var got []string
-	for _, way := range moreStock(l.look()) {
-		got = append(got, way[len(way)-1].(plan.Step).Key)
+	for _, way := range allMoreStock(l.look()) {
+		got = append(got, keyOf(way))
 	}
 	if !slices.Contains(got, "get more logs") || slices.Contains(got, "get more coal") {
 		t.Error(got)
