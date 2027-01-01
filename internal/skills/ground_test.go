@@ -569,9 +569,10 @@ func TestTakesOreAlongThatIsRightBeside(t *testing.T) {
 		order bot.Order
 		held  int
 		want  int
-	}{{getMore("coal", 2), 0, 6}, {Get("coal", 2), 0, 2}, {getMore("coal", 2), 60, 64}} {
+	}{{getMore("coal", 2), 0, 6}, {Get("coal", 2), 0, 2}, {getMore("coal", 2), 30, 36}} {
 		q := openQuarry(t, vein(), cellAt(0, 1, 0), "wooden_pickaxe")
-		if c.held > 0 { // of more than 64 the bot has no use
+		if c.held > 0 { // it never has enough of it, also with a stack of charcoal
+			q.Inventory.Slots[21] = protocol.Stack{Item: protocol.ItemNamed("charcoal"), Count: 64}
 			q.Inventory.Slots[20] = protocol.Stack{Item: protocol.ItemNamed("coal"), Count: c.held}
 		}
 		if c.order.Skill == "get more" {

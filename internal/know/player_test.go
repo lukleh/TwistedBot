@@ -94,7 +94,7 @@ func TestPlansAreQuick(t *testing.T) {
 			fastest = min(fastest, time.Since(begin))
 		}
 		t.Logf("%s: %v", name, fastest)
-		if fastest > time.Second {
+		if fastest > slower*time.Second {
 			t.Errorf("a plan for %s takes %v", name, fastest)
 		}
 	}
