@@ -845,8 +845,8 @@ def test_shuts_its_door_on_a_creeper(bot, arena, commander, night):
 
 @pytest.mark.alone
 def test_does_not_let_a_creeper_in_to_help_the_commander(bot, arena, commander, night):
-    """It had opened the door to them with the creeper right behind it. Both mobs stand still, so that it stays like that.
-    Through the windows it sees the zombie."""
+    """It had opened the door to them with the creeper right behind it. Both mobs stand still, so that it stays like
+    that. Through the windows it sees the zombie."""
     still = "PersistenceRequired:1b,NoAI:1b"
     is_closed = put_in_a_room(bot, arena)
     for x in (-2, 1):
