@@ -312,7 +312,7 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 				if len(here.soil.At(cell).Collision) > 0 {
 					next.cost += digPrice
 				}
-				next.isGoal = next.isGoal || q.targets[cell]
+				next.isGoal = next.isGoal || q.targets[cell] && !lays // it would fall into the hole before that has a floor
 			}
 			waiting.push(next.cost+q.estimate(next), next)
 		}

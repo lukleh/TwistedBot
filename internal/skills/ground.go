@@ -95,6 +95,9 @@ type groundPlan struct {
 	isUp     bool
 	isLevel  bool
 	mine     *geom.Cell
+
+	out    *geom.Cell // of the hole of the block, where the bot needs its own blocks for that, see hole.go
+	inHole float64    // what that costs
 }
 
 // cost of a block or a tunnel in blocks of a way. Stairs and level tunnels lead to nothing that the bot knows of.
@@ -105,7 +108,7 @@ func (p *groundPlan) cost() float64 {
 	case p.steps != nil:
 		return p.way + float64(len(p.steps))*(1+2*digPrice)
 	}
-	return p.way + digPrice
+	return p.way + digPrice + p.inHole
 }
 
 // ---- what was refused
@@ -115,6 +118,7 @@ type refusal struct {
 	until   int       // tick
 	from    geom.Cell // where the bot was
 	isNoWay bool      // from there; from elsewhere there may be one
+	isDear  bool      // from there it costs more than it is worth, and a few blocks farther on perhaps not
 }
 
 type refusals struct {
@@ -141,14 +145,14 @@ func (g *groundSource) refuse(isNoWay bool, cells ...geom.Cell) {
 	}
 	known, from := refusalsOf(g.bot), g.bot.Body.Position.Cell()
 	for _, cell := range cells {
-		known[cell] = refusal{g.bot.Ticks + refusedFor, from, isNoWay}
+		known[cell] = refusal{until: g.bot.Ticks + refusedFor, from: from, isNoWay: isNoWay}
 	}
 }
 
 func (g *groundSource) refused() map[geom.Cell]bool {
 	out, here := map[geom.Cell]bool{}, g.bot.Body.Position.Cell()
 	for cell, r := range refusalsOf(g.bot) {
-		if !r.isNoWay || r.from.Distance(here) <= sameRegion {
+		if region := map[bool]float64{true: nearHole, false: sameRegion}[r.isDear]; !r.isNoWay || r.from.Distance(here) <= region {
 			out[cell] = true
 		}
 	}
@@ -309,12 +313,16 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 		}
 		l.isVain = g.vain >= mostInVain
 	}
+	l.worth = worthOf(b, g.item, l.down != nil || g.looks)
 	found := routine.Compute(j.Routine, func(ctx context.Context) found { return l.look(ctx) }).Result()
 	if l.looksEverywhere {
 		g.lookedAt, g.ore = &start, found.ore
 	}
 	g.seesMore = found.seesMore
 	g.refuse(true, found.noWay...)
+	for _, cell := range found.tooDear {
+		refusalsOf(b)[cell] = refusal{b.Ticks + refusedFor, start, true, true}
+	}
 	if found.isDeepest {
 		placesOf(b).forgetMine(b, *l.bottom)
 	}
@@ -330,7 +338,9 @@ type look struct {
 	useless         map[standing]bool
 	ore             []geom.Cell
 	looksEverywhere bool
-	onlyHere        bool // nothing farther than nearGround, and no stairs
+	onlyHere        bool    // nothing farther than nearGround, and no stairs
+	worth           float64 // ticks, of one of the ore
+	hole            *hole   // in which it looks for more, nil when there is none
 	begun           *groundPlan
 	down            *digSearch // for new stairs, nil when it must not dig any
 	bottom          *geom.Cell // of its stairs, where they have to go on
@@ -346,6 +356,7 @@ type found struct {
 	plan     *groundPlan
 	ore      []geom.Cell // everywhere, when it has looked
 	noWay    []geom.Cell // ore that it gets to in no way
+	tooDear  []geom.Cell // ore that is not worth the steps from here
 	seesMore bool
 	// isDeepest says that the stairs do not get deeper.
 	isDeepest bool
@@ -370,28 +381,39 @@ func (l *look) look(ctx context.Context) (out found) {
 		For: "where to dig"})
 	reached := standsIn(near)
 	l.notes.gets(near)
-	if out.plan = l.block(wanted, reached); out.plan != nil {
+	if out.plan = l.block(ctx, wanted, reached); out.plan != nil && (!l.isOre() || out.plan.cost() <= cheapHere) {
 		return out
 	}
+	isCheaper := func(p *groundPlan) bool { return out.plan == nil || p.cost() < out.plan.cost() } // than to walk to other ore
 	goesOn := l.begun != nil && near.Has(l.begun.steps[0].from)
-	if goesOn && !l.begun.isStairs && !l.begun.isLevel {
+	if goesOn && isCheaper(l.begun) && !l.begun.isStairs && !l.begun.isLevel {
 		out.plan = l.begun
 		return out
 	}
 	if l.isOre() && len(wanted) > 0 {
-		if !near.IsWhole && !l.onlyHere {
+		if out.plan == nil && !near.IsWhole && !l.onlyHere {
 			reached = standsIn(path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep,
 				For: "where to dig, farther away"}))
-			if out.plan = l.block(wanted, reached); out.plan != nil {
-				return out
+			out.plan = l.block(ctx, wanted, reached)
+		}
+		steps := l.tunnel(ctx, wanted, reached)
+		if steps != nil {
+			tunnel := &groundPlan{steps: steps, way: reached.of[steps[0].from].cost}
+			if isCheaper(tunnel) && l.isWorth(tunnel.cost(), steps[len(steps)-1].to, wanted) {
+				out.plan = tunnel
 			}
 		}
-		if steps := l.tunnel(ctx, wanted, reached); steps != nil {
-			out.plan = &groundPlan{steps: steps, way: reached.of[steps[0].from].cost}
+		if out.plan != nil {
 			return out
 		}
 		if ctx.Err() == nil && !l.onlyHere {
-			out.noWay = wanted
+			for _, cell := range wanted {
+				if steps != nil && cell.Distance(l.start) <= farTunnel {
+					out.tooDear = append(out.tooDear, cell)
+				} else {
+					out.noWay = append(out.noWay, cell)
+				}
+			}
 		}
 	}
 	stairs := -1
@@ -523,11 +545,15 @@ func (s stands) around(block geom.Cell) (out []stand) {
 	return out
 }
 
-// isGoodFor digging: not what is lower than the feet, the bot would get into a hole. One block is not too much for ore.
+// isGoodFor digging: not what is lower than the feet, the bot would get into a hole. One block is not too much for ore, and
+// with blocks to come up again as many as it may fall.
 func (l *look) isGoodFor(at *path.Place, block geom.Cell) bool {
 	lowest := at.Cell.Y
 	if l.isOre() {
 		lowest--
+		if l.soil.mayLay != nil {
+			lowest = at.Cell.Y - path.MaxFall
+		}
 	}
 	if block.Y < lowest || block == at.Cell.Offset(0, -1, 0) || l.useless[standing{at.Cell, block}] {
 		return false
@@ -542,7 +568,7 @@ func (l *look) mayCut(block grid.Block) bool {
 }
 
 // block is the one with the shortest way, of which the bot also gets what falls.
-func (l *look) block(wanted []geom.Cell, reached stands) *groundPlan {
+func (l *look) block(ctx context.Context, wanted []geom.Cell, reached stands) *groundPlan {
 	type choice struct {
 		block  geom.Cell
 		stands []stand
@@ -570,16 +596,34 @@ func (l *look) block(wanted []geom.Cell, reached stands) *groundPlan {
 		return cmp.Or(cmp.Compare(a.stands[a.first].cost, b.stands[b.first].cost),
 			cmp.Compare(distanceToBlock(eyes, a.block), distanceToBlock(eyes, b.block)))
 	})
+	var best *groundPlan
 	for _, c := range choices {
-		if !l.getsWhatFalls(c.block, reached) {
-			l.notes.leavesOut(l.soil.View, c.block, noDig{why: "it would not get what falls from it", at: c.block})
-			continue
-		}
-		if closesAWay(l.soil.View, []geom.Cell{c.block}) {
-			l.notes.leavesOut(l.soil.View, c.block, noDig{why: wouldClose, at: c.block})
-			continue
-		}
 		out := &groundPlan{block: c.block, way: c.stands[c.first].cost}
+		if best != nil && best.cost() <= out.cost() {
+			break
+		}
+		why := ""
+		switch {
+		case !l.getsWhatFalls(c.block, reached):
+			why = "it would not get what falls from it"
+		case closesAWay(l.soil.View, []geom.Cell{c.block}):
+			why = wouldClose
+		}
+		if why != "" || l.hole != nil {
+			exit, cost, ok := l.outOf(ctx, c.block, c.stands[c.first].place.Cell)
+			if !ok {
+				l.notes.leavesOut(l.soil.View, c.block, noDig{why: cmp.Or(why, "the bot would not come out of its hole"), at: c.block})
+				continue
+			}
+			out.out, out.inHole = &exit, cost
+			if !l.isWorth(out.cost(), c.block, wanted) {
+				l.notes.leavesOut(l.soil.View, c.block, noDig{why: "it is not worth the time", at: c.block})
+				continue
+			}
+			if best != nil && best.cost() <= out.cost() {
+				continue
+			}
+		}
 		for _, s := range c.stands[c.first:] {
 			if s.cost > c.stands[c.first].cost+aLittleMore {
 				break
@@ -588,15 +632,16 @@ func (l *look) block(wanted []geom.Cell, reached stands) *groundPlan {
 				out.stands = append(out.stands, s.place.Cell)
 			}
 		}
-		return out
+		best = out
 	}
-	return nil
+	return best
 }
 
 // getsWhatFalls is whether there is a place from which the bot picks it up, to which it gets when the block is gone, and
-// back. Often that is where the block was.
+// back. Often that is where the block was. What is below that nobody has seen is stone as far as it knows, and not more than
+// the one piece is lost when there is a hole.
 func (l *look) getsWhatFalls(block geom.Cell, reached stands) bool {
-	after := l.soil.without(block)
+	after := l.soil.opened(block)
 	at, ok := whereItLands(after, block)
 	if !ok {
 		return false
@@ -679,7 +724,13 @@ func (l *look) seedsOfStairs(near *path.Reach, reached stands) (out []digSeed) {
 func (g *groundSource) mine(j *bot.Job, now *groundPlan) (falls int, ok bool) {
 	b, block := j.Bot, now.block
 	defer j.Doing("get %s at %v", g.item, block)()
-	failed := routine.Try(func() { falls = g.reachAndDig(j, now) })
+	failed := routine.Try(func() {
+		if now.out != nil {
+			falls = g.empty(j, now)
+		} else {
+			falls = g.reachAndDig(j, now)
+		}
+	})
 	if failed == nil {
 		g.foundOre(falls)
 		return falls, true
@@ -725,6 +776,9 @@ func (g *groundSource) reachAndDig(j *bot.Job, now *groundPlan) (falls int) {
 	mayDig := func(cell geom.Cell) bool {
 		return cell != here.cell.Offset(0, -1, 0) && (soil.mayCutThrough(cell) || g.mayMineNow(soil, cell))
 	}
+	if now.block.Y < here.cell.Y-1 {
+		leanOver(j, now.block, mayDig)
+	}
 	for range mostBefore {
 		if !g.mayMineNow(soil, now.block) {
 			return falls // it is not what it was
@@ -740,6 +794,9 @@ func (g *groundSource) reachAndDig(j *bot.Job, now *groundPlan) (falls int) {
 		dig(j, hit.Cell, point, func() bool { return mayDig(hit.Cell) })
 		if isWanted {
 			falls += g.atOnce
+		}
+		if why := shutsOutWhatFlows(j, hit.Cell); why != "" {
+			routine.Fail(routine.Blocked, "%s", why)
 		}
 		if hit.Cell == now.block {
 			return falls
