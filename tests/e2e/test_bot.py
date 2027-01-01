@@ -1887,6 +1887,21 @@ def test_uses_a_chest_at_home(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_counts_both_kinds_of_stone_together(bot, arena, commander, morning):
+    """It wants only what is missing. It cannot dig here, so near to the bottom of the world."""
+    arena(*(f"give {BOT} {item}" for item in (
+        "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+        "torch 20", "oak_log 64", "cobblestone 40", "cobbled_deepslate 24", "furnace", "crafting_table", "oak_door",
+        "iron_chestplate", "iron_leggings", "iron_helmet", "iron_boots")))
+    commander.say("live")
+    bot.wait_for("my home is at", 100)
+    arena(f"clear {BOT} cobbled_deepslate 8")
+    bot.wait_for("next: get more cobblestone", 60)
+    assert "next: get more cobblestone 8," in bot.log
+    assert held(arena, "cobblestone") == 40 and held(arena, "cobbled_deepslate") == 16
+
+
+@pytest.mark.alone
 def test_makes_room_in_its_bag_without_a_home(arena, commander, morning):
     """No slot is free for the table that it needs to build one. What it needs the least goes, and nothing precious."""
     bot = join(arena, options=())
@@ -2393,8 +2408,8 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     bot.wait_for("start: live on my own")
     arena(f"damage {BOT} 14 minecraft:generic")
     wait_until(lambda: "I hide until I am well" in bot.log, 20, "it hides")
+    assert arena.health() < 12  # it can be at 12 again before it is closed in
     wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
-    assert arena.health() < 12
     bot.wait_for("I go on, health", 90)
     assert arena.health() >= 15
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")

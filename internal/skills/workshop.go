@@ -334,6 +334,9 @@ func getMore(what string, more int) bot.Order {
 		if !ok {
 			routine.Fail(routine.NotFound, "I do not know where %s comes from", what)
 		}
+		if slices.Contains(stones, what) {
+			w, from = newGround(j.Bot, anyStone)
+		}
 		before := w.held(j.Bot)
 		failed := routine.Try(func() { collect(j, w, before+more, from) })
 		if failed == nil {

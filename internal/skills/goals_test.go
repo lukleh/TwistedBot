@@ -453,6 +453,19 @@ func TestWaitsOnlyWhenNothingElseCanBeDone(t *testing.T) {
 	l.wants(nextOf(l.nextGoals()), "explore")
 }
 
+// Closed in, it takes the iron only when it reaches it from there. It does not dig itself out for it.
+func TestTakesInItsHutOnlyWhatItReaches(t *testing.T) {
+	for isHere, want := range map[bool]string{false: "", true: "fetch iron_ingot at <9 64 0>"} {
+		l := newLife(t, withItems(forIron, itemCounts{"oak_log": 5, "oak_planks": 0, "dirt": 0}))
+		l.smelts(8, 50, 0)
+		l.underWay[0].isIn, l.underWay[0].isHere, l.isInMine, l.isShutIn = true, isHere, true, true
+		l.wants(l.nightGoals(), want)
+		if l.isShutIn = false; !l.underWay[0].step(l.facts).Inside {
+			t.Error("it does not go there through its mine")
+		}
+	}
+}
+
 // The iron that comes is enough for one of the three tools, and there is no other now.
 func TestMakesTheToolsThatItCan(t *testing.T) {
 	l := newLife(t, forIron)
@@ -666,6 +679,27 @@ func TestIsNeverIdle(t *testing.T) {
 }
 
 // It has its first stock of all but the coal, and there is no coal. So it gets a second stock of the rest.
+// It was short of 8 cobblestone with a stack of cobbled deepslate in its bag.
+func TestBothKindsOfStoneAreOneStock(t *testing.T) {
+	for _, c := range []struct {
+		stones itemCounts
+		more   string
+	}{
+		{itemCounts{"cobblestone": 56, "cobbled_deepslate": 8}, ""},
+		{itemCounts{"cobbled_deepslate": 64}, ""},
+		{itemCounts{"cobblestone": 30, "cobbled_deepslate": 30}, "get more cobblestone 4"},
+	} {
+		l := newLife(t, withItems(settled, itemCounts{"oak_log": 32, "beef": 30, "stone_pickaxe": 1}, c.stones))
+		if got := nextOf(l.plan("stock")); got != c.more {
+			t.Errorf("%v: %q instead of %q", c.stones, got, c.more)
+		}
+	}
+	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "stick": 9, "cobblestone": 4, "cobbled_deepslate": 7}))
+	if got := textsOf(l.plan("stone tools")); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "get more") }) {
+		t.Errorf("it has enough stones of both kinds: %q", got)
+	}
+}
+
 func TestGetsMoreOfTheRest(t *testing.T) {
 	l := newLife(t, itemCounts{"oak_log": 32, "cobblestone": 64, "raw_iron": 16})
 	l.refused["get more coal"] = true

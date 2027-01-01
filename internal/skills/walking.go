@@ -61,7 +61,7 @@ func (t *Trip) Go(j *bot.Job) {
 		if failed == nil {
 			return
 		}
-		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
+		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && !staysInHut(j.Bot) && getOut(j) {
 			hasGotOut = true
 			continue
 		}

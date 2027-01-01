@@ -77,12 +77,13 @@ type facts struct {
 
 // arriving is something under way as the planner sees it.
 type arriving struct {
-	key   string
-	gives []plan.Amount
-	isIn  bool // the bot does not have to go under the open sky for it
-	way   int  // ticks
-	wait  int  // ticks that are left when the bot is there
-	fetch func(int) bot.Order
+	key    string
+	gives  []plan.Amount
+	isIn   bool // the bot does not have to go under the open sky for it
+	isHere bool // it reaches it from where it is
+	way    int  // ticks
+	wait   int  // ticks that are left when the bot is there
+	fetch  func(int) bot.Order
 }
 
 // How long it takes to get one of what is dug.
@@ -103,7 +104,7 @@ var (
 		names []string // that count together
 		get   string
 		count int
-	}{{logNames, "logs", 16}, {[]string{"cobblestone"}, "cobblestone", 32}, {[]string{"coal", "charcoal"}, "coal", 8},
+	}{{logNames, "logs", 16}, {stones, "cobblestone", 32}, {[]string{"coal", "charcoal"}, "coal", 8},
 		{[]string{"raw_iron", "iron_ingot"}, "raw_iron", 8}}
 
 	// Planned together, so that it gets the wood for all of them at once.
@@ -195,7 +196,7 @@ func addGoals(p *plan.Planner[facts]) {
 		way := plan.Way{}
 		for _, a := range f.underWay {
 			if a.wait <= 0 && a.way <= nearHome*ticksForBlock {
-				way = append(way, a.step())
+				way = append(way, a.step(f))
 			}
 		}
 		return []plan.Way{way}
@@ -260,7 +261,7 @@ func addGoals(p *plan.Planner[facts]) {
 			way = append(way, moreMeat(f))
 		}
 		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
-			plan.Have{Items: []string{"cobblestone"}, Count: stockOfStone, Stays: true})}
+			plan.Have{Items: stones, Count: stockOfStone, Stays: true})}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -271,7 +272,7 @@ func addGoals(p *plan.Planner[facts]) {
 		way := plan.Way{}
 		for _, a := range f.underWay {
 			if a.way <= nearHome*ticksForBlock {
-				way = append(way, a.step())
+				way = append(way, a.step(f))
 			}
 		}
 		return []plan.Way{way}
@@ -354,10 +355,11 @@ func exploringStep() plan.Step {
 }
 
 // step to get it. The time to wait has only a part of its price, because the bot does something else meanwhile. So it does
-// not start the same again while that is on its way, unless it would take very long.
-func (a arriving) step() plan.Step {
+// not start the same again while that is on its way, unless it would take very long. In its hut it takes only what it
+// reaches: once it dug itself out with 6 health for what was 17 blocks away.
+func (a arriving) step(f facts) plan.Step {
 	return plan.Step{Key: a.key, Gives: a.gives, Ticks: ticksAtFurnace + a.way + a.wait/waitingCosts, Wait: a.wait,
-		Inside: a.isIn, Do: a.fetch}
+		Inside: a.isIn && (a.isHere || !f.isShutIn), Do: a.fetch}
 }
 
 func diggingWay(f facts, item string, count int) plan.Way {
@@ -465,7 +467,7 @@ func fetching(f facts, d *plan.Draft, item string, _ int) (ways []plan.Way) {
 	for _, a := range f.underWay {
 		gives := slices.ContainsFunc(a.gives, func(g plan.Amount) bool { return g.Item == item && g.Count > 0 })
 		if again, _ := d.Planned(a.key); gives && again == 0 {
-			ways = append(ways, plan.Way{a.step()})
+			ways = append(ways, plan.Way{a.step(f)})
 		}
 	}
 	return ways
@@ -502,7 +504,7 @@ func smelting(f facts, _ *plan.Draft, item string, count int) (ways []plan.Way) 
 		load := plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace, Adds: true,
 			Elsewhere: ticksToExplore, Inside: f.hasWorkshop(), Do: func(count int) bot.Order { return smeltAtFurnace(item, count) }}
 		later := arriving{key: "fetch " + item, isIn: f.hasWorkshop(), wait: count * smeltingTicks,
-			gives: []plan.Amount{{Item: item, Count: count}, {Item: "furnace", Count: 1}}}.step()
+			gives: []plan.Amount{{Item: item, Count: count}, {Item: "furnace", Count: 1}}}.step(f)
 		later.Ticks = ticksAtFurnace + later.Wait // nothing is won yet, other ways can be quicker
 		ways = append(ways, plan.Way{furnace, plan.Have{Items: from, Count: count},
 			plan.Have{Items: fuel.names, Count: (count*smeltingTicks + fuel.ticks - 1) / fuel.ticks}, load, later})
