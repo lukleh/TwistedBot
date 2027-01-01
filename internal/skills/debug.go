@@ -24,6 +24,8 @@ func Debug(b *bot.Bot) {
 			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', " +
 			"'debug shelter' builds a hut for the night around the bot, " +
 			"'debug useon item x y z' clicks with it on the block, 'debug fill bucket x y z', 'debug pour water bucket x y z', " +
+			"'debug animal feed cow', also shear, milk, breed, tame, lead, let go, heal, cure and barter, 'debug animal dye sheep blue', " +
+			"'debug animal name cow Berta', 'debug animal use wheat on cow', " +
 			"'debug set lit false x y z', 'debug make 1 block:farmland' with what I have, 'debug cook 1 cooked beef' on a campfire, " +
 			"'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, 'debug explore'"},
 		Do: func(args []string) {
@@ -75,6 +77,9 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	if what == "make" || what == "cook" {
 		return makeOrder(b, what, args)
 	}
+	if what == "animal" {
+		return animalOrder(b, args)
+	}
 	if !slices.Contains([]string{"place", "useon", "fill", "pour", "set", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
 		return order, "unknown subject"
 	}
@@ -87,7 +92,7 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	case "use":
 		return UseBlock(cell), ""
 	case "break":
-		return Break(cell), ""
+		return Break(cell, slices.Contains(args, "drop")), ""
 	case "open", "close":
 		return SetOpen(cell, what == "open"), ""
 	case "set":
@@ -151,8 +156,54 @@ func makeOrder(b *bot.Bot, what string, args []string) (order bot.Order, problem
 		if m, ok := makingBy(w); ok && m.gives == name && m.item.has(b.Inventory) {
 			return makeBy(w, count), ""
 		}
+		if f, ok := takingFrom(w); ok && f.gives == name && f.hand().has(b.Inventory) && len(seenMobs(b, f.isRight)) > 0 {
+			return fromMobs(f, count), ""
+		}
+		if w.Action.String() == "place" && canPlace(w) && b.Inventory.Counts()[nameOf(w.Needs[0].Of[0])] > 0 {
+			return PlaceNear(nameOf(w.Needs[0].Of[0])), ""
+		}
 	}
 	return order, "I do not know how to make " + name + " with what I have"
+}
+
+// animalOrder is such as "feed cow", "dye sheep blue", "breed cow", "let go cow" or "use wheat seeds on chicken". It is
+// for the nearest one.
+func animalOrder(b *bot.Bot, args []string) (order bot.Order, problem string) {
+	text, with := strings.Join(args, " "), ""
+	if item, kind, ok := strings.Cut(strings.TrimPrefix(text, "use "), " on "); ok {
+		if item != "my hand" {
+			if with, problem = itemOf(strings.Fields(item)); problem != "" {
+				return order, problem
+			}
+		}
+		if e := nearestMob(b, kind); e != nil {
+			return UseOnEntity(with, e), ""
+		}
+		return order, "I see no " + kind
+	}
+	if kind, ok := strings.CutPrefix(text, "breed "); ok {
+		return BreedNear(strings.ReplaceAll(kind, " ", "_"), 1), ""
+	}
+	for what := range careOf {
+		if kind, ok := strings.CutPrefix(text, what+" "); ok {
+			if what == "name" || what == "dye" {
+				kind, with, _ = strings.Cut(kind, " ")
+			}
+			if e := nearestMob(b, kind); e != nil {
+				return CareFor(what, e, with), ""
+			}
+			return order, "I see no " + kind
+		}
+	}
+	return order, "do what with the animal?"
+}
+
+func nearestMob(b *bot.Bot, kind string) *bot.Entity {
+	kind = strings.ReplaceAll(kind, " ", "_")
+	if near := seenMobs(b, func(e *bot.Entity) bool { return e.Name == kind }); len(near) > 0 {
+		return near[0]
+	}
+	return nil
 }
 
 func craftOrder(args []string) (order bot.Order, problem string) {

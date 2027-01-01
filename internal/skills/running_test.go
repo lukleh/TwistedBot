@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -237,5 +238,32 @@ func arrives(t *testing.T, g *game, goal geom.Cell, name string) {
 	outcome := g.ends(trip(goal), 20000)
 	if outcome.Reason != "" || standsOn(g.Bot) != (spot{goal, true}) {
 		t.Errorf("%s: it is at %v, %s", name, g.Body.Position, outcome.Detail)
+	}
+}
+
+// Near an animal that hides from who runs it has to walk, and so it does not leap there either.
+func TestWalksAndDoesNotLeapWhereItMust(t *testing.T) {
+	g := start(t, testworld.Flat(), geom.Cell{X: -25, Y: 1})
+	g.Status.Food = healsFrom
+	goal, far := geom.Cell{X: 25, Y: 1}, 0
+	order := bot.Order{Skill: "trip", Title: "trip", Run: func(j *bot.Job) {
+		(&Trip{Goals: []geom.Cell{goal}, MustWalk: func() bool { return g.Body.Position.X > 0 }}).Go(j)
+	}}
+	g.Jobs.Give(order)
+	for ticks, wasOnGround := 0, true; standsOn(g.Bot).cell != goal; ticks++ {
+		if ticks == 600 {
+			t.Fatal("it is still at", g.Body.Position)
+		}
+		x := g.Body.Position.X
+		g.tick()
+		if leaps := wasOnGround && !g.Body.OnGround; leaps && x <= 0 {
+			far++
+		} else if x > 0 && (leaps || g.Body.IsSprinting) {
+			t.Fatal("it runs or leaps at", g.Body.Position)
+		}
+		wasOnGround = g.Body.OnGround
+	}
+	if far == 0 {
+		t.Error("it does not leap where it may")
 	}
 }

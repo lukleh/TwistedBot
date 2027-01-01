@@ -238,7 +238,7 @@ func (b *Bot) changeEntity(event protocol.Event) {
 		}
 	case protocol.SetEntityLink:
 		if entity := b.Entities.get(e.Entity); entity != nil {
-			entity.IsOnLead = e.Holder != 0
+			entity.IsOnLead, entity.Holder = e.Holder != 0, e.Holder
 		}
 	case protocol.SetEquipment:
 		if entity := b.Entities.get(e.Entity); entity != nil {

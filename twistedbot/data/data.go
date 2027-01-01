@@ -11,3 +11,6 @@ var Wire []byte
 
 //go:embed know.json.gz
 var Know []byte
+
+//go:embed bodies.json
+var Bodies []byte

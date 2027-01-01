@@ -33,6 +33,7 @@ type Entity struct {
 	Equipment map[string]protocol.Stack // see protocol.Equipment
 	Vehicle   *Entity
 	IsOnLead  bool
+	Holder    int // of the lead: an entity, which can be the knot on a fence. 0 without one
 	BodyYaw   float64
 	Pitch     float64
 	Yaw       float64 // where it looks

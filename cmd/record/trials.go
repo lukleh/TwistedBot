@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -77,19 +78,29 @@ var verbs = map[string]struct {
 		r.Bot.Game.Dig(protocol.DigStop, s.cell(r), s.face, r.Bot.NextSequence())
 	}},
 	"hit": {nil, func(r *recorder, s step) {
-		nearest, distance := 0, 0.0
-		for _, entity := range r.Bot.Entities.All() {
-			away := entity.Position().Distance(r.Bot.Body.Position)
-			if entity.Name == s.text && (nearest == 0 || away < distance) {
-				nearest, distance = entity.ID, away
-			}
-		}
-		if nearest == 0 {
-			routine.Fail(routine.NotFound, "sees no %s", s.text)
-		}
-		r.Bot.Game.Attack(nearest)
+		r.Bot.Game.Attack(r.nearest(s.text).ID)
 		r.Bot.Game.Punch()
 	}},
+	"interact": {nil, func(r *recorder, s step) {
+		e := r.nearest(s.text)
+		r.Bot.Game.Interact(e.ID, protocol.MainHand, geom.Vec{Y: 0.5}, r.sneaks)
+		r.Bot.Game.Punch()
+	}},
+	"mark": {[]int{0}, func(r *recorder, _ step) { r.Bot.Mark() }},
+}
+
+// nearest entity of the type.
+func (r *recorder) nearest(name string) (found *bot.Entity) {
+	away := func(e *bot.Entity) float64 { return e.Position().Distance(r.Bot.Body.Position) }
+	for _, e := range r.Bot.Entities.All() {
+		if e.Name == name && (found == nil || away(e) < away(found)) {
+			found = e
+		}
+	}
+	if found == nil {
+		routine.Fail(routine.NotFound, "sees no %s", name)
+	}
+	return found
 }
 
 func parse(text string) (trials []trial, err error) {

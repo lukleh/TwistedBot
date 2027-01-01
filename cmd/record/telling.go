@@ -112,6 +112,8 @@ func (r *recorder) text(packet protocol.Packet) string {
 	case protocol.AddEntity:
 		return fmt.Sprintf("%d is a %s at %s, moves by %v, extra %d", e.Entity, gamedata.Entities[e.Type], r.from(e.Position),
 			e.Velocity, e.Extra)
+	case protocol.SetEntityData:
+		return r.fieldsText(e)
 	case nil:
 	default:
 		return fmt.Sprintf("%+v", e)
@@ -167,6 +169,27 @@ func (r *recorder) text(packet protocol.Packet) string {
 	}
 	if in.Err() != nil {
 		out += fmt.Sprint(", ", in.Err())
+	}
+	return out
+}
+
+// fieldsText has the names of what the server says about an entity.
+func (r *recorder) fieldsText(e protocol.SetEntityData) string {
+	out, kind := fmt.Sprint(e.Entity), gamedata.EntityIDs["player"]
+	if e.Entity != r.Bot.ID {
+		entity := r.Bot.Entities.Get(e.Entity)
+		if entity == nil {
+			return fmt.Sprintf("%+v", e)
+		}
+		kind = entity.Type
+		out += " " + entity.Name
+	}
+	fields, err := protocol.FieldNames(kind, e.Fields)
+	if err != nil {
+		return err.Error()
+	}
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		out += fmt.Sprintf(", %s=%v", name, fields[name])
 	}
 	return out
 }
