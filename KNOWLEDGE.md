@@ -36,20 +36,20 @@ This is the game, and not what the bot can do: that stands under Actions. `go ru
 ## Actions
 
 What there is to do in the game, and for how many of the ways with it the bot has code (`internal/skills/abilities.go`).
-With all that, from empty hands, the bot can get 474 of the 1561 items that can be had. The other table is what to write next: each
+With all that, from empty hands, the bot can get 578 of the 1561 items that can be had. The other table is what to write next: each
 time the action that opens the most items, when all those above it are done for the whole game.
 
 | action | ways | the bot can do |
 |---|---:|---:|
 | none | 199 | 199 |
-| find | 1435 | 43 |
+| find | 1435 | 74 |
 | mine | 72 | 28 |
 | dig | 1319 | 38 |
-| place | 1223 | 2 |
+| place | 1223 | 146 |
 | craft | 1325 | 1206 |
 | cut stone | 382 | 0 |
 | smelt | 454 | 85 |
-| cook on fire | 9 | 0 |
+| cook on fire | 9 | 9 |
 | brew | 292 | 0 |
 | smith | 12 | 0 |
 | anvil | 717 | 0 |
@@ -57,7 +57,7 @@ time the action that opens the most items, when all those above it are done for 
 | enchant | 544 | 0 |
 | kill | 121 | 22 |
 | shear | 20 | 0 |
-| use on block | 489 | 0 |
+| use on block | 489 | 453 |
 | use on mob | 32 | 0 |
 | use item | 2 | 0 |
 | throw | 98 | 0 |
@@ -81,31 +81,31 @@ time the action that opens the most items, when all those above it are done for 
 
 | next action | items that can be had then | more |
 |---|---:|---:|
-| dig | 481 | 7 |
-| find | 977 | 496 |
-| open | 1076 | 99 |
-| enter portal | 1164 | 88 |
-| use on block | 1257 | 93 |
-| anvil | 1309 | 52 |
-| place | 1351 | 42 |
-| kill | 1384 | 33 |
-| wait | 1419 | 35 |
-| brush | 1447 | 28 |
-| follow eyes | 1467 | 20 |
-| craft | 1501 | 34 |
-| smith | 1513 | 12 |
-| lure | 1525 | 12 |
-| trade | 1536 | 11 |
-| drink | 1542 | 6 |
-| use on mob | 1546 | 4 |
-| breed | 1551 | 5 |
-| build mob | 1554 | 3 |
-| use item | 1556 | 2 |
-| throw | 1558 | 2 |
-| plant | 1560 | 2 |
+| dig | 669 | 91 |
+| find | 1045 | 376 |
+| open | 1163 | 118 |
+| enter portal | 1258 | 95 |
+| anvil | 1310 | 52 |
+| place | 1350 | 40 |
+| kill | 1383 | 33 |
+| wait | 1418 | 35 |
+| brush | 1446 | 28 |
+| follow eyes | 1465 | 19 |
+| craft | 1499 | 34 |
+| smith | 1511 | 12 |
+| trade | 1523 | 12 |
+| lure | 1535 | 12 |
+| drink | 1541 | 6 |
+| use on mob | 1545 | 4 |
+| breed | 1550 | 5 |
+| build mob | 1553 | 3 |
+| use item | 1555 | 2 |
+| throw | 1557 | 2 |
+| plant | 1559 | 2 |
+| use on block | 1560 | 1 |
 | hit back | 1561 | 1 |
 
-These open no more items: mine, cut stone, smelt, cook on fire, brew, grind, enchant, shear, fish, barter, tame, eat, sleep.
+These open no more items: mine, cut stone, smelt, brew, grind, enchant, shear, fish, barter, tame, eat, sleep.
 
 ## Left out
 

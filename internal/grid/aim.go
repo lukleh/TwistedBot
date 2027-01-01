@@ -2,8 +2,8 @@ package grid
 
 import "github.com/lukleh/TwistedBot/internal/geom"
 
-// Points of a block to aim at: the middle, and near the middle of each side.
-var aims = [...]geom.Vec{{X: 0.5, Y: 0.5, Z: 0.5}, {X: 0.5, Y: 0.05, Z: 0.5}, {X: 0.5, Y: 0.95, Z: 0.5},
+// Aims are points of a block to aim at: the middle, and near the middle of each side.
+var Aims = [...]geom.Vec{{X: 0.5, Y: 0.5, Z: 0.5}, {X: 0.5, Y: 0.05, Z: 0.5}, {X: 0.5, Y: 0.95, Z: 0.5},
 	{X: 0.5, Y: 0.5, Z: 0.05}, {X: 0.5, Y: 0.5, Z: 0.95}, {X: 0.05, Y: 0.5, Z: 0.5}, {X: 0.95, Y: 0.5, Z: 0.5}}
 
 // Aim is where to look to hit the block, or what somebody may break before it: the block that is hit and the point.
@@ -13,7 +13,7 @@ func (v *View) Aim(eyes geom.Vec, cell geom.Cell, reach float64, mayBreak func(B
 	if Distance(eyes, cell) > reach {
 		return hit, point, false
 	}
-	for _, aim := range aims {
+	for _, aim := range Aims {
 		at := cell.Vec().Add(aim)
 		way := at.Sub(eyes)
 		block, isHit := v.Ray(eyes, way, min(1, reach/way.Size()), false)

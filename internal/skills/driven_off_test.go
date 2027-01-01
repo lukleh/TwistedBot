@@ -1,10 +1,12 @@
 package skills
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -189,6 +191,41 @@ func TestFightsThatItWinsDoNotDriveItOff(t *testing.T) {
 	}
 }
 
+// Living alone it ran twice from a creeper, killed it, and the first flight from the next one was the third. So it gave up
+// a way that was free. Only a kill begins to count again, not each mob that is gone.
+func TestCountsFromTheBeginningAfterAKill(t *testing.T) {
+	health := slices.Index(gamedata.EntityFields[gamedata.EntityIDs["creeper"]], "health")
+	for _, kills := range []bool{true, false} {
+		f := newField(t)
+		f.tunnel(-60, 40)
+		f.has(bot.FirstRowSlot, "iron_sword")
+		f.mob(20, "creeper", 9.5, 0.5)
+		out, gone := (*bot.Outcome)(nil), 0
+		f.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{{X: 38, Y: 1}}}).Go(j) }})
+		for seen := 0; f.Ticks < 6000 && out == nil; {
+			blows := len(f.attacks)
+			if f.tick(); len(f.attacks) > blows {
+				if kills {
+					f.Apply(protocol.SetEntityData{Entity: 20 + gone, Fields: []protocol.Field{{Index: health, Value: 0.0}}})
+				}
+				f.Apply(protocol.RemoveEntities{Entities: []int{20 + gone}})
+				if gone++; gone < 3 {
+					f.mob(20+gone, "creeper", 9.5, 0.5)
+				}
+			}
+			for _, o := range f.Jobs.History()[seen:] {
+				if seen++; o.Skill == liveAlone {
+					out = &o
+				}
+			}
+		}
+		if kills && (out == nil || out.Reason != "" || gone != 3) ||
+			!kills && (out == nil || out.Reason != routine.Danger || gone != 1) {
+			t.Errorf("kills %v: %+v after %d creepers", kills, out, gone)
+		}
+	}
+}
+
 func TestLogSaysWhatDrivesItOff(t *testing.T) {
 	entries := openLog(t)
 	f := newField(t)
@@ -207,6 +244,55 @@ func TestLogSaysWhatDrivesItOff(t *testing.T) {
 		"the creeper in its way would take 20 blows, and 5 are too many"} {
 		if !reasons[why] {
 			t.Error("not there:", why, reasons)
+		}
+	}
+}
+
+// A creeper had driven it down a shaft. Then it went on towards the step that it had been at, 10 blocks above it, and that led
+// over an edge into lava. It got out and did the same again, until it was dead.
+func TestDoesNotGoOnWithAStepFromWhichItWasDriven(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		to   geom.Vec // from the ledge on which it walks
+		lava [2]geom.Cell
+		off  bool
+	}{
+		{"far below", geom.Vec{Y: -10}, [2]geom.Cell{{X: 1, Y: -11, Z: -1}, {X: 4, Y: -11, Z: 1}}, true},
+		{"beside it", geom.Vec{Z: 2}, [2]geom.Cell{{X: -3, Y: -1, Z: 1}, {X: 6, Y: -1, Z: 1}}, true},
+		{"still there", geom.Vec{}, [2]geom.Cell{{X: -3, Y: -1, Z: 1}, {X: 6, Y: -1, Z: 1}}, false},
+	} {
+		start := cellAt(-10, 11, 0)
+		world := testworld.Flat()
+		fill(world, -12, 10, 0, 12, 10, 0, "stone") // a ledge one block wide
+		fill(world, -12, 10, 2, 12, 10, 2, "stone")
+		y := onLot(t, world, start, nil)
+		flights, isInDanger, inLava := 0, false, 0
+		y.Alarm("danger", 1, func(*bot.Bot) *bot.Order {
+			if !isInDanger {
+				return nil
+			}
+			isInDanger = false
+			return &bot.Order{Title: "run", Run: func(*bot.Job) {
+				flights++
+				here := feetOf(y.Bot)
+				fill(y.Grid, here.X+c.lava[0].X, here.Y+c.lava[0].Y, here.Z+c.lava[0].Z, here.X+c.lava[1].X, here.Y+c.lava[1].Y,
+					here.Z+c.lava[1].Z, "lava")
+				y.Body.Position = middle(here).Add(c.to)
+			}}
+		})
+		y.Jobs.Give(bot.Order{Skill: "test", Title: "test", Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{cellAt(10, 11, 0)}}).Go(j) }})
+		y.ticks(25)
+		isInDanger = true
+		for range 200 {
+			y.ticks(1)
+			if strings.Contains(y.Grid.At(feetOf(y.Bot)).Name, "lava") {
+				inLava++
+			}
+		}
+		y.wants(c.name+": flights", flights, 1)
+		y.wants(c.name+": ticks in the lava", inLava, 0)
+		if !c.off {
+			y.wants(c.name+": is there", standsOn(y.Bot).cell, cellAt(10, 11, 0))
 		}
 	}
 }

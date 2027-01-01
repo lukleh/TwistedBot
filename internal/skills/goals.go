@@ -55,6 +55,7 @@ type facts struct {
 	isInHome  bool // in the house
 	isInMine  bool // so deep under the ground that the night changes nothing
 	isShutIn  bool // in its hut or room, where it has only its hands
+	hasLid    bool // it is under its hut, which it takes along in the morning
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
 	hasChest  bool
@@ -179,7 +180,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{step}}
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
-		if f.isShutIn { // it is made of them
+		if f.isShutIn || f.hasLid { // it is made of them
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: plankNames, Count: planksForHut}}}
@@ -208,7 +209,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.Goal("shelter", func(f facts) []plan.Way {
-		if f.hasHome || f.isShutIn {
+		if f.hasHome || f.isShutIn || f.hasLid {
 			return isReached
 		}
 		// It keeps them from the goals that follow, otherwise it would get two or three new ones after each tool. Earth
@@ -261,13 +262,19 @@ func addGoals(p *plan.Planner[facts]) {
 		here.Inside = f.canDig() // in its mine also at night
 		return append(ways, append(way, here))
 	})
-	p.Goal("stock", func(f facts) []plan.Way { // something to do and something to build with
+	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
+	// night, through caves with monsters, for one log that it had made into planks.
+	p.Goal("stock", func(f facts) []plan.Way {
 		way := plan.Way{}
 		if f.food < stockOfFood {
 			way = append(way, moreMeat(f))
 		}
-		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
-			plan.Have{Items: stones, Count: stockOfStone, Stays: true})}
+		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
+			if f.carries(kept.Items) < kept.Count/2 {
+				way = append(way, kept)
+			}
+		}
+		return []plan.Way{way}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -284,6 +291,13 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
+}
+
+func (f facts) carries(items []string) (count int) {
+	for _, item := range items {
+		count += f.has[item]
+	}
+	return count
 }
 
 // moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in
@@ -540,7 +554,8 @@ func factsOf(b *bot.Bot) facts {
 	f := facts{food: foodOf(b), stomach: fullFood, isWeak: needsFoodToHeal(b),
 		has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
 		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
-		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b)}
+		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b),
+		hasLid: housingOf(b).lid != nil}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {
 			f.freeSlots++
@@ -564,7 +579,7 @@ func factsOf(b *bot.Bot) facts {
 		f.isBurning = isInUse(b, home.furnace())
 		if atHome, ok := chestAtHome(b); ok {
 			more := surplus(b)
-			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, isMostlyRubble(more)
+			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, hasRubbleToThrow(b, more)
 			f.chests = chestWaysOf(b)
 			f.needsHalf = needsHalf(b, atHome)
 			into, _ := chestToFill(b)

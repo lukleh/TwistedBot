@@ -61,6 +61,9 @@ type Query struct {
 	// Out makes a goal also of every place from which the bot can walk to at least so many cells. When the start is one,
 	// it is not caught, and the way has only the start.
 	Out int
+	// WalkPrice is the Price for that question, of when the bot only walks. For example it does not dive where it only
+	// goes somewhere, but it does to get out.
+	WalkPrice func(from, to *Place) float64
 }
 
 type Outcome int
@@ -83,6 +86,7 @@ type Result struct {
 	Work    []Work      // on the way there, in order; nil when the bot only has to walk
 	Cost    float64     // of the way there
 	Reached *Reach
+	Pocket  int // the cells to which it can walk, when it wants to get out
 }
 
 // Reach is what a search has looked at. Like the search it is for one goroutine at a time.
@@ -94,6 +98,22 @@ type Reach struct {
 }
 
 func (r *Reach) Len() int { return len(r.search.closed) }
+
+// IsClosed is whether there is nothing more that the bot could get to, also not in the part of the world that the server
+// has not sent yet. Then it is caught, however large the place is.
+func (r *Reach) IsClosed() bool {
+	if !r.IsWhole {
+		return false
+	}
+	view := r.search.space.view
+	for place := range r.All() {
+		c := place.Cell
+		if !view.IsLoaded(c.X-1, c.Z) || !view.IsLoaded(c.X+1, c.Z) || !view.IsLoaded(c.X, c.Z-1) || !view.IsLoaded(c.X, c.Z+1) {
+			return false
+		}
+	}
+	return true
+}
 
 // Has is whether the bot can get to the cell, as far as the search has looked.
 func (r *Reach) Has(c geom.Cell) bool {
@@ -139,9 +159,12 @@ func Find(ctx context.Context, view *grid.View, q Query) Result {
 	result := Result{Outcome: outcome, Reached: &Reach{s.isWhole, s}}
 	if outcome == Found {
 		result.Way, result.Back, result.Cost = s.wayTo(s.goal), s.back, s.records[s.goal].cost
-		if s.digging != nil {
+		if s.changing != nil {
 			result.Work = s.workOn(s.goal)
 		}
+	}
+	if s.outside != nil {
+		result.Pocket = s.outside.pocket.Len()
 	}
 	if logbook.IsDebugging() {
 		s.write(result, asked, began)
@@ -216,8 +239,8 @@ type search struct {
 	stepsBack  []*Place
 	usedByBack int
 
-	digging *digging // nil without hands
-	outside *outside // nil when it does not have to get out
+	changing *changing // nil without hands
+	outside  *outside  // nil when it does not have to get out
 }
 
 type box struct{ minX, maxX, minZ, maxZ int }
@@ -237,7 +260,7 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 		}
 	}
 	if s.space.from(q.Start); q.Hands != nil {
-		s.digging = newDigging(view, q.Hands, s.space.start)
+		s.changing = newChanging(view, q.Hands, s.space.start)
 	}
 	if len(q.Avoid) > 0 {
 		s.avoid = map[Step]bool{}
@@ -253,7 +276,7 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 	s.groups = map[[2]int]int{}
 	for _, c := range q.Goals {
 		id := s.idOf(c)
-		if id == 0 && s.digging != nil { // in rock. It gets its number when the bot can come there
+		if id == 0 && s.changing != nil { // in rock. It gets its number when the bot can come there
 			s.goals++
 			s.addBox(c)
 			continue
@@ -266,7 +289,7 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 		s.leading = append(s.leading, id)
 		s.addBox(c)
 	}
-	s.isLeading = s.goals > 0 && s.digging == nil // the look from the goals knows only the world as it is
+	s.isLeading = s.goals > 0 && s.changing == nil // the look from the goals knows only the world as it is
 	return s
 }
 
@@ -290,8 +313,8 @@ func (s *search) idOf(c geom.Cell) int32 {
 	if p := s.space.reachable(c); p != nil {
 		return p.id
 	}
-	if s.digging != nil {
-		return s.digging.inRock[c]
+	if s.changing != nil {
+		return s.changing.inRock[c]
 	}
 	return 0
 }
@@ -307,14 +330,14 @@ func (s *search) run() Outcome {
 	start := s.space.start
 	*s.at(start.id) = record{isKnown: true, isGoal: s.at(start.id).isGoal, leads: s.at(start.id).leads}
 	if s.query.Out > 0 {
-		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out, For: "whether the bot is caught"})
+		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out, Price: s.query.WalkPrice, For: "whether the bot is caught"})
 		if pocket.Len() >= s.query.Out {
 			return s.arrive(start.id)
 		}
 		if s.ctx.Err() != nil {
 			return Cancelled
 		}
-		if s.digging != nil {
+		if s.changing != nil {
 			s.outside = newOutside(s.ctx, s.space.view, &s.query, pocket)
 			if s.query.MaxCells <= 0 { // the way out can begin at every side of it
 				s.limit += pocket.Len()
@@ -365,7 +388,7 @@ func (s *search) run() Outcome {
 			return s.end()
 		}
 	}
-	s.isWhole = s.digging == nil
+	s.isWhole = s.changing == nil
 	return s.end()
 }
 
@@ -374,7 +397,7 @@ func (s *search) hasGoals() bool { return s.goals > 0 || s.outside != nil && !s.
 
 // goOnFrom the place, by all steps that the bot can take there.
 func (s *search) goOnFrom(id int32) {
-	if s.digging != nil {
+	if s.changing != nil {
 		s.goOnWithHands(id)
 		return
 	}
@@ -415,7 +438,7 @@ func (s *search) end() Outcome {
 	if s.outside != nil && s.ctx.Err() != nil { // then it has left out what it could not look at
 		return Cancelled
 	}
-	if s.isUnsure || s.digging != nil {
+	if s.isUnsure || s.changing != nil {
 		return GaveUp
 	}
 	return NoWay

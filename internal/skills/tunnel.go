@@ -68,18 +68,8 @@ func roomFor(space *path.Space, step digStep) (out []geom.Cell) {
 // toDig are the blocks to dig for the step, in order, or why the bot must not do it: the floor has to be firm, all that
 // is in the way has to be the bot's to take, and there has to be a way there and back when that is gone.
 func (s *soil) toDig(step digStep) (dug []geom.Cell, no noDig) {
-	under := step.to.Offset(0, -1, 0)
-	switch floor := s.At(under); {
-	case floor == blocks.Unseen:
-	case !floor.IsFull:
-		return nil, noDig{why: "this is no whole block to stand on", at: under}
-	case s.has(floor, isFalling):
-		return nil, noDig{why: "the floor could fall", at: under}
-	case floor.IsHarmful:
-		return nil, noDig{why: "the floor hurts", at: under}
-	}
-	if under.Y < s.lowest {
-		return nil, noDig{why: "it is too near to the bottom of the world", at: under}
+	if no = s.whyNoFloor(step.to.Offset(0, -1, 0)); !no.isAllowed() {
+		return nil, no
 	}
 	space := path.NewSpace(s.View)
 	for _, cell := range roomFor(space, step) {
@@ -106,6 +96,23 @@ func (s *soil) toDig(step digStep) (dug []geom.Cell, no noDig) {
 		return dug, noDig{"there would be no step back", step.from, why}
 	}
 	return dug, noDig{}
+}
+
+// whyNoFloor is why the bot must not dig its way to where it stands on the block.
+func (s *soil) whyNoFloor(under geom.Cell) noDig {
+	switch floor := s.At(under); {
+	case floor == blocks.Unseen:
+	case !floor.IsFull:
+		return noDig{why: "this is no whole block to stand on", at: under}
+	case s.has(floor, isFalling):
+		return noDig{why: "the floor could fall", at: under}
+	case floor.IsHarmful:
+		return noDig{why: "the floor hurts", at: under}
+	}
+	if under.Y < s.lowest {
+		return noDig{why: "it is too near to the bottom of the world", at: under}
+	}
+	return noDig{}
 }
 
 // after the step is dug. Its floor is stone when the bot does not see it yet.
