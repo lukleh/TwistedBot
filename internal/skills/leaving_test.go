@@ -229,7 +229,7 @@ func TestSmeltsOnlyWhatItWantsOfWoodAndFood(t *testing.T) {
 }
 
 // looksInVain for the material since the bot has wanted it.
-func looksInVain(b *bot.Bot, what string) { livingOf(b).misses(b, "get more "+what) }
+func looksInVain(b *bot.Bot, what string) { livingOf(b).misses(b, "get more "+what, b.Body.Position) }
 
 // In a desert the wood for another table costs a long search, and in a forest nothing.
 func TestTakesItsTableAlongWhereThereIsNoWood(t *testing.T) {
