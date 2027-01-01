@@ -162,6 +162,7 @@ type dangers struct {
 	fought   int // times that it has hit somebody and has not run
 	killed   int
 	lastBlow int // tick
+	lastShot int // tick
 	held     string
 
 	shots       int
@@ -333,7 +334,7 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, false, "the bot has shut the door on it"
 	}
 	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
-	if distance > kind.fromAfar && !hasHit && known.staysFor(b, at) > stuckTicks {
+	if distance > kind.fromAfar && !hasHit && min(known.staysFor(b, at), b.Ticks-max(d.lastBlow, d.lastShot)) > stuckTicks {
 		return f, false, "it stays where it is and does not come"
 	}
 	isThere := func() bool { // or was right now, and has only gone behind something

@@ -283,6 +283,7 @@ func (c *combat) drawBow() {
 		b.Game.LetGo()
 		c.drawnAt = 0
 		c.d.shots++
+		c.d.lastShot = b.Ticks
 		describeShot(b, c.shot.foe)
 	}
 	b.LookAlong(c.shot.aim)
