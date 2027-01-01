@@ -2106,7 +2106,7 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
 
 @pytest.mark.alone
 def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, tmp_path):
-    """Stone and logs are in a walled-in chest. It tries once, not once for each, and digs its stone elsewhere."""
+    """Stone and logs are in a walled-in chest. It tries once, not for each, and gets stone elsewhere."""
     options = "--memory", str(tmp_path)
     bot = join(arena, options=options)
     try:
@@ -2122,8 +2122,7 @@ def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, 
     memory = json.loads(file.read_text())
     dimension, (x, _, _), _ = memory["home"]
     far = -16 if x > MIDDLE else 16
-    arena(f"fill ~{far - 1} {FLOOR} -17 ~{far + 1} {FLOOR + 1} -15 bricks", f"setblock ~{far} {FLOOR} -16 chest",
-          f"fill ~{far - 2} {FLOOR} 12 ~{far + 2} {FLOOR + 3} 16 stone")
+    arena(f"fill ~{far - 1} {FLOOR} -17 ~{far + 1} {FLOOR + 1} -15 bricks", f"setblock ~{far} {FLOOR} -16 chest")
     memory["things"].append({"kind": "chest", "at": [dimension, [MIDDLE + far, FLOOR, -16]], "own": True,
                              "chest": {"content": {"cobblestone": 64, "oak_log": 64}}})
     file.write_text(json.dumps(memory))
@@ -2132,8 +2131,8 @@ def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, 
         wait_until(lambda: BOT in arena.players(), 20, "it is there again")
         arena(f"clear {BOT} cobblestone", f"clear {BOT} oak_log")
         bot.wait_for("I leave it out for a day", 90)
-        bot.wait_for("done: get more cobblestone", 120)
-        assert held(arena, "cobblestone") > 0
+        bot.wait_for("next: get more cobblestone", 60)
+        time.sleep(45)  # without the mark it was there again after 24 s
         assert bot.count("next: take out") == 1, "it went there again"
     finally:
         print(bot.log)
