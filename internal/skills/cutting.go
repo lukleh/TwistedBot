@@ -39,7 +39,7 @@ type trees struct {
 
 func newTrees(b *bot.Bot, what string) (wanted, source) {
 	return logsWanted(b, what), &trees{b: b, what: what, states: logStates(b, what), all: logStates(b, "logs"),
-		useless: map[geom.Cell]bool{}, trip: &Trip{Return: path.ByAnyWay}, batch: firstLogs, lookedAt: -lookAgainTick}
+		useless: map[geom.Cell]bool{}, trip: &Trip{Return: path.ByAnyWay, CanLeave: true}, batch: firstLogs, lookedAt: -lookAgainTick}
 }
 
 // hasRoomForLog that is there now. The item has the name of the block.

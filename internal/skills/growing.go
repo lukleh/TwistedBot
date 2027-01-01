@@ -849,7 +849,7 @@ func (f *ownField) work(j *bot.Job) (count int) {
 	failed := eachNear(j, till, func(earth geom.Cell) {
 		clear(earth)
 		hoe := itemNamed(itemsEnding("_hoe")...).cheapest()
-		useOn(j, hoe, earth, protocol.Up, nil, needsSneaking(hoe.name, b.Grid.At(earth)),
+		useOn(j, hoe, earth, protocol.Up, nil, false,
 			becomes(earth, func(s *blocks.State) bool { return s.Name == c.on })).orFail("the hoe", earth)
 	})
 	isReady := func(earth geom.Cell) bool { return b.Grid.At(earth).Name == c.on } // the hoe can have broken before

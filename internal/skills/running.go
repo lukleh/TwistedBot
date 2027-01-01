@@ -88,6 +88,7 @@ func (t *Trip) runDown(j *bot.Job, way []geom.Cell, i int) int {
 		for ; done < k; done++ {
 			t.passes(j, way[done], way[done+1])
 		}
+		t.mayLeave(j)
 		if ticks = 0; done == last-1 || j.Ticks > now { // it has put up a torch, and can be somewhere else
 			break
 		}

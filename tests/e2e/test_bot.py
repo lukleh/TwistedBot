@@ -1655,6 +1655,45 @@ def test_shuts_out_the_lava_that_comes(healthy, arena, name):
         healthy.wait_for("lava comes and I have nowhere to go")
 
 
+@pytest.mark.parametrize("place", ["in the open", "in a shaft"])
+def test_lava_from_above_does_not_reach_it(healthy, arena, place):
+    """It steps aside, and in a shaft it shuts it out over its head."""
+    x, y, z = arena.cell()
+    if place == "in a shaft":
+        healthy.teleports += 1
+        arena(f"clear {BOT}", f"give {BOT} cobblestone 3",
+              f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock",
+              f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air", f"tp {BOT} ~{x}.5 {y} {z}.5")
+        time.sleep(1)
+    arena(f"setblock ~{x} {y + 6} {z} lava")
+    assert lowest_health(arena, 18) == 20
+    is_open = place == "in the open"
+    assert (arena.cell() != (x, y, z)) == is_open
+    assert ("Test passed" in arena(f"execute if block ~{x} {y + 1} {z} lava")) == is_open
+
+
+@pytest.mark.parametrize("place, blocks", [("in the open", 2), ("in a shaft", 2), ("in a shaft", 5)])
+def test_gets_out_of_sand_that_falls_on_it(healthy, arena, place, blocks):
+    """It takes 1 of health at once and then every 10 ticks. In the open it steps out, without digging."""
+    x, y, z = arena.cell()
+    if place == "in a shaft":
+        healthy.teleports += 1
+        arena(f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock",
+              f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air",
+              f"tp {BOT} ~{x}.5 {y} {z}.5")
+        time.sleep(1)
+    arena(f"effect give {BOT} hunger 3 200")  # or it would get well as fast as it is hurt
+    time.sleep(3)
+    arena(f"fill ~{x} {y + 5} {z} ~{x} {y + 4 + blocks} {z} sand")
+    time.sleep(8)
+    health = arena.health()
+    time.sleep(2)
+    assert arena.health() == health > 10, "it still suffocates"
+    is_open = place == "in the open"
+    assert (arena.cell() != (x, y, z)) == is_open
+    assert ("Test passed" in arena(f"execute if block ~{x} {y + 1} {z} sand")) == is_open
+
+
 def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     """There is no air above it, only at the end of a passage."""
     x, y, z = arena.cell()
@@ -2785,8 +2824,9 @@ def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
     bot = start_with_stocks(arena, tmp_path, ("--memory", str(tmp_path)))
     try:
         wait_until(lambda: BOT in arena.players(), 20, "it is there again")
-        wait_until(lambda: all(bot.count(f"done: get more {what}") for what in ("logs", "coal", "raw_iron")), 300,
-                   "it gets the rest")
+        # It takes the iron on its way to the coal when it has seen it from there.
+        wait_until(lambda: all(bot.count(f"done: get more {what}") or bot.count(f"done: take {what}")
+                               for what in ("logs", "coal", "raw_iron")), 300, "it gets the rest")
         wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
         wait_until(lambda: arena.distance(0, 0) > 100, 200, "it is far away")
         wait_until(lambda: arena.distance(0, 0) < 40, 300, "it comes back")
@@ -3216,12 +3256,88 @@ def test_takes_all_the_ore_that_is_right_beside(arena, commander, morning):
             "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "crafting_table")))
         commander.say("live")
-        bot.wait_for("next: get more coal 4", 30)
-        bot.wait_for("done: get more coal", 60)
+        bot.wait_for("next: take coal", 30)
+        bot.wait_for("done: take coal", 60)
         left = arena.rcon(f"execute positioned {MIDDLE} 0 0 run fill {ore} stone replace coal_ore")
         assert "No blocks" in left, f"it has left some: {left}"
         assert held(arena, "coal") == 12
         assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_plans_anew_after_a_fight(arena, commander, morning):
+    """A monster comes on the way to the coal, and the bot has coal after the fight. It went on with the old step."""
+    arena(f"fill ~17 {FLOOR} -4 ~19 {FLOOR + 3} 3 stone", f"fill ~17 {FLOOR + 1} -3 ~17 {FLOOR + 2} 2 coal_ore",
+          "difficulty easy")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "iron_sword", "stone_axe",
+            "crafting_table")))
+        commander.say("live")
+        bot.wait_for("next: take coal", 30)
+        wait_until(lambda: arena.position()[0] > 2, 20, "it is on its way")
+        summon(arena, "husk", 9, 0.5)
+        bot.wait_for("before everything else: defend myself", 20)
+        arena(f"give {BOT} coal 64")
+        bot.wait_for("left: take coal", 30)
+        bot.wait_for("next: ", 10)
+        assert "done: take coal" not in bot.log
+        time.sleep(1)
+        after = bot.log.partition("left: take coal")[2]
+        assert "next: " in after and "next: take coal" not in after
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena("difficulty peaceful")
+
+
+@pytest.mark.alone
+def test_takes_diamonds_beside_its_way(arena, commander, morning):
+    """It goes for coal, and the diamonds are behind a wall until it has come past that. It walked on and left them."""
+    arena(f"fill ~17 {FLOOR} -4 ~19 {FLOOR + 3} 3 stone", f"fill ~17 {FLOOR + 1} -3 ~17 {FLOOR + 2} 2 coal_ore",
+          f"fill ~6 {FLOOR} 3 ~6 {FLOOR + 3} 12 bricks")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "iron_pickaxe", "iron_sword", "stone_axe",
+            "crafting_table", "coal 1")))
+        commander.say("live")
+        bot.wait_for("next: take coal", 30)
+        arena(f"fill ~8 {FLOOR} 9 ~10 {FLOOR} 9 stone", f"fill ~8 {FLOOR + 1} 9 ~10 {FLOOR + 1} 9 diamond_ore")
+        bot.wait_for("left: take coal", 30)
+        assert "diamond" not in bot.log.partition("left: take coal")[0], "it knew of them before it has seen them"
+        wait_until(lambda: held(arena, "diamond") == 3, 30, "it has the diamonds")
+        wait_until(lambda: held(arena, "coal") > 8, 60, "and then the coal")
+        assert bot.log.count("next: take diamond") == 1
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("iron", [1, 13])
+def test_waits_for_the_iron_of_its_shield(arena, commander, morning, iron):
+    """That is ready in 10 s, also when the furnace is full. It went for more iron, and made the shield when it
+    came back."""
+    arena(f"fill ~17 {FLOOR} -4 ~19 {FLOOR + 3} 3 stone", f"fill ~17 {FLOOR + 1} -3 ~17 {FLOOR + 2} 2 iron_ore",
+          f"fill ~12 {FLOOR} -4 ~12 {FLOOR + 3} 3 bricks", "time set 10200")
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 20", "oak_log 32", "cobblestone 64", "dirt 24", "iron_pickaxe",
+            "iron_sword", "stone_axe", "crafting_table", "furnace", "torch 16", f"raw_iron {iron}", "coal 4")))
+        commander.say("live")
+        bot.wait_for("is under way for", 40)
+        bot.wait_for("next: craft at my table shield", 40)
+        between = bot.log.partition("is under way for")[2].partition("next: craft at my table shield")[0]
+        assert "next: fetch iron_ingot" in between and "next: get more" not in between, between
+        bot.wait_for("done: craft at my table shield", 20)
     finally:
         print(bot.log)
         bot.stop()
