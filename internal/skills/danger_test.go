@@ -141,8 +141,63 @@ func TestWaitsForTheIronOfAllItsFurnacesBeforeItGoesNaked(t *testing.T) {
 	}
 }
 
+// A sword makes the way to more iron safer, but it took two of the three ingots from the first iron pickaxe. With five
+// it gets both, and with two the sword is all that it can have safely. Iron that is not smelted yet goes the same way.
+func TestTakesNoIronFromItsPickaxeForASword(t *testing.T) {
+	for _, c := range []struct {
+		iron    int
+		burns   bool
+		pickaxe bool // is made, and before the sword
+	}{{3, true, true}, {4, true, true}, {5, true, false}, {2, true, false}, {3, false, true}, {2, false, false}} {
+		l := newLife(t, itemCounts{"white_bed": 1, "cooked_beef": 20, "oak_planks": 60, "dirt": 24, "stone_pickaxe": 1, "stone_sword": 1,
+			"stone_axe": 1, "torch": 16, "oak_log": 32, "cobblestone": 64, "furnace": 1, "crafting_table": 1, "stick": 9})
+		if c.burns {
+			l.stands = map[string]bool{aTable: true}
+			l.smeltsToo("fetch iron_ingot at <1 64 0>", c.iron, c.iron*smeltingTicks)
+		} else {
+			l.has["raw_iron"], l.has["torch"] = c.iron, 1 // the coal for more is a way into danger
+		}
+		first := ""
+		for _, step := range textsOf(l.at(0)) {
+			if first == "" && strings.Contains(step, "craft") && strings.Contains(step, " iron_") {
+				first = step
+			}
+		}
+		if l.danger == 0 || l.safer["iron sword"] == 0 {
+			t.Error("no danger for it")
+		}
+		if want := map[bool]string{true: "iron_pickaxe", false: "iron_sword"}[c.pickaxe]; !strings.Contains(first, want) {
+			t.Errorf("%+v: %q first, in %v", c, first, l.at(0))
+		}
+	}
+}
+
+// Two of its three ingots are ready, and the sword would take a moment.
+func TestWaitsForTheLastIngotOfItsPickaxe(t *testing.T) {
+	for _, c := range []struct {
+		iron, wait int
+		makes      string
+	}{{3, 250, "iron_pickaxe"}, {2, 150, "iron_sword"}} {
+		l := newLife(t, itemCounts{"cooked_beef": 20, "oak_planks": 15, "stone_pickaxe": 1, "stone_sword": 1, "stone_axe": 1,
+			"torch": 16, "oak_log": 30, "cobblestone": 64, "stick": 9})
+		l.livesAt(10)
+		l.hasInChest(itemCounts{})
+		l.searches["get more logs"], l.searches["get more cobblestone"] = plan.Search{Missing: true}, plan.Search{Missing: true}
+		l.smeltsToo("fetch iron_ingot at <1 64 0>", c.iron, c.wait)
+		made := l.at(0)
+		if l.danger == 0 {
+			t.Error("no danger for it")
+		}
+		if steps := textsOf(made); !strings.HasPrefix(steps[0], "fetch") || !strings.Contains(steps[1], c.makes) {
+			t.Errorf("%d ingots: %v", c.iron, made)
+		}
+		l.wants(nextOf(made), "fetch iron_ingot at <1 64 0>")
+	}
+}
+
 func (l *life) smeltsToo(key string, count, wait int) {
 	l.underWay = append(l.underWay, arriving{key: key, way: 5, wait: wait, isIn: true,
+		fetch: func(int) bot.Order { return bot.Order{} },
 		gives: []plan.Amount{{Item: "iron_ingot", Count: count}, {Item: "furnace", Count: 1}}})
 }
 

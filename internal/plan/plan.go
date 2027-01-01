@@ -209,6 +209,7 @@ type Plan struct {
 	Ticks  int
 	Trials int // how many ways it has looked at
 	Tried  []Tried
+	quick  string // the goal that it is for, when that comes before the others because it takes a moment
 	steps  []planned
 	stays  bool
 	isDark bool
@@ -351,22 +352,31 @@ func (p *Plan) looking() Step {
 // it makes its pickaxe before it goes for two more logs.
 //
 // When the next step leads into danger, and the bot can first get something that saves more there than it takes, it does that
-// and what else is safe. With nothing of that the danger puts nothing off: it does not get less by waiting.
+// and what else is safe. It takes nothing for that from a goal before it that can be reached safely too, see takenFrom. With
+// nothing of that the danger puts nothing off: it does not get less by waiting.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	plan := p.makeFor(newSearch(ctx, p, w, q))
-	if next, ok := plan.Next(); !ok || next.Danger == 0 {
+	next, ok := plan.Next()
+	if !ok || next.Danger == 0 && (plan.quick == "" || len(q.Safer) == 0) {
 		return plan
 	}
 	q.avoids = true
-	s := newSearch(ctx, p, w, q)
-	first := s.safer()
+	s, first := newSearch(ctx, p, w, q), plan.quick
+	if next.Danger > 0 {
+		first = s.safer()
+	}
 	if first == "" {
 		return plan
 	}
 	if q.Goals == nil {
 		q.Goals = p.Goals()
 	}
-	s.asked.Goals = append([]string{first}, slices.DeleteFunc(slices.Clone(q.Goals), func(name string) bool { return name == first })...)
+	before := s.takenFrom(first, q.Goals)
+	if next.Danger == 0 && len(before) == 0 {
+		return plan
+	}
+	before = append(before, first)
+	s.asked.Goals = append(before, slices.DeleteFunc(slices.Clone(q.Goals), func(name string) bool { return slices.Contains(before, name) })...)
 	safe := p.makeFor(s)
 	if _, ok := safe.Next(); !ok && q.Dark == 0 {
 		return plan
@@ -397,6 +407,25 @@ func (s *search[W]) safer() (best string) {
 	return best
 }
 
+// takenFrom are the goals before this one that the bot can reach safely with what it finds here, but not any more when it
+// has reached this one: they need the same few things. They keep their place, also when they have to wait for something
+// under way. Otherwise it took two of its three ingots out of the furnace for a sword, and had none for its first iron
+// pickaxe.
+func (s *search[W]) takenFrom(goal string, names []string) (out []string) {
+	kept := newDraft(s.asked)
+	for _, name := range names[:max(0, slices.Index(names, goal))] {
+		with := s.reach(kept, name)
+		if with == nil || len(with.steps) == len(kept.steps) ||
+			slices.ContainsFunc(with.steps, func(s planned) bool { return s.Search > 0 }) {
+			continue
+		}
+		if after := s.reach(kept, goal); after != nil && s.reach(after, name) == nil {
+			out, kept = append(out, name), with
+		}
+	}
+	return out
+}
+
 func (p *Planner[W]) makeFor(s *search[W]) *Plan {
 	q := s.asked
 	plan := &Plan{stays: q.Stays, isDark: q.Dark > 0, looks: p.looks}
@@ -410,7 +439,7 @@ func (p *Planner[W]) makeFor(s *search[W]) *Plan {
 		first, looks := plan.ready()
 		if number >= q.Together && first >= 0 {
 			if quick, done := s.quickOne(names[number:], before, draft.ticks, plan, first); done != nil {
-				plan.For, plan.steps, draft = []string{quick}, done.steps, done
+				plan.For, plan.quick, plan.steps, draft = []string{quick}, quick, done.steps, done
 			}
 			break
 		}

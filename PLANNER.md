@@ -111,8 +111,9 @@ plan over all of that, for whoever decides.
 - [~] danger as a price (`internal/skills/danger.go`): a way to ore in caves or deep down costs the more the weaker the bot is,
       by its health, food, armor and weapon, and nothing when it is well equipped. Before such a step the bot first gets what
       makes it safer, when that saves more than it takes: armor of the iron that it has, a sword, or food. Meanwhile it does
-      what is safe. With nothing of that it goes, with the same plan as without danger: to wait makes nothing safer. Ore under
-      the open sky near it has no such price. That of the night on the ground is the time until the morning
+      what is safe. It takes nothing for that from a goal before it which is safe too: three ingots are for the first iron
+      pickaxe, and not for a sword. With nothing of that it goes, with the same plan as without danger: to wait makes nothing
+      safer. Ore under the open sky near it has no such price. That of the night on the ground is the time until the morning
 - [~] a step is left at a safe place when the bot is hurt without food to get well, or much weaker than when it began, also a
       step of the night
 - [ ] distance as a part of the cost
