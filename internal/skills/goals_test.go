@@ -453,6 +453,19 @@ func TestWaitsOnlyWhenNothingElseCanBeDone(t *testing.T) {
 	l.wants(nextOf(l.nextGoals()), "explore")
 }
 
+// Closed in, it takes the iron only when it reaches it from there. It does not dig itself out for it.
+func TestTakesInItsHutOnlyWhatItReaches(t *testing.T) {
+	for isHere, want := range map[bool]string{false: "", true: "fetch iron_ingot at <9 64 0>"} {
+		l := newLife(t, withItems(forIron, itemCounts{"oak_log": 5, "oak_planks": 0, "dirt": 0}))
+		l.smelts(8, 50, 0)
+		l.underWay[0].isIn, l.underWay[0].isHere, l.isInMine, l.isShutIn = true, isHere, true, true
+		l.wants(l.nightGoals(), want)
+		if l.isShutIn = false; !l.underWay[0].step(l.facts).Inside {
+			t.Error("it does not go there through its mine")
+		}
+	}
+}
+
 // The iron that comes is enough for one of the three tools, and there is no other now.
 func TestMakesTheToolsThatItCan(t *testing.T) {
 	l := newLife(t, forIron)
