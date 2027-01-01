@@ -549,6 +549,33 @@ func TestFetchesAtNightWhatIsFarAwayUnderTheGround(t *testing.T) {
 	a.wants("ticks outside in the dark", a.outside, 0)
 }
 
+// The evening came while it was after logs, and it worked in its mine. In the morning it went on with the logs at once, far
+// away from the iron that was ready near it.
+func TestTakesInTheMorningWhatIsReadyBeforeItGoesOn(t *testing.T) {
+	a := livesAtHome(t)
+	end := a.hasMine(12, 9)
+	a.goesTo(cellAt(-2, 1, 9))
+	a.work("dig", 100, facts.canDig, func() bool { return true })
+	fetchedBefore := -1
+	a.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { // a long step
+		for a.now < 24200 {
+			j.LookAfterItself()
+			if fetchedBefore < 0 && !isTimeToGoIn(a.Bot) && a.now > 20000 {
+				fetchedBefore = a.done["fetch"]
+			}
+			j.Tick()
+		}
+	}})
+	a.until(12100, 22000)
+	furnace := end.Offset(1, 0, 0)
+	testworld.Put(a.Grid, furnace, "furnace")
+	underWayOf(a.Bot).add(a.Bot, &started{what: "iron_ingot", cell: furnace, isThere: isFurnace, ready: a.GameTime,
+		gives: []plan.Amount{{Item: "iron_ingot", Count: 3}},
+		fetch: func(_ *bot.Job, s *started) { a.done["fetch"]++; underWayOf(a.Bot).forget(s) }})
+	a.until(22000, 24200)
+	a.wants("fetched before it went on", fetchedBefore, 1)
+}
+
 // When the way there leads over the open ground it waits for the day, and does not give it up.
 func TestKeepsInMindAtNightWhatItFetchesByDay(t *testing.T) {
 	a := livesAtHome(t)

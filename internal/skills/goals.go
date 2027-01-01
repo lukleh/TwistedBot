@@ -201,10 +201,8 @@ func addGoals(p *plan.Planner[facts]) {
 	})
 	p.Goal("fetch", func(f facts) []plan.Way { // what is ready and near, before the bot goes away from there
 		way := plan.Way{}
-		for _, a := range f.underWay {
-			if a.wait <= 0 && a.way <= nearHome*ticksForBlock {
-				way = append(way, a.step(f))
-			}
+		for _, a := range readyNear(f.underWay) {
+			way = append(way, a.step(f))
 		}
 		return []plan.Way{way}
 	})

@@ -141,6 +141,9 @@ func (o *outlook) cost(body physics.Body, next press) (harm, unease float64) {
 	if o.flees {
 		for i := range foes {
 			f := &foes[i]
+			if f.pace == 0 && !sees(o.view, body.Eyes(), f.at, f.kind) { // cover is better than to be further away
+				continue
+			}
 			unease += 6 * max(0, 1-f.at.Distance(body.Position)/(f.kind.notice+4))
 		}
 		if body.InWater(o.view) {
@@ -176,8 +179,9 @@ func (o *outlook) meet(f *ghost, body *physics.Body, t int, isTarget bool) (harm
 			harm += f.kind.damage * max(0, 1-distance/explosionEnds)
 		}
 	case f.kind.shoots:
-		// It aims at where the bot is when it shoots, and takes no account of where the bot goes.
-		if t == f.shootsIn {
+		// It draws its bow behind a wall too, but shoots only when it sees the bot. [RangedBowAttackGoal.tick]
+		// It aims at where the bot is then, and takes no account of where the bot goes.
+		if t == f.shootsIn && sees(o.view, body.Eyes(), f.at, f.kind) {
 			f.aim, f.arrives = body.Position, t+int(distance/arrowSpeed)
 		}
 		if t == f.arrives && t > 0 {

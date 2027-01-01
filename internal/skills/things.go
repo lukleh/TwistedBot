@@ -2,7 +2,6 @@ package skills
 
 import (
 	"cmp"
-	"math"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -180,14 +179,17 @@ func (t *landmark) isLeftOut(b *bot.Bot) bool {
 	return t.noWay > 0
 }
 
-// ticksToThing over the trails that the bot knows, or straight there with something for what is in the way.
+// ticksToThing over the trails that the bot knows, or straight there with something for what is in the way. To what the
+// server does not show it, it only goes over the trails (goFar), however much longer they are.
 func ticksToThing(b *bot.Bot, t *landmark) int {
 	here, trails := b.Body.Position, placesOf(b).trailsOf(b)
 	ticks := t.Cell.Vec().Distance(here) * ticksWayHome
 	if route := trails.route(here.Cell(), t.Cell, closedEnds{}); len(route) > 0 {
 		first, last := trails.points[route[0]], trails.points[route[len(route)-1]]
-		way := first.Vec().Distance(here) + trails.lengthOf(route) + last.Distance(t.Cell)
-		ticks = math.Min(ticks, way*ticksForBlock)
+		known := (first.Vec().Distance(here) + trails.lengthOf(route) + last.Distance(t.Cell)) * ticksForBlock
+		if known < ticks || !b.Grid.IsLoaded(t.Cell.X, t.Cell.Z) {
+			ticks = known
+		}
 	}
 	return int(ticks)
 }

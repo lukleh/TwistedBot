@@ -253,6 +253,18 @@ def test_go_up_a_ladder_that_starts_higher(bot, arena, commander):
     assert "stuck" not in bot.log
 
 
+def test_gets_out_of_the_water_under_a_vine(bot, arena, commander):
+    """Each jump takes it above the shore, and there it holds on to the vine."""
+    y = FLOOR
+    arena(f"fill ~-3 {y} 2 ~3 {y} 9 stone", f"fill ~0 {y} 4 ~0 {y} 5 water", f"fill ~-1 {y + 1} 5 ~-1 {y + 7} 5 stone",
+          f"fill ~0 {y + 1} 5 ~0 {y + 7} 5 vine[west=true]", f"fill ~1 {y + 1} 4 ~3 {y + 3} 5 stone",
+          f"fill ~-3 {y + 1} 4 ~-1 {y + 3} 4 stone")
+    arena.sign(0, y + 1, 8, "waypoint", BASE)
+    show(arena, bot, 0, y + 1, 8)
+    go(arena, commander, 0, y + 1, 8)
+    assert "stuck" not in bot.log
+
+
 def test_go_over_a_lantern(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-1 {y} 1 ~1 {y + 4} 10 stone", f"fill ~0 {y} 1 ~0 {y + 4} 9 air", f"setblock ~0 {y} 5 lantern")
@@ -2555,6 +2567,28 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
     wait_until(lambda: arena.health() >= 16, 120, "it is well")
     print("FLESH", 10 - held(arena, "rotten_flesh"), "FOOD", food_of(arena), "HEALTH", arena.health())
     assert is_closed_in(arena) and held(arena, "rotten_flesh") > 0
+
+
+@pytest.mark.alone
+def test_eats_and_gets_well_in_cover(healthy, arena, commander, night):
+    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry, and
+    the flight never ended."""
+    y = FLOOR
+    healthy.teleports += 1
+    arena("time set noon", f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",
+          f"tp {BOT} ~-2.5 {y} 0.5", f"fill ~-2 {y} -6 ~4 {y + 3} 9 stone", f"fill ~-2 {y} 0 ~-2 {y + 1} 0 air",
+          f"fill ~-6 {y} 7 ~-4 {y} 9 oak_fence", f"setblock ~-5 {y} 8 air", f"effect give {BOT} hunger 60 100 true")
+    wait_until(lambda: food_of(arena) <= 11, 40, "it is hungry")
+    arena(f"effect clear {BOT} hunger", f"damage {BOT} 12 minecraft:generic",
+          f"summon skeleton ~-4.5 {y} 8.5 {{PersistenceRequired:1b,Tags:[mob],"
+          'equipment:{mainhand:{id:"bow"},head:{id:"netherite_helmet"}}}',
+          f"item replace entity {BOT} inventory.5 with dirt 20", f"give {BOT} porkchop 8")
+    commander.say("live")
+    wait_until(lambda: held(arena, "porkchop") < 8, 30, "it eats")
+    wait_until(lambda: is_closed_in(arena), 30, "it is closed in")
+    assert arena.distance(-1.5, 0.5) < 1, "where it is"
+    wait_until(lambda: arena.health() >= 16, 90, "it is well")
+    assert is_closed_in(arena) and mobs_of(arena) == 1 and "I am dead" not in healthy.log
 
 
 @pytest.mark.alone

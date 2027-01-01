@@ -22,6 +22,7 @@ type field struct {
 	*game
 	attacks []int // who was hit
 	digs    int
+	bites   int
 	wakesUp int
 }
 
@@ -35,6 +36,8 @@ func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 		switch name {
 		case "attack":
 			f.attacks = append(f.attacks, wire.NewReader(body).VarInt())
+		case "use_item":
+			f.bites++
 		case "player_action":
 			f.digs++
 		case "use_item_on":
@@ -602,6 +605,60 @@ func TestTakesCoverFromAnArcher(t *testing.T) {
 	f.run(50)
 	if sees(&f.Grid.View, f.Body.Eyes(), skeleton.Position(), mobKinds[skeleton.Type]) || f.Body.Position.Distance(skeleton.Position()) > 18 {
 		t.Error(f.Body.Position)
+	}
+}
+
+// inCover is a weak bot that has run from a skeleton into a niche. The skeleton waits around the corner with its bow drawn,
+// and sees the bot when that steps out.
+func inCover(t *testing.T, food int) (f *field, skeleton *bot.Entity) {
+	f = fieldAt(t, testworld.New(5, "stone"), geom.Cell{X: -3, Y: 1})
+	testworld.Fill(f.Grid, geom.Cell{X: -2, Y: 1, Z: -6}, geom.Cell{X: 4, Y: 3, Z: 9}, "stone")
+	testworld.Fill(f.Grid, geom.Cell{X: -2, Y: 1}, geom.Cell{X: -2, Y: 2}, "air")
+	f.Status.Health, f.Status.Food = 4, food
+	skeleton = f.mob(20, "skeleton", -4.5, 8.5)
+	for range 40 {
+		if f.run(1); !f.seesIt(skeleton) && f.Body.Position.X > -2 {
+			skeleton.Data["living_entity_flags"] = usesItem
+			return f, skeleton
+		}
+	}
+	t.Fatal("it does not go into the niche but to", f.Body.Position)
+	return nil, nil
+}
+
+// seesIt is whether the bot and the mob see each other.
+func (f *field) seesIt(e *bot.Entity) bool {
+	return sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type])
+}
+
+// It stepped out of its cover and back, from an arrow that could not hit it there or only to be further away. So the archer
+// was in sight again every 3 seconds, and the flight went on for minutes.
+func TestStandsStillInCover(t *testing.T) {
+	f, skeleton := inCover(t, 20)
+	ticks := 0
+	for ; ticks < 100 && f.isBusy(); ticks++ {
+		if f.run(1); f.seesIt(skeleton) {
+			t.Fatal("it stepped out to", f.Body.Position, "after", ticks)
+		}
+	}
+	if ticks == 100 {
+		t.Error("the flight has not ended")
+	}
+}
+
+// While it runs, the archer may be just behind the corner. A bot that began a meal each time that it was out of sight was
+// shot more.
+func TestEatsInCoverAfterTheFlight(t *testing.T) {
+	f, skeleton := inCover(t, 10)
+	f.Need("hunger", true, hunger)
+	f.has(bot.FirstRowSlot, "porkchop")
+	for ticks := 0; f.isBusy(); ticks++ {
+		if f.run(1); f.bites > 0 || f.seesIt(skeleton) || ticks == 100 {
+			t.Fatal("during the flight:", f.bites, f.Body.Position, ticks)
+		}
+	}
+	if f.run(10); f.bites != 1 || f.seesIt(skeleton) {
+		t.Error("after it:", f.bites, f.Body.Position)
 	}
 }
 

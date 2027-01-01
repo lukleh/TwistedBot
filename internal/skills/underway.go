@@ -126,6 +126,16 @@ func arrivals(b *bot.Bot) (out []arriving) {
 	return out
 }
 
+// readyNear is what the bot can take with it before it goes away.
+func readyNear(all []arriving) (near []arriving) {
+	for _, a := range all {
+		if a.wait <= 0 && a.way <= nearHome*ticksForBlock {
+			near = append(near, a)
+		}
+	}
+	return near
+}
+
 // get goes there and takes it. When it is not ready the bot waits a little, but not until then: the planner is asked again.
 func (s *started) get(j *bot.Job) {
 	defer j.Doing("fetch %v", s)()
