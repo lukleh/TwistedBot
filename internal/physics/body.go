@@ -7,8 +7,8 @@
 // Go may round it together with a sum that comes later, also in another function. So is a division by a power of 2,
 // which Go turns into a product. A test looks for that.
 //
-// Left out, because the bot avoids them or never does them: swimming, sprinting in water and jumping from a sprint,
-// gliding, potion effects, walking on powder snow, flying, going up and down in scaffolding, and being inside a block.
+// Left out, because the bot avoids them or never does them: swimming, sprinting in water, gliding, potion effects, walking
+// on powder snow, flying, going up and down in scaffolding, and being inside a block.
 // The edges of powder snow and of bubble columns are not exact. The size of the body follows its attribute here, but
 // the search for a path knows only the normal one.
 package physics
@@ -25,6 +25,7 @@ import (
 type Keys struct {
 	Direction           geom.Vec2 // in the world, not from where the bot looks; not longer than 1
 	Jump, Sneak, Sprint bool
+	Leap                bool // jumps from a sprint on purpose, for who has looked where it comes down. See CanSprint
 }
 
 // Pose changes the height of the body. [Avatar.POSES]
@@ -47,7 +48,7 @@ var (
 type Body struct {
 	Position   geom.Vec // the middle of the feet
 	Velocity   geom.Vec // blocks in a tick
-	Yaw, Pitch float64  // degrees, they do not matter for the movement
+	Yaw, Pitch float64  // degrees, they do not matter for the movement, but for the jump from a sprint
 	Attributes Attributes
 
 	// What the last tick has found
