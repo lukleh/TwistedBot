@@ -2276,7 +2276,9 @@ def test_lays_stairs_where_it_goes_again(arena, commander, morning, tmp_path):
             arena("time set midnight", *(f"give {BOT} {item}" for item in (
                 "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_sword",
                 "iron_axe", "torch 16", "cobblestone_stairs 16", "cobblestone 64",
-                "furnace", "crafting_table", "coal 32")))
+                "furnace", "crafting_table", "coal 32",  # and what it would go down for, away from these steps
+                "diamond_pickaxe", "diamond_sword", "diamond_helmet", "diamond_chestplate", "diamond_leggings",
+                "diamond_boots")))
             commander.say("live")
             wait_until(lambda: bot.count("a stair at ") >= 5, 150, "it lays stairs")
             laid = 0
