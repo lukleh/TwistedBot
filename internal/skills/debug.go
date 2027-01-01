@@ -18,7 +18,7 @@ const (
 // Debug is the plugin with a command for each skill by itself.
 func Debug(b *bot.Bot) {
 	b.Command(bot.Command{Verb: "debug", Help: []string{
-		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', " +
+		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', 'best iron pickaxe' is the least worn one, " +
 			"'debug get 5 beef' or 'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close, " +
 			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', " +
 			"'debug shelter' builds a hut for the night around the bot, " +
@@ -38,6 +38,10 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	if what == "inventoryselect" {
 		if len(args) == 0 {
 			return order, "specify item"
+		}
+		if args[0] == "best" && len(args) > 1 {
+			item, problem := itemOf(args[1:])
+			return HoldBest(item), problem
 		}
 		item, problem := itemOf(args)
 		return HoldItem(item), problem
