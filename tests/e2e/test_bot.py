@@ -1962,8 +1962,8 @@ def test_digs_for_diamonds_at_night(arena, commander, morning, tmp_path):
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
-            "iron_axe", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "iron_ingot 3", "stick 8",
-            "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+            "iron_axe", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "iron_ingot 3",
+            "stick 8", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
         commander.say("live")
         wait_until(lambda: held(arena, "diamond_pickaxe"), 240, lambda: f"it is at {arena.cell()}")
         assert "next: look under the ground for diamond 3" in bot.log
