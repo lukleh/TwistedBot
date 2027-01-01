@@ -253,7 +253,7 @@ func goBeside(j *bot.Job, cell geom.Cell) bool {
 	if len(goals) == 0 {
 		return false
 	}
-	failed := routine.Try(func() { (&Trip{Goals: goals, Mends: true}).Go(j) })
+	failed := routine.Try(func() { (&Trip{Goals: goals, GoesAgain: true}).Go(j) })
 	if failed != nil && failed.Reason != routine.NoPath && failed.Reason != routine.Stuck {
 		panic(failed)
 	}

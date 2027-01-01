@@ -289,6 +289,9 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
       a bridge nothing is beside it, never over lava or beside water, and only while it lives alone
 - [x] a way that it has walked before, such as its stairs, and that is broken now, it mends when it goes there (`mends` in
       `places.go`), so that it can go there and back from then on
+- [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
+      with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
+      it does not go again 8
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
       pickaxe before it goes down

@@ -811,7 +811,6 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 		if g.vain >= mostInVain {
 			placesOf(b).endLevel(b, step.to, "there is nothing in it")
 		}
-		lightLevel(j, step.from, step.direction())
 	} else if falls > 0 {
 		g.foundOre(falls)
 	}
@@ -822,6 +821,7 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 			placesOf(b).dugStairs(b, step.from, step.to)
 		}
 	}
+	lightsTheWay(j, step, now.isStairs)
 	return falls
 }
 

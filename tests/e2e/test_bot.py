@@ -1841,12 +1841,13 @@ def test_works_under_the_ground_at_night(bot, arena, commander, hill):
 @pytest.mark.alone
 def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp_path):
     """It is in a hole in the rock, at a height where there is much iron, and sees no ore. On each side there is
-    iron some blocks away, which shows itself only to who digs a level tunnel there."""
+    iron some blocks away, which shows itself only to who digs a level tunnel there. A torch gives light for 13 blocks,
+    and the tunnel is longer."""
     y = 16
     arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
           *(f"fill ~{x} {y} {z} ~{to_x} {y + 1} {to_z} iron_ore" for x, z, to_x, to_z in (
-              (9, 1, 9, 2), (9, -2, 9, -1), (-9, 1, -9, 2), (-9, -2, -9, -1),
-              (1, 9, 2, 9), (-2, 9, -1, 9), (1, -9, 2, -9), (-2, -9, -1, -9))), "time set midnight")
+              (17, 1, 17, 2), (17, -2, 17, -1), (-17, 1, -17, 2), (-17, -2, -17, -1),
+              (1, 17, 2, 17), (-2, 17, -1, 17), (1, -17, 2, -17), (-2, -17, -1, -17))), "time set midnight")
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, y=y, options=options)  # not before, or it would remember air where the stone is
     try:

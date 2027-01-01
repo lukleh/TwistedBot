@@ -38,7 +38,6 @@ const (
 	leastUses      = 48
 	leastTorches   = 8
 	deepRock       = 4  // below it is mostly deepslate
-	torchEvery     = 20 // steps; its light goes 13 blocks far
 	mostToCover    = 8  // blocks, from the open ground down to rock on all sides
 	underTheSea    = 20 // the bot digs up no higher: it does not see what is over it, and water or sand would come down
 )
@@ -369,20 +368,4 @@ func lookUnderGround(item string, more int) bot.Order {
 				miningLog.Msg("%s", failed.Detail)
 			}
 		}}
-}
-
-// lightLevel behind the bot, where it is dark: monsters come out of a long dark tunnel.
-func lightLevel(j *bot.Job, at, side geom.Cell) {
-	b := j.Bot
-	if _, ok := b.Inventory.Find("torch"); !ok || hasLight(b, at) || !isFree(b, at) {
-		return
-	}
-	for back, n := at, 0; n < torchEvery; n++ {
-		if back = back.Sub(side); isLight(b.Grid.At(back)) {
-			return
-		}
-	}
-	if failed := routine.Try(func() { place(j, "torch", at) }); failed != nil {
-		miningLog.Msg("no light here: %s", failed.Detail)
-	}
 }
