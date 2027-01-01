@@ -38,6 +38,7 @@ type landmark struct {
 	knownPlace
 	isOwn bool
 	seen  int // game time when the bot has noticed or used it last
+	noWay int // game time until which it leaves it out, because there was no way to it
 
 	store *store // of a chest
 }
@@ -147,7 +148,7 @@ func nearest(b *bot.Bot, kind string, is func(*landmark) bool) (best *landmark, 
 	return best, ticks, ok
 }
 
-// thingsOf the kind that are not too far.
+// thingsOf the kind that are not too far, and not those to which there was no way.
 func thingsOf(b *bot.Bot, kind string) (out []*landmark) {
 	places := placesOf(b)
 	for _, t := range places.all() {
@@ -155,11 +156,28 @@ func thingsOf(b *bot.Bot, kind string) (out []*landmark) {
 			t.Cell.Vec().Distance(b.Body.Position)*ticksWayHome > mostTicksHome {
 			continue
 		}
-		if places.see(b, t); places.things[t.knownPlace] == t {
+		if places.see(b, t); places.things[t.knownPlace] == t && !t.isLeftOut(b) {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// leaveOut a thing to which there is no way, for a day. Otherwise the bot goes there again for each thing that is in it.
+func (t *landmark) leaveOut(b *bot.Bot) {
+	t.noWay = b.GameTime + dayTicks
+	placesLog.Msg("no way to the %s at %v, I leave it out for a day", t.kind, t.Cell)
+}
+
+// isLeftOut until the day is over, or the bot can use it from where it is.
+func (t *landmark) isLeftOut(b *bot.Bot) bool {
+	if t.noWay <= b.GameTime {
+		return false
+	}
+	if _, ok := onBlock(t.Cell)(&b.Grid.View, b.Body.Eyes()); ok {
+		t.noWay = 0
+	}
+	return t.noWay > 0
 }
 
 // ticksToThing over the trails that the bot knows, or straight there with something for what is in the way.

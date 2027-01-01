@@ -137,6 +137,20 @@ func TestLadderBothWays(t *testing.T) {
 	wantsWay(t, g, here, top, false)
 }
 
+// Between two vines that touch only at a corner there is nothing to hold on to.
+func TestDoesNotGoFromVineToVineOverACorner(t *testing.T) {
+	g := ground(2, fill(1, 1, 0, 1, 9, 0, "vine[north=true]"), fill(2, 1, 1, 2, 9, 1, "vine[north=true]"))
+	space := path.NewSpace(&g.View)
+	if why := space.WhyNot(space.At(cell(1, 5, 0)), space.At(cell(2, 5, 1))); why != path.NothingToHold {
+		t.Errorf("over the corner: %v", why)
+	}
+	testworld.Fill(g, cell(2, 1, 0), cell(2, 9, 0), "vine[north=true]")
+	space = path.NewSpace(&g.View)
+	if !space.CanGo(space.At(cell(1, 5, 0)), space.At(cell(2, 5, 0))) || !space.CanGo(space.At(cell(2, 5, 0)), space.At(cell(2, 5, 1))) {
+		t.Error("not one after the other")
+	}
+}
+
 func TestCornersAreNotCut(t *testing.T) {
 	way := find(ground(2, fill(1, 1, 0, 1, 2, 0, "stone")), here, cell(1, 1, 1)).Way
 	if !slices.Equal(way, []geom.Cell{here, cell(0, 1, 1), cell(1, 1, 1)}) {

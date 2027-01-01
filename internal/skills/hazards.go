@@ -44,6 +44,7 @@ type hazards struct {
 	here         geom.Cell // the cell of the bot in the last tick, and where lava was beside it, a bit for each place
 	lava         uint8
 	isKnown      bool
+	comesFrom    []geom.Cell // the cells beside the bot into which lava came last
 	noWaterUntil int
 	noAirUntil   int
 }
@@ -75,15 +76,20 @@ func isBurning(b *bot.Bot) bool {
 // isLavaComing: it has just come beside the bot, which stands there. The next step of it is to the bot, in 30 ticks.
 // Lava that was there before does not matter, or digging beside a lake would never end.
 func (h *hazards) isLavaComing(b *bot.Bot) bool {
-	here, lava := b.Body.Position.Cell(), uint8(0)
+	here, lava, came := b.Body.Position.Cell(), uint8(0), []geom.Cell(nil)
 	for i, side := range sidesOfCell {
 		for up := range 2 {
-			if b.Grid.At(here.Add(side).Offset(0, up, 0)).IsLava {
-				lava |= 1 << (2*i + up)
+			if cell, place := here.Add(side).Offset(0, up, 0), uint8(1)<<(2*i+up); b.Grid.At(cell).IsLava {
+				if lava |= place; h.lava&place == 0 {
+					came = append(came, cell)
+				}
 			}
 		}
 	}
-	isNew := h.isKnown && h.here == here && lava&^h.lava != 0
+	isNew := h.isKnown && h.here == here && len(came) > 0
+	if isNew {
+		h.comesFrom = came
+	}
 	h.here, h.lava, h.isKnown = here, lava, true
 	return isNew
 }
@@ -227,10 +233,14 @@ func hitTheFire(j *bot.Job) bool {
 	return false
 }
 
-// leaveTheLava for the nearest cell that has none around.
+// leaveTheLava for the nearest cell that has none around. Under the ground it would only follow the bot and fill what it
+// has dug, so there a block goes where it comes in. So it is also when there is no way.
 func leaveTheLava(j *bot.Job) {
 	view, here := &j.Bot.Grid.View, standsOn(j.Bot)
 	if !here.found {
+		return
+	}
+	if isUnderGround(view, here.cell) && shutsLavaOut(j) {
 		return
 	}
 	var cells []geom.Cell
@@ -246,9 +256,35 @@ func leaveTheLava(j *bot.Job) {
 	}
 	result := Search(j, path.Query{Start: here.cell, Goals: cells})
 	if result.Outcome != path.Found {
+		if shutsLavaOut(j) {
+			return
+		}
 		routine.Fail(routine.NoPath, "lava comes and I have nowhere to go")
 	}
 	runAlong(j, result.Way, true, func() bool { return harmAt(view, j.Bot.Body.Box(), true) > 0 })
+}
+
+// lavaStuff does not burn.
+var lavaStuff = wallStuff([]string{"cobblestone", "cobbled_deepslate", "netherrack", "dirt"})
+
+// shutsLavaOut with a block in each cell beside the bot into which it has just come. False when it cannot.
+func shutsLavaOut(j *bot.Job) bool {
+	b := j.Bot
+	for _, cell := range hazardsOf(b).comesFrom {
+		if !b.Grid.At(cell).IsLava {
+			continue
+		}
+		item := itemFor(b, lavaStuff)
+		if item == "" {
+			return false
+		}
+		if failed := routine.Try(func() { place(j, item, cell) }); failed != nil {
+			hazardsLog.Msg("I do not shut the lava out at %v: %s", cell, failed.Detail)
+			return false
+		}
+		hazardsLog.Msg("I have shut the lava out at %v with %s", cell, item)
+	}
+	return true
 }
 
 func hasNear(view *grid.View, cell geom.Cell, is func(*blocks.State) bool) bool {
