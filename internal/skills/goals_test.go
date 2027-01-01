@@ -97,6 +97,7 @@ func (l *life) do(step plan.Step) {
 		l.craft(what, step.Count, false)
 	case step.Key == "build my home":
 		l.hasHome, l.isAtHome, l.lacksBed = true, true, l.count(itemsEnding("_bed")) == 0
+		l.bedFits = l.lacksBed
 		for _, item := range []string{"white_bed", plan.Table, "furnace", "oak_door"} {
 			delete(l.has, item)
 		}
@@ -610,7 +611,7 @@ func TestTakesTheWoolInSightFirst(t *testing.T) {
 func TestPutsItsBedInWhenItIsAtHome(t *testing.T) {
 	for isAtHome, want := range map[bool]string{true: "put my bed into my home", false: ""} {
 		l := newLife(t, settled)
-		l.hasHome, l.lacksBed, l.isAtHome = true, true, isAtHome
+		l.hasHome, l.lacksBed, l.bedFits, l.isAtHome = true, true, true, isAtHome
 		l.wants(nextOf(l.plan("bed")), want)
 		l.isInHome = true
 		if step, ok := l.ask(plan.Question{Goals: []string{"bed"}, Dark: 9000}).Next(); isAtHome != (ok && step.Inside) {

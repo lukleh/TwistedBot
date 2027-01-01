@@ -8,6 +8,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
@@ -21,6 +22,38 @@ const (
 	besideHatch = 2 // blocks around the hut, where it comes up
 	downBelow   = 3 // blocks that it has to go down on flat ground
 )
+
+// hutToDigDown is a hut at a place from which the bot can dig down, when there is one. Beside a house it cannot, and there a
+// hut takes the fewest blocks.
+func hutToDigDown(b *bot.Bot) design {
+	d, ground, bad := hutDesign, soilOf(b, &b.Grid.View, ""), housingOf(b).badGround
+	d.whyBad = func(view *grid.View, plan *blueprint) noDig {
+		cell, walls := plan.inside[0], map[geom.Cell]*blocks.State{}
+		if bad != nil && bad.Distance(cell) <= besideHatch {
+			return noDig{why: "it has looked there", at: *bad}
+		}
+		for _, part := range plan.parts {
+			if !view.At(part.cell).IsFull {
+				walls[part.cell] = part.of.state(part.facing, false)
+			}
+		}
+		return ground.in(view.With(walls)).whyNotDeeper(cell)
+	}
+	return d
+}
+
+// canWorkBelow is whether there is something to do under the ground, and a place near from which the bot can get there.
+func canWorkBelow(j *bot.Job) bool {
+	b := j.Bot
+	if amountOf(b, hutStuff) < blocksForHut || !hasWork(j, func(f *facts) {
+		f.hasLid, f.isShutIn, f.isInHome, f.isInMine = true, false, false, true
+	}) {
+		return false
+	}
+	what := hutToDigDown(b)
+	sites := findSites(j, what, 1)
+	return len(sites) > 0 && what.whyBad(&b.Grid.View, sites[0]).isAllowed()
+}
 
 // goesUnderGround when it is not there yet, from its closed hut. It returns whether the bot is there.
 func goesUnderGround(j *bot.Job) bool {

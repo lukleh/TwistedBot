@@ -52,7 +52,8 @@ type facts struct {
 	outside   map[string]bool // ores that it can take under the open sky
 	freeSlots int
 	hasHome   bool
-	lacksBed  bool // that home, and its place is free
+	lacksBed  bool // that home
+	bedFits   bool // its place there is free
 	toHome    int  // ticks
 	isAtHome  bool // near enough to make things there
 	isBurning bool // the furnace at home is in use
@@ -207,7 +208,7 @@ func addGoals(p *plan.Planner[facts]) {
 			return isReached
 		}
 		way := plan.Way{plan.Tool(beds...)}
-		if f.lacksBed && f.isAtHome { // from farther away it takes it along when it comes home anyway
+		if f.lacksBed && f.bedFits && f.isAtHome { // from farther away it takes it along when it comes home anyway
 			step := simpleStep("put my bed into my home", f.toHome+ticksForPart, putBedIn)
 			step.Inside = f.isInHome
 			way = append(way, step)
@@ -708,6 +709,7 @@ func factsOf(b *bot.Bot) facts {
 		distance := home.Entrance.Vec().Distance(b.Body.Position)
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning, f.lacksBed = isInUse(b, home.furnace()), !hasBedIn(b, home)
+		f.bedFits = f.lacksBed && hasPlaceForBed(b, home)
 		if f.isAtHome {
 			f.field, f.trees = growingNear(b, home), treesNear(b, home)
 		}

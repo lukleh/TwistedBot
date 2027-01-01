@@ -258,6 +258,25 @@ func hasBedIn(b *bot.Bot, h home) bool {
 	return t != nil && t.kind == aBed
 }
 
+// hasPlaceForBed is whether the bot can put one into its home. From far away it takes the place for free.
+func hasPlaceForBed(b *bot.Bot, h home) bool {
+	replaces, rules := replaceableBlocks(b), (*buildingRules)(nil)
+	for _, cell := range []geom.Cell{h.bed(), h.bed().Add(h.Inwards)} {
+		state := b.Grid.At(cell)
+		if !state.IsKnown() || replaces.isFor(state, "") {
+			continue
+		}
+		if rules == nil {
+			repair := rulesFor(b).forRepair()
+			rules = &repair
+		}
+		if _, ok := rules.wants(state); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // putBedIn the place that is free for it in its home.
 func putBedIn(j *bot.Job) {
 	b := j.Bot

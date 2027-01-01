@@ -214,9 +214,10 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
       down through the floor of its hut (`internal/skills/cellar.go`), and takes the hut along in the morning. It looks
-      beside it what is below, and stays in the hut where it would not get out again, such as under sand. From a room
-      with its bed or from its house it does not do that yet. With a pickaxe and blocks for a hut it therefore spends the
-      night outside of a house without a bed; else it is in the house, safe but with less to do
+      beside it what is below, and stays in the hut where it would not get out again, such as under sand. It
+      takes a place for the hut from which it can dig down, not one beside its house. From a room with its bed or from its
+      house it does not dig. When its house has no bed it goes out for that, also in the dark, when there is nothing left to
+      do inside and it has the blocks for a hut. Without them it is in the house, safe but with less to do
 - [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches

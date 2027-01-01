@@ -18,6 +18,7 @@ const (
 	mostSiteCells = 300 // that the bot can get to and compares
 	mostSiteWay   = 10  // blocks to a site
 	mostSettled   = 60  // sites that it thinks through to the last block
+	costOfBadSite = 100 // blocks to place, more than any site costs: who cannot work there waits for the whole night
 )
 
 // design is a building with its first cell here, that goes this way from there.
@@ -25,6 +26,9 @@ type design struct {
 	make      func(cell, way geom.Cell) *blueprint
 	turns     bool    // whether it is another one for each side of the world
 	costOfWay float64 // to walk a block, in blocks to place
+
+	// whyBad is what makes the site worth less than any other one. Nil when nothing does.
+	whyBad func(view *grid.View, plan *blueprint) noDig
 }
 
 var (
@@ -126,7 +130,11 @@ func (d design) sites(ctx context.Context, view *grid.View, rules buildingRules,
 		for _, way := range ways {
 			plan := d.make(place.Cell, way)
 			if count, ok := plan.fits(view, rules); ok {
-				found = append(found, candidate{plan, float64(count) + distance*d.costOfWay})
+				cost := float64(count) + distance*d.costOfWay
+				if d.whyBad != nil && !d.whyBad(view, plan).isAllowed() {
+					cost += costOfBadSite
+				}
+				found = append(found, candidate{plan, cost})
 			}
 		}
 	}
