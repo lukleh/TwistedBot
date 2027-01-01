@@ -2487,6 +2487,8 @@ def test_looks_only_for_food_when_it_cannot_heal(bot, arena, commander, morning)
     try:
         wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
         arena(f"effect clear {BOT} hunger", f"give {BOT} spider_eye 5", f"damage {BOT} 12 minecraft:generic")
+        wait_until(lambda: arena.health() == 8, 10, "it is hurt")
+        time.sleep(0.5)  # until it knows that
         commander.say("live")
         bot.wait_for("I look for get more meat", 20)
         time.sleep(8)
@@ -2627,8 +2629,8 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
         bot.wait_for("start: live on my own")
-        for _ in range(2):
-            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~9")
+        for z in (9, -9):  # not where the first diamond lies
+            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~{z}")
             time.sleep(1)
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
