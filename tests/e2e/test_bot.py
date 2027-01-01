@@ -822,6 +822,38 @@ def test_shoots_an_archer_that_it_cannot_reach(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_takes_cover_from_an_archer_that_it_cannot_reach(bot, arena, commander, night):
+    """It has only a sword. Once it took one step to the archer and one back in turns, and lost all its health."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~9 {FLOOR} 0 ~9 {FLOOR + 3} 0 stone",
+          f"fill ~-5 {FLOOR} -4 ~-5 {FLOOR + 3} 4 stone",
+          f"summon skeleton ~9.5 {FLOOR + 4} 0.5 {{PersistenceRequired:1b,Tags:[mob],"
+          'equipment:{mainhand:{id:"bow",count:1}},attributes:[{id:"movement_speed",base:0.0}]}')
+    least = lowest_health(arena, 20)
+    print(f"lowest health {least}, now at {arena.position()}")
+    assert least >= 12 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_goes_on_when_a_mob_does_not_come(bot, arena, commander, night):
+    """It stands 5.5 blocks away. Once the bot waited for it with its sword in the hand, for ever."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword")
+    arena(f"summon zombie ~6 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Tags:[mob]}}")
+    wait_until(lambda: bot.count("defend myself"), 5, "it has seen the mob")
+    go(arena, commander, -12, FLOOR, 0)
+    assert mobs_of(arena) == 1
+
+
+@pytest.mark.alone
+def test_hits_a_spider_under_a_roof_first(bot, arena, commander):
+    """It is noon, but dark there. Once a spider was harmless for the bot until it had bitten."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~-12 {FLOOR + 3} -12 ~18 {FLOOR + 3} 12 stone")
+    summon(arena, "spider", 9.5, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 25, "the spider is dead")
+    print(f"health {arena.health()}")
+    assert arena.health() >= 18 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
 def test_does_not_shoot_through_the_commander(bot, arena, commander, night):
     """They stand in the line to a mob, in a tunnel with a step in the way. When they are gone it shoots."""
     give_a_bow(arena)

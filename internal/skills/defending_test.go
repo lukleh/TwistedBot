@@ -849,6 +849,34 @@ func TestLeavesOneThatItCannotGetTo(t *testing.T) {
 	}
 }
 
+// Two zombies stood 9 blocks from the bot and came no nearer. It was at the end of a tunnel with 20 health and waited for them
+// for three hours. It waited in the same way with a sword, for one that stood in front of it. Who does not come is no danger
+// until it does, and who is right beside the bot always is.
+func TestDoesNotWaitForWhoDoesNotCome(t *testing.T) {
+	for _, item := range []string{"oak_log", "iron_sword"} {
+		f := newField(t)
+		f.boxedIn()
+		f.has(bot.FirstRowSlot, item)
+		e := f.mob(20, "zombie", 6.2, 0.5)
+		for tick := range 120 {
+			f.run(1)
+			f.put(e, geom.Vec{X: 6.2 + 0.03*float64(tick%3), Y: 1, Z: 0.5}) // it is stuck and presses on
+			if isBusy := f.isBusy(); tick < 30 && !isBusy || tick > 60 && isBusy {
+				t.Fatalf("%s: after %d ticks it is in a fight: %v", item, tick, isBusy)
+			}
+		}
+		if f.put(e, geom.Vec{X: 5.4, Y: 1, Z: 0.5}); !f.isBusy() {
+			t.Error(item, "it comes, and the bot does not care")
+		}
+		f.Body.Position = e.Position().Offset(-1.5, 0, 0)
+		for range 60 {
+			if f.run(1); !f.isBusy() && f.Body.Position.Distance(e.Position()) < 2 {
+				t.Fatal(item, "it is right beside the bot, which does not care")
+			}
+		}
+	}
+}
+
 // In a log of a night a creeper was behind the bot for 27 ticks, as near as 0.7 blocks, and the bot ran on without a blow. Its
 // feet go on while it hits. It does not stop for that, and hits a second one too that is not the nearest.
 func TestHitsWhoIsBesideItsWay(t *testing.T) {

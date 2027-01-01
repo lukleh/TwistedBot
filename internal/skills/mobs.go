@@ -27,6 +27,8 @@ const (
 	afraidTicks      = 100 // of who has hit the bot
 	remembersTicks   = 60  // so long the bot knows that a danger is still there, when something hides it
 	goneFromThere    = 2   // blocks: then there may be a way to it
+	stuckTicks       = 40  // who stands for so long does not come. In the logs of a night 313 zombies stood for 10 ticks, and 2 came after 40
+	staysWithin      = 0.5 // blocks: one that is stuck moves a little
 	angryTicks       = 200 // so long a mob goes for the bot that has hit it
 	hitFrom          = 16  // blocks: who has hit the bot is a danger at least from there
 	shotFrom         = 24  // the same for who shoots
@@ -145,6 +147,8 @@ type acquaintance struct {
 	drawsSince         int      // tick; the bow
 	stillSince         int      // tick
 	goes               geom.Vec // blocks in a tick, as it has gone last
+	stays              geom.Vec // where it was at staysSince, and near which it has been since then
+	staysSince         int      // tick
 	seenUntil          int      // as a danger, and a little longer
 	swelling           int      // ticks that a creeper has swollen, as far as the bot has seen it
 }
@@ -196,6 +200,14 @@ func (a *acquaintance) putOutOfReach(b *bot.Bot, e *bot.Entity) {
 // isOutOfReach is whether the bot has found no way to it, and it has not gone somewhere else since.
 func (a *acquaintance) isOutOfReach(b *bot.Bot, e *bot.Entity) bool {
 	return a.outOfReachUntil > b.Ticks && a.outOfReachAt.Distance(e.Position()) < goneFromThere
+}
+
+// staysFor so many ticks it has been at the same place, as far as the bot has watched it in a fight.
+func (a *acquaintance) staysFor(b *bot.Bot, at geom.Vec) int {
+	if a.staysSince == 0 || a.stays.Distance(at) > staysWithin {
+		return 0
+	}
+	return b.Ticks - a.staysSince
 }
 
 // watchDangers keeps up what the bot remembers.
@@ -321,6 +333,9 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, false, "the bot has shut the door on it"
 	}
 	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
+	if distance > kind.fromAfar && !hasHit && known.staysFor(b, at) > stuckTicks {
+		return f, false, "it stays where it is and does not come"
+	}
 	isThere := func() bool { // or was right now, and has only gone behind something
 		f.isSeen = sees(&b.Grid.View, eyes, at, kind)
 		return f.isSeen || known.seenUntil > b.Ticks

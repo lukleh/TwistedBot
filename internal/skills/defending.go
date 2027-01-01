@@ -221,6 +221,9 @@ func (c *combat) watch(f foe) *acquaintance {
 		}
 		known.at, known.stillSince = at, tick
 	}
+	if known.staysFor(c.j.Bot, at) == 0 {
+		known.stays, known.staysSince = at, tick
+	}
 	if f.kind.explodes && isSwelling(f.Entity) {
 		if known.swelling == 0 {
 			known.staysWithCommander = f.distance > swellFrom+0.5 // it is not the bot that it swells at
@@ -653,7 +656,7 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 			isSwell: f.kind.explodes && isSwelling(f.Entity)}
 		if f.kind.shoots && f.distance < keepsOff && sees(o.view, b.Body.Eyes(), g.at, g.kind) {
 			g.pace = -goesBack
-		} else if b.Ticks-known.stillSince > waitsTicks { // not every one comes
+		} else if known.staysFor(b, g.at) > waitsTicks { // not every one comes
 			g.pace = 0
 		}
 		sprints = sprints || g.isSwell || f.kind.shoots && f.distance > beginsToStep
