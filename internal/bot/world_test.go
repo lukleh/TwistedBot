@@ -470,8 +470,8 @@ func TestDisconnected(t *testing.T) {
 // What the bot knows about the world is wrong then, so it has to connect again.
 func TestBugInAnUpdate(t *testing.T) {
 	s := withServer(t)
-	s.apply(protocol.ContainerSetSlot{Slot: 1000})
-	if !reflect.DeepEqual(s.failed, []string{"protocol.ContainerSetSlot"}) {
+	s.apply(protocol.LevelChunk{}) // without the blocks, which cannot come from the server
+	if !reflect.DeepEqual(s.failed, []string{"protocol.LevelChunk"}) {
 		t.Error(s.failed)
 	}
 }

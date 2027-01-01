@@ -228,6 +228,7 @@ func readIDs(r *reader) (out IDs) {
 type Tool struct {
 	Rules []ToolRule
 	Speed float64 // with other blocks
+	Wear  int     // of its durability for each block
 }
 
 type ToolRule struct {
@@ -241,8 +242,7 @@ func (i Item) Tool() (Tool, bool) { return get(i, "tool", readTool) }
 func readTool(r *reader) Tool {
 	out := Tool{Rules: wire.List(r.Reader, func() ToolRule {
 		return ToolRule{readIDs(r), wire.Optional(r.Reader, r.float), wire.Optional(r.Reader, r.Bool)}
-	}), Speed: r.float()}
-	varInt(r)  // damage for a block
+	}), Speed: r.float(), Wear: r.VarInt()}
 	boolean(r) // breaks blocks in the creative mode
 	return out
 }
@@ -378,14 +378,13 @@ var (
 	properties = list(all(text, text, optional(text)))
 	profile    = all(either(all(uuid, text, properties), all(optional(text), optional(uuid), properties)),
 		optional(text), optional(text), optional(text), optional(boolean))
-	kinetic       = optional(all(varInt, float32s, float32s))
 	explosion     = all(varInt, list(int32s), list(int32s), boolean, boolean)
 	trimMaterial  = holder(all(text, nbt))
 	painting      = holder(all(varInt, varInt, text, optional(nbt), optional(nbt)))
 	sign          = all(nbt, nbt, nbt, nbt, optional(all(nbt, nbt, nbt, nbt)), varInt, boolean)
 	numberOrName  = either(int32s, text)
 	floatOrName   = either(float32s, text)
-	enchantments  = list(all(varInt, varInt))
+	enchantments  = drop(readEnchantments)
 	blockPatterns = list(all(optional(idSet),
 		optional(list(all(text, either(text, all(optional(text), optional(text)))))),
 		optional(nbt), list(skipComponent), list(all(either(varInt, varInt), nbt))))
@@ -396,7 +395,7 @@ func componentReaders() map[string]skip {
 	readers := map[string]skip{
 		"custom_data":                nbt,
 		"unbreakable":                nothing,
-		"use_effects":                all(boolean, boolean, float32s),
+		"use_effects":                drop(readUsing),
 		"custom_name":                nbt,
 		"minimum_attack_charge":      float32s,
 		"item_name":                  nbt,
@@ -414,80 +413,79 @@ func componentReaders() map[string]skip {
 		"food":                       drop(readFood),
 		"consumable":                 drop(readConsumable),
 		"use_remainder":              template,
-		"use_cooldown":               all(float32s, optional(text)),
+		"use_cooldown":               drop(readUseCooldown),
 		"damage_resistant":           idSet,
 		"tool":                       drop(readTool),
-		"weapon":                     all(varInt, float32s),
-		"attack_range":               all(float32s, float32s, float32s, float32s, float32s, float32s),
-		"equippable": all(varInt, optional(sound), optional(text), optional(text), optional(idSet), boolean, boolean,
-			boolean, boolean, boolean, optional(sound)),
-		"repairable":       idSet,
-		"glider":           nothing,
-		"tooltip_style":    text,
-		"death_protection": list(consumeEffect),
-		"blocks_attacks": all(float32s, float32s, list(all(float32s, optional(idSet), float32s, float32s)), float32s,
-			float32s, float32s, optional(idSet), optional(sound), optional(sound)),
-		"piercing_weapon": all(boolean, boolean, optional(sound), optional(sound)),
-		"kinetic_weapon": all(varInt, varInt, kinetic, kinetic, kinetic, float32s, float32s, optional(sound),
-			optional(sound)),
-		"attack_animation":        all(varInt, varInt),
-		"interact_animation":      all(varInt, varInt),
-		"dispense_behavior":       nbt,
-		"stored_enchantments":     enchantments,
-		"dyed_color":              int32s,
-		"map_decorations":         nbt,
-		"charged_projectiles":     list(template),
-		"bundle_contents":         list(template),
-		"potion_contents":         all(optional(varInt), optional(int32s), list(effect), optional(text)),
-		"potion_duration_scale":   float32s,
-		"suspicious_stew_effects": list(all(varInt, varInt)),
-		"writable_book_content":   list(all(text, optional(text))),
-		"written_book_content": all(text, optional(text), text, varInt, list(all(nbt, optional(nbt))),
-			boolean),
-		"trim":                     all(trimMaterial, holder(all(text, nbt, boolean))),
-		"debug_stick_state":        nbt,
-		"entity_data":              all(varInt, nbt),
-		"bucket_entity_data":       nbt,
-		"block_entity_data":        all(varInt, nbt),
-		"instrument":               holder(all(sound, float32s, float32s, varInt, nbt)),
-		"provides_trim_material":   trimMaterial,
-		"jukebox_playable":         holder(all(sound, nbt, float32s, varInt)),
-		"provides_banner_patterns": idSet,
-		"recipes":                  nbt,
-		"lodestone_tracker":        all(optional(all(text, position)), boolean),
-		"firework_explosion":       explosion,
-		"fireworks":                all(varInt, list(explosion)),
-		"profile":                  profile,
-		"note_block_sound":         text,
-		"banner_patterns":          list(all(holder(all(text, text)), varInt)),
-		"pot_decorations":          all(optional(template), optional(template), optional(template), optional(template)),
-		"container":                list(optional(template)),
-		"block_state":              list(all(text, text)),
-		"bees":                     list(all(varInt, nbt, varInt, varInt)),
-		"sulfur_cube_content":      template,
-		"lock":                     nbt,
-		"container_loot":           nbt,
-		"break_sound":              sound,
-		"compostable":              numberOrName,
-		"cooking_fuel":             all(numberOrName, floatOrName),
-		"brewing_fuel":             all(numberOrName, floatOrName),
-		"mob_visibility":           all(idSet, float32s),
-		"painting/variant":         painting,
-		"sign_text_front":          sign,
-		"sign_text_back":           sign,
-		"waxed":                    nothing,
+		"weapon":                     drop(readWeapon),
+		"attack_range":               drop(readAttackRange),
+		"equippable":                 drop(readWearable),
+		"repairable":                 idSet,
+		"glider":                     nothing,
+		"tooltip_style":              text,
+		"death_protection":           list(consumeEffect),
+		"blocks_attacks":             drop(readBlocking),
+		"piercing_weapon":            drop(readPiercing),
+		"kinetic_weapon":             drop(readCharging),
+		"attack_animation":           all(varInt, varInt),
+		"interact_animation":         all(varInt, varInt),
+		"dispense_behavior":          nbt,
+		"stored_enchantments":        enchantments,
+		"dyed_color":                 int32s,
+		"map_decorations":            nbt,
+		"charged_projectiles":        list(template),
+		"bundle_contents":            list(template),
+		"potion_contents":            drop(readPotion),
+		"potion_duration_scale":      float32s,
+		"suspicious_stew_effects":    drop(readStewEffects),
+		"writable_book_content":      list(all(text, optional(text))),
+		"written_book_content":       drop(readBook),
+		"trim":                       all(trimMaterial, holder(all(text, nbt, boolean))),
+		"debug_stick_state":          nbt,
+		"entity_data":                drop(readKeptEntity),
+		"bucket_entity_data":         nbt,
+		"block_entity_data":          drop(readKeptBlock),
+		"instrument":                 holder(all(sound, float32s, float32s, varInt, nbt)),
+		"provides_trim_material":     trimMaterial,
+		"jukebox_playable":           holder(all(sound, nbt, float32s, varInt)),
+		"provides_banner_patterns":   idSet,
+		"recipes":                    nbt,
+		"lodestone_tracker":          all(optional(all(text, position)), boolean),
+		"firework_explosion":         explosion,
+		"fireworks":                  all(varInt, list(explosion)),
+		"profile":                    profile,
+		"note_block_sound":           text,
+		"banner_patterns":            list(all(holder(all(text, text)), varInt)),
+		"pot_decorations":            all(optional(template), optional(template), optional(template), optional(template)),
+		"container":                  list(optional(template)),
+		"block_state":                list(all(text, text)),
+		"bees":                       drop(readBees),
+		"sulfur_cube_content":        template,
+		"lock":                       nbt,
+		"container_loot":             nbt,
+		"break_sound":                sound,
+		"compostable":                numberOrName,
+		"cooking_fuel":               all(numberOrName, floatOrName),
+		"brewing_fuel":               all(numberOrName, floatOrName),
+		"mob_visibility":             drop(readHiding),
+		"painting/variant":           painting,
+		"sign_text_front":            sign,
+		"sign_text_back":             sign,
+		"waxed":                      nothing,
 	}
-	for name := range strings.FieldsSeq(`max_stack_size max_damage damage damage_type rarity repair_cost enchantable
-		additional_trade_cost block_transformer villager_food dye map_id map_post_processing ominous_bottle_amplifier
-		base_color villager/variant wolf/variant wolf/sound_variant wolf/collar fox/variant salmon/size parrot/variant
-		tropical_fish/pattern tropical_fish/base_color tropical_fish/pattern_color mooshroom/variant rabbit/variant
-		pig/variant pig/sound_variant cow/variant cow/sound_variant chicken/variant chicken/sound_variant
-		zombie_nautilus/variant frog/variant horse/variant llama/variant axolotl/variant cat/variant cat/sound_variant
-		cat/collar sheep/color shulker/color provides_pottery_pattern cushion/color`) {
-		readers[name] = varInt // one number
+	for _, name := range numberComponents {
+		readers[name] = varInt
 	}
 	return readers
 }
+
+// numberComponents are only one number.
+var numberComponents = strings.Fields(`max_stack_size max_damage damage damage_type rarity repair_cost enchantable
+	additional_trade_cost block_transformer villager_food dye map_id map_post_processing ominous_bottle_amplifier
+	base_color villager/variant wolf/variant wolf/sound_variant wolf/collar fox/variant salmon/size parrot/variant
+	tropical_fish/pattern tropical_fish/base_color tropical_fish/pattern_color mooshroom/variant rabbit/variant
+	pig/variant pig/sound_variant cow/variant cow/sound_variant chicken/variant chicken/sound_variant
+	zombie_nautilus/variant frog/variant horse/variant llama/variant axolotl/variant cat/variant cat/sound_variant
+	cat/collar sheep/color shulker/color provides_pottery_pattern cushion/color`)
 
 var components []skip // by the number on the wire
 
