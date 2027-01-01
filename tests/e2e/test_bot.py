@@ -2344,6 +2344,38 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
 
 
+@pytest.mark.alone
+@pytest.mark.parametrize("armor", [None, "iron"])
+def test_hides_sooner_in_a_dark_cave(bot, arena, commander, morning, armor):
+    """With 12 health it goes on by day or in iron, but not where monsters appear. Hungry it eats first."""
+    arena(f"fill ~-8 {FLOOR} ~-8 ~8 {FLOOR + 6} ~8 stone", f"fill ~-4 {FLOOR} ~-4 ~4 {FLOOR + 2} ~4 air",
+          f"fill ~5 {FLOOR} ~ ~8 {FLOOR + 1} ~ air",  # the way out, or it would dig one
+          f"clear {BOT}", f"item replace entity {BOT} inventory.5 with dirt 20",
+          f"item replace entity {BOT} inventory.6 with cooked_beef 5", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true")
+    try:
+        if armor:
+            for slot, piece in (("head", "helmet"), ("chest", "chestplate"), ("legs", "leggings"), ("feet", "boots")):
+                arena(f"item replace entity {BOT} armor.{slot} with {armor}_{piece}")
+        else:
+            arena("difficulty easy", f"effect give {BOT} hunger 60 100 true")
+            wait_until(lambda: food_of(arena) < 18, what="it is hungry")
+            arena(f"effect clear {BOT} hunger")
+        arena(f"damage {BOT} 8 minecraft:generic")
+        commander.say("live")
+        bot.wait_for("start: live on my own")
+        if armor:
+            time.sleep(8)
+            assert "I hide until I am well" not in bot.log
+            return
+        wait_until(lambda: "I hide until I am well" in bot.log, 10, "it hides")
+        bot.wait_for("I go on, health", 90)
+        assert arena.health() >= 15 and bot.log.count("I hide until I am well") == 1
+        assert "eat cooked_beef" in bot.log
+    finally:
+        arena("difficulty peaceful", f"fill ~-8 {FLOOR} ~-8 ~8 {FLOOR + 6} ~8 air")
+
+
 def is_closed_in(arena):
     """On all sides and above."""
     x, y, z = arena.cell()
