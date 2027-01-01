@@ -265,6 +265,29 @@ def test_gets_out_of_the_water_under_a_vine(bot, arena, commander):
     assert "stuck" not in bot.log
 
 
+def test_goes_up_before_it_goes_over_to_another_vine(bot, arena, commander):
+    """The second one begins higher, with air below it. It fell between them, again and again."""
+    y = FLOOR
+    arena(f"fill ~1 {y} 3 ~1 {y + 7} 4 stone", f"fill ~0 {y + 7} 5 ~0 {y + 7} 9 stone",
+          f"fill ~0 {y} 3 ~0 {y + 5} 3 vine[east=true]", f"fill ~0 {y + 4} 4 ~0 {y + 7} 4 vine[east=true]")
+    arena.sign(0, y + 8, 8, "waypoint", BASE)
+    show(arena, bot, 0, y + 8, 8)
+    go(arena, commander, 0, y + 8, 8)
+    assert "stuck" not in bot.log
+
+
+def test_does_not_go_to_a_vine_that_hangs_higher(bot, arena, commander):
+    """The second one begins where the first one ends. The stairs are farther, but there it does not fall down."""
+    y = FLOOR
+    arena(f"fill ~1 {y} 3 ~1 {y + 7} 4 stone", f"fill ~-9 {y + 7} 5 ~0 {y + 7} 9 stone",
+          f"fill ~0 {y} 3 ~0 {y + 3} 3 vine[east=true]", f"fill ~0 {y + 4} 4 ~0 {y + 7} 4 vine[east=true]",
+          *(f"fill ~-9 {y} {n - 3} ~-8 {y + n} {n - 3} stone" for n in range(8)))
+    arena.sign(0, y + 8, 8, "waypoint", BASE)
+    show(arena, bot, 0, y + 8, 8)
+    go(arena, commander, 0, y + 8, 8)
+    assert "stuck" not in bot.log
+
+
 def test_go_over_a_lantern(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-1 {y} 1 ~1 {y + 4} 10 stone", f"fill ~0 {y} 1 ~0 {y + 4} 9 air", f"setblock ~0 {y} 5 lantern")

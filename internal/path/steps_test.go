@@ -44,10 +44,14 @@ func bit(value int, conditions ...bool) (out int) {
 	return out
 }
 
-// losesItsHold is the other one: from one vine or ladder to another over a corner, with no floor in either.
+// losesItsHold is the other one: from one vine or ladder to another over a corner, with no floor in either. Or to one that
+// hangs a block higher and to the side: above its own it falls before it is over there, see
+// TestGetsFromWhatItHoldsToWhatHangsHigher, which tries them all, and test_goes_up_before_it_goes_over_to_another_vine.
 func losesItsHold(space *path.Space, from, to geom.Cell) bool {
 	hangs := func(p *path.Place) bool { return p.CanHold && !p.CanStand && !p.Block.IsWater }
-	return from.X != to.X && from.Z != to.Z && hangs(space.At(from)) && hangs(space.At(to))
+	a, b := space.At(from), space.At(to)
+	isHigher := to.Y > from.Y && (from.X != to.X || from.Z != to.Z) && a.CanHold && !a.CanStand && hangs(b)
+	return isHigher || from.X != to.X && from.Z != to.Z && hangs(a) && hangs(b)
 }
 
 // fallsIntoADoor: the Python bot took such a step, and could not open the door from there.
