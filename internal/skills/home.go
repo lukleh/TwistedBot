@@ -28,6 +28,7 @@ const (
 	homeName        = "home"
 	repairKey       = "repair my home"
 	mostRepairs     = 3 // in vain, before it builds a new one
+	spareTicks      = 600
 )
 
 // homeOf the bot when it is whole, in this dimension and not too far to live there.
@@ -214,6 +215,17 @@ func (h *housing) forgetUnfinished() {
 
 func (h *building) isTooFar(b *bot.Bot, most float64) bool {
 	return h.plan.inside[0].Vec().Distance(b.Body.Position) > most
+}
+
+// isInTimeToRepair is whether what is missing would be there before the evening, with some time for what comes between. A
+// few blocks take seconds, and then the bot has its bed again for this night.
+func isInTimeToRepair(b *bot.Bot, repair plan.Way) bool {
+	now, ok := timeOfDay(b)
+	if !ok || isEvening(b) || len(repair) == 0 {
+		return false
+	}
+	step := repair[len(repair)-1].(plan.Step)
+	return now >= lightTicks || now+step.Ticks+spareTicks < duskTicks
 }
 
 // isTooLateToBuild is whether the home would not be ready before the night.
