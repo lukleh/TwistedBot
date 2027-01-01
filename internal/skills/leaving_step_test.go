@@ -214,24 +214,25 @@ func TestPicksUpWhatItHasDugBeforeItLeaves(t *testing.T) {
 	}
 }
 
-// Its table stood there, and it had to make another one.
+// Its table stood there, and it had to make another one. Now it stays where it was used, and comes along when the bot goes away
+// for its next step.
 func TestTakesItsTableWithItAfterAnAlarm(t *testing.T) {
 	t.Parallel()
 	y := onLot(t, testworld.New(2, "stone"), geom.Cell{Y: 1}, map[string]int{plan.Table: 1, "iron_axe": 1})
 	Living(y.Bot)
 	y.Apply(protocol.SetTime{GameTime: 1000})
-	fights, ended := 0, 0
+	fights, ended, stood := 0, 0, 0
 	wins(y.Bot, func() bool { return fights == 0 && y.placed(plan.Table) > 0 }, func() {
 		fights++
 		y.Body.Position = y.Body.Position.Offset(-12, 0, 0)
 	})
 	livingOf(y.Bot).planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
 	livingOf(y.Bot).planner.Goal("sword", func(facts) []plan.Way {
-		if ended > 0 {
-			return isReached
+		if stood > 0 {
+			return []plan.Way{{simpleStep("go away", 10, func(j *bot.Job) { ended++; j.Wait(1000) })}}
 		}
-		return []plan.Way{{simpleStep("craft", 10, func(j *bot.Job) {
-			defer func() { ended++ }()
+		return []plan.Way{{simpleStep("craft ", 10, func(j *bot.Job) {
+			defer func() { stood = y.placed(plan.Table) }()
 			craftAtTable("stone_sword", 1).Run(j)
 		})}}
 	})
@@ -241,7 +242,69 @@ func TestTakesItsTableWithItAfterAnAlarm(t *testing.T) {
 			break
 		}
 	}
-	if fights != 1 || ended != 1 || y.held(plan.Table) != 1 || y.placed(plan.Table) != 0 {
-		t.Errorf("%d fights, ended %d, has %d, %d stand there", fights, ended, y.held(plan.Table), y.placed(plan.Table))
+	if fights != 1 || ended != 1 || stood != 1 || y.held(plan.Table) != 1 || y.placed(plan.Table) != 0 {
+		t.Errorf("%d fights, ended %d, %d stood there after it, has %d, %d stand there", fights, ended, stood, y.held(plan.Table), y.placed(plan.Table))
+	}
+}
+
+// The alarm comes while it is in a doorway. It shuts the door behind it before it plans anew.
+func TestShutsItsDoorBeforeItLeavesAStep(t *testing.T) {
+	t.Parallel()
+	world, at := testworld.New(2, "stone"), cellAt(0, 1, 0)
+	fill(world, -20, 1, 0, 20, 4, 0, "stone")
+	putDoor(world, at, "south")
+	g := start(t, world, at.Offset(0, 0, -3))
+	Living(g.Bot)
+	g.Apply(protocol.SetTime{GameTime: 1000})
+	fights, begun, isShut := 0, 0, false
+	wins(g.Bot, func() bool { return fights == 0 && !g.Grid.At(at).IsClosedDoor }, func() { fights++ })
+	livingOf(g.Bot).planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+	livingOf(g.Bot).planner.Goal("far", func(facts) []plan.Way {
+		return []plan.Way{{simpleStep("go far", 10, func(j *bot.Job) {
+			if begun++; begun == 2 {
+				isShut = g.Grid.At(at).IsClosedDoor
+				j.Wait(1000)
+			}
+			(&Trip{Goals: []geom.Cell{at.Offset(0, 0, 12)}, CanLeave: true}).Go(j)
+		})}}
+	})
+	g.Obey("live")
+	for range 400 {
+		if g.tick(); begun == 2 {
+			break
+		}
+	}
+	if fights != 1 || begun != 2 || !isShut || g.Body.Position.Z > 5 {
+		t.Errorf("%d fights, begun %d times, the door is shut: %v, at %v", fights, begun, isShut, g.Body.Position)
+	}
+}
+
+// It runs down its steps without a stop, and an alarm on them does not wait for the lower end.
+func TestLeavesItsStepWhileItRunsDown(t *testing.T) {
+	t.Parallel()
+	q, top, bottom := stepsWithRoom(t, 16, 5)
+	q.Body.Position = middle(top)
+	Living(q.Bot)
+	q.Apply(protocol.SetTime{GameTime: 1000})
+	fights, begun, left := 0, 0, 0.0
+	wins(q.Bot, func() bool { return fights == 0 && q.Body.Position.Y < float64(top.Y-3) }, func() { fights++ })
+	livingOf(q.Bot).planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+	livingOf(q.Bot).planner.Goal("down", func(facts) []plan.Way {
+		return []plan.Way{{simpleStep("go down", 10, func(j *bot.Job) {
+			if begun++; begun == 2 {
+				left = q.Body.Position.Y
+				j.Wait(1000)
+			}
+			(&Trip{Goals: []geom.Cell{bottom}, CanLeave: true}).Go(j)
+		})}}
+	})
+	q.Obey("live")
+	for range 400 {
+		if q.tick(); begun == 2 {
+			break
+		}
+	}
+	if fights != 1 || begun != 2 || left < float64(top.Y-9) {
+		t.Errorf("%d fights, begun %d times, left it at %.1f, from %d to %d", fights, begun, left, top.Y, bottom.Y)
 	}
 }

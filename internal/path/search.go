@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/logbook"
@@ -15,6 +16,7 @@ import (
 // The costs are in blocks of level ground.
 const (
 	CostClimb    = 0.5 // more, for going up
+	CostWalkUp   = 0.1 // the same over stairs, without a jump
 	CostFall     = 0.3
 	CostWater    = 4  // rather this many blocks more on land than one in the water, where it is slow and has mobs under it
 	CostFarmland = 20 // rather this many blocks around than to fall on a field
@@ -451,27 +453,49 @@ func (s *search) price(space *Space, from, to *Place) float64 {
 		q.Return == ByEachStep && !space.CanGo(to, from) {
 		return math.Inf(1)
 	}
-	price := 0.0
-	if from.Cell.X != to.Cell.X && from.Cell.Z != to.Cell.Z {
-		price = costDiagonal
-	} else if from.Cell.X != to.Cell.X || from.Cell.Z != to.Cell.Z {
-		price = 1
-	}
-	if to.Cell.Y > from.Cell.Y {
-		price += CostClimb
-	} else if to.Cell.Y < from.Cell.Y {
-		price += CostFall
-	}
-	if to.Block.IsWater {
-		price += CostWater
-	}
-	if SpoilsFarmland(from, to) {
-		price += CostFarmland
-	}
+	price := space.Cost(from, to)
 	if q.Price != nil {
 		price += q.Price(from, to)
 	}
 	return price
+}
+
+// Cost of a step that the bot can take, without what the query adds.
+func (s *Space) Cost(from, to *Place) (cost float64) {
+	if from.Cell.X != to.Cell.X && from.Cell.Z != to.Cell.Z {
+		cost = costDiagonal
+	} else if from.Cell.X != to.Cell.X || from.Cell.Z != to.Cell.Z {
+		cost = 1
+	}
+	if to.Cell.Y > from.Cell.Y {
+		if isWalkedUp(s.state(to.Cell.X, to.Cell.Y-1, to.Cell.Z)) {
+			cost += CostWalkUp
+		} else {
+			cost += CostClimb
+		}
+	} else if to.Cell.Y < from.Cell.Y {
+		cost += CostFall
+	}
+	if to.Block.IsWater {
+		cost += CostWater
+	}
+	if SpoilsFarmland(from, to) {
+		cost += CostFarmland
+	}
+	return cost
+}
+
+// isWalkedUp is whether nobody has to jump onto the block, because a lower part of it goes before the top, as with stairs.
+func isWalkedUp(state *blocks.State) bool {
+	return !state.IsFull && len(state.Collision) > 1 && state.Height == 1 &&
+		slices.ContainsFunc(state.Collision, func(b geom.Box) bool { return b.MaxY <= StepHeight })
+}
+
+// LeastCost from one cell to another: on the straight way, when nothing is there but the slope.
+func LeastCost(from, to geom.Cell) float64 {
+	dx, dz := math.Abs(float64(to.X-from.X)), math.Abs(float64(to.Z-from.Z))
+	return float64((costDiagonal-1)*min(dx, dz)) + max(dx, dz) +
+		CostClimb*float64(max(0, to.Y-from.Y)) + CostFall*float64(max(0, from.Y-to.Y))
 }
 
 // estimate is what the way from the cell to a goal costs at least: that to the nearest box with goals in it. There can

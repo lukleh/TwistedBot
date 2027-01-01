@@ -273,6 +273,47 @@ func TestGetsOffALadderThatGoesOnAboveItsTarget(t *testing.T) {
 	}
 }
 
+// From the top of a vine it went for another one, a block higher and to the side. It was in neither of them half way, and fell
+// down again and again, on 2027-01-01. What the search allows from one thing that holds it to another has to work.
+func TestGetsFromWhatItHoldsToWhatHangsHigher(t *testing.T) {
+	steps := 0
+	for _, holds := range []string{"vine[east=true]", "vine[west=true]", "vine[north=true]", "ladder[facing=east]", "water"} {
+		for _, hangs := range []string{"vine[east=true]", "vine[west=true]", "vine[north=true]", "cave_vines_plant"} {
+			for _, side := range sidesOfCell {
+				for _, up := range []int{0, 1} {
+					g := testworld.New(3, "stone")
+					testworld.Fill(g, geom.Cell{Y: 2}, geom.Cell{Y: 5}, holds)
+					testworld.Fill(g, side.Offset(0, 5+up, 0), side.Offset(0, 8, 0), hangs)
+					s := stride{from: geom.Cell{Y: 5}, to: side.Offset(0, 5+up, 0)}
+					if !s.isPossible(&g.View) {
+						continue
+					}
+					for height := 0.0; height < 1; height += 0.09 { // it comes from below, from above, or hangs there
+						for _, speed := range []float64{-0.15, 0, 0.118} {
+							steps++
+							body := physics.New(geom.Vec{X: 0.5, Y: 5 + height, Z: 0.5})
+							body.Velocity.Y = speed
+							isThere, ok := false, true
+							for n := 0; n < mostStepTicks && ok && !isThere && body.Position.Y > 4; n++ {
+								var keys physics.Keys
+								if keys, isThere, ok = s.keys(&g.View, &body); ok && !isThere {
+									body.Tick(&g.View, keys)
+								}
+							}
+							if !isThere {
+								t.Errorf("%s, %s to %v, from height %.2f with speed %v: it is at %v", holds, hangs, s.to, height, speed, body.Position)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if steps < 2000 {
+		t.Errorf("only %d steps", steps)
+	}
+}
+
 // A vine hung over the water at the shore. Each jump out of the water took the bot above the shore, and there it turned
 // back to the middle of the vine.
 func TestGetsOutOfTheWaterUnderAVine(t *testing.T) {

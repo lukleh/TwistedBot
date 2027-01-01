@@ -65,6 +65,10 @@ func Memory(file string) bot.Plugin {
 		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
 		seen.loadSeen(b)
 		b.EachTick(func() {
+			if known.isToSave {
+				known.isToSave = false
+				kept.save(known, false)
+			}
 			if b.Ticks%saveEvery == saveEvery-1 {
 				kept.save(known, false)
 				seen.write(b.Seen(), false)
@@ -312,7 +316,6 @@ type remembered struct {
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Levels  map[string][]levelInFile `json:"levels,omitempty"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
-	Worn    map[string][]wornInFile  `json:"worn,omitempty"`
 	Made    map[string][]madeBlock   `json:"made,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
@@ -322,13 +325,14 @@ type remembered struct {
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
+	Field   *fieldInFile             `json:"field,omitempty"`
+	Deaths  []deathInFile            `json:"deaths,omitempty"`
 }
 
-// wornInFile is a step that the bot has dug, with how often it has gone over it.
-type wornInFile struct {
-	Low   cellInFile `json:"low"`
-	High  cellInFile `json:"high"`
-	Walks int        `json:"walks"`
+// deathInFile is where the bot has died under the ground, and the game time.
+type deathInFile struct {
+	At   placeInFile `json:"at"`
+	When int         `json:"when"`
 }
 
 // levelInFile is a level tunnel that the bot has dug to look for ore.
@@ -353,6 +357,7 @@ type thingInFile struct {
 	Kind  string       `json:"kind"`
 	At    placeInFile  `json:"at"`
 	IsOwn bool         `json:"own"`
+	Work  bool         `json:"for_work,omitempty"`
 	Seen  int          `json:"seen"`
 	NoWay int          `json:"no_way_until,omitempty"`
 	Chest *storeInFile `json:"chest,omitempty"`
@@ -379,16 +384,15 @@ type furnaceInFile struct {
 	Dimension string     `json:"dimension"`
 	Cell      cellInFile `json:"cell"`
 	Ready     int        `json:"ready"`
-	IsOwn     bool       `json:"own"`
 }
 
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
-		Respawn: (*placeInFile)(p.respawn),
-		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
+		Respawn: (*placeInFile)(p.respawn), Field: p.field.toFile(),
+		Broken: toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
-		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
+		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Work: t.forWork, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
 			one.Chest = &storeInFile{(*cellInFile)(s.half), s.content, s.isKnown, s.slots, s.free, s.looked}
 			if p.home != nil && t.isOwn && t.Dimension == p.home.Dimension && slices.Contains(t.cells(), p.home.chest()) {
@@ -425,14 +429,6 @@ func (p *places) toJSON() ([]byte, error) {
 				levelInFile{l.item, cellInFile(l.from), cellInFile(l.to), l.steps, l.ore, l.isEnded})
 		}
 	}
-	for dimension, steps := range p.worn {
-		if out.Worn == nil {
-			out.Worn = map[string][]wornInFile{}
-		}
-		for _, w := range steps {
-			out.Worn[dimension] = append(out.Worn[dimension], wornInFile{cellInFile(w.Low), cellInFile(w.High), w.Walks})
-		}
-	}
 	for dimension, cell := range p.open {
 		if out.Open == nil {
 			out.Open = map[string]cellInFile{}
@@ -444,10 +440,13 @@ func (p *places) toJSON() ([]byte, error) {
 			out.Burning = &burningInFile{Last: p.underWay.last}
 		}
 		out.Burning.Furnaces = append(out.Burning.Furnaces,
-			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready, s.isOwn})
+			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready})
 	}
 	for _, l := range p.losses {
 		out.Losses = append(out.Losses, lossInFile{placeInFile(l.at), l.loaded, l.tries, l.deaths})
+	}
+	for _, d := range p.deaths {
+		out.Deaths = append(out.Deaths, deathInFile{placeInFile(d.at), d.when})
 	}
 	return json.Marshal(out)
 }
@@ -480,8 +479,8 @@ func toFile(cells []geom.Cell) []cellInFile {
 	return out
 }
 
-// fromJSON changes nothing when there is an error. Mines, level tunnels, the blocks on its ways, the chest, the furnaces
-// and the losses came later than the rest, so they can be missing.
+// fromJSON changes nothing when there is an error. Mines, level tunnels, the blocks on its ways, the chest, the furnaces,
+// the losses and the deaths came later than the rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -528,22 +527,13 @@ func (p *places) fromJSON(text []byte) error {
 				&level{l.Item, geom.Cell(l.From), geom.Cell(l.To), l.Steps, l.Ore, l.IsEnded})
 		}
 	}
-	var worn map[string][]wornStep
-	for dimension, steps := range in.Worn {
-		if worn == nil {
-			worn = map[string][]wornStep{}
-		}
-		for _, w := range steps {
-			worn[dimension] = append(worn[dimension], wornStep{geom.Cell(w.Low), geom.Cell(w.High), w.Walks})
-		}
-	}
 	open := map[string]geom.Cell{}
 	for dimension, cell := range in.Open {
 		open[dimension] = geom.Cell(cell)
 	}
 	seen := places{}
 	for _, one := range in.Things {
-		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen, noWay: one.NoWay}
+		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, forWork: one.Work, seen: one.Seen, noWay: one.NoWay}
 		if c := one.Chest; c != nil && c.Content != nil {
 			t.store = &store{(*geom.Cell)(c.Half), c.Content, c.IsKnown, c.Slots, c.Free, c.Looked}
 		} else if t.kind == aChest {
@@ -570,7 +560,7 @@ func (p *places) fromJSON(text []byte) error {
 		if f.What == "" || f.Count < 1 {
 			return fmt.Errorf("nothing is in the furnace at %v", f.Cell)
 		}
-		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready, f.IsOwn)
+		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready)
 		s.dimension = f.Dimension
 		burning.all = append(burning.all, s)
 	}
@@ -578,8 +568,13 @@ func (p *places) fromJSON(text []byte) error {
 	for _, l := range in.Losses {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
+	p.field = in.Field.toField()
+	p.deaths = nil
+	for _, d := range in.Deaths {
+		p.deaths = append(p.deaths, death{knownPlace(d.At), d.When})
+	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
-	p.laid, p.made, p.levels, p.worn = allFromFile(in.Laid), in.Made, levels, worn
+	p.laid, p.made, p.levels = allFromFile(in.Laid), in.Made, levels
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
 	p.respawn, p.open, p.broken = (*knownPlace)(in.Respawn), open, nil
 	for _, cell := range in.Broken {

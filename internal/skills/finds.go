@@ -163,7 +163,9 @@ func (f *finds) begin(j *bot.Job) bool {
 			f.unread[column] = true
 		}
 	}
-	l := lookForOre{soil: soilOf(b, b.Grid.Freeze(), usuals[0].item), start: here.cell, unread: slices.Collect(maps.Keys(f.unread)),
+	view := b.Grid.Freeze()
+	_, ground := newGround(b, usuals[0].item)
+	l := lookForOre{soil: ground.(*groundSource).soilToDig(view), perils: perilsOf(b, view), start: here.cell, unread: slices.Collect(maps.Keys(f.unread)),
 		seen: map[geom.Cell]int{}, refused: map[geom.Cell]bool{}, ticks: map[int]float64{}}
 	for cell, tick := range f.ore {
 		if tick < 0 {
@@ -342,7 +344,7 @@ func waitsInstead(b *bot.Bot, now facts, step plan.Step) plan.Step {
 	}
 	back := ticksThereAndBack(livingOf(b).finds.wayToWork(now, step))
 	for _, a := range now.underWay {
-		if a.wait > 0 && a.way+a.wait <= back && (a.isIn || !now.isLate) && !now.refused[a.key] {
+		if a.wait > 0 && !a.grows && a.way+a.wait <= back && (a.isIn || !now.isLate) && !now.refused[a.key] {
 			return a.step(now)
 		}
 	}
@@ -377,6 +379,7 @@ type lookForOre struct {
 	kinds   []kindNow
 	price   func(from, to *path.Place) float64
 	forbids func(from, to *path.Place) string
+	perils  perils
 	near    *path.Reach // nil until it needs to know the ways
 	reached stands
 }
@@ -462,6 +465,8 @@ func (l *lookForOre) judge(ctx context.Context, vein []geom.Cell) find {
 		f.seen = min(f.seen, l.seen[cell])
 		if no := l.soil.whyNotMine(cell); !no.isAllowed() {
 			f.why = no.String()
+		} else if l.perils.leavesOut(l.start, cell) {
+			f.why = "it has died around there"
 		} else if l.refused[cell] {
 			f.why = "it has not got it before"
 		} else {
@@ -491,8 +496,8 @@ func (l *lookForOre) judge(ctx context.Context, vein []geom.Cell) find {
 			Price: l.price, Forbids: l.forbids, For: "to what it has seen"})
 		l.reached = standsIn(l.near)
 	}
-	here := look{soil: l.soil, mined: minedOf(f.item), start: l.start, notes: &groundNotes{}}
-	if f.plan = here.block(open, l.reached); f.plan == nil {
+	here := look{soil: l.soil, mined: minedOf(f.item), start: l.start, notes: &groundNotes{}, worth: f.worth / float64(f.count)}
+	if f.plan = here.block(ctx, open, l.reached); f.plan == nil {
 		f.why = "no way to it is known"
 		if left := here.notes.left; len(left) > 0 {
 			f.why = left[0].no.String()
@@ -500,7 +505,7 @@ func (l *lookForOre) judge(ctx context.Context, vein []geom.Cell) find {
 		return f
 	}
 	f.why = ""
-	f.ticks = ticksThereAndBack(f.plan.way) + int(digging)
+	f.ticks = ticksThereAndBack(f.plan.way) + int(digging+f.plan.inHole*ticksForBlock)
 	if l.soil.isNight && slices.ContainsFunc(l.near.WayTo(f.plan.stands[0]), func(c geom.Cell) bool { return !isUnderGround(l.soil.View, c) }) {
 		f.plan, f.why = nil, "it is night, and the way leads over the open ground"
 	}

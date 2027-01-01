@@ -93,7 +93,7 @@ func (t *trees) look(j *bot.Job) {
 		t.logs = nil
 		walls := ownWalls(t.b)
 		for _, tree := range found {
-			if !tree.holdsUp(&t.b.Grid.View, walls) {
+			if !tree.holdsUp(&t.b.Grid.View, walls) && !leavesOut(t.b, "the trees there", tree.logs[0]) {
 				t.logs = append(t.logs, tree.logs...)
 			}
 		}

@@ -22,6 +22,7 @@
 //	         rule, with the blocks there
 //	ground   a look for something in the ground: what it has decided, and why the blocks that it leaves out are no good
 //	finds    the coal, iron and diamonds near it that it has seen: what each vein is worth, the way, why it does not get it
+//	left_out a step or a thing that the bot leaves out because it has died around there, once after each death
 //	dig_plan the search for a tunnel, for stairs, for a way out: the steps that it must not dig, by which rule and block
 //	look     where it goes to see more when it knows no way, and why there
 //	refuge   where it runs to

@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -378,6 +379,7 @@ func TestWaitsForWhatIsReadySoon(t *testing.T) {
 	}{
 		{"before it goes to the mine", "get more raw_iron", 216, func(*facts) {}, true},
 		{"before it looks for more", lookBelowFor + "raw_iron", 216, func(*facts) {}, true},
+		{"it grows, and that takes days", "get more raw_iron", 216, func(f *facts) { f.underWay[0].grows = true }, false},
 		{"80 s are too long", "get more raw_iron", 1600, func(*facts) {}, false},
 		{"what it does here goes first", "craft at my table shield", 216, func(*facts) {}, false},
 		{"there is stone beside it", "get more cobblestone", 216, func(f *facts) { f.isInMine = true }, false},
@@ -405,6 +407,7 @@ func TestFetchesBeforeItLeaves(t *testing.T) {
 		m, did := startMiner(t, world, "stone_pickaxe"), []string{}
 		m.isOff = true
 		s := &started{what: "iron_ingot", cell: cellAt(2, 1, 2), isThere: isFurnace, ready: m.GameTime + 220,
+			gives: []plan.Amount{{Item: "iron_ingot", Count: 1}},
 			fetch: func(_ *bot.Job, s *started) { did = append(did, "fetch"); underWayOf(m.Bot).forget(s) }}
 		underWayOf(m.Bot).add(m.Bot, s)
 		livingOf(m.Bot).planner.Goal("iron", func(facts) []plan.Way {
@@ -419,5 +422,100 @@ func TestFetchesBeforeItLeaves(t *testing.T) {
 		if did[0] != "fetch" || did[1] != "work" || m.held("raw_iron") != map[bool]int{true: 1}[isNear] {
 			t.Errorf("iron beside it %v: it did %v, has %d", isNear, did, m.held("raw_iron"))
 		}
+	}
+}
+
+// inAFloor is a tunnel to the east with a pit in its floor, and two diamonds below that. Without the first one nobody gets past.
+func inAFloor() *grid.Grid {
+	world := meadow()
+	fill(world, 3, 1, -4, 20, 4, 4, "stone")
+	fill(world, 3, 1, 0, 20, 2, 0, "air")
+	fill(world, 9, 0, 0, 9, 0, 0, "air")
+	fill(world, 9, -2, 0, 9, -1, 0, "diamond_ore")
+	return world
+}
+
+// An alarm in the middle does not leave the floor open and the diamonds below, also when it is hungry then and takes no find.
+func TestTakesAFindInTheFloor(t *testing.T) {
+	t.Parallel()
+	for _, hasAlarm := range []bool{false, true} {
+		m, fights, isOpen := startMiner(t, inAFloor(), "iron_pickaxe"), 0, 0
+		m.has("cobblestone", 20)
+		wins(m.Bot, func() bool { return hasAlarm && len(m.broken) > 0 && fights == 0 }, func() {
+			fights++
+			m.Status.GameMode, m.Status.IsKnown, m.Status.Health, m.Status.Food = bot.Survival, true, 20, 10
+			m.Inventory.Slots[30] = protocol.Stack{}
+		})
+		livingOf(m.Bot).planner.GoalBefore("go there", "see", func(facts) []plan.Way {
+			if len(m.broken) > 0 && !m.Grid.At(cellAt(9, -1, 0)).IsFull {
+				isOpen++
+			}
+			return isReached
+		})
+		if !m.arrives(3000) || m.held("diamond") != 2 || isOpen > 0 || (fights == 1) != hasAlarm {
+			t.Errorf("an alarm %v: %d diamonds, planned %d times with a hole in the floor, %d fights, at %v", hasAlarm, m.held("diamond"),
+				isOpen, fights, m.Body.Position)
+		}
+		if f := m.find("diamond"); !hasAlarm && f != nil {
+			t.Errorf("%v is still a find", f)
+		}
+	}
+}
+
+// The price of such a find is also the way into the hole and out of it.
+func TestCountsTheHoleToTheWayOfAFind(t *testing.T) {
+	t.Parallel()
+	m := startMiner(t, inAFloor(), "iron_pickaxe")
+	m.has("cobblestone", 20)
+	m.wants(m.ends(onItsOwn(func(j *bot.Job) {
+		f := &livingOf(m.Bot).finds
+		f.watch(m.Bot)
+		f.begin(j)
+		f.end(j)
+		digging := 2 * (ticksWithBest(m.Bot, firstState("diamond_ore")) + ticksToPickUp)
+		if v := m.find("diamond"); v == nil || v.plan == nil || v.plan.inHole < 2 ||
+			v.ticks != ticksThereAndBack(v.plan.way)+int(digging+v.plan.inHole*ticksForBlock) {
+			t.Errorf("%+v", v)
+		}
+	}), 100), "")
+}
+
+// What has killed it there is still there. Its rule is for all that it could go for.
+func TestLeavesOutAFindWhereItHasDied(t *testing.T) {
+	t.Parallel()
+	for _, hasDied := range []bool{false, true} {
+		world := cave(2)
+		fill(world, 24, 1, 4, 26, 1, 4, "diamond_ore")
+		m := startMiner(t, world, "iron_pickaxe")
+		if hasDied {
+			hasDiedAt(m.Bot, cellAt(30, 1, 4))
+		}
+		m.lives(40, func() bool { return m.find("diamond") != nil })
+		v := m.find("diamond")
+		if v == nil || v.isWorthIt() == hasDied || hasDied && v.why != "it has died around there" {
+			t.Errorf("died %v: %v, %+v", hasDied, v, v)
+		}
+	}
+}
+
+// From a find it comes back, and takes its table along only when it goes away for good.
+func TestLeavesItsTableForAFind(t *testing.T) {
+	t.Parallel()
+	world := meadow()
+	diamonds(world)
+	m := startMiner(t, world, "iron_pickaxe")
+	m.isOff = true
+	fill(world, 2, 1, 2, 2, 1, 2, aTable)
+	placesOf(m.Bot).hasPlaced(m.Bot, cellAt(2, 1, 2)).forWork = true
+	livingOf(m.Bot).searchFor(m.Bot, "get more logs").isMissing = true // now a table is dear
+	table := cellAt(2, 1, 2)
+	m.lives(1500, func() bool { return m.held("diamond") == 3 })
+	if m.held("diamond") != 3 || slices.Contains(m.cells(), table) {
+		t.Errorf("%d diamonds, broken %v", m.held("diamond"), m.broken)
+	}
+	m.isOff = false
+	m.arrives(1500)
+	if !slices.Contains(m.cells(), table) {
+		t.Error("it has not taken its table along", m.broken)
 	}
 }

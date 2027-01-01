@@ -58,11 +58,13 @@ type Trip struct {
 	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
 
 	avoid  []path.Step
-	looked []geom.Cell // where it went to see more
-	detour float64     // blocks that it may still walk for that
-	worked int         // times that it has asked for a way with digging
-	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
-	price  priceOfStep // of the last search
+	looked []geom.Cell        // where it went to see more
+	detour float64            // blocks that it may still walk for that
+	effort int                // ticks of work to make the way better
+	opened map[geom.Cell]bool // doors that it has not shut again yet. A way can end in one, and go on as another
+	worked int                // times that it has asked for a way with digging
+	caught int                // so many cells are all that it could walk to by the last search, 0 when there can be more
+	price  priceOfStep        // of the last search
 	driven drivenOff
 	moved  int // times one after the other that it was somewhere else when a search was done
 }
@@ -80,7 +82,7 @@ func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	t.mayLeave(j)
-	t.looked, t.worked = nil, 0
+	t.looked, t.worked, t.effort, t.opened = nil, 0, 0, nil
 	if !slices.Equal(t.Goals, t.driven.goals) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
@@ -93,6 +95,7 @@ func (t *Trip) Go(j *bot.Job) {
 			t.driven = drivenOff{}
 			return
 		}
+		t.opened = nil // it may be far from there now, and does not go back for that
 		// To where it gets farther than now. Of a treetop, a pit or a cave.
 		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
 			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
@@ -180,7 +183,7 @@ func (t *Trip) once(j *bot.Job) {
 	lands(j)
 	getFree(j)
 	start := lands(j)
-	query := path.Query{Start: start, Goals: t.Goals, Avoid: t.avoid, Return: t.Return}
+	query := path.Query{Start: start, Goals: t.Goals, Avoid: t.avoids(j.Bot), Return: t.Return}
 	query.Price, query.Forbids = priceOfDangers(j.Bot, j.Bot.Grid.Freeze())
 	t.price = query.Price
 	result := Search(j, query)
@@ -228,13 +231,19 @@ func (t *Trip) once(j *bot.Job) {
 	if t.Near != nil {
 		way = path.Shorten(way, *t.Near)
 	}
+	if t.betters(j, way) {
+		t.avoid = nil
+		t.once(j)
+		return
+	}
 	t.walk(j, way)
 	t.avoid = nil
 }
 
 // wayToLook leads to where the bot can see something new on the way to its goals, as a player goes to a corner or to a
 // door and looks behind it. Nil when there is nothing like that, then there is no way for certain. The cost is that to go
-// there and on to the goal, if nothing is in the way, and without a place to look from the most that it would walk.
+// there and on to the goal, if nothing is in the way, and without a place to look from the most that it would walk. It does not
+// count where the bot has died: or it would not look for the way out of there.
 func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost float64) {
 	distance := distanceToNearest(from, t.Goals)
 	if len(t.looked) >= mostLookouts || !t.isGoalLoaded(j.Bot) { // farther away it takes waypoints
@@ -244,10 +253,10 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 	if len(t.looked) == 0 { // for all of them together: else each step away from the goal would allow the next one
 		t.detour = mostExtra + extraPerBlock*distance
 	}
-	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
+	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoids(j.Bot), Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	t.price = query.Price
-	goals, detour := t.Goals, t.detour
+	goals, detour, perils := t.Goals, t.detour, perilsOf(j.Bot, view)
 	cost = mostExtra + extraPerBlock*distance
 	query.For = "to look for a way to " + oneOf(goals)
 	way = routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
@@ -272,7 +281,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 			best, least = reach.WayTo(place.Cell), total
 			l.places++
 		}
-		if least > detour {
+		if least -= perils.priceOf(best); least > detour {
 			return nil
 		}
 		cost = least
@@ -397,21 +406,47 @@ func (t *Trip) stuck(j *bot.Job, from, to geom.Cell, format string, args ...any)
 	routine.Fail(routine.Stuck, format, args...)
 }
 
+// failed is for a step that looked possible and was not. Not when the blocks have changed: the next search sees that itself.
+func (t *Trip) failed(j *bot.Job, from, to geom.Cell, format string, args ...any) {
+	bot.State[failedSteps](j.Bot).add(path.Step{From: from, To: to}, j.Bot.Ticks)
+	t.stuck(j, from, to, format, args...)
+}
+
 func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 	if j.IsAtWork() && leavesTheGroundAtNight(j.Bot, way) {
 		routine.Fail(routine.Refused, "the way to %v leads over the open ground, and it is night", way[len(way)-1])
 	}
-	walked := j.Walked()
-	if len(walked) > mostWalked {
+	if walked := j.Walked(); len(walked) > mostWalked {
 		clear(walked)
 	}
-	opened := map[geom.Cell]bool{}
-	for i := 0; i < len(way); {
-		if len(opened) == 0 {
+	if t.opened == nil {
+		t.opened = map[geom.Cell]bool{}
+	}
+	chores := t.choresOn(j.Bot, way)
+	for i := 0; ; {
+		for len(chores) > 0 && chores[0].at < i {
+			if c := chores[0]; c.at < i-1 || !t.does(j, way, c) { // or it is somewhere else
+				chores = nil
+			} else {
+				chores = chores[1:]
+			}
+		}
+		if i == len(way) {
+			break
+		}
+		if len(t.opened) == 0 {
 			t.mayLeave(j)
 		}
-		if len(t.avoid) == 0 {
-			if next := t.walkStraight(j, way, i); next > i {
+		if len(t.avoid) == 0 && len(t.opened) == 0 { // or it would run away from the door
+			clear := way
+			if len(chores) > 0 {
+				clear = way[:max(i, chores[0].at)+1]
+			}
+			if next := t.walkStraight(j, clear, i); next > i {
+				i = next
+				continue
+			}
+			if next := t.runDown(j, clear, i); next > i {
 				i = next
 				continue
 			}
@@ -430,24 +465,31 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 					t.stuck(j, s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
 				}
 				setOpen(j, cell, true)
-				opened[cell] = true
+				t.opened[cell] = true
 			}
 		}
 		if !t.step(j, s) {
 			continue
 		}
-		walked[s.to] = true
-		if opened[s.from] && s.from != s.to { // behind it, so that nothing comes after it
-			delete(opened, s.from)
-			if failed := routine.Try(func() { setOpen(j, s.from, false) }); failed != nil {
+		for cell := range t.opened { // behind it, so that nothing comes after it
+			if cell == s.to {
+				continue
+			}
+			delete(t.opened, cell)
+			if failed := routine.Try(func() { setOpen(j, cell, false) }); failed != nil {
 				movingLog.Msg("%s", failed.Detail) // it does not matter much
 			}
 		}
 		i++
-		placesOf(j.Bot).wears(j.Bot, s.from, s.to)
-		if t.GoesAgain && s.from != s.to && isAlone(j.Bot) { // in an order it may be the way of a player
-			lightsTheWay(j, digStep{s.from, s.to}, true)
-		}
+		t.passes(j, s.from, s.to)
+	}
+}
+
+// passes the cell after the other one.
+func (t *Trip) passes(j *bot.Job, from, to geom.Cell) {
+	j.Walked()[to] = true
+	if t.GoesAgain && from != to && isAlone(j.Bot) { // in an order it may be the way of a player
+		lightsTheWay(j, digStep{from, to}, true)
 	}
 }
 
@@ -513,7 +555,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 		}
 		if ticks > mostStepTicks {
 			k := max(i, 1)
-			t.stuck(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
+			t.failed(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
 		}
 		t.walksAt(b.Body.Position)
 		lookAhead(b, ahead(way, goal-cellsAhead))
@@ -590,7 +632,7 @@ func (t *Trip) step(j *bot.Job, s stride) bool {
 	if why := s.whyNot(&b.Grid.View); why != path.Allowed { // it has not seen it, or somebody has changed it
 		t.stuck(j, s.from, s.to, "cannot go from %v to %v: %v", s.from, s.to, why)
 	}
-	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
+	t.failed(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
 	return false
 }
 
@@ -663,6 +705,9 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 	rise := to.FloorY - body.Position.Y
 	isOnLadder := body.OnLadder(view)
 	isUnder := func(p *path.Place) bool { return p.IsUnderAllOf(body.Box()) }
+	if from.CanHold && to.Hangs() && !body.OnGround && s.isLevel(from, to) {
+		return keysAcross(view, body, from, to), false, true
+	}
 	switch {
 	case isOnLadder || body.InWater(view):
 		if geom.Gt(rise, 0) {
@@ -695,6 +740,33 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 	keys.Sprint = s.sprints && !stops && !from.IsSlippery && !to.IsSlippery && !space.IsDangerBehind(from, to) &&
 		!s.goesDown(space, from, to)
 	return keys, false, true
+}
+
+func (s stride) isLevel(from, to *path.Place) bool {
+	return s.from != s.to && geom.Eq(from.FloorY, to.FloorY)
+}
+
+// keysAcross is from what holds the bot to what hangs beside it, such as the next vine. It slides down all the time, and below
+// the lower end of that one there is only air. So it climbs while it goes over.
+func keysAcross(view *grid.View, body *physics.Body, from, to *path.Place) (keys physics.Keys) {
+	const enough, good, low = 0.2, 0.5, 0.3 // blocks above the lower end: to set out, to climb to, and to keep over there
+	const mostAside = 0.15                  // it may have come with speed, and would drift out at the side
+	above, target := body.Position.Y-to.FloorY, to.Middle()
+	if to.IsUnder(body.Position.X, body.Position.Z) {
+		keys.Jump = above < low // it climbs. To sneak does not hold it while it still touches water
+	} else {
+		keys.Jump = above < good
+		aside := math.Abs(body.Position.X - from.Middle().X)
+		if from.Cell.X != to.Cell.X {
+			aside = math.Abs(body.Position.Z - from.Middle().Z)
+		}
+		// Too low, or it has come out at the top and falls.
+		if above < enough || aside > mostAside || !body.OnLadder(view) && !body.InWater(view) {
+			target = from.Middle()
+		}
+	}
+	keys.Direction = body.SteerTo(view, target.X, target.Z, false)
+	return keys
 }
 
 func (s stride) turn() geom.Vec2 {

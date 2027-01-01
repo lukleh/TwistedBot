@@ -66,7 +66,7 @@ func (t *Trip) walkAndWork(j *bot.Job, hands func() *path.Hands, way []geom.Cell
 		}
 		land(j)
 		if !isAt(b, to) {
-			t.stuck(j, from, to, "I have come to %v and not to %v", standsOn(b).cell, to)
+			t.failed(j, from, to, "I have come to %v and not to %v", standsOn(b).cell, to)
 		}
 	}
 	t.walk(j, way[at:])
