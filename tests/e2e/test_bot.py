@@ -2487,6 +2487,8 @@ def test_looks_only_for_food_when_it_cannot_heal(bot, arena, commander, morning)
     try:
         wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
         arena(f"effect clear {BOT} hunger", f"give {BOT} spider_eye 5", f"damage {BOT} 12 minecraft:generic")
+        wait_until(lambda: arena.health() == 8, 10, "it is hurt")
+        time.sleep(0.5)  # until it knows that
         commander.say("live")
         bot.wait_for("I look for get more meat", 20)
         time.sleep(8)
@@ -2627,14 +2629,13 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
         bot.wait_for("start: live on my own")
-        for _ in range(2):
-            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~9")
+        for z in (9, -9):  # not where the first diamond lies
+            arena(f"give {BOT} diamond", f"tp {BOT} ~9 {FLOOR} ~{z}")
             time.sleep(1)
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
-            arena(f"tp {BOT} ~-9 {FLOOR} ~-9")
-        time.sleep(6)
+        time.sleep(15)  # it needs about 6 to get there
         assert "I have been at" not in bot.log and held(arena, "diamond") == 0
         arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         bot.wait_for("I have been at", 60)
@@ -2642,6 +2643,31 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
     finally:
         print(bot.log)
         bot.stop()
+
+
+def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, morning):
+    """It is hurt and hungry and has nothing to eat. It fetches them once it has had a meal."""
+    arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}", f"spawnpoint {BOT} ~ {FLOOR} ~",
+          f"give {BOT} diamond", f"tp {BOT} ~14 {FLOOR} ~9")
+    try:
+        time.sleep(2)
+        arena(f"kill {BOT}")
+        bot.wait_for("where I died is at", 10)
+        wait_until(lambda: arena.health() == 20, 10, "it is alive again")
+        bot.teleports += 2  # to there, and back to life
+        arena(f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+        arena(f"effect clear {BOT} hunger", f"damage {BOT} 12 minecraft:generic")
+        wait_until(lambda: arena.health() == 8, 10, "it is hurt")
+        time.sleep(0.5)  # until it knows that
+        commander.say("live")
+        bot.wait_for("I look for get more meat", 20)
+        assert "I have been at" not in bot.log and held(arena, "diamond") == 0
+        arena(f"give {BOT} cooked_beef 5")
+        bot.wait_for("I have been at", 120)
+        wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
+    finally:
+        arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
 
 
 @pytest.mark.parametrize("facing", ["north", "west"])
