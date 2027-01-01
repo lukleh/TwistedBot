@@ -35,7 +35,7 @@ func worthOfOre(b *bot.Bot, item string, digsForIt bool) float64 {
 	if n := slices.IndexFunc(miningTimes, func(m miningTime) bool { return m.item == item }); n >= 0 && !digsForIt {
 		return float64(miningTimes[n].ticks)
 	}
-	elsewhere, _, ok := lookBelow(item, feetOf(b), b.Dimension.MinY+aboveTheBottom+1, highestLevel(b), rockWorkOf(b), placesOf(b).levelsHere(b))
+	elsewhere, _, ok := lookBelow(item, feetOf(b), lowestLevel(b), highestLevel(b), rockWorkOf(b), placesOf(b).levelsHere(b))
 	if !ok {
 		return math.Inf(1)
 	}

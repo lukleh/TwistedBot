@@ -12,6 +12,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 )
 
 // What the bot lives for, and the ways to that which are not recipes. All of this only reads facts, so it runs on another
@@ -42,6 +43,8 @@ const (
 	ticksWayHome   = 7    // for a block of the way home, which is not straight
 	ironForPickaxe = 3
 	farDown        = 1000 // ticks of digging
+	wayPickaxe     = "stone_pickaxe"
+	mostForWay     = 3
 )
 
 // facts are what the bot knows when it begins to plan.
@@ -301,9 +304,16 @@ func addGoals(p *plan.Planner[facts]) {
 	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
-		way, missing := plan.Way{}, stockOfFood-f.goodFood()
+		// It does not come up from the diamonds for what it can do without for a while, but then it fills up all of it.
+		way, missing, part := plan.Way{}, stockOfFood-f.goodFood(), 1
+		if f.isInMine && f.hasAllOfIron() {
+			part = 2
+		}
+		if f.goodFood() >= stockOfFood/part {
+			missing = 0
+		}
 		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
-			if f.carries(kept.Items) < kept.Count/2 {
+			if f.carries(kept.Items) < kept.Count/(2*part) {
 				way = append(way, kept)
 			}
 		}
@@ -353,6 +363,17 @@ func addGoals(p *plan.Planner[facts]) {
 			return isReached
 		}
 		return []plan.Way{{iron}}
+	})
+	p.Goal("pickaxes for the way", func(f facts) []plan.Way { // down to the diamonds it digs with stone, see spares
+		there, one := f.below["diamond"], protocol.Stack{Item: protocol.ItemNamed(wayPickaxe), Count: 1}.MaxDamage()
+		if !f.hasAllOfIron() || there.start < farDown || there.uses > manyUses || there.others >= there.way {
+			return isReached
+		}
+		more := min((there.way-there.others+one-1)/one, mostForWay-f.has[wayPickaxe])
+		if more <= 0 {
+			return isReached
+		}
+		return []plan.Way{{plan.Have{Items: []string{wayPickaxe}, Count: f.has[wayPickaxe] + more, Stays: true}}}
 	})
 	for i, kind := range ofDiamonds {
 		p.Goal("diamond "+kind, func(f facts) []plan.Way {

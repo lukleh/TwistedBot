@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 )
@@ -221,5 +222,112 @@ func TestABrokenPickaxeIsNoReasonToGoUp(t *testing.T) {
 	}
 	if got := q.looksFor("diamond", 3, 2000).Detail; !strings.Contains(got, "no tool") {
 		t.Errorf("without any it has not even begun: %q", got)
+	}
+}
+
+// The way down costs up to 350 blocks. It broke the only pickaxe of iron on each of them, with one of stone in the bag.
+func TestTakesPickaxesOfStoneForTheWay(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*lookingBelow)
+		want   string
+	}{
+		{"a long way", func(*lookingBelow) {}, "craft at my table stone_pickaxe 3"},
+		{"a short one", func(d *lookingBelow) { d.way = 100 }, "craft at my table stone_pickaxe 1"},
+		{"some last for a part", func(d *lookingBelow) { d.others = 131 }, "craft at my table stone_pickaxe 2"},
+		{"those that it has last", func(d *lookingBelow) { d.others = 350 }, lookForDiamonds + " 3"},
+		{"it is down there", func(d *lookingBelow) { d.start = 0 }, lookForDiamonds + " 3"},
+		{"it has one of diamond", func(d *lookingBelow) { d.uses = 1561 }, lookForDiamonds + " 3"},
+	} {
+		l := inMineWithIron(t, nil)
+		there := l.below["diamond"]
+		there.way = 325
+		test.change(&there)
+		l.below["diamond"] = there
+		if got := nextOf(l.atNight()); got != test.want {
+			t.Errorf("%s: %q instead of %q", test.name, got, test.want)
+		}
+	}
+	l := inMineWithIron(t, nil) // before it has all of iron, it makes none
+	l.below["diamond"] = lookingBelow{start: 8000, way: 325}
+	delete(l.has, "iron_boots")
+	if got := nextOf(l.atNight()); strings.Contains(got, wayPickaxe) {
+		t.Error(got)
+	}
+}
+
+// What stone gets it digs with stone, and only for ore that needs iron.
+func TestSparesThePickaxeOfIron(t *testing.T) {
+	for _, test := range []struct {
+		item string
+		has  []string
+		want string // that wears out
+	}{
+		{"diamond", []string{"iron_pickaxe", "stone_pickaxe"}, "stone_pickaxe"},
+		{"diamond", []string{"iron_pickaxe"}, "iron_pickaxe"},
+		{"diamond", []string{"diamond_pickaxe", "stone_pickaxe"}, "diamond_pickaxe"},
+		{"raw_iron", []string{"iron_pickaxe", "stone_pickaxe"}, "iron_pickaxe"}, // as before
+	} {
+		q := inRock(t, asItIs, test.has...)
+		held := map[string]int{}
+		q.EachTick(func() {
+			if len(q.broken) > held["all"] {
+				held["all"]++
+				held[q.Inventory.Held().Name()]++
+			}
+		})
+		q.looksFor(test.item, 1, 20000)
+		if held["all"] < 20 || held[test.want] != held["all"] {
+			t.Error(test, held)
+		}
+	}
+}
+
+// Not for each meal from y -53 to the animals, but when half of its food is gone. Then it takes all that belongs to its stock.
+func TestStaysAtTheDiamondsWithEnoughToEat(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*life)
+		want   string
+	}{
+		{"food is left, of 60", func(l *life) { l.has["cooked_beef"] = 7 }, lookForDiamonds + " 3"},
+		{"32 of 60", func(l *life) { l.has["cooked_beef"] = 4 }, lookForDiamonds + " 3"},
+		{"half is gone", func(l *life) { l.has["cooked_beef"] = 3 }, "get more meat 3"},
+		{"up there", func(l *life) { l.has["cooked_beef"], l.isInMine = 7, false }, "get more meat 3"},
+		{"logs are left", func(l *life) { l.has["oak_log"] = 15 }, lookForDiamonds + " 3"},
+		{"few logs", func(l *life) { l.has["oak_log"] = 7 }, "get more logs 25"},
+		{"before it has all of iron", func(l *life) { l.has["cooked_beef"] = 7; delete(l.has, "iron_boots") }, "get more meat 3"},
+	} {
+		l := inMineWithIron(t, itemCounts{"cooked_beef": 8})
+		delete(l.has, "beef")
+		test.change(l)
+		if got := nextOf(l.nextGoals()); got != test.want {
+			t.Errorf("%s: %q instead of %q", test.name, got, test.want)
+		}
+	}
+}
+
+// On a tree, and on rock over gravel, an order ended after some steps without any ore, and that counted as done: 30 a minute for the
+// whole day, and nothing else got its turn.
+func TestLooksNoMoreWhereItComesNoCloser(t *testing.T) {
+	const y = 24
+	for name, change := range map[string]func(world *grid.Grid){
+		"on a tree": func(w *grid.Grid) {
+			fill(w, -40, 10, -40, 40, 47, 40, "air")
+			fill(w, -2, y-2, -2, 2, y-2, 2, "stone")
+			fill(w, -1, y-1, -1, 1, y-1, 1, "stone")
+		},
+		"over gravel": func(w *grid.Grid) {
+			fill(w, -40, y, -40, 40, 47, 40, "air")
+			fill(w, -40, y-8, -40, 40, y-4, 40, "gravel")
+		},
+	} {
+		q := inRockAt(t, y, change, "iron_pickaxe")
+		done := 0
+		for ; done < 30 && q.looksFor("diamond", 3, 3000).Detail == ""; done++ {
+		}
+		if done > 6 { // each one goes a block down at least
+			t.Errorf("%s: %d orders in a row were done without any ore, %d blocks dug", name, done, len(q.broken))
+		}
 	}
 }

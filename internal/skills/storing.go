@@ -71,6 +71,9 @@ func notNeeded(b *bot.Bot) map[string]int {
 			continue
 		}
 		most := group.most
+		if group.names[0] == wayPickaxe && (facts{has: b.Inventory.Counts()}).hasAllOfIron() { // for the way to the diamonds
+			most = mostForWay
+		}
 		names := slices.DeleteFunc(slices.Clone(group.names), func(name string) bool { return counts[name] == 0 })
 		slices.SortStableFunc(names, func(a, b string) int { return counts[b] - counts[a] }) // most of what it has the most of
 		for _, name := range names {

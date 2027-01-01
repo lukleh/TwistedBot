@@ -76,7 +76,7 @@ type groundSource struct {
 
 	looks bool // with level tunnels for what it does not see, see levels.go
 	vain  int  // steps since the last ore
-	dug   int  // steps
+	gains int  // steps of level tunnels, and ore
 	level *level
 
 	useless map[standing]bool
@@ -791,6 +791,7 @@ func (g *groundSource) mine(j *bot.Job, now *groundPlan) (falls int, ok bool) {
 // foundOre counts for the tunnel from which it was seen.
 func (g *groundSource) foundOre(falls int) {
 	g.vain = 0
+	g.gains += falls
 	if g.level != nil {
 		g.level.ore += falls
 	}
@@ -897,12 +898,12 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 		}
 		panic(failed)
 	}
-	g.dug++
 	if len(now.steps) > 1 {
 		g.begun = &groundPlan{steps: now.steps[1:], isStairs: now.isStairs, isUp: now.isUp, isLevel: now.isLevel}
 	}
 	if now.isLevel {
 		g.vain++
+		g.gains++
 		if g.level = placesOf(b).dugLevel(b, g.item, step); falls > 0 {
 			g.foundOre(falls)
 		}
@@ -951,7 +952,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 		if !ok {
 			routine.Fail(routine.Blocked, "I do not see %s at %v", state.Name, cell)
 		}
-		dig(j, cell, point, isGood)
+		digWith(j, g.spares(state), cell, point, isGood)
 		isNew = isNew || cell == step.to
 		if soil.has(state, isWanted) {
 			falls += g.atOnce
