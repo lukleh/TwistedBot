@@ -273,5 +273,8 @@ func setOpen(j *bot.Job, cell geom.Cell, isOpen bool) {
 			routine.Fail(routine.Refused, "the door at %v does not %s", cell, verb)
 		}
 	})
+	if isOpen {
+		addLatch(b, cell).isShut = false
+	}
 	j.Wait(pauseTicks)
 }

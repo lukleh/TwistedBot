@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
 // Keeping monsters away from the commander: the bot kills them before they get to hit. A monster near the commander is
@@ -96,6 +97,10 @@ func protect(j *bot.Job) {
 		c.noted.chance = chance{wins: true}
 		target := c.firstToHit(foes)
 		if !c.fight(target, foes) {
+			if gate := shutGate(j.Bot); gate != nil && !isBarred(j.Bot, gate.cell) &&
+				routine.Try(func() { setOpen(j, gate.cell, true) }) == nil {
+				continue
+			}
 			dangerLog.Msg("cannot get to %s at %v", target.Name, target.Position())
 			c.d.of(target.Entity).outOfReachUntil = j.Bot.Ticks + outOfReachTicks
 		}
@@ -105,6 +110,7 @@ func protect(j *bot.Job) {
 // Safety is the plugin with what goes before everything else: monsters near the bot or the commander, fire, lava, air.
 func Safety(b *bot.Bot) {
 	watchDangers(b)
+	b.Need("open the gate again", false, openGateAgain)
 	b.Alarm("hazards", urgencyOfHazards, findHazard)
 	b.Alarm("mobs", urgencyOfMobs, defendMyself)
 	b.Alarm("commander in danger", urgencyOfCommander, guardCommander)
