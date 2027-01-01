@@ -836,7 +836,7 @@ def test_takes_cover_from_an_archer_that_it_cannot_reach(bot, arena, commander, 
 @pytest.mark.alone
 def test_goes_on_when_a_mob_does_not_come(bot, arena, commander, night):
     """It stands 5.5 blocks away, behind fences. Once the bot waited for it with its sword in the hand, for ever."""
-    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~3 {FLOOR} -3 ~3 {FLOOR} 3 oak_fence",
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~2 {FLOOR} -3 ~2 {FLOOR} 3 oak_fence",
           f"summon zombie ~6 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Tags:[mob]}}")
     wait_until(lambda: bot.count("else: defend myself"), 5, "it has seen the mob")
     wait_until(lambda: bot.count("done: defend myself"), 8, "it does something else")
