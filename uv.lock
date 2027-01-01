@@ -114,7 +114,7 @@ wheels = [
 [[package]]
 name = "twistedbot"
 version = "2.0.0"
-source = { editable = "." }
+source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [

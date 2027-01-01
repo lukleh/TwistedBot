@@ -15,7 +15,7 @@ import (
 )
 
 // The paths come from the official server, see tools/physics_reference/run.py, which writes them with --save.
-const recordings = "../../tests/unit/physics_cases.json.gz"
+const recordings = "testdata/physics_cases.json.gz"
 
 type recordedCase struct {
 	Kind       string

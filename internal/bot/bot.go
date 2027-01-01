@@ -1,6 +1,6 @@
 // Package bot is the bot in its world: what it knows, what it is told to do, and what happens in every tick.
 //
-// Everything here belongs to one goroutine, the tick. See GO.md.
+// Everything here belongs to one goroutine, the tick. See ARCHITECTURE.md.
 package bot
 
 import (
