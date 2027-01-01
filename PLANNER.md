@@ -40,7 +40,15 @@ A goal gets only what the goals before it do not need.
       another pickaxe with it, makes each thing where it is as soon as it has the diamonds, and wears it
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
 - [ ] Nether, brewing, End
-- [ ] something to do when all is there: more of what is used up the fastest
+- [~] more stock, without an end (`internal/skills/stocks.go`): a little of each thing, then twice as much of each, and so on.
+      So it works for what it has the least of. What is in its chests counts, also in those far away. It has wood, stone,
+      coal, iron, ingots, meat, cooked food, torches, shields, spare tools and armor of iron, and a chest to take along.
+      Another thing, such as gold or wheat, is one line there. What is made is never ahead of what it is made of. What it
+      does not get here it leaves out, until the rest is three doublings ahead. Then it goes to look for it, with the price
+      of a search, so after each one in vain it works longer with what there is. It goes home before it is so far away that
+      it would live without one. At night it goes on with what can be done inside
+- [ ] the night in its house: when nothing is left to make there it sleeps, also when somebody else is awake and the night
+      does not go by. It goes to its mine only in the evening, and when that is near. Without one near it could dig one
 
 ## Steps that get something from the world
 

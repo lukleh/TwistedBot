@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -24,9 +26,10 @@ const (
 	fewFree    = 8 // slots; with fewer it puts things away
 	manyStacks = 6 // that the way would free, which are always worth it
 
-	enoughRubble = 256 // of one kind in the chest, or of all stones: more than the bot ever takes for its stock
-	uselessStone = 64  // of all kinds together that it never takes out again; there are more kinds than room in a chest
-	outside      = 3   // blocks before the entrance, from where on it throws the rest away
+	enoughRubble = 256             // of one kind in the chest, or of all stones: more than the bot ever takes for its stock
+	uselessStone = 64              // of all kinds together that it never takes out again; there are more kinds than room in a chest
+	keptFood     = 2 * stockOfFood // what it fills
+	outside      = 3               // blocks before the entrance, from where on it throws the rest away
 )
 
 // kept are so many of all of these together that the bot carries. At least as many as its goals want, or it would put
@@ -41,7 +44,7 @@ var kept = func() []keptItems {
 	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {stones, 64}, {[]string{"dirt"}, 32},
 		{[]string{"torch"}, 32}, {[]string{"coal", "charcoal"}, 32}, {[]string{"stick"}, 8}, {[]string{"raw_iron"}, 32},
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1},
-		{itemsNamed(isGrownFood), 16}, {itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}}
+		{itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}, {[]string{aChest}, 1}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
 		"_chestplate", "_leggings", "_boots", aShield)) {
 		out = append(out, keptItems{[]string{name}, 1})
@@ -58,19 +61,23 @@ type keptItems struct {
 	most  int
 }
 
-// notNeeded is what the bot does not need to carry, with how many. Food it keeps, but for a surplus from its field, and
-// what it wears does not count.
+// notNeeded is what the bot does not need to carry, with how many. What it wears it does not need a second time.
 func notNeeded(b *bot.Bot) map[string]int {
 	counts := map[string]int{}
 	for _, item := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if item.IsEmpty() {
 			continue
 		}
-		if _, isFood := item.Food(); !isFood || isGrownFood(item.Name()) {
-			counts[item.Name()] += item.Count
+		counts[item.Name()] += item.Count
+	}
+	more, worn := maps.Clone(counts), map[string]int{}
+	for _, item := range b.Inventory.Slots[firstArmorSlot : firstArmorSlot+len(armorPieces)] {
+		if !item.IsEmpty() {
+			worn[item.Name()] = item.Count
 		}
 	}
-	more, groups := maps.Clone(counts), kept
+	keepFood(more)
+	groups := kept
 	if (facts{has: b.Inventory.Counts()}).hasAllOfIron() {
 		groups = append(slices.Clone(keptForDiamonds), kept...)
 	}
@@ -82,7 +89,7 @@ func notNeeded(b *bot.Bot) map[string]int {
 		names := slices.DeleteFunc(slices.Clone(group.names), func(name string) bool { return counts[name] == 0 })
 		slices.SortStableFunc(names, func(a, b string) int { return counts[b] - counts[a] }) // most of what it has the most of
 		for _, name := range names {
-			keeps := min(most, counts[name])
+			keeps := min(most-worn[name], counts[name])
 			more[name] -= keeps
 			most -= keeps
 		}
@@ -91,9 +98,26 @@ func notNeeded(b *bot.Bot) map[string]int {
 	return more
 }
 
+// keepFood leaves only what is more than the bot carries. What fills the most it keeps first, and last what does harm.
+func keepFood(more map[string]int) {
+	factsOf := func(name string) know.Facts { return know.FactsOf(named("item:" + name)) }
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(more)), func(name string) bool { return factsOf(name).Food == 0 })
+	slices.SortStableFunc(names, func(a, b string) int {
+		one, other := factsOf(a), factsOf(b)
+		return cmp.Or(cmp.Compare(min(1, len(one.Effects)), min(1, len(other.Effects))), cmp.Compare(other.Food, one.Food))
+	})
+	left := keptFood
+	for _, name := range names {
+		fills := factsOf(name).Food
+		keeps := min(more[name], (left+fills-1)/fills)
+		more[name] -= keeps
+		left -= keeps * fills
+	}
+}
+
 // surplus is what is worth carrying to the chest now: how many of each item. Empty when it is not worth the way. With
 // little room it is worth it when that at least doubles the room, so the bot does not go home for each stack that it
-// finds.
+// finds. With so little room that it gets no more of its stocks, each stack is.
 func surplus(b *bot.Bot) map[string]int {
 	more, free := notNeeded(b), 0
 	var stacks []protocol.Stack
@@ -122,7 +146,7 @@ func surplus(b *bot.Bot) map[string]int {
 		left[item.Name()] -= item.Count
 		freed++
 	}
-	if freed >= manyStacks || free < fewFree && freed >= max(1, free) {
+	if freed >= manyStacks || free < fewFree && freed >= max(1, free) || free < freeForStock && freed > 0 {
 		return more
 	}
 	return nil
