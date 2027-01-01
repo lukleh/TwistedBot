@@ -4,6 +4,7 @@ package skills
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 
@@ -146,10 +147,13 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		t.detour = mostExtra + extraPerBlock*distanceToNearest(from, t.Goals)
 	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
-	query.Price = priceOfDangers(j.Bot, view)
+	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	goals, detour := t.Goals, t.detour
-	way := routine.Compute(j.Routine, func(ctx context.Context) []geom.Cell {
-		if !path.CouldHide(ctx, view, goals) {
+	query.For = "to look for a way to " + oneOf(goals)
+	way := routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
+		var l lookedFor
+		defer func() { l.describe(from, goals, looked, chosen) }()
+		if l.beside, l.couldHide = path.CouldHide(ctx, view, goals); !l.couldHide {
 			return nil
 		}
 		if t.Return != path.Anyhow { // it wants to come back from there too
@@ -157,6 +161,8 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		}
 		reach := path.Flood(ctx, view, query)
 		best, least := []geom.Cell(nil), math.Inf(1)
+		l.reached, l.most = reach.Len(), detour
+		defer func() { l.best = least }()
 		for place, cost := range reach.All() {
 			total := cost + distanceToNearest(place.Cell, goals)
 			if total >= least || !path.LeadsToUnseen(view, place.Cell, -mostFall, 1) ||
@@ -164,6 +170,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 				continue
 			}
 			best, least = reach.WayTo(place.Cell), total
+			l.places++
 		}
 		if least > detour {
 			return nil
@@ -191,9 +198,14 @@ func Search(j *bot.Job, query path.Query) path.Result {
 	defer j.Doing("search a way to %s", oneOf(query.Goals))()
 	view := j.Bot.Grid.Freeze()
 	if query.Price == nil {
-		query.Price = priceOfDangers(j.Bot, view)
+		query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	}
-	return routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
+	if query.For == "" && logbook.IsDebugging() {
+		query.For = j.Activity()
+	}
+	result := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
+	sceneWithoutWay(j, &query, result)
+	return result
 }
 
 // ---- out of a cell where it does not fit
@@ -248,12 +260,18 @@ func comesTo(view *grid.View, body physics.Body, place *path.Place) bool {
 
 func middle(c geom.Cell) geom.Vec { return c.Vec().Offset(0.5, 0, 0.5) }
 
-func (t *Trip) stuck(from, to geom.Cell, format string, args ...any) {
+func (t *Trip) stuck(j *bot.Job, from, to geom.Cell, format string, args ...any) {
 	t.avoid = append(t.avoid, path.Step{From: from, To: to})
+	if logbook.IsDebugging() {
+		j.Bot.Scene("stuck", fmt.Sprintf(format, args...), to)
+	}
 	routine.Fail(routine.Stuck, format, args...)
 }
 
 func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
+	if j.IsAtWork() && leavesTheGroundAtNight(j.Bot, way) {
+		routine.Fail(routine.Refused, "the way to %v leads over the open ground, and it is night", way[len(way)-1])
+	}
 	walked := j.Walked()
 	if len(walked) > mostWalked {
 		clear(walked)
@@ -276,7 +294,7 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 				standStill(j)
 				// Not from another place: the way there could lead through the same door.
 				if _, ok := onBlock(cell)(&j.Bot.Grid.View, j.Bot.Body.Eyes()); !ok {
-					t.stuck(s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
+					t.stuck(j, s.from, s.to, "I do not reach the door at %v from %v", cell, s.from)
 				}
 				setOpen(j, cell, true)
 				opened[cell] = true
@@ -342,7 +360,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 		}
 		if ticks > mostStepTicks {
 			k := max(i, 1)
-			t.stuck(way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
+			t.stuck(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
 		}
 		b.Press(physics.Keys{Direction: direction.Normalized()})
 		lookAhead(b, ahead(way, goal-cellsAhead))
@@ -371,7 +389,7 @@ func (t *Trip) step(j *bot.Job, s stride) {
 		lookAhead(b, s.ahead)
 		j.Tick()
 	}
-	t.stuck(s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
+	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
 }
 
 // stride is one step of a way, from the middle of a cell to a neighbouring one.

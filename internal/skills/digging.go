@@ -156,6 +156,10 @@ func dig(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 // digFrom where the bot is, also in the water. Stay says with which keys it keeps its place there: then its head goes up
 // and down, and it aims again in each tick. Without it stands on the ground.
 func digFrom(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
+	described(j, "dig", cell, "", func() { digAt(j, cell, point, mayGoOn, stay) })
+}
+
+func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
 	b := j.Bot
 	state := b.Grid.At(cell)
 	defer j.Doing("dig %s at %v", state.Name, cell)()
@@ -225,6 +229,11 @@ func digFrom(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, st
 		game.Dig(protocol.DigStop, cell, face, b.NextSequence())
 	}
 	isDigging = false
+	if stay == nil {
+		j.Until(isBroken, digAnswerTicks, routine.Refused, "the server did not let me break %s", state.Name)
+		j.Wait(pauseTicks)
+		return
+	}
 	for waited := 0; !isBroken(); waited++ {
 		if waited == digAnswerTicks {
 			routine.Fail(routine.Refused, "the server did not let me break %s", state.Name)

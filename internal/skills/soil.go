@@ -89,6 +89,7 @@ type soil struct {
 	hanging map[geom.Cell]bool
 	lowest  int // the lowest floor for the bot
 	home    *home
+	isNight bool // for a bot that lives alone: it digs only under the ground
 }
 
 func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
@@ -97,6 +98,7 @@ func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 	if mine := placesOf(b).home; mine != nil && mine.Dimension == b.Dimension.Name {
 		s.home = mine
 	}
+	s.isNight = isAlone(b) && isTimeToGoIn(b)
 	replaceable, flowers := numbersIn(b.Tags["block"]["replaceable"]), numbersIn(b.Tags["block"]["flowers"])
 	ground := map[string]bool{}
 	for _, m := range minedItems {
@@ -213,47 +215,91 @@ func (s *soil) isByNature(state *blocks.State) bool {
 	return isNothing(state) || s.has(state, isNatural)
 }
 
-// isSafe is whether nothing flows or falls when the block is gone. It can also hold water itself.
-func (s *soil) isSafe(cell geom.Cell) bool {
-	isDry := func(c geom.Cell) bool {
-		state := s.At(c)
-		return state != blocks.Unknown && state.FluidAmount == 0
-	}
-	for _, side := range touching {
-		if !isDry(cell.Add(side)) {
-			return false
-		}
-	}
-	return isDry(cell) && !s.has(s.At(cell.Offset(0, 1, 0)), isFalling)
+// noDig is why the bot must not dig: the rule, and the block because of which. Empty when it may.
+type noDig struct {
+	why string
+	at  geom.Cell
+	way path.Refusal // when there would be no step
 }
 
-// isAlone is whether nothing depends on the block, and nobody has built beside it.
-func (s *soil) isAlone(cell geom.Cell) bool {
+func (n noDig) isAllowed() bool { return n.why == "" }
+
+func (n noDig) String() string {
+	if n.way != path.Allowed {
+		return n.why + ": " + n.way.String()
+	}
+	return n.why
+}
+
+// whyUnsafe is something that flows or falls when the block is gone. It can also hold water itself.
+func (s *soil) whyUnsafe(cell geom.Cell) noDig {
 	for _, side := range touching {
-		if !s.isByNature(s.At(cell.Add(side))) {
-			return false
+		if state := s.At(cell.Add(side)); state == blocks.Unknown {
+			return noDig{why: "what is beside it has not come from the server", at: cell.Add(side)}
+		} else if state.FluidAmount > 0 {
+			return noDig{why: "this would flow in", at: cell.Add(side)}
 		}
 	}
-	return !s.hanging[cell] && !(s.home != nil && s.home.standsOn(cell)) && s.isSafe(cell)
+	if state := s.At(cell); state == blocks.Unknown || state.FluidAmount > 0 {
+		return noDig{why: "it is or holds something that flows", at: cell}
+	}
+	if above := cell.Offset(0, 1, 0); s.has(s.At(above), isFalling) {
+		return noDig{why: "this would fall down", at: above}
+	}
+	return noDig{}
+}
+
+// whyNotAlone is something that depends on the block, or that somebody has built beside it.
+func (s *soil) whyNotAlone(cell geom.Cell) noDig {
+	for _, side := range touching {
+		if !s.isByNature(s.At(cell.Add(side))) {
+			return noDig{why: "this is beside it and not from nature", at: cell.Add(side)}
+		}
+	}
+	if s.hanging[cell] {
+		return noDig{why: "something hangs on it", at: cell}
+	}
+	if s.home != nil && s.home.standsOn(cell) {
+		return noDig{why: "the home of the bot stands on it", at: cell}
+	}
+	return s.whyUnsafe(cell)
 }
 
 // mayMine a block that the bot looks for.
-func (s *soil) mayMine(cell geom.Cell) bool {
-	state := s.At(cell)
-	return state != blocks.Unseen && s.has(state, isWanted) && s.isAlone(cell)
+func (s *soil) mayMine(cell geom.Cell) bool { return s.whyNotMine(cell).isAllowed() }
+
+func (s *soil) whyNotMine(cell geom.Cell) noDig {
+	switch state := s.At(cell); {
+	case state == blocks.Unseen:
+		return noDig{why: "it has not seen it", at: cell}
+	case !s.has(state, isWanted):
+		return noDig{why: "it does not give what the bot wants, or not with its tools", at: cell}
+	}
+	if s.isNight {
+		for _, side := range touching { // where the bot would dig it from
+			if beside := cell.Add(side); !s.At(beside).IsFull && !isUnderGround(s.View, beside) {
+				return noDig{why: "it is night, and this is under the open sky", at: beside}
+			}
+		}
+	}
+	return s.whyNotAlone(cell)
 }
 
 // mayClear a block that is only in the way.
-func (s *soil) mayClear(cell geom.Cell) bool {
+func (s *soil) mayClear(cell geom.Cell) bool { return s.whyNotClear(cell).isAllowed() }
+
+func (s *soil) whyNotClear(cell geom.Cell) noDig {
 	state := s.At(cell)
-	return (s.has(state, isDiggable) || s.has(state, isPlant) && len(state.Collision) == 0 || state.Name == "snow") &&
-		s.isAlone(cell)
+	if s.has(state, isDiggable) || s.has(state, isPlant) && len(state.Collision) == 0 || state.Name == "snow" {
+		return s.whyNotAlone(cell)
+	}
+	return noDig{why: "the bot does not dig this away, or has no tool for it", at: cell}
 }
 
 // mayCutThrough what is before a block: leaves and grass.
 func (s *soil) mayCutThrough(cell geom.Cell) bool {
 	state := s.At(cell)
-	return (isGrownLeaf(state) || s.has(state, isPlant) && len(state.Collision) == 0) && s.isAlone(cell)
+	return (isGrownLeaf(state) || s.has(state, isPlant) && len(state.Collision) == 0) && s.whyNotAlone(cell).isAllowed()
 }
 
 // isOpen is whether the bot could see the block from somewhere.

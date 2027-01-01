@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -11,7 +12,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// Living alone: the bot asks its planner what to do next, does it, and asks again. The night is a need, see Upkeep.
+// Living alone: the bot asks its planner what to do next, does it, and asks again. At night it does what is under a roof or
+// under the ground, and only when there is nothing of that it sleeps. See night.go for how it gets there.
 
 var (
 	livingLog   = logbook.Log("LIVING")
@@ -22,7 +24,6 @@ const (
 	refusedTicks = 300  // until the bot tries again what did not work, twice as long after each time
 	mostRefused  = 4800 // ticks
 	otherPlace   = 32   // blocks; there it is worth a new try
-	mostSearches = 3    // legs of a way to another place, before the bot does something else
 	restTicks    = 40   // when there is nothing at all to do
 )
 
@@ -30,7 +31,16 @@ const (
 type living struct {
 	planner  *plan.Planner[facts]
 	refused  map[string]refusedStep // by the key of the step
-	searches map[string]int         // how often it has looked elsewhere for the step
+	searches map[string]*search     // for what was not here
+}
+
+// search for a place where the step can be done.
+type search struct {
+	isMissing bool // here
+	at        geom.Vec
+	since     int // ticks; when it was missing
+	failed    int // legs of a way after which it was not there, or that it has not even done
+	looked    int // when the last one has ended, or when the bot has wanted it for the first time
 }
 
 type refusedStep struct {
@@ -41,7 +51,7 @@ type refusedStep struct {
 func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
-		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]int{}
+		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]*search{}
 	}
 	return l
 }
@@ -68,8 +78,45 @@ func (l *living) refusedNow(b *bot.Bot) map[string]bool {
 	return keys
 }
 
+func (l *living) searchFor(b *bot.Bot, key string) *search {
+	if l.searches[key] == nil {
+		l.searches[key] = &search{looked: b.Ticks}
+	}
+	return l.searches[key]
+}
+
+// misses it: the place is what is wrong. There are no trees, or there is no room for a table. The planner knows that until
+// the bot has gone elsewhere, for this or for something else.
+func (l *living) misses(b *bot.Bot, key string) {
+	s := l.searchFor(b, key)
+	s.isMissing, s.at, s.since = true, b.Body.Position, b.Ticks
+}
+
+// hasLooked for them, one leg of a way. Whether something is there now shows when the bot plans and tries again. A leg that
+// it has not done counts too, so that it does not try for ever, but then what was missing still is.
+func (l *living) hasLooked(b *bot.Bot, keys []string, isDone bool) {
+	for _, key := range keys {
+		s := l.searchFor(b, key)
+		s.isMissing, s.looked = s.isMissing && !isDone, b.Ticks
+		s.failed++
+	}
+}
+
+// searchesNow, as the planner wants to know them.
+func (l *living) searchesNow(b *bot.Bot) map[string]plan.Search {
+	out := map[string]plan.Search{}
+	for key, s := range l.searches {
+		ticks := b.Ticks - s.since
+		isElsewhere := s.at.Distance(b.Body.Position) >= otherPlace && ticks >= min(refusedTicks<<min(s.failed, 4), mostRefused)
+		out[key] = plan.Search{Missing: s.isMissing && !isElsewhere && ticks < mostRefused, Failed: s.failed,
+			Rested: b.Ticks - s.looked}
+	}
+	return out
+}
+
 // Living is the plugin with the command "live".
 func Living(b *bot.Bot) {
+	housingOf(b).meanwhile = workInside
 	b.Command(bot.Command{Verb: "live", Do: func([]string) { b.Jobs.Give(Live()) },
 		Help: []string{"bot lives on its own: gets wood, tools, food and a bed, and is safe at night"}})
 }
@@ -82,46 +129,101 @@ func Live() bot.Order {
 func live(j *bot.Job) {
 	for {
 		j.LookAfterItself()
-		if _, lies := placesOf(j.Bot).find(j.Bot, whereDied); lies && !isDark(j.Bot) {
+		if !isTimeToGoIn(j.Bot) { // then only from under the ground, and it does not go out there
 			if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
 				livingLog.Msg("I do not get my things: %s", failed.Detail)
 			}
 		}
-		liveOn(j)
+		if !liveOn(j) {
+			if isTimeToGoIn(j.Bot) {
+				restAtNight(j)
+			} else {
+				rest(j)
+			}
+		}
 		j.Tick()
 	}
 }
 
-// liveOn does one step.
-func liveOn(j *bot.Job) {
+func rest(j *bot.Job) {
+	defer j.Doing("rest, there is nothing that I could do now")()
+	j.Wait(restTicks)
+}
+
+// restAtNight in a bed or in a hut. Without any of that it waits where it is, and tries it again.
+func restAtNight(j *bot.Job) {
+	failed := routine.Try(func() {
+		defer j.OnlyStaying()()
+		spendNight(j)
+	})
+	if failed != nil {
+		livingLog.Msg("no rest at night: %s", failed.Detail)
+		j.WaitAfter(retryTicks, "%s", failed.Detail)
+	}
+}
+
+// workInside is one step while it is closed in.
+func workInside(j *bot.Job) {
+	if !isAlone(j.Bot) || !liveOn(j) {
+		routine.Fail(routine.NotFound, "there is nothing that I could do in here")
+	}
+}
+
+// hasWork is whether there is a step for it now, if it was in another place.
+func hasWork(j *bot.Job, place func(*facts)) bool {
+	if !isAlone(j.Bot) {
+		return false
+	}
+	now := factsOf(j.Bot)
+	place(&now)
+	_, ok := makePlan(j, nil, now).Next()
+	return ok
+}
+
+// liveOn does one step. False when there is none now.
+func liveOn(j *bot.Job) bool {
 	b, l := j.Bot, livingOf(j.Bot)
-	made := makePlan(j, nil)
+	made := makePlan(j, nil, factsOf(b))
 	step, ok := made.Next()
 	if !ok {
-		j.Wait(restTicks)
-		return
+		return false
 	}
 	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+	for _, wanted := range made.Steps() {
+		if wanted.Search > 0 {
+			l.searchFor(b, wanted.Key)
+		}
+	}
+	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
+		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
+	}
 	ticks := j.Ticks
-	if failed := routine.Try(func() { doStep(j, step) }); failed != nil {
+	failed := routine.Try(func() { doStep(j, step) })
+	l.hasLooked(b, step.LooksFor, failed == nil)
+	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
-		if !l.looksElsewhere(j, made, step, failed) {
-			delete(l.searches, step.Key)
+		if len(step.LooksFor) > 0 { // the next leg goes to another side; without any, long work would begin, also in hunger
+			j.Wait(restTicks)
+		} else if step.Elsewhere > 0 && (failed.Reason == routine.NotFound || failed.Reason == routine.NoPath) {
+			l.misses(b, step.Key)
+		} else {
 			l.refuse(b, step.Key)
 		}
-		return
+		return true
 	}
 	delete(l.searches, step.Key)
 	delete(l.refused, step.Key)
 	livingLog.Msg("done: %v, after %d ticks", step, j.Ticks-ticks)
+	return true
 }
 
 // makePlan for the goals, or for all of them when they are nil, with what the bot has now. On another thread.
-func makePlan(j *bot.Job, goals []string) *plan.Plan {
+func makePlan(j *bot.Job, goals []string, now facts) *plan.Plan {
 	defer j.Doing("plan")()
 	b := j.Bot
-	planner, now, question := plannerOf(b), factsOf(b), questionOf(b, goals)
-	now.refused, question.Stored = question.Refused, now.stored()
+	planner, question := plannerOf(b), questionOf(b, goals)
+	question.Table = now.hasWorkshop()
+	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {
 		begin := time.Now()
@@ -132,12 +234,18 @@ func makePlan(j *bot.Job, goals []string) *plan.Plan {
 		planningLog.Msg("bug %s", bug)
 	}
 	planningLog.Msg("plan: %v; %d ways in %.1f ms", made, made.Trials, took.Seconds()*1000)
+	describePlan(made, question, took)
 	return made
 }
 
 func questionOf(b *bot.Bot, goals []string) plan.Question {
 	q := plan.Question{Has: map[string]int{}, Special: map[string]int{}, Refused: livingOf(b).refusedNow(b), Goals: goals,
-		Together: len(basicGoals), Stays: hasToStay(b)}
+		Searches: livingOf(b).searchesNow(b), Together: len(basicGoals), Stays: hasToStay(b),
+		Late: b.Dimension.Name == overworld && isEvening(b)}
+	if isAlone(b) && (isTimeToGoIn(b) || housingOf(b).isInUse) { // also by day when it is closed in to get well
+		now, _ := timeOfDay(b)
+		q.Dark = max(1, lightTicks-now)
+	}
 	for _, slot := range b.Inventory.Occupied() {
 		if stack := b.Inventory.Slots[slot]; isPlain(stack) {
 			q.Has[stack.Name()] += stack.Count
@@ -159,16 +267,4 @@ func doStep(j *bot.Job, step plan.Step) {
 		panic(failed)
 	}
 	livingLog.Msg("a part of it is done: %s", failed.Detail)
-}
-
-// looksElsewhere goes on some way when the place is what is wrong: there are no trees, or there is no room for a table.
-// After each part of the way the bot plans again, because it may have found something better, or got it from a player.
-func (l *living) looksElsewhere(j *bot.Job, made *plan.Plan, step plan.Step, failed *routine.Failed) bool {
-	isPlace := failed.Reason == routine.NotFound || failed.Reason == routine.NoPath
-	// It does not leave for a few more logs in its stock. When there is nothing else to do it looks for new land anyway.
-	if !isPlace || !step.Elsewhere || made.For[0] == "stock" || l.searches[step.Key] == mostSearches || hasToStay(j.Bot) {
-		return false
-	}
-	l.searches[step.Key]++
-	return routine.Try(func() { explore(j) }) == nil
 }

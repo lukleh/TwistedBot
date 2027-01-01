@@ -1,0 +1,90 @@
+package skills
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/routine"
+)
+
+// Far from a chest with room the bot does not carry everything home: it makes a chest where it is, such as at its mine.
+// Earth and stone alone are not worth one, those it throws away there.
+
+// chestWays are what the planner has to know of its chests.
+type chestWays struct {
+	hasRoom bool           // one of them
+	toRoom  int            // ticks to the nearest of those
+	toItem  map[string]int // ticks to the nearest one with the item
+}
+
+func chestWaysOf(b *bot.Bot) (w chestWays) {
+	_, w.toRoom, w.hasRoom = chestWithRoom(b)
+	w.toItem = map[string]int{}
+	for name := range inChests(b) {
+		if _, ticks, ok := chestWith(b, name, 1); ok {
+			w.toItem[name] = ticks
+		}
+	}
+	return w
+}
+
+// onlyChest is for when it goes to no other one.
+func onlyChest(b *bot.Bot, c *landmark) chestWays {
+	w := chestWays{c.store.room(b) > 0, ticksToWalk(b, c.Cell), map[string]int{}}
+	for name := range c.store.content {
+		w.toItem[name] = w.toRoom
+	}
+	return w
+}
+
+// isFar is whether no chest with room is near.
+func (w *chestWays) isFar() bool { return !w.hasRoom || w.toRoom > nearHome*ticksWayHome }
+
+func onlyRubble(items map[string]int) bool {
+	return !slices.ContainsFunc(slices.Collect(maps.Keys(items)), isNoRubble)
+}
+
+// putAwayHere what the bot does not need, in a new chest.
+func putAwayHere(j *bot.Job) {
+	b := j.Bot
+	cell := placeOwn(j, aChest)
+	isChest := func(name string) bool { return name == aChest }
+	if failed := routine.Try(func() { openLid(j, cell) }); failed != nil {
+		takeAway(j, cell, isChest)
+		panic(failed)
+	}
+	c := placesOf(b).hasPlaced(b, cell)
+	if c == nil {
+		routine.Fail(routine.Refused, "my new chest is not there any more")
+	}
+	storingLog.Msg("I have a new chest at %v", cell)
+	putInto(j, c)
+}
+
+// openLid digs away what is above the chest: under a whole block it does not open.
+func openLid(j *bot.Job, chest geom.Cell) {
+	b, above := j.Bot, chest.Offset(0, 1, 0)
+	if !b.Grid.At(above).IsFull {
+		return
+	}
+	mayDig := func() bool {
+		ground := soilOf(b, &b.Grid.View, "")
+		return isEarthOrStone(b.Grid.At(above).Name) && ground.whyUnsafe(above).isAllowed()
+	}
+	standStill(j)
+	lid, isSeen := onBlock(above)(&b.Grid.View, b.Body.Eyes())
+	if !isSeen || !mayDig() {
+		routine.Fail(routine.NotFound, "there is no room above my chest")
+	}
+	dig(j, above, lid.point, mayDig)
+}
+
+// throwAwayHere the earth and stone that the bot does not need.
+func throwAwayHere(j *bot.Job) {
+	standStill(j)
+	thrown := map[string]int{}
+	throwTo(j, sidesOfCell[:], needlessRubble(j.Bot), thrown)
+	storingLog.Msg("thrown away {%s}", listOf(thrown))
+}

@@ -301,9 +301,28 @@ type remembered struct {
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
-	Chest   map[string]int           `json:"chest"`
+	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
+	Things  []thingInFile            `json:"things,omitempty"`
 	Home    *homeInFile              `json:"home"`
+	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
+}
+
+type thingInFile struct {
+	Kind  string       `json:"kind"`
+	At    placeInFile  `json:"at"`
+	IsOwn bool         `json:"own"`
+	Seen  int          `json:"seen"`
+	Chest *storeInFile `json:"chest,omitempty"`
+}
+
+type storeInFile struct {
+	Half    *cellInFile    `json:"half,omitempty"`
+	Content map[string]int `json:"content"`
+	IsKnown bool           `json:"known"`
+	Slots   int            `json:"slots"`
+	Free    int            `json:"free"`
+	Looked  int            `json:"looked"`
 }
 
 // burningInFile is what is under way in furnaces, and the game time when the bot was there last.
@@ -323,7 +342,18 @@ type furnaceInFile struct {
 
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
-		Mines: map[string][]cellInFile{}, Chest: p.chest, Home: (*homeInFile)(p.home)}
+		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
+		Respawn: (*placeInFile)(p.respawn)}
+	for _, t := range p.all() {
+		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen}
+		if s := t.store; s != nil {
+			one.Chest = &storeInFile{(*cellInFile)(s.half), s.content, s.isKnown, s.slots, s.free, s.looked}
+			if p.home != nil && t.isOwn && t.Dimension == p.home.Dimension && slices.Contains(t.cells(), p.home.chest()) {
+				out.Chest = s.content
+			}
+		}
+		out.Things = append(out.Things, one)
+	}
 	for dimension, t := range p.trails {
 		ways := &trailsInFile{Points: []cellInFile{}, Links: []linkInFile{}}
 		for n, point := range t.points {
@@ -413,6 +443,26 @@ func (p *places) fromJSON(text []byte) error {
 			laid[dimension] = append(laid[dimension], geom.Cell(cell))
 		}
 	}
+	seen := places{}
+	for _, one := range in.Things {
+		t := &landmark{kind: one.Kind, knownPlace: knownPlace(one.At), isOwn: one.IsOwn, seen: one.Seen}
+		if c := one.Chest; c != nil && c.Content != nil {
+			t.store = &store{(*geom.Cell)(c.Half), c.Content, c.IsKnown, c.Slots, c.Free, c.Looked}
+		} else if t.kind == aChest {
+			return fmt.Errorf("the content of the chest at %v is missing", t.Cell)
+		}
+		seen.add(t)
+	}
+	if len(in.Things) == 0 && in.Home != nil { // of an older version
+		mine := home(*in.Home)
+		for i, kind := range []string{aTable, aFurnace, aBed} {
+			seen.add(&landmark{kind: kind, knownPlace: knownPlace{mine.Dimension, mine.furniture()[i]}, isOwn: true})
+		}
+		if in.Chest != nil {
+			seen.add(&landmark{kind: aChest, knownPlace: knownPlace{mine.Dimension, mine.chest()}, isOwn: true,
+				store: &store{content: in.Chest}})
+		}
+	}
 	burning := underWay{}
 	if in.Burning == nil {
 		in.Burning = &burningInFile{}
@@ -428,6 +478,7 @@ func (p *places) fromJSON(text []byte) error {
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.laid = laid
-	p.named, p.trails, p.mines, p.chest, p.home = named, all, mines, in.Chest, (*home)(in.Home)
+	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
+	p.respawn = (*knownPlace)(in.Respawn)
 	return nil
 }

@@ -1,6 +1,8 @@
 package skills
 
 import (
+	"fmt"
+
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -22,10 +24,12 @@ func healAlone(b *bot.Bot) func(*bot.Job) {
 		return nil
 	}
 	mine, hasHome := homeOf(b)
-	if hasHome && mine.Entrance.Vec().Distance(b.Body.Position) <= walkInTheDark {
+	hasHut := amountOf(b, hutStuff) >= blocksForHut || housingOf(b).isClosedIn(b)
+	staysDown := hasHut && isDark(b) && isUnderGround(&b.Grid.View, feetOf(b)) // not through the dark to its home
+	if hasHome && !staysDown && mine.Entrance.Vec().Distance(b.Body.Position) <= walkInTheDark {
 		return func(j *bot.Job) { heal(j, func() { goHome(j, mine) }) }
 	}
-	if amountOf(b, hutStuff) >= blocksForHut || housingOf(b).isClosedIn(b) {
+	if hasHut {
 		return func(j *bot.Job) {
 			heal(j, func() {
 				if !housingOf(b).isClosedIn(b) {
@@ -50,7 +54,7 @@ func heal(j *bot.Job, hide func()) {
 		h.healRetryAt = b.Ticks + retryTicks
 		return
 	}
-	passTime(j, mostHealTicks, func() bool { return b.Status.Health >= healedAt || !canHeal(b) })
+	passTime(j, mostHealTicks, fmt.Sprintf("health %d, as long as it is not hungry", healedAt), func() bool { return b.Status.Health >= healedAt || !canHeal(b) })
 	if b.Status.Health <= wellHealth {
 		h.healRetryAt = b.Ticks + retryTicks
 	}

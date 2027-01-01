@@ -90,7 +90,7 @@ func homePlan(h home) *blueprint {
 		part{cell: h.table(), of: tableStuff, isInner: true},
 		part{cell: h.furnace(), of: furnaceStuff, isInner: true},
 		part{cell: h.bed(), of: bedStuff, facing: h.Inwards, isInner: true},
-		part{cell: h.at(1, 0), of: torchStuff, isInner: true, isExtra: true},
+		part{cell: h.at(-1, 0), of: torchStuff, isInner: true, isExtra: true},
 		part{cell: h.at(-1, -2), of: torchStuff, isOutside: true, isExtra: true},
 		part{cell: h.at(1, -2), of: torchStuff, isOutside: true, isExtra: true})
 	return &blueprint{name: "home", inside: inside, parts: parts, front: &front}
@@ -117,7 +117,7 @@ func (d design) sites(ctx context.Context, view *grid.View, rules buildingRules,
 	if d.turns {
 		ways = sidesOfCell[:]
 	}
-	for place := range path.Flood(ctx, view, path.Query{Start: start, MaxCells: mostSiteCells}).All() {
+	for place := range path.Flood(ctx, view, path.Query{Start: start, MaxCells: mostSiteCells, For: "a place to build"}).All() {
 		distance := place.Cell.Distance(start)
 		if !place.CanStand || distance > mostSiteWay {
 			continue

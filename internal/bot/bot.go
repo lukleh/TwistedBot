@@ -140,6 +140,7 @@ type Bot struct {
 	watchers []func()
 	states   map[reflect.Type]any
 	eyesight
+	debugging debugging
 }
 
 // New makes a bot that is not connected yet.

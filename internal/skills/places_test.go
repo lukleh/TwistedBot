@@ -2,9 +2,11 @@ package skills
 
 import (
 	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -231,8 +233,18 @@ func TestRemembersWhereItDiedOnlyWithThings(t *testing.T) {
 
 // ---- the file
 
+func someThings() map[knownPlace]*landmark {
+	half, p := cellAt(31, 12, 5), places{}
+	p.add(&landmark{kind: aChest, knownPlace: knownPlace{"overworld", cellAt(0, 64, 3)}, isOwn: true, seen: 5000,
+		store: &store{content: map[string]int{"dirt": 70}}})
+	p.add(&landmark{kind: aChest, knownPlace: knownPlace{"the_nether", cellAt(30, 12, 5)}, isOwn: true,
+		store: &store{half: &half, content: map[string]int{"beef": 9}, isKnown: true, slots: 54, free: 53, looked: 7000}})
+	p.add(&landmark{kind: aFurnace, knownPlace: knownPlace{"overworld", cellAt(9, 64, 3)}, seen: 6000}) // of somebody else
+	return p.things
+}
+
 func somePlaces() *places {
-	p := &places{named: map[string]knownPlace{"mine": {"overworld", cellAt(3, -12, 40)}}, chest: map[string]int{"dirt": 70},
+	p := &places{named: map[string]knownPlace{"mine": {"overworld", cellAt(3, -12, 40)}}, things: someThings(),
 		home: &home{"overworld", cellAt(1, 64, 2), geom.Cell{Z: 1}}, trails: map[string]*trails{"overworld": {}, "the_nether": {}},
 		mines: map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
@@ -254,7 +266,7 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	after, _ := loadedFrom(file)
 	a, _ := before.toJSON()
 	b, _ := after.toJSON()
-	if string(a) != string(b) || *after.home != *before.home || after.chest["dirt"] != 70 || len(after.mines["overworld"]) != 2 {
+	if string(a) != string(b) || *after.home != *before.home || !reflect.DeepEqual(after.things, before.things) || len(after.mines["overworld"]) != 2 {
 		t.Errorf("%s\n%s", a, b)
 	}
 	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||
@@ -276,12 +288,34 @@ func TestMemoryOfTheBotInPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _ := loadedFrom(file)
-	if p.home == nil || p.home.Inwards != (geom.Cell{Z: 1}) || p.named["camp"].Cell != cellAt(1, 64, 2) || p.chest != nil ||
+	if p.home == nil || p.home.Inwards != (geom.Cell{Z: 1}) || p.named["camp"].Cell != cellAt(1, 64, 2) || len(p.things) != 3 ||
 		len(p.trails["overworld"].links[1]) != 1 {
 		t.Errorf("%+v", p)
 	}
+	kinds := map[string]geom.Cell{}
+	for _, t := range p.all() {
+		if kinds[t.kind] = t.Cell; !t.isOwn {
+			t.kind += " of somebody else"
+		}
+	}
+	if mine := *p.home; !maps.Equal(kinds, map[string]geom.Cell{aTable: mine.table(), aFurnace: mine.furnace(), aBed: cellAt(2, 64, 5)}) {
+		t.Error("what is in its home", kinds)
+	}
+	p.things = nil // which the older version does not know
 	if out, _ := p.toJSON(); !sameJSON(string(out), text) {
 		t.Errorf("%s", out)
+	}
+	withChest := strings.Replace(text, `"chest":null`, `"chest":{"dirt":70}`, 1)
+	if err := p.fromJSON([]byte(withChest)); err != nil {
+		t.Fatal(err)
+	}
+	if c := p.things[knownPlace{"overworld", p.home.chest()}]; c == nil || !c.isOwn || c.store.content["dirt"] != 70 || c.store.isKnown {
+		t.Errorf("the chest at home: %+v", c)
+	}
+	out, _ := p.toJSON() // an older version finds it again
+	var old struct{ Chest map[string]int }
+	if err := json.Unmarshal(out, &old); err != nil || old.Chest["dirt"] != 70 {
+		t.Errorf("%v %s", err, out)
 	}
 }
 

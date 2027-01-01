@@ -42,14 +42,23 @@ var fallingEnds = []string{"sand", "gravel", "_powder", "anvil"}
 
 // isEarth is whether the block is as it is in nature, and nothing comes in or falls down when it is gone. Water below it
 // does not rise.
-func isEarth(view *grid.View, cell geom.Cell) bool {
-	if !isEarthOrStone(view.At(cell).Name) || endsWithAny(view.At(cell.Offset(0, 1, 0)).Name, fallingEnds) {
-		return false
+func isEarth(view *grid.View, cell geom.Cell) bool { return whyNoEarth(view, cell).isAllowed() }
+
+func whyNoEarth(view *grid.View, cell geom.Cell) noDig {
+	if !isEarthOrStone(view.At(cell).Name) {
+		return noDig{why: "the bot does not dig through this", at: cell}
 	}
-	return !slices.ContainsFunc(normals[:], func(side geom.Cell) bool {
-		state := view.At(cell.Add(side))
-		return state == blocks.Unknown || state.FluidAmount > 0 && (side.Y >= 0 || !state.IsWater)
-	})
+	if above := cell.Offset(0, 1, 0); endsWithAny(view.At(above).Name, fallingEnds) {
+		return noDig{why: "this would fall down", at: above}
+	}
+	for _, side := range normals {
+		if state := view.At(cell.Add(side)); state == blocks.Unknown {
+			return noDig{why: "what is beside it has not come from the server", at: cell.Add(side)}
+		} else if state.FluidAmount > 0 && (side.Y >= 0 || !state.IsWater) {
+			return noDig{why: "this would flow in", at: cell.Add(side)}
+		}
+	}
+	return noDig{}
 }
 
 // digger knows through what the bot may get out, as values for other threads. The rest of what its hands can do is in
@@ -59,6 +68,8 @@ type digger struct {
 	hanging []hanging
 	isAlone bool
 	hurts   int // points of health that a fall may cost
+
+	notes *digNotes // of a search, nil when there is no debug log
 }
 
 func newDigger(b *bot.Bot) digger {
@@ -70,10 +81,23 @@ func newDigger(b *bot.Bot) digger {
 }
 
 func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
+	return d.whyNotCut(view, cell).isAllowed()
+}
+
+func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
 	state := view.At(cell)
-	log, isLog := d.logs[cell]
-	return (isGrownLeaf(state) || isLog && log == state.ID || d.isAlone && (isEarth(view, cell) || state == blocks.Unseen)) &&
-		!isHeldBy(view, d.hanging, cell)
+	if log, isLog := d.logs[cell]; !isGrownLeaf(state) && !(isLog && log == state.ID) && !(d.isAlone && state == blocks.Unseen) {
+		if !d.isAlone {
+			return noDig{why: "it cuts only leaves and trees that it knows while it has an order", at: cell}
+		}
+		if no := whyNoEarth(view, cell); !no.isAllowed() {
+			return no
+		}
+	}
+	if isHeldBy(view, d.hanging, cell) {
+		return noDig{why: "something hangs on it", at: cell}
+	}
+	return noDig{}
 }
 
 // trade is what the hands of the bot can do, with what it has. It does not change while the bot gets out of one place,
@@ -117,7 +141,8 @@ func (d digger) hands(b *bot.Bot, t *trade) *path.Hands {
 	d.logs = maps.Clone(d.logs)
 	h := &path.Hands{Rock: min(t.ticksToDig(stone.BlockID, path.Stance{}), mostDigTicks), Hurt: d.hurts, Breath: breathOf(b),
 		Dig: func(view *grid.View, cell geom.Cell, how path.Stance) float64 {
-			if !d.canCut(view, cell) {
+			if no := d.whyNotCut(view, cell); !no.isAllowed() {
+				d.notes.add(view, cell, cell, no)
 				return math.Inf(1)
 			}
 			state := view.At(cell)
@@ -163,12 +188,15 @@ type caughtAt struct {
 	until int
 }
 
+// priceRule is a price for the bot as it is now, with why it is infinite.
+type priceRule func(*bot.Bot, *grid.View) (price func(from, to *path.Place) float64, forbids func(from, to *path.Place) string)
+
 // getOut when the bot is caught in a small place. It returns whether it is somewhere else now.
 func getOut(j *bot.Job) bool { return getOutOf(j, mostPocket, priceOfDangers) }
 
 // getOutOf a place with fewer cells than that, to where there are at least as many. The price is that with which the bot
 // walks: what it does not walk to for that does not count.
-func getOutOf(j *bot.Job, size int, price func(*bot.Bot, *grid.View) func(from, to *path.Place) float64) bool {
+func getOutOf(j *bot.Job, size int, price priceRule) bool {
 	b := j.Bot
 	last := bot.State[caughtAt](b)
 	for waited := 0; !standsOn(b).found && waited < mostLandingTicks; waited++ { // the head of a swimmer goes up and down
@@ -190,8 +218,11 @@ func getOutOf(j *bot.Job, size int, price func(*bot.Bot, *grid.View) func(from, 
 			break
 		}
 		view := b.Grid.Freeze()
-		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: hands(), WalkPrice: price(b, view)}
-		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return path.Find(ctx, view, query) }).Result()
+		d := newDigger(b)
+		d.notes = newDigNotes()
+		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: d.hands(b, trade), For: "to get out"}
+		query.WalkPrice, _ = price(b, view)
+		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return d.wayOut(ctx, view, query) }).Result()
 		if found.Outcome == path.Found && len(found.Way) == 1 { // it is not caught
 			return here != start
 		}
@@ -202,6 +233,10 @@ func getOutOf(j *bot.Job, size int, price func(*bot.Bot, *grid.View) func(from, 
 		if !isAt(b, here.cell) {
 			j.Tick()
 			continue
+		}
+		if j.IsAtWork() && leavesTheGroundAtNight(b, found.Way) { // it begins nothing that it must not finish
+			leavesLog.Msg("the way out leads over the open ground, and it is night")
+			break
 		}
 		leavesLog.Msg("get out from %v to %v, through %s, with %d blocks of mine", here.cell, found.Way[len(found.Way)-1],
 			whatIsCut(view, found.Work), blocksToPut(found.Work))
@@ -217,6 +252,19 @@ func getOutOf(j *bot.Job, size int, price func(*bot.Bot, *grid.View) func(from, 
 		return false
 	}
 	return true
+}
+
+// wayOut also writes to the debug log what it must not dig.
+func (d digger) wayOut(ctx context.Context, view *grid.View, query path.Query) path.Result {
+	found := path.Find(ctx, view, query)
+	if d.notes != nil {
+		var steps []dugStep
+		for _, w := range found.Work {
+			steps = append(steps, dugStep{found.Way[w.At], w.Dig})
+		}
+		d.notes.writeWayOut("a way out of the pit or the tree", query.Start, found.Reached.Len(), found.Pocket, steps)
+	}
+	return found
 }
 
 func blocksToPut(work []path.Work) (count int) {

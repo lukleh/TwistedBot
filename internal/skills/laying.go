@@ -118,6 +118,10 @@ func (p *places) laidIn(dimension string) map[geom.Cell]bool {
 // lay a block at the cell, on the way from one cell to the next: under the feet, or as the floor of the next one.
 func lay(j *bot.Job, hands func() *path.Hands, from, to, cell geom.Cell) {
 	defer j.Doing("place a block at %v", cell)()
+	described(j, "place", cell, "", func() { layOne(j, hands, from, to, cell) })
+}
+
+func layOne(j *bot.Job, hands func() *path.Hands, from, to, cell geom.Cell) {
 	b := j.Bot
 	view := &b.Grid.View
 	replaces := replaceableBlocks(b)

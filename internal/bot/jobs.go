@@ -2,10 +2,12 @@ package bot
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -70,6 +72,7 @@ type Job struct {
 	Interruptions int // by what goes before everything else; the bot is somewhere else after each
 
 	order          *given
+	isUrgent       bool // because of an alarm
 	busyWithItself bool
 	dimension      string // in the last tick
 	position       geom.Vec
@@ -96,7 +99,16 @@ func (j *Job) LookAfterItself() {
 		func() {
 			j.busyWithItself = true
 			defer func() { j.busyWithItself = wasBusy }()
-			if failed := routine.Try(func() { act(j) }); failed != nil {
+			began := j.Ticks
+			logbook.Debug("job").Text("event", "start").Text("type", "need").Text("name", n.name).End()
+			result, detail := "ended with the job", ""
+			defer func() {
+				logbook.Debug("job").Text("event", "end").Text("type", "need").Text("name", n.name).Text("result", result).
+					Text("detail", detail).Int("ticks", j.Ticks-began).End()
+			}()
+			failed := routine.Try(func() { act(j) })
+			if result = "done"; failed != nil {
+				result, detail = string(failed.Reason), failed.Detail
 				jobsLog.Msg("%s: %s", n.name, failed.Detail)
 				n.unmetUntil = j.Bot.Ticks + patience
 			}
@@ -111,6 +123,16 @@ func (j *Job) OnlyStaying() (done func()) {
 	j.busyWithItself = true
 	return func() { j.busyWithItself = before }
 }
+
+// AtWork until the returned function is called: a need does here what the bot also does without one, so all needs are met.
+func (j *Job) AtWork() (done func()) {
+	before := j.busyWithItself
+	j.busyWithItself = false
+	return func() { j.busyWithItself = before }
+}
+
+// IsAtWork is whether the bot does what it was told or has chosen, and not what a need or an alarm wants.
+func (j *Job) IsAtWork() bool { return !j.busyWithItself && !j.isUrgent }
 
 type need struct {
 	name       string
@@ -169,6 +191,14 @@ func (js *Jobs) Give(order Order) {
 
 func newGiven(order Order, isCommand bool) *given {
 	return &given{Order: order, isCommand: isCommand, walked: map[geom.Cell]bool{}}
+}
+
+// kind of it, for the debug log.
+func (g *given) kind() string {
+	if g.isCommand {
+		return "order"
+	}
+	return "idle"
 }
 
 // Command is the order that the bot has now.
@@ -270,13 +300,14 @@ func (js *Jobs) step() {
 func (js *Jobs) run(job *Job) (ended bool, failed *routine.Failed) {
 	job.dimension, job.position = js.bot.place()
 	if ended, failed = job.Step(); !ended && (job.order.isCommand || job == js.urgent) {
-		js.standing.look(js.bot.Ticks, job)
+		js.standing.look(js.bot, job)
 	}
 	return ended, failed
 }
 
 // findAlarm is the greatest danger, when it is greater than the one because of which something runs now.
 func (js *Jobs) findAlarm() (*alarm, *Order) {
+	defer js.bot.debugging.ends("alarms")
 	for _, a := range js.bot.alarms {
 		if js.urgent != nil && a.urgency <= js.urgentAlarm.urgency {
 			break
@@ -295,6 +326,7 @@ func (js *Jobs) check(a *alarm) (order *Order) {
 	defer func() {
 		if p := recover(); p != nil {
 			jobsLog.Msg("bug in the alarm %s: %v\n%s", a.name, p, debug.Stack())
+			js.bot.Scene("bug", fmt.Sprintf("alarm %s: %v", a.name, p))
 			a.quietUntil = js.bot.Ticks + afterBug
 		}
 	}()
@@ -305,9 +337,18 @@ func (js *Jobs) check(a *alarm) (order *Order) {
 func (js *Jobs) runUrgent() bool {
 	if a, order := js.findAlarm(); order != nil {
 		if js.urgent != nil {
-			js.closeJob(js.urgent)
+			js.closeUrgent("a greater danger: " + a.name)
 		}
 		js.urgent, js.urgentAlarm = js.newJob(newGiven(*order, false)), a
+		js.urgent.isUrgent = true
+		if logbook.IsDebugging() {
+			r := logbook.Debug("job").Text("event", "start").Text("type", "alarm").Text("name", a.name).Text("skill", order.Skill).
+				Text("title", order.Title).Int("urgency", a.urgency)
+			if js.job != nil {
+				r.Text("interrupted", js.job.text())
+			}
+			r.End()
+		}
 		jobsLog.Msg("before everything else: %s", order.Title)
 		if js.job != nil && js.job.order.isCommand && js.bot.Ticks >= js.quietUntil {
 			js.urgent.Say("first I " + order.Title)
@@ -368,6 +409,8 @@ func (js *Jobs) start(order *given) {
 	order.hasStarted, order.waited = true, 0
 	js.job = js.newJob(order)
 	jobsLog.Msg("start: %s", order.Title)
+	logbook.Debug("job").Text("event", "start").Text("type", order.kind()).Text("name", order.Skill).Text("title", order.Title).
+		Bool("again", order.isResuming).Int("deaths", len(order.deaths)).End()
 	js.job.Say("new goal behavior is " + order.Title)
 }
 
@@ -377,10 +420,18 @@ func (js *Jobs) closeJob(job *Job) {
 	}
 }
 
+// closeUrgent when it has not come to its end.
+func (js *Jobs) closeUrgent(why string) {
+	job := js.urgent
+	js.closeJob(job)
+	js.urgent = nil
+	logbook.Debug("job").Text("event", "end").Text("type", "alarm").Text("name", js.urgentAlarm.name).Text("skill", job.order.Skill).
+		Text("title", job.order.Title).Text("result", why).Text("detail", "").Int("ticks", job.Ticks).End()
+}
+
 func (js *Jobs) cancel(reason routine.Reason, detail string) {
 	if js.urgent != nil {
-		js.closeJob(js.urgent)
-		js.urgent = nil
+		js.closeUrgent(strings.TrimSuffix(string(reason)+": "+detail, ": "))
 	}
 	if js.job != nil {
 		js.closeJob(js.job)
@@ -421,6 +472,15 @@ func (js *Jobs) record(order *given, failed *routine.Failed, job *Job) {
 	}
 	js.history = append(js.history[max(0, len(js.history)+1-history):], outcome)
 	jobsLog.Msg("%s: %s after %d ticks. %s", result, order.Title, outcome.Ticks, outcome.Detail)
+	kind, name := order.kind(), order.Skill
+	if job != nil && job.isUrgent { // by the name with which it began
+		kind, name = "alarm", js.urgentAlarm.name
+	}
+	logbook.Debug("job").Text("event", "end").Text("type", kind).Text("name", name).Text("skill", order.Skill).Text("title", order.Title).
+		Text("result", result).Text("detail", outcome.Detail).Int("ticks", outcome.Ticks).End()
+	if outcome.Reason == routine.Stuck || outcome.Reason == routine.Bug {
+		js.bot.Scene(string(outcome.Reason), order.Title+": "+outcome.Detail)
+	}
 	if js.Attempts == nil || !order.isCommand {
 		return
 	}
@@ -451,31 +511,62 @@ const (
 	sameStanding    = 400 // also when it is the same
 	ticksPerSecond  = 20
 	longestActivity = 200 // letters
+	handsRest       = 20  // ticks between two moves of the hands, such as from one block to the next
+	longestWork     = 400 // ticks that the hands may work without anything coming of it
 )
 
 var standingLog = logbook.Log("STANDING")
 
 func seconds(ticks int) int { return int(math.RoundToEven(float64(ticks) / ticksPerSecond)) }
 
-// standing says in the log why the bot does not move: the way from its goal down to what it waits for.
+// standing says in the log why the bot gets nowhere: the way from its goal down to what it waits for.
+//
+// It gets on when it is at another place, when what it carries has changed, or when the block under its hands has become
+// another one: when it has dug or crafted something. While its hands move, it is at work, and stands for a reason. But not
+// for ever: who hits something for 20 s and nothing comes of it stands too.
 type standing struct {
 	begun     bool
 	dimension string
 	position  geom.Vec
-	since     int
+	since     int // tick when it has got on the last time
+	lookedAt  int
 	said      string
 	saidAt    int
+	hasScene  bool
+
+	items    uint64
+	touched  geom.Cell
+	block    int // there, its number in the registry
+	moves    int // of the hands
+	workedAt int
 }
 
-func (s *standing) look(now int, j *Job) {
-	if !s.begun || s.dimension != j.dimension || s.position.Distance(j.position) > still {
+func (s *standing) look(b *Bot, j *Job) {
+	now := b.Ticks
+	moves, touched := b.Game.Hands()
+	block, items := b.Grid.At(touched), b.Inventory.sum()
+	if moves != s.moves {
+		s.moves, s.workedAt = moves, now
+	}
+	isSame := touched != s.touched || !block.IsKnown() || block.BlockID == s.block
+	s.touched, s.lookedAt = touched, now
+	if block.IsKnown() {
+		s.block = block.BlockID
+	}
+	if !s.begun || s.dimension != j.dimension || s.position.Distance(j.position) > still || !isSame || items != s.items {
 		if s.said != "" {
 			standingLog.Msg("goes on after %d s", seconds(now-s.since))
 		}
-		*s = standing{begun: true, dimension: j.dimension, position: j.position, since: now}
+		*s = standing{begun: true, dimension: j.dimension, position: j.position, since: now, lookedAt: now, items: items,
+			touched: touched, block: s.block, moves: moves, workedAt: s.workedAt}
 		return
 	}
-	if now-s.since < firstStanding || s.said != "" && now-s.saidAt < againStanding {
+	if now-s.since >= longStanding && !s.hasScene {
+		s.hasScene = true
+		b.Scene("standing", j.text())
+	}
+	isWorking := s.moves > 0 && now-s.workedAt < handsRest && now-s.since < longestWork
+	if now-s.since < firstStanding || isWorking || s.said != "" && now-s.saidAt < againStanding {
 		return
 	}
 	text := j.order.Title

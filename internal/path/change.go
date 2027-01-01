@@ -648,7 +648,7 @@ func (o *outside) leaveOut(reach *Reach) {
 
 // getsFar is whether the bot is out when it is there. When not, it does not want to get there any more.
 func (o *outside) getsFar(c geom.Cell) bool {
-	reach := Flood(o.ctx, o.view, Query{Start: c, MaxCells: o.size, Price: o.price})
+	reach := Flood(o.ctx, o.view, Query{Start: c, MaxCells: o.size, Price: o.price, For: "whether the bot would be out"})
 	if reach.Len() < o.size {
 		o.leaveOut(reach)
 		return false

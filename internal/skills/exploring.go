@@ -73,8 +73,8 @@ func explore(j *bot.Job) {
 		if found.isCaught {
 			hasGotOut = true
 			j.LookAfterItself()
-			getOutOf(j, found.size+mostPocket, func(_ *bot.Bot, view *grid.View) func(from, to *path.Place) float64 {
-				return (&legSearch{view: view}).priceOfDepth
+			getOutOf(j, found.size+mostPocket, func(_ *bot.Bot, view *grid.View) (price func(from, to *path.Place) float64, forbids func(from, to *path.Place) string) {
+				return (&legSearch{view: view}).priceOfDepth, nil
 			})
 			continue
 		}
@@ -153,7 +153,8 @@ func (q *legSearch) find(ctx context.Context) leg {
 	}
 	look()
 	flood := func(how path.Return) *path.Reach {
-		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth, MaxCells: cellsOfLeg})
+		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth,
+			Forbids: because("there is nothing to see under water"), MaxCells: cellsOfLeg, For: "where to explore"})
 	}
 	andBack := flood(path.ByEachStep)
 	var anyhow *path.Reach
