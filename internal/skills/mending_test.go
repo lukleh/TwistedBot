@@ -22,9 +22,6 @@ func onItsStairs(t *testing.T, steps int) (q *quarry, top, bottom geom.Cell) {
 	for n := 0; n <= steps; n++ {
 		at := cellAt(top.X+n, 1-n, 0)
 		known.trailsOf(q.Bot).step(at)
-		if n > 0 {
-			known.dugStep(q.Bot, digStep{at.Offset(-1, 1, 0), at})
-		}
 	}
 	return q, top, bottom
 }

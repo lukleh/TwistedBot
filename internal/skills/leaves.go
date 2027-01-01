@@ -259,7 +259,7 @@ func getOutBy(j *bot.Job, query path.Query, price priceRule, isItsHole bool, mos
 		view := b.Grid.Freeze()
 		d := digger()
 		d.notes = newDigNotes()
-		query.Start, query.Avoid, query.Hands, query.For = here.cell, t.avoid, d.hands(b, trade), "to get out"
+		query.Start, query.Avoid, query.Hands, query.For = here.cell, t.avoids(b), d.hands(b, trade), "to get out"
 		query.WalkPrice, _ = price(b, view)
 		t.price = query.WalkPrice
 		found := routine.Compute(j.Routine, func(ctx context.Context) path.Result { return d.wayOut(ctx, view, query) }).Result()

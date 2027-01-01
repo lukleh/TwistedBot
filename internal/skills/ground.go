@@ -885,6 +885,9 @@ func (g *groundSource) isStillGood(step digStep) bool {
 
 // dig the first of the steps.
 func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
+	if now.isStairs {
+		now = g.goesOver(j, now)
+	}
 	b, step := j.Bot, now.steps[0]
 	defer j.Doing("dig a step from %v to %v", step.from, step.to)()
 	g.begun = nil
@@ -916,6 +919,23 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 	}
 	lightsTheWay(j, step, now.isStairs)
 	return falls
+}
+
+// goesOver the first steps at once when they are open, such as those of its older stairs, and not one after another. What is
+// left begins with one to dig, or is the last one.
+func (g *groundSource) goesOver(j *bot.Job, now *groundPlan) *groundPlan {
+	soil, open := g.soilToDig(&j.Bot.Grid.View), 0
+	for ; open < len(now.steps)-1; open++ {
+		if dug, no := soil.toDig(now.steps[open]); !no.isAllowed() || len(dug) > 0 || soil.lacksFloor(now.steps[open]) {
+			break
+		}
+	}
+	if open == 0 {
+		return now
+	}
+	(&Trip{Goals: []geom.Cell{now.steps[open].from}, Return: path.ByEachStep, GoesAgain: true}).Go(j)
+	g.steps += open
+	return &groundPlan{steps: now.steps[open:], isStairs: now.isStairs, isUp: now.isUp, isLevel: now.isLevel}
 }
 
 func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
@@ -967,9 +987,14 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 		routine.Fail(routine.Blocked, "I do not go on to %v, because of %s at %v: %v", step.to, soil.At(no.at).Name, no.at, no)
 	}
 	if isNew {
-		placesOf(b).dugStep(b, step)
+		if step.to.Y < step.from.Y && paysRoom(b, soil, step.to) {
+			digRoomToRun(j, step.to)
+		}
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
+	if isNew && step.to.Y < step.from.Y {
+		laysStairBehind(j, step)
+	}
 	return falls
 }
 

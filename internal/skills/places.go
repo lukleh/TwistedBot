@@ -44,7 +44,6 @@ type places struct {
 
 	named  map[string]knownPlace
 	trails map[string]*trails     // by the dimension
-	worn   map[string][]wornStep  // steps that it has dug, by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 	levels map[string][]*level    // the level tunnels that it has dug, by the dimension
 	laid   map[string][]geom.Cell // blocks that it has placed on its ways, the oldest first, by the dimension
@@ -179,11 +178,15 @@ func GoToPlace(name string) bot.Order {
 		}}
 }
 
-// goFar goes to the place, or beside it. Straight there when the server shows the place, otherwise over the trails.
-func goFar(j *bot.Job, cell geom.Cell) {
+// goFar goes to the place, or beside it. Straight there when the server shows the place, otherwise over the trails. It is for
+// places to which the bot comes again, so it makes the way better where that pays.
+func goFar(j *bot.Job, cell geom.Cell) { goFarFor(j, cell, true) }
+
+// goFarFor also a place to which it does not come again.
+func goFarFor(j *bot.Job, cell geom.Cell, goesAgain bool) {
 	defer j.Doing("go far to %v", cell)()
 	b, trails := j.Bot, placesOf(j.Bot).trailsOf(j.Bot)
-	if b.Grid.IsLoaded(cell.X, cell.Z) && goBeside(j, cell) {
+	if b.Grid.IsLoaded(cell.X, cell.Z) && goBeside(j, cell, goesAgain) {
 		return
 	}
 	closed := closedEnds{map[int]bool{}, map[int]bool{}}
@@ -193,15 +196,15 @@ func goFar(j *bot.Job, cell geom.Cell) {
 			routine.Fail(routine.NoPath, "I do not know a way there")
 		}
 		placesLog.Msg("over %d points and %.0f blocks to %v", len(route), trails.lengthOf(route), cell)
-		if !goBeside(j, trails.points[route[0]]) {
+		if !goBeside(j, trails.points[route[0]], goesAgain) {
 			closed.first[route[0]] = true
 			continue
 		}
 		clear(closed.first) // it is somewhere else now
-		switch done := followTrail(j, trails, route); {
+		switch done := followTrail(j, trails, route, goesAgain); {
 		case done < len(route)-1:
 			trails.forget(route[done], route[done+1])
-		case goBeside(j, cell) || mends(j, cellsNearIt(j, cell)):
+		case goBeside(j, cell, goesAgain) || mends(j, cellsNearIt(j, cell)):
 			return
 		default:
 			closed.last[route[done]] = true
@@ -211,7 +214,7 @@ func goFar(j *bot.Job, cell geom.Cell) {
 }
 
 // followTrail from its first point. It returns the index of the last one that it got to.
-func followTrail(j *bot.Job, t *trails, route []int) (done int) {
+func followTrail(j *bot.Job, t *trails, route []int, goesAgain bool) (done int) {
 	for done < len(route)-1 {
 		far := min(done+legPoints, len(route)-1)
 		for ; far > done+1; far-- {
@@ -220,9 +223,9 @@ func followTrail(j *bot.Job, t *trails, route []int) (done int) {
 			}
 		}
 		switch {
-		case far > done+1 && goBeside(j, t.points[route[far]]):
+		case far > done+1 && goBeside(j, t.points[route[far]], goesAgain):
 			done = far
-		case goBeside(j, t.points[route[done+1]]):
+		case goBeside(j, t.points[route[done+1]], goesAgain):
 			done++
 		default:
 			next := slices.IndexFunc(route[done+1:min(done+1+mendsAhead, len(route))],
@@ -260,14 +263,14 @@ func mends(j *bot.Job, goals []geom.Cell) bool {
 }
 
 // goBeside is whether it has got there. Blocks may have changed at the place itself.
-func goBeside(j *bot.Job, cell geom.Cell) bool {
+func goBeside(j *bot.Job, cell geom.Cell, goesAgain bool) bool {
 	b := j.Bot
 	j.Until(func() bool { return b.Grid.IsLoaded(cell.X, cell.Z) }, loadingTicks, routine.NoPath, "it is too far")
 	goals := cellsAround(&b.Grid.View, cell, aroundPlace)
 	if len(goals) == 0 {
 		return false
 	}
-	failed := routine.Try(func() { (&Trip{Goals: goals, GoesAgain: true}).Go(j) })
+	failed := routine.Try(func() { (&Trip{Goals: goals, GoesAgain: goesAgain}).Go(j) })
 	if failed != nil && failed.Reason != routine.NoPath && failed.Reason != routine.Stuck {
 		panic(failed)
 	}
