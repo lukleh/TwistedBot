@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -132,6 +133,61 @@ func TestShutsOutTheLavaThatComes(t *testing.T) {
 	}
 }
 
+// It comes down 30 ticks for each block, and only what was beside the feet and the head counted. In the open it steps aside,
+// in a shaft it shuts it, where its own stairs go up.
+func TestLavaFromAbove(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		shaft bool
+		item  string
+		shuts bool
+	}{{"in the open", false, "cobblestone", false}, {"in a shaft", true, "cobblestone", true}, {"in a shaft, with planks", true, "oak_planks", false}} {
+		world := testworld.New(2, "stone")
+		if c.shaft {
+			testworld.Fill(world, geom.Cell{X: -9, Y: 1, Z: -9}, geom.Cell{X: 9, Y: 9, Z: 9}, "stone")
+			testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: 9}, "air")
+		}
+		y := onLot(t, world, geom.Cell{Y: 1}, map[string]int{c.item: 3})
+		Safety(y.Bot)
+		y.ticks(5)
+		isShut, touched := false, false
+		for ticks := range 200 {
+			at := geom.Cell{Y: 6 - ticks/30}
+			isShut = isShut || world.At(at).Name == c.item || world.At(at.Offset(0, 1, 0)).Name == c.item
+			if ticks%30 == 0 && at.Y > 0 && !isShut {
+				testworld.Put(world, at, "lava[level=8]")
+			}
+			y.ticks(1)
+			touched = touched || harmAt(&world.View, y.Body.Box(), true) > 0
+		}
+		if touched == (c.shaft && !c.shuts) && isShut == c.shuts {
+			continue
+		}
+		t.Errorf("%s: touched %v, shut %v, the bot is at %v", c.name, touched, isShut, y.Body.Position)
+	}
+}
+
+// Its body is over the next cell too, so the lava that comes beside that one is the last warning.
+func TestLavaThatComesBesideItsBody(t *testing.T) {
+	for _, c := range []struct {
+		x, z  float64 // in its cell
+		lava  geom.Cell
+		order string
+	}{
+		{0.5, 0.5, geom.Cell{X: 2, Y: 1}, ""}, {0.9, 0.5, geom.Cell{X: 2, Y: 1}, "get out"}, {0.9, 0.5, geom.Cell{X: 1, Y: 1, Z: 1}, "get out"},
+		{0.9, 0.5, geom.Cell{X: -2, Y: 1}, ""}, {0.5, 0.1, geom.Cell{Y: 2, Z: -2}, "get out"}, {0.5, 0.5, geom.Cell{Y: 3}, "get out"},
+		{0.5, 0.5, geom.Cell{Y: 4}, "get out"}, {0.5, 0.5, geom.Cell{Y: 5}, ""},
+	} {
+		f := newField(t)
+		f.Body.Position = geom.Vec{X: c.x, Y: 1, Z: c.z}
+		f.hazard()
+		testworld.Put(f.Grid, c.lava, "lava")
+		if got := f.hazard(); got != c.order {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+}
+
 func (f *field) burns() {
 	f.Status.Data["shared_flags"] = onFire
 }
@@ -247,5 +303,80 @@ func TestLooksForAirWhenItKnowsOfNone(t *testing.T) {
 	space := path.NewSpace(&f.Grid.View)
 	if from := space.At(geom.Cell{Y: 1}); price(from, space.At(geom.Cell{X: 1, Y: 1})) != 0 {
 		t.Error("it must not move")
+	}
+}
+
+// As recorded on the official server: the sand is a block at once, in the feet and the head, and takes 1 of health at once
+// and every 10 ticks. What lies above comes 8 ticks after the head is free.
+func TestGetsOutOfSandThatFallsOnIt(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		more   int // blocks of sand above
+		around string
+		digs   bool
+		most   int // ticks; 200 of them kill it
+	}{
+		{"in the open", 1, "air", false, 20}, {"in a shaft", 1, "stone", true, 50}, {"in a shaft, much of it", 4, "stone", true, 170},
+		{"over an abyss", 0, "abyss", true, 50}, {"beside lava", 0, "lava", true, 50},
+	} {
+		world := testworld.New(2, "stone")
+		switch c.around {
+		case "abyss":
+			testworld.Fill(world, geom.Cell{X: -9, Z: -9}, geom.Cell{X: 9, Z: 9}, "air")
+			testworld.Put(world, geom.Cell{}, "stone")
+		default:
+			testworld.Fill(world, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 1, Y: 9, Z: 1}, c.around)
+			testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: 9}, "air")
+		}
+		y := onLot(t, world, geom.Cell{Y: 1}, nil)
+		Safety(y.Bot)
+		y.Status.GameMode = bot.Survival
+		y.ticks(5)
+		testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: 2}, "sand")
+		head, buried, empty := geom.Cell{Y: 2}, 0, 0
+		for range 300 {
+			if y.ticks(1); isBuried(y.Bot) {
+				buried++
+			}
+			if empty++; !world.At(head).IsAir {
+				empty = 0
+			}
+			if empty == 8 && c.more > 0 {
+				c.more--
+				testworld.Put(world, head, "sand")
+			}
+		}
+		if isBuried(y.Bot) || buried > c.most || (len(y.broken) > 0) != c.digs || slices.Contains(y.broken, "stone") ||
+			y.Body.Position.Y != 1 {
+			t.Errorf("%s: buried for %d ticks, has broken %v, is at %v", c.name, buried, y.broken, y.Body.Position)
+		}
+	}
+}
+
+func TestIsBuriedOnlyWhereItSuffocates(t *testing.T) {
+	for _, c := range []struct {
+		block, change, order string
+	}{
+		{"sand", "", "dig free"}, {"stone", "", "dig free"}, {"oak_leaves", "", ""}, {"glass", "", ""}, {"red_stained_glass", "", ""},
+		{"tinted_glass", "", ""}, {"weathered_copper_grate", "", ""}, {"muddy_mangrove_roots", "", "dig free"}, {"mangrove_roots", "", ""}, {"short_grass", "", ""},
+		{"oak_slab[type=bottom]", "", ""}, {"sand", "creative", ""}, {"sand", "at the feet", ""},
+	} {
+		f := newField(t)
+		cell := geom.Cell{Y: 2}
+		if c.change == "at the feet" {
+			cell.Y = 1
+		}
+		testworld.Put(f.Grid, cell, c.block)
+		if c.change == "creative" {
+			f.Status.GameMode = bot.Creative
+		}
+		if got := f.hazard(); got != c.order {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+	f := newField(t)
+	testworld.Fill(f.Grid, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 1, Y: 3, Z: 1}, "bedrock")
+	if f.run(5); f.hazard() != "" {
+		t.Error("it cannot break that, and goes on trying in every tick")
 	}
 }

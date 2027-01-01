@@ -126,6 +126,7 @@ func (h *hole) touches(cell geom.Cell) bool {
 // empty the ore out of the floor, with all that shows itself in the hole, get what has fallen, and come out.
 func (g *groundSource) empty(j *bot.Job, now *groundPlan) (falls int) {
 	falls = g.reachAndDig(j, now)
+	defer unfinished(j.Bot)() // what has fallen lies down there, and the floor is open
 	h := &hole{[]geom.Cell{now.block}, *now.out}
 	for len(h.dug) < mostFromHole {
 		next := g.moreIn(j, h)

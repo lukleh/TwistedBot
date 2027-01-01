@@ -23,12 +23,18 @@ A goal gets only what the goals before it do not need.
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [x] shield, right after the iron pickaxe; a new one when it breaks
-- [ ] bucket, shears, bow and arrows
+- [~] bucket, after the armor, when there is no place for a field without one. It fills it on the way to the field
+- [ ] shears, bow and arrows
 - [~] cooked food: cooking is one more way to it, compared by time with hunting
 - [~] a field with wheat (`internal/skills/growing.go`): near its home, by water or with a bucket. It goes on with other
       work, takes what is ripe when it is around anyway, plants again, bakes bread and puts what is too much into its
       chest. It hunts for its stock only what the field does not give soon. It does not come home for any of it, unless it
       is hungry and that is the nearest food
+- [~] the first seeds come from grass that is worth the way: on average up to 400 ticks for each of the first 4, without which
+      there is no field, and 200 for up to 6 more. The harvest gives the rest. Why it makes no field is once in the log
+- [~] trees near its home (`internal/skills/grove.go`): it takes the saplings that lie within 8 blocks of way where it cuts, and
+      plants them when it is around its home, until 12 trees stand there. What has grown it cuts like any other tree. No
+      propagules, and it does not get saplings back out of its chest
 - [ ] animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
@@ -190,6 +196,7 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] a step can start something and end. What will come of it, where and when, is kept, also over a restart
 - [ ] the planner counts on it: it does not start the same again, and plans what needs it for later
 - [ ] fetching it is a step of its own, worth it when the bot needs it or comes near anyway. Time to wait has a price like all other time, so it waits only when nothing else is worth doing, or for a few seconds
+- [~] it does not leave for its work when something is ready sooner than it would be back. What it can do right there goes first
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
@@ -380,6 +387,11 @@ Cases from runs:
 
 The bot knows only what a player would have seen, so what it has seen is worth remembering. A waypoint can carry it:
 
+- [~] coal, iron and diamonds that it has seen near it are in a list, `internal/skills/finds.go`: each vein with the way there, what
+      it is worth, or why it does not get it. The debug log has it as "finds"
+- [~] it goes for such a find when that is quicker now, there and back, than it usually is later. The more it has of it the less
+      that counts. For that it leaves its step at a safe place, but not for what the step gets anyway. Hunger that is due, the
+      night and every order go before it
 - [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
       chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
 - [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes

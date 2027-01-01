@@ -82,6 +82,7 @@ type facts struct {
 	underWay  []arriving
 	stands    map[string]bool // a table or a furnace of its own that it can use here, not at home
 	field     growing
+	trees     forTrees
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
 	repair    plan.Way // of the home that it has had, empty for none
@@ -230,6 +231,7 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{way}
 	})
+	saplingGoal(p)
 	p.Goal("shelter", func(f facts) []plan.Way {
 		if f.hasHome || f.isShutIn || f.hasLid {
 			return isReached
@@ -300,6 +302,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return append(ways, append(way, here))
 	})
 	addGrowing(p)
+	p.Goal("trees", treeGoal)
 	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
@@ -347,6 +350,7 @@ func addGoals(p *plan.Planner[facts]) {
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
+	p.Goal("bucket", bucketGoal)
 	p.Goal("iron to take along", func(f facts) []plan.Way {
 		// The way down and the first diamonds wear out more than one iron pickaxe, and down there is little iron. There it
 		// smelts what it has for the next one, while the old one still digs. It does not go up again for it.
@@ -742,7 +746,7 @@ func factsOf(b *bot.Bot) facts {
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning = isInUse(b, home.furnace())
 		if f.isAtHome {
-			f.field = growingNear(b, home)
+			f.field, f.trees = growingNear(b, home), treesNear(b, home)
 		}
 		if atHome, ok := chestAtHome(b); ok {
 			more := surplus(b)
@@ -765,6 +769,7 @@ func factsOf(b *bot.Bot) facts {
 		f.inTime = isInTimeToRepair(b, f.repair)
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
+	f.trees.lying = len(lyingSaplings(b)) > 0
 	f.wayBack = wayBackHome(b)
 	f.underWay, f.stands = arrivals(b), standingHere(b)
 	f.below = looksBelow(b)

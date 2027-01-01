@@ -32,6 +32,9 @@ type living struct {
 	planner  *plan.Planner[facts]
 	refused  map[string]refusedStep // by the key of the step
 	searches map[string]*search     // for what was not here
+	step     *underway              // nil between two of them
+	driven   map[string]drivenFrom  // by the key of the step
+	finds    finds
 }
 
 // search for a place where the step can be done.
@@ -52,6 +55,7 @@ func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
 		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]*search{}
+		l.driven = map[string]drivenFrom{}
 	}
 	return l
 }
@@ -184,28 +188,50 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
-	b, l := j.Bot, livingOf(j.Bot)
-	made := makePlan(j, nil, factsOf(b))
-	step, ok := made.Next()
-	if !ok {
-		return false
-	}
-	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
-	for _, wanted := range made.Steps() {
-		if wanted.Search > 0 {
-			l.searchFor(b, wanted.Key)
+	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
+	step, gain := l.finds.take(j)
+	if gain > 0 {
+		livingLog.Msg("next: %v, the first of 1 steps, %d ticks there and back", step, step.Ticks)
+	} else {
+		now := factsOf(b)
+		made := makePlan(j, nil, now)
+		if j.Interruptions > interruptions { // it was made for how things were before
+			return true
+		}
+		ok := false
+		if step, ok = made.Next(); !ok {
+			return false
+		}
+		step = waitsInstead(b, now, step, made.Steps())
+		livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+		for _, wanted := range made.Steps() {
+			if wanted.Search > 0 {
+				l.searchFor(b, wanted.Key)
+			}
 		}
 	}
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
 		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
 	}
-	ticks, from := j.Ticks, b.Body.Position
-	failed := routine.Try(func() {
-		if goesAway(step) {
-			takeWhatItPlaced(j)
-		}
-		doStep(j, step)
+	ticks, from, fought, before, failed := j.Ticks, b.Body.Position, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
+	why, hasLeft := routine.Leaving(func() {
+		l.step = &underway{interruptions: interruptions, gives: step.Gives, gain: gain}
+		defer func() { l.step = before }() // a step of the night is done within one of the day
+		failed = routine.Try(func() {
+			if gain == 0 && goesAway(step) { // from a find it comes back, and only that is in its price
+				takeWhatItPlaced(j)
+			}
+			doStep(j, step)
+		})
 	})
+	if hasLeft {
+		livingLog.Msg("left: %v, after %d ticks: %s", step, j.Ticks-ticks, why)
+		// Who has won is not driven off.
+		if j.Interruptions-interruptions <= dangersOf(b).fought-fought || !l.countDrivenOff(b, step.Key) {
+			return true
+		}
+		failed = &routine.Failed{Reason: routine.Danger, Detail: "a danger has driven me off it again and again"}
+	}
 	l.hasLooked(b, step.LooksFor, failed == nil)
 	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
@@ -220,6 +246,7 @@ func liveOn(j *bot.Job) bool {
 	}
 	delete(l.searches, step.Key)
 	delete(l.refused, step.Key)
+	delete(l.driven, step.Key)
 	livingLog.Msg("done: %v, after %d ticks", step, j.Ticks-ticks)
 	return true
 }

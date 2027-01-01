@@ -324,13 +324,14 @@ func TestDoesNotLightItself(t *testing.T) {
 	}
 }
 
-// What opens with a click is waxed or scraped only by who sneaks. An axe is used sneaking always, for a shield in the other hand.
+// What opens with a click is waxed or scraped only by who sneaks. An axe, a hoe and a shovel are used sneaking always, for a shield in
+// the other hand.
 func TestSneaksWhereAClickOpens(t *testing.T) {
 	for _, c := range []struct {
 		block, item string
 		sneaks      bool
 	}{{"waxed_copper_chest", "iron_axe", true}, {"copper_trapdoor", "honeycomb", true}, {"copper_block", "honeycomb", false},
-		{"composter", "wheat_seeds", false}, {"oak_log", "iron_axe", true}} {
+		{"composter", "wheat_seeds", false}, {"oak_log", "iron_axe", true}, {"dirt", "iron_hoe", true}, {"dirt", "iron_shovel", true}} {
 		s := using(t, c.block, some(1, c.item))
 		s.run(UseOn(c.item, besideBot).Run)
 		if len(s.uses) != 1 || s.uses[0].sneaks != c.sneaks {
