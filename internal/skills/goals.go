@@ -77,6 +77,8 @@ type facts struct {
 	repair    plan.Way // of the home that it has had, empty for none
 	canRepair bool     // not when it has failed again and again
 	inTime    bool     // the repair, before the night
+	// hasBedThere is whether the bed stands in the home that it can repair. It went to look for wool instead, away from there.
+	hasBedThere bool
 }
 
 // arriving is something under way as the planner sees it.
@@ -196,7 +198,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{moreMeat(f)}}
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
-		if f.hasHome {
+		if f.hasHome || f.hasBedThere {
 			return isReached
 		}
 		return []plan.Way{{plan.Tool(beds...)}}
@@ -600,6 +602,7 @@ func factsOf(b *bot.Bot) facts {
 	} else {
 		f.repair, f.canRepair = toRepair(b), livingOf(b).refused[repairKey].ticks < refusedTicks<<(mostRepairs-1)
 		f.inTime = isInTimeToRepair(b, f.repair)
+		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
 	f.underWay = arrivals(b)
 	return f
