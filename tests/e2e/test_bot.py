@@ -2528,7 +2528,7 @@ def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
         wait_until(lambda: all(bot.count(f"done: get more {what}") for what in ("logs", "coal", "raw_iron")), 300,
                    "it gets the rest")
         wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
-        time.sleep(60)
+        wait_until(lambda: bot.count("done: go home"), 200, "it comes back from far away")
         assert not bot.count("I am dead") and not bot.count("next: build my home") and "Traceback" not in bot.log
         assert not bot.count("rest, there is nothing")
     finally:
