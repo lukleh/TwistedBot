@@ -325,10 +325,18 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
       with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
       it does not go again 8. None on a way in an order, and none beside what somebody has built
-- [x] stairs of stair blocks where it often goes under the ground: a goal of the planner, `stairs` before the iron tools, and
-      `stairs.go`. It counts how often it has gone over each step that it has dug itself, and after 14 times, when
-      a stair has paid, it lays one. It leaves the stairs of a player as they are.
-      Only with a table that it carries and with more than half of its stock of stone left
+- [x] good ways where it goes again, `goodways.go`. Not counted: what the way is for says how many walks are to come, near its
+      home 30, elsewhere 10, and none in an order, for what it has lost or while it looks for something. Who has made the way does
+      not matter; what somebody has built, and what touches it, stays, and so do walls and rooms of plain earth or stone, which
+      it knows by their shape. At most 20 s of work on one trip, so a way gets better a piece at a time. Not at night under
+      the open sky
+    - stairs of stair blocks and room over the head, `stairs.go`, under the ground or between two walls. It lays them as it
+      comes along and behind itself where it digs down. The goal `stairs` only makes the blocks. The less stone is left,
+      the more that is worth
+    - the piece of a way that loses the most against the straight one, over water, a bump or around something, is asked again
+      of the search with `Hands`, whose work is shared out among the walks (`Hands.Walks`)
+- [ ] the same under the ground and through a hill, where a tunnel is the shorter way; stairs on an open slope, and winding
+      stairs made straight
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
       pickaxe before it goes down

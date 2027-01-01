@@ -211,7 +211,7 @@ func standIn(j *bot.Job, cell geom.Cell) {
 	}
 	for range buildAttempts {
 		if !isThere() {
-			(&Trip{Goals: []geom.Cell{cell}, StopsAtDanger: true}).Go(j)
+			(&Trip{Goals: []geom.Cell{cell}, StopsAtDanger: true, GoesAgain: goesThereAgain(b, cell)}).Go(j)
 		}
 		standStill(j)
 		if isThere() {
