@@ -2644,6 +2644,31 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
         bot.stop()
 
 
+def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, morning):
+    """It is hurt and hungry and has nothing to eat. It fetches them once it has had a meal."""
+    arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}", f"spawnpoint {BOT} ~ {FLOOR} ~",
+          f"give {BOT} diamond", f"tp {BOT} ~14 {FLOOR} ~9")
+    try:
+        time.sleep(2)
+        arena(f"kill {BOT}")
+        bot.wait_for("where I died is at", 10)
+        wait_until(lambda: arena.health() == 20, 10, "it is alive again")
+        bot.teleports += 2  # to there, and back to life
+        arena(f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+        arena(f"effect clear {BOT} hunger", f"damage {BOT} 12 minecraft:generic")
+        wait_until(lambda: arena.health() == 8, 10, "it is hurt")
+        time.sleep(0.5)  # until it knows that
+        commander.say("live")
+        bot.wait_for("I look for get more meat", 20)
+        assert "I have been at" not in bot.log and held(arena, "diamond") == 0
+        arena(f"give {BOT} cooked_beef 5")
+        bot.wait_for("I have been at", 120)
+        wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
+    finally:
+        arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
+
+
 @pytest.mark.parametrize("facing", ["north", "west"])
 def test_follows_through_a_door_and_closes_it(bot, arena, commander, facing):
     """There and back, in a wall round the bot."""

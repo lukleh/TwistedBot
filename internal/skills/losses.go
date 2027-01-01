@@ -106,10 +106,14 @@ func (p *places) lossToFetch(b *bot.Bot) *loss {
 
 // fetchThings from where the bot has died, when it can be there in time. It goes at once, with empty hands. But when it
 // has died again since then, it goes only with a weapon and food, and does other things until it has them.
+// It also gets food first when it is hurt and cannot heal: a zombie on its stairs took it from 20 health to 4 that way.
 func fetchThings(j *bot.Job) {
 	b, known := j.Bot, placesOf(j.Bot)
 	lost := known.lossToFetch(b)
 	if lost == nil || lost.deaths > 0 && !isReadyForPeril(b) {
+		return
+	}
+	if needsFoodToHeal(b) && middle(lost.at.Cell).Distance(b.Body.Position) > thingsNear {
 		return
 	}
 	defer j.Doing("fetch my things")()
