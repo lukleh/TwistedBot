@@ -27,7 +27,9 @@ const (
 )
 
 // chooseFood is what to eat now, or "". Nothing that does harm, and no golden apple. What can only make the bot hungrier,
-// such as rotten flesh, just when there is nothing else and it could not run. Not more than it needs, unless it is hurt.
+// such as rotten flesh, just when there is nothing else and it could not run or is not well: it fills more than the
+// effect costs. Without it the bot did not heal and did not hide, and died with 18 of them. Not more than it needs,
+// unless it is hurt.
 func chooseFood(status *bot.Status, items []protocol.Stack) string {
 	if !status.IsKnown || status.Food >= healsFrom {
 		return ""
@@ -51,7 +53,7 @@ func chooseFood(status *bot.Status, items []protocol.Stack) string {
 		}
 	}
 	isUrgent := status.Food <= hungry
-	if len(good) == 0 && isUrgent {
+	if len(good) == 0 && (isUrgent || status.Health < healedAt) {
 		good = bad
 	}
 	if len(good) == 0 {

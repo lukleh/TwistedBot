@@ -187,7 +187,7 @@ about ways asks for the name of a block, only for these.
 - [ ] a live problem is first a world for the general test. Only when the model of the world is right and the bot still fails is it
       something else
 
-How a search digs (`internal/path/change.go`):
+How a search digs and places (`internal/path/change.go`):
 
 - `path.Query` can have `Hands`: how many ticks each block takes, infinite when the bot must not touch it, and how much a fall may
   hurt. They are a rule from outside, the search knows no names of blocks. Without them it is the search as before.
@@ -195,33 +195,53 @@ How a search digs (`internal/path/change.go`):
   whether the bot can go there, and back when it has to come back. What the way has dug before counts too.
 - The world after a way is another one for each way. The search keeps the best way to each cell, with what that one has dug. So each
   way that it returns is right, but it can miss one, and "nothing found" is never "there is no way".
+- A block is placed under the feet, from the ground in a jump or from water, or it is the floor of a cell beside: a bridge, or a
+  step up. It needs a side to click on, and only so many are placed as the bot carries. For those beside, the bot has to stand on dry
+  ground.
+- In water it digs too, five times slower with the eyes under water and five times slower without ground. The breath that it has is
+  a limit of the way like the blocks: with less than two seconds left it may not go on. It sinks slowly, 40 ticks for a block.
 - How much room a step needs follows from the height of the floor on both sides, so mud and slabs are no cases of their own.
 - The hand hits the outline of a block, also of what stops nobody, such as grass or a vine. The search looks from the eyes as the
   walker does (`grid.View.Aim`), and what is before a block goes first and has its price.
-- Where a block with water in it or beside it goes, there is water then. The bot does not dig where water lifts it.
+- Where a block with water in it or beside it goes, there is water then.
 - What the bot has not seen counts as stone. It lets itself fall only onto ground that it has seen.
 - The goal `Out` is any place from which it can walk far. To look in the right direction it guesses what the way through the rock
-  costs to the nearest such place that it knows. When it knows none around, it looks above, up to the top of the world. When
-  there is nothing either, such as after a new start in a cave, it goes eight blocks up and searches again from there.
-- To dig where somebody has built right beside costs a lot, so the bot goes around a house. Its own home it never digs under.
+  or over a gap costs to the nearest such place that it knows. In the place where it is caught it does not guess, there it can walk
+  to where the work is least. When it knows none around, it looks above, up to the top of the world. When there is nothing either,
+  such as after a new start in a cave, it goes eight blocks up and searches again from there.
+- Out is only where it can breathe. From under water it can often swim to more places than from any of them, and would dive again
+  and again.
+- Caught is who cannot get to the goal and whose search has looked at everything that it can walk to, however much that is. Then it
+  works its way to where it can walk to more than now (`Trip.Go`, `getOutOf`). A step that it could not take it does not try again
+  as long as it is caught.
+- Placing is allowed only while the bot lives alone, with stone and earth, and never beside something that is not there by nature
+  (`skills/laying.go`). What it has placed itself it knows, and may use and dig.
+- To dig where somebody has built right beside costs a lot, so the bot goes around a house and deeper under the wall of a yard. Its
+  own home it never digs under. A wall of plain stone or earth looks like nature, so it goes through that.
+- At night it does not begin a way out over the open ground for its work, only for a need.
 - The result says which blocks go before which step. The walker (`Trip.walkAndWork`) goes over the whole rest of the way with
   `path.Check` before it breaks anything and after each block, and searches again when the world is not as it was thought.
 
 Known limits of this part:
 
-- It does not get out of a place where water lifts it or where it is stuck in a cobweb, and not from inside of a scaffolding.
-- Sand, gravel, cobblestone and ore stay closed, until the rule for what may be dug has effects and not names.
+- It does not get out of a place where it is stuck in a cobweb, and not from inside of a scaffolding or from a ladder without a
+  floor.
+- Sand, gravel, ore and cobblestone that it has not placed itself stay closed, until the rule for what may be dug has effects and not names.
 - A house of nothing but natural blocks is not recognised as one.
 - Under a wide lake or a layer that it cannot dig, and that it has not seen, it goes on digging for a long time.
 - What it has not seen counts as whole blocks. When it is mud, the way ends one step later and it looks for a new one, so
   it needs some more steps. When it knows no land around and none above, it only knows that it has to go up.
 - It does not foresee that water flows on through what it has opened.
+- In water its feet are hardly over the block that it places. About one time in ten the block comes when it has sunk again, and
+  the server lifts it. A player's game shows the block at once, the bot waits for the server.
+- From hidden ground it can end in a place that is no better, with its blocks used up, and wait there.
 
 - [x] first part: digging, and out of a tree, a pit and a cave
 - [ ] second: the rule for what may be dug in one place, `skills/changing.go`, with the walls of a room for the night. A block
       `Falls` as an effect instead of three lists of names
 - [ ] third: ore and stairs down, with goals inside rock and a guess for the way through rock to them. `tunnel.go` goes away
-- [ ] fourth: placing blocks, first recorded on the real server: from the edge, sneaking. A gap of two, steps up out of a hole
+- [x] fourth: placing blocks, recorded on the real server with `tools/placing_reference`: out of pits, water and caves
+- [ ] placing and digging on the usual ways, when the bot is not caught: a bridge that saves a long way around
 - [ ] the constants of `path` in ticks
 
 First measurement, 31 December: 378,762 steps in 7,659 random worlds, walked with the physics. 527 do not arrive (0.14 %), most of
@@ -233,7 +253,7 @@ ladder, were not a part of it.
 
 The search takes the world as it is. To reach ore it asks for one block after another whether there is a way, and only then digs stairs somewhere. It cannot see that three blocks of a bridge are better than eighty steps around.
 
-- [ ] one price for all: ticks. A step, a block to dig with the tool that the bot has, a block to place and to get again
+- [x] one price for the work: ticks, for a block to dig with the tool that the bot has, and for one to place and to get again
 - [ ] the search from cell to cell can dig and place, and says which blocks. It goes over the areas in the same way: a wall between two areas has a price too
 - [ ] what cannot be undone or is worth something costs more: what a player has built never, its own house never, the only way back never
 - [ ] what it has placed on its way it takes with it only when it needs it. A bridge or stairs that it will use again stay, and are known as ways

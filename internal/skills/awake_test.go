@@ -324,6 +324,75 @@ func TestHidesSoonerWhereMonstersAppear(t *testing.T) {
 	a.wants("without boots it is not in iron", wearsIron(a.Bot), false)
 }
 
+// It had nothing else, and ran about with 9 health until a creeper got it.
+func TestHidesWithRottenFleshOnly(t *testing.T) {
+	for food, hides := range map[string]bool{"rotten_flesh": true, "spider_eye": false} {
+		a := livesAtHome(t)
+		a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed("cobblestone"), Count: 30}
+		a.Inventory.Slots[bot.OffhandSlot-2] = protocol.Stack{Item: protocol.ItemNamed(food), Count: 10}
+		a.goesTo(a.hasMine(12, 9))
+		a.Jobs.Give(alone())
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, 8, 12
+		a.wants("hides with "+food, healAlone(a.Bot) != nil, hides)
+	}
+}
+
+// In its mine it went on with its work at 5 health, and then left its hut for two logs. That waits until it has
+// something to get well with.
+func TestGetsOnlyFoodWhenItCannotHeal(t *testing.T) {
+	for _, c := range []struct {
+		because string
+		health  float64
+		food    int
+		has     string
+		refused []string
+		byDay   string // the next step, empty for any other than the following ones
+		atNight bool   // whether it works
+	}{
+		{"nothing to eat", 5, 13, "", nil, "explore", false},
+		{"only poison, which counts as food that it carries", 5, 17, "spider_eye", nil, "explore", false},
+		{"it does not get the animals here", 5, 13, "", []string{"get more meat"}, "explore", false},
+		{"nor others", 5, 13, "", []string{"get more meat", "explore"}, "", false},
+		{"flesh is enough to get well", 5, 13, "rotten_flesh", nil, "explore", true}, // it is hungry
+		{"it heals without a meal", 5, 18, "", nil, "", true},
+		{"it is not hurt", 20, 18, "", nil, "", true},
+	} {
+		a := livesAtHome(t)
+		livingOf(a.Bot).planner = newPlanner()
+		a.goesTo(a.hasMine(12, 9))
+		if c.has != "" {
+			a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed(c.has), Count: 1}
+		}
+		livingOf(a.Bot).refused = map[string]refusedStep{}
+		for _, key := range c.refused {
+			livingOf(a.Bot).refused[key] = refusedStep{until: a.Ticks + 1000}
+		}
+		a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, c.health, c.food
+		for now, atNight := range map[int]bool{1000: false, midnight: true} {
+			a.setTime(now)
+			var made *plan.Plan
+			a.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone,
+				Run: func(j *bot.Job) { made = makePlan(j, nil, factsOf(a.Bot)) }})
+			for range 100 {
+				if a.Tick(); made != nil {
+					break
+				}
+			}
+			if made == nil {
+				t.Fatal("there is no plan")
+			}
+			next, ok := made.Next()
+			looks := ok && next.Key == "explore" && slices.Equal(next.LooksFor, []string{"get more meat"})
+			switch {
+			case atNight && ok != c.atNight:
+				t.Errorf("%s, at night: %v of %v", c.because, next, made)
+			case !atNight && (!ok || looks != (c.byDay == "explore")):
+				t.Errorf("%s, by day: %v of %v", c.because, next, made)
+			}
+		}
+	}
+}
+
 // Hungry it eats first, because without that it does not heal. Then it stays until it is well, and does not begin again.
 func TestEatsAndStaysHiddenUntilItIsWell(t *testing.T) {
 	a := livesAtHome(t)
@@ -402,6 +471,56 @@ func TestDoesNotCrossTheGroundForOreAtNight(t *testing.T) {
 			}
 		}
 	}
+}
+
+// hasIron in a furnace, which it wants to have, and after that there is always something to dig.
+func (a *awake) hasIron(cell geom.Cell) {
+	testworld.Put(a.Grid, cell, "furnace")
+	underWayOf(a.Bot).add(a.Bot, &started{what: "iron_ingot", cell: cell, isThere: isFurnace, ready: a.GameTime,
+		gives: []plan.Amount{{Item: "iron_ingot", Count: 3}},
+		fetch: func(_ *bot.Job, s *started) { a.done["fetch"]++; underWayOf(a.Bot).forget(s) }})
+	a.planner.Goal("iron", func(f facts) []plan.Way {
+		for _, s := range f.underWay {
+			return []plan.Way{{s.step(f)}}
+		}
+		return []plan.Way{{}}
+	})
+	a.work("dig", 100, facts.canDig, func() bool { return true })
+}
+
+// On a server it left 8 ingots in a furnace 83 blocks above it, at which it walked past twice in each round, and dug.
+func TestFetchesAtNightWhatIsFarAwayUnderTheGround(t *testing.T) {
+	a := livesAtHome(t)
+	end := a.hasMine(12, 9)
+	far := cellAt(-25, end.Y, end.Z)
+	fill(a.Grid, far.X, far.Y, far.Z, end.X, end.Y+1, end.Z, "air")
+	a.goesTo(end)
+	a.hasIron(far)
+	if away := far.Vec().Distance(a.Body.Position); away <= nearWay {
+		t.Fatal("that is not far", away)
+	}
+	a.Jobs.Give(Live())
+	a.until(12600, 14000)
+	a.wants("fetched", a.done["fetch"], 1)
+	a.wants("ticks outside in the dark", a.outside, 0)
+}
+
+// When the way there leads over the open ground it waits for the day, and does not give it up.
+func TestKeepsInMindAtNightWhatItFetchesByDay(t *testing.T) {
+	a := livesAtHome(t)
+	other := a.hasMine(12, -28)
+	a.goesTo(a.hasMine(12, 9))
+	a.hasIron(other)
+	a.Jobs.Give(Live())
+	a.until(12600, 20000)
+	a.wants("fetched at night", a.done["fetch"], 0)
+	a.wants("ticks outside in the dark", a.outside, 0)
+	a.wants("knows that it is there", len(underWayOf(a.Bot).all), 1)
+	if a.done["dig"] < 40 {
+		t.Error("it does nothing else", a.done["dig"])
+	}
+	a.until(24000, 29000)
+	a.wants("fetched by day", a.done["fetch"], 1)
 }
 
 // It hides in the middle of a long step too, also when the evening has sent it to its mine.

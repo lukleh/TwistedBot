@@ -34,6 +34,10 @@ const (
 	mostExtra       = 40 // blocks, and this many times the distance to the goal
 	extraPerBlock   = 3
 	mostFall        = 3
+
+	mostDrivenOff   = 3 // times off the same way by a danger, without getting nearer to the goal
+	mostForAnyOrder = 8 // the same for an order of the player
+	nearerBy        = 1 // blocks, that count as getting nearer
 )
 
 // Trip is a way to somewhere. It remembers between which cells the bot could not get, for the next attempt.
@@ -43,11 +47,20 @@ type Trip struct {
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
-	avoid   []path.Step
-	looked  []geom.Cell // where it went to see more
-	detour  float64     // blocks that it may still walk for that
-	reached int         // cells, by the last search
-	price   priceOfStep // of the last search
+	avoid  []path.Step
+	looked []geom.Cell // where it went to see more
+	detour float64     // blocks that it may still walk for that
+	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
+	price  priceOfStep // of the last search
+	driven drivenOff
+}
+
+// drivenOff is how the trip gets on between dangers.
+type drivenOff struct {
+	goals   []geom.Cell
+	nearest float64 // to a goal, that the bot has been
+	before  float64 // the same when it had got nearer the last time
+	times   int     // without getting nearer
 }
 
 // Go returns when the bot is there.
@@ -55,13 +68,20 @@ func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	t.looked = nil
+	if !slices.Equal(t.Goals, t.driven.goals) {
+		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
+		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
+	}
 	for hasGotOut := false; ; {
-		interruptions, start := j.Interruptions, standsOn(j.Bot)
+		interruptions, fought, start := j.Interruptions, dangersOf(j.Bot).fought, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
 		if failed == nil {
+			t.driven = drivenOff{}
 			return
 		}
-		if failed.Reason == routine.NoPath && !hasGotOut && t.reached < mostPocket && getOut(j) { // of the leaves of a tree
+		// To where it gets farther than now. Of a treetop, a pit or a cave.
+		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
+			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
 			hasGotOut = true
 			continue
 		}
@@ -69,10 +89,41 @@ func (t *Trip) Go(j *bot.Job) {
 			failed.Reason == routine.NoPath && start == standsOn(j.Bot) { // another search would find the same
 			panic(failed)
 		}
+		if j.Interruptions-interruptions > dangersOf(j.Bot).fought-fought { // who has won is not driven off
+			t.countDrivenOff(j, failed)
+		}
 		movingLog.Msg("on the way again after a danger: %s", failed.Detail)
 		t.avoid = nil
 		j.Tick()
 		j.LookAfterItself() // the danger can have hurt it, and the way can be long
+	}
+}
+
+// countDrivenOff fails when it has happened too often. The same danger is still there then, and would be the next time.
+func (t *Trip) countDrivenOff(j *bot.Job, failed *routine.Failed) {
+	d, most := &t.driven, mostForAnyOrder
+	if isAlone(j.Bot) { // it has other things to do
+		most = mostDrivenOff
+	}
+	d.times++
+	isNearer := d.nearest <= d.before-nearerBy
+	if isNearer {
+		d.times = 1
+	}
+	d.describe(most, failed)
+	if isNearer { // not each time, or many small steps would never count
+		d.before = d.nearest
+	}
+	if d.times >= most {
+		routine.Fail(routine.Danger, "a danger has driven me off %d times on the way to %s, and I get no nearer than %.0f blocks",
+			d.times, oneOf(t.Goals), d.nearest)
+	}
+}
+
+// walksAt is called before each step.
+func (t *Trip) walksAt(at geom.Vec) {
+	for _, goal := range t.driven.goals {
+		t.driven.nearest = min(t.driven.nearest, middle(goal).Distance(at))
 	}
 }
 
@@ -109,7 +160,12 @@ func (t *Trip) once(j *bot.Job) {
 	query.Price, query.Forbids = priceOfDangers(j.Bot, j.Bot.Grid.Freeze())
 	t.price = query.Price
 	result := Search(j, query)
-	t.reached = result.Reached.Len()
+	t.caught = 0
+	if n := result.Reached.Len(); result.Outcome != path.Found && result.Reached.IsClosed() {
+		t.caught = n
+	} else if n < mostPocket { // the search has ended at the goals before it knew
+		t.caught = 1
+	}
 	if result.Outcome != path.Found {
 		if way := t.wayToLook(j, start); way != nil {
 			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])
@@ -366,6 +422,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 			k := max(i, 1)
 			t.stuck(j, way[k-1], way[k], "stuck on the way to %v at %v", way[goal], b.Body.Position)
 		}
+		t.walksAt(b.Body.Position)
 		b.Press(physics.Keys{Direction: direction.Normalized()})
 		lookAhead(b, ahead(way, goal-cellsAhead))
 		position := b.Body.Position
@@ -382,7 +439,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 // step is false when the door there has closed before the bot.
 func (t *Trip) step(j *bot.Job, s stride) bool {
 	b := j.Bot
-	for range mostStepTicks {
+	for range s.mostTicks() {
 		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
 		if isThere {
 			return true
@@ -393,9 +450,13 @@ func (t *Trip) step(j *bot.Job, s stride) bool {
 		if !ok {
 			break
 		}
+		t.walksAt(b.Body.Position)
 		b.Press(keys)
 		lookAhead(b, s.ahead)
 		j.Tick()
+	}
+	if why := s.whyNot(&b.Grid.View); why != path.Allowed { // it has not seen it, or somebody has changed it
+		t.stuck(j, s.from, s.to, "cannot go from %v to %v: %v", s.from, s.to, why)
 	}
 	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
 	return false
@@ -409,10 +470,18 @@ type stride struct {
 	sprints  bool
 }
 
+// mostTicks it may take. In water the bot sinks slowly.
+func (s stride) mostTicks() int { return mostStepTicks + path.TicksToSink*max(0, s.from.Y-s.to.Y) }
+
 // isPossible is whether the blocks still let the bot go there.
-func (s stride) isPossible(view *grid.View) bool {
+func (s stride) isPossible(view *grid.View) bool { return s.whyNot(view) == path.Allowed }
+
+func (s stride) whyNot(view *grid.View) path.Refusal {
+	if s.from == s.to {
+		return path.Allowed
+	}
 	space := path.NewSpaceFrom(view, s.from)
-	return s.from == s.to || space.CanGo(space.At(s.from), space.At(s.to))
+	return space.WhyNot(space.At(s.from), space.At(s.to))
 }
 
 // goesDown here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it.
@@ -420,12 +489,16 @@ func (s stride) goesDown(space *path.Space, from, to *path.Place) bool {
 	return to.FloorY < from.FloorY || s.after != nil && space.At(*s.after).FloorY < to.FloorY
 }
 
-// keys for the next tick. Not ok when the bot is too far from there.
+// stillSlides is how far above the height at which it leaves a ladder the bot keeps in the middle. Nearer it goes up and
+// down a little while it crosses over, and must not turn back.
+const stillSlides = 0.25
+
+// keys for the next tick. Not ok when the bot is too far from there, or when the blocks do not let it go there any more.
 func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, isThere, ok bool) {
 	space := path.NewSpaceFrom(view, s.from)
 	from, to := space.At(s.from), space.At(s.to)
 	if s.from != s.to && !space.CanGo(from, to) {
-		routine.Fail(routine.Blocked, "cannot go from %v (%s) to %v (%s) any more", s.from, from.Block.Name, s.to, to.Block.Name)
+		return keys, false, false
 	}
 	target := to.Middle()
 	away := geom.Vec2{X: target.X - body.Position.X, Z: target.Z - body.Position.Z}
@@ -453,6 +526,9 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
 				} else if geom.Lte(body.Position.Y, from.FloorY) {
 					keys.Direction = s.direction(space, view, body, from, to, stops)
+				} else if from.IsUnder(body.Position.X, body.Position.Z) && body.Position.Y > from.FloorY+stillSlides {
+					// It may have come here with speed, and would drift out.
+					keys.Direction = body.SteerTo(view, from.Middle().X, from.Middle().Z, false)
 				}
 				return keys, false, true
 			}

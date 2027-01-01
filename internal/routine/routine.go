@@ -31,6 +31,7 @@ const (
 	Stuck     Reason = "stuck"   // the way looks free, but the bot does not get there
 	Moved     Reason = "moved"   // the bot is not where it was when it has decided
 	Refused   Reason = "refused" // the server has not done it, or has not answered
+	Danger    Reason = "danger"  // something dangerous has driven the bot off, again and again
 	Died      Reason = "died"
 	Cancelled Reason = "cancelled" // by another command, or because the bot is somewhere else
 	Bug       Reason = "bug"

@@ -18,29 +18,70 @@ import (
 )
 
 // digRule is that of the tests: earth, stone, leaves and small plants, when nothing falls down or flows in.
-func digRule(view *grid.View, c geom.Cell) float64 {
+func digRule(view *grid.View, c geom.Cell, how path.Stance) float64 {
 	for _, side := range []geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}} {
-		if beside := view.At(c.Add(side)); beside == blocks.Unknown || beside.FluidAmount > 0 {
+		if beside := view.At(c.Add(side)); beside == blocks.Unknown || beside.FluidAmount > 0 && side.Y >= 0 {
 			return math.Inf(1)
 		}
 	}
 	if view.At(c.Offset(0, 1, 0)).Name == "gravel" {
 		return math.Inf(1)
 	}
+	slower := 1.0
+	for _, is := range []bool{how.UnderWater, how.Afloat} {
+		if is {
+			slower *= 5
+		}
+	}
 	switch state := view.At(c); {
 	case state == blocks.Unseen || state.Name == "stone" || state.Name == "dirt" || state.Name == "mud":
-		return 20
+		return 20 * slower
 	case state.Name == "glow_lichen" || state.Name == "short_grass" || state.Name == "snow":
-		return 10
+		return 10 * slower
 	case strings.HasSuffix(state.Name, "_leaves"):
-		return 14
+		return 14 * slower
 	}
 	return math.Inf(1)
 }
 
 func hands(hurt int) *path.Hands { return &path.Hands{Dig: digRule, Rock: 20, Hurt: hurt} }
 
-func mayNotDig(*grid.View, geom.Cell) float64 { return math.Inf(1) }
+const putTicks = 30
+
+var putState = blocks.Of(testworld.State("cobblestone"))
+
+// builder can also place so many blocks, but not beside gravel.
+func builder(hurt, blocks int) *path.Hands {
+	h := hands(hurt)
+	h.Put, h.PutFor, h.Blocks, h.MayPut = putState, putTicks, blocks, putRule
+	return h
+}
+
+func putRule(view *grid.View, c geom.Cell) bool {
+	for _, side := range []geom.Cell{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}, {Z: 1}, {Z: -1}} {
+		if view.At(c.Add(side)).Name == "gravel" {
+			return false
+		}
+	}
+	return view.At(c).IsAir || view.At(c).IsWater
+}
+
+// placed counts the blocks of a way.
+func placed(result path.Result) (count int) {
+	for _, w := range result.Work {
+		count += len(w.Put)
+	}
+	return count
+}
+
+func dug(result path.Result) (count int) {
+	for _, w := range result.Work {
+		count += len(w.Dig)
+	}
+	return count
+}
+
+func mayNotDig(*grid.View, geom.Cell, path.Stance) float64 { return math.Inf(1) }
 
 // ---- each way is right
 
@@ -99,14 +140,19 @@ func aStart(r *rand.Rand, g *grid.Grid, high int) (start, goal geom.Cell, ok boo
 // walks does all of the way in the world, one block after another, and returns what it costs. It asks for each step what
 // the bot asks when it goes there. A fall that hurts is none of its steps, so that is looked at here.
 func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wrong string) {
-	hurt, work := 0, result.Work
+	hurt, work, blocksLeft := 0, result.Work, q.Hands.Blocks
 	for i := 1; i < len(result.Way); i++ {
 		a, b, w := result.Way[i-1], result.Way[i], path.Work{}
 		if len(work) > 0 && work[0].At == i {
 			w, work = work[0], work[1:]
 		}
+		is := path.NewSpaceFrom(&world.View, a).At(a)
+		how := path.Stance{UnderWater: world.At(is.Middle().Offset(0, 1.62, 0).Cell()).IsWater, Afloat: !is.CanStand}
+		if how.Afloat && !is.Block.IsWater && len(w.Dig)+len(w.Put) > 0 {
+			return 0, fmt.Sprint("it works on a ladder at ", a)
+		}
 		for _, c := range w.Dig {
-			ticks := digRule(&world.View, c)
+			ticks := digRule(&world.View, c, how)
 			if len(world.At(c).Outline) == 0 || math.IsInf(ticks, 1) {
 				return 0, fmt.Sprintf("it digs %s at %v", world.At(c).Name, c)
 			}
@@ -117,6 +163,22 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 			cost += ticks / path.TicksPerBlock
 			testworld.Put(world, c, "air")
 		}
+		for _, c := range w.Put {
+			if wrong := places(world, a, b, c, how); wrong != "" {
+				return 0, wrong
+			}
+			blocksLeft--
+			cost += putTicks / path.TicksPerBlock
+		}
+		if len(w.Put) > 0 && a.X == b.X && a.Z == b.Z { // it stands on the block now
+			if to := path.NewSpace(&world.View).At(b); !to.CanStand || b != w.Put[0].Offset(0, 1, 0) {
+				return 0, fmt.Sprint("it does not stand at ", b)
+			}
+			if cost += 0.5; world.At(b).IsWater {
+				cost += 4
+			}
+			continue
+		}
 		space := path.NewSpaceFrom(&world.View, a)
 		from, to := space.At(a), space.At(b)
 		if w.Hurt == 0 && !space.CanGo(from, to) {
@@ -126,7 +188,10 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 			hurt += w.Hurt
 			top := geom.BodyBox(geom.Vec{X: to.Middle().X, Y: from.FloorY, Z: to.Middle().Z}, geom.PlayerHeight, geom.PlayerRadius)
 			top.MinY = to.FloorY
-			if fall := from.FloorY - to.FloorY; int(math.Ceil(fall))-3 != w.Hurt || !to.IsReachable() || !world.IsFree(top) || a.X != b.X && a.Z != b.Z {
+			over := top // over the edge, also at an angle
+			over.MinY, over.MinX, over.MaxX = from.FloorY, min(over.MinX, from.Middle().X-0.2), max(over.MaxX, from.Middle().X+0.2)
+			over.MinZ, over.MaxZ = min(over.MinZ, from.Middle().Z-0.2), max(over.MaxZ, from.Middle().Z+0.2)
+			if fall := from.FloorY - to.FloorY; int(math.Ceil(fall))-3 != w.Hurt || !to.IsReachable() || !world.IsFree(top) || !world.IsFree(over) {
 				return 0, fmt.Sprintf("it falls %v from %v to %v for %d", fall, a, b, w.Hurt)
 			}
 		}
@@ -140,8 +205,8 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 			cost += 4
 		}
 	}
-	if len(work) > 0 || hurt > q.Hands.Hurt {
-		return 0, fmt.Sprintf("work that belongs to no step, or it hurts too much: %v %d", work, hurt)
+	if len(work) > 0 || hurt > q.Hands.Hurt || blocksLeft < 0 {
+		return 0, fmt.Sprintf("work that belongs to no step, or it hurts too much, or it has no more blocks: %v %d %d", work, hurt, blocksLeft)
 	}
 	if q.Return == path.Anyhow {
 		return cost, ""
@@ -155,11 +220,42 @@ func walks(world *grid.Grid, q path.Query, result path.Result) (cost float64, wr
 	return cost, ""
 }
 
+// places the block when the official server and the reach of the bot allow it, as recorded: into something that gives way,
+// on the side of a whole block, and not into the body.
+func places(world *grid.Grid, from, to, c geom.Cell, how path.Stance) (wrong string) {
+	place := path.NewSpaceFrom(&world.View, from).At(from)
+	if len(world.At(c).Collision) > 0 || !putRule(&world.View, c) {
+		return fmt.Sprintf("it places into %s at %v", world.At(c).Name, c)
+	}
+	hasSide := false
+	for _, side := range []geom.Cell{{X: 1}, {X: -1}, {Y: -1}, {Z: 1}, {Z: -1}} {
+		hasSide = hasSide || world.At(c.Add(side)).IsFull
+	}
+	if !hasSide {
+		return fmt.Sprintf("there is nothing to click on at %v", c)
+	}
+	if from.X == to.X && from.Z == to.Z { // the feet have to get over the block, from the ground or in water
+		most := 1.25
+		if how.Afloat {
+			most = 1
+		}
+		top := place.Middle()
+		top.Y = float64(c.Y + 1)
+		if top.Y-place.FloorY > most || !world.IsFree(geom.BodyBox(top, geom.PlayerHeight, 0.29)) {
+			return fmt.Sprintf("it does not get over %v from %v", c, from)
+		}
+	} else if how.Afloat || place.CanHold || c != to.Offset(0, -1, 0) {
+		return fmt.Sprintf("it cannot place at %v from %v", c, from)
+	}
+	testworld.Put(world, c, "cobblestone")
+	return ""
+}
+
 func TestEachWayIsPossibleBlockByBlock(t *testing.T) {
 	others := []string{"stone", "stone", "oak_leaves[persistent=false]", "oak_slab[type=bottom]", "ladder[facing=west]", "water",
 		"oak_fence", "honey_block", "soul_sand", "snow[layers=3]", "cobweb", "mud", "mud", "short_grass", "glow_lichen[west=true]",
 		"glow_lichen[down=true,north=true]"}
-	found, dug, hurts := 0, 0, 0
+	found, dug, put, hurts := 0, 0, 0, 0
 	for seed := range uint64(12000) {
 		r := rand.New(rand.NewPCG(seed, 2))
 		world, seen := small(r, 8, 30, others...)
@@ -174,7 +270,7 @@ func TestEachWayIsPossibleBlockByBlock(t *testing.T) {
 		if !ok {
 			continue
 		}
-		q := path.Query{Start: start, Goals: []geom.Cell{goal}, Return: path.Return(r.IntN(3)), Hands: hands(hurt)}
+		q := path.Query{Start: start, Goals: []geom.Cell{goal}, Return: path.Return(r.IntN(3)), Hands: builder(hurt, r.IntN(4))}
 		view := seen.Freeze()
 		result := path.Find(context.Background(), view, q)
 		if result.Outcome != path.Found {
@@ -198,13 +294,29 @@ func TestEachWayIsPossibleBlockByBlock(t *testing.T) {
 		}
 		found++
 		for _, w := range result.Work {
-			dug, hurts = dug+len(w.Dig), hurts+w.Hurt
+			dug, put, hurts = dug+len(w.Dig), put+len(w.Put), hurts+w.Hurt
 		}
 	}
-	if found < 1000 || dug < 1500 || hurts < 10 {
-		t.Error("these worlds show nothing:", found, dug, hurts)
+	if found < 1000 || dug < 1500 || put < 1000 || hurts < 10 {
+		t.Error("these worlds show nothing:", found, dug, put, hurts)
 	}
-	t.Logf("%d ways, %d blocks, %d points of health", found, dug, hurts)
+	t.Logf("%d ways, %d blocks dug and %d placed, %d points of health", found, dug, put, hurts)
+}
+
+// ---- in water
+
+// Afloat with its head over the water it digs out through the wall, five times slower. The last block it digs from the dry.
+func TestDigsAfloat(t *testing.T) {
+	pool := ground(2, fill(-9, 1, -9, 9, 5, 9, "dirt"), fill(0, 1, 0, 0, 5, 0, "obsidian"), fill(0, 1, 0, 0, 3, 0, "water"),
+		fill(0, 4, 0, 0, 5, 0, "air"))
+	q := path.Query{Start: cell(0, 3, 0), Goals: []geom.Cell{cell(2, 6, 0)}, Hands: hands(0)}
+	result := wants(t, path.Find(context.Background(), pool.Freeze(), q), path.Found)
+	if k := path.Check(&pool.View, q.Hands, result.Way, result.Work, 1, q.Return); k != len(result.Way) {
+		t.Errorf("the check says no to step %d", k)
+	}
+	if _, wrong := walks(pool, q, result); wrong != "" || result.Cost < 2*100/path.TicksPerBlock {
+		t.Error(wrong, "or it is not that quick:", result.Cost, result.Work)
+	}
 }
 
 // ---- against a search that keeps each world apart
@@ -259,7 +371,7 @@ func exact(world *grid.View, q path.Query, limit float64, most int) float64 {
 				if view.At(c).IsAir {
 					continue
 				}
-				if math.IsInf(digRule(view.With(then), c), 1) {
+				if math.IsInf(digRule(view.With(then), c, path.Stance{}), 1) {
 					return
 				}
 				then[c], dug, price = blocks.Air, dug.with(c), price+20/path.TicksPerBlock
@@ -388,7 +500,7 @@ func TestGetsOutOfSmallPlaces(t *testing.T) {
 				}
 				q := path.Query{Start: c.start, Out: size, Return: how, Hands: hands(0)}
 				result := wants(t, path.Find(context.Background(), c.g.Freeze(), q), path.Found)
-				if result.Reached.Len() >= 200 {
+				if result.Reached.Len() >= size-300+200 { // the place itself it looks at first, from there it has to know the way
 					t.Errorf("return %d: it has looked at %d cells", how, result.Reached.Len())
 				}
 				world, end := c.g.Freeze(), result.Way[len(result.Way)-1]
@@ -584,7 +696,7 @@ func TestGetsOutOfAShaftInLowGround(t *testing.T) {
 
 // Leaves with water in them, or beside it, leave water. The bot does not dig from there, and it is no ground.
 func TestWaterStaysWhereTheBlockWas(t *testing.T) {
-	wet := &path.Hands{Rock: 20, Dig: func(view *grid.View, c geom.Cell) float64 {
+	wet := &path.Hands{Rock: 20, Dig: func(view *grid.View, c geom.Cell, _ path.Stance) float64 {
 		if strings.HasSuffix(view.At(c).Name, "_leaves") {
 			return 14
 		}
@@ -757,7 +869,7 @@ func TestDoesNotDigWhereWaterLiftsIt(t *testing.T) {
 	for name, want := range map[string]path.Outcome{"air": path.Found, "water": path.GaveUp} {
 		g := tube(put(0, 2, 0, name), put(1, 1, 0, "dirt"), put(1, 2, 0, "dirt"))
 		wants(t, path.Find(context.Background(), g.Freeze(), path.Query{Start: here, Goals: []geom.Cell{cell(2, 1, 0)},
-			Hands: &path.Hands{Rock: 20, Dig: func(view *grid.View, c geom.Cell) float64 {
+			Hands: &path.Hands{Rock: 20, Dig: func(view *grid.View, c geom.Cell, _ path.Stance) float64 {
 				if view.At(c).Name == "dirt" { // with water beside it or not
 					return 20
 				}

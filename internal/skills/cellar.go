@@ -156,16 +156,18 @@ func (h *housing) soilBelow(b *bot.Bot) *soil {
 // morning. Sand on the ground around can forbid it to dig there.
 func comesUpAgain(j *bot.Job, top geom.Cell) bool {
 	b, h := j.Bot, housingOf(j.Bot)
-	d, goals, ticks := newDigger(b), besideHut(b, h.hut.plan), ticksToCut(b)
+	trade := tradeOf(b)
+	query := path.Query{Goals: besideHut(b, h.hut.plan), Hands: handsOf(b, trade), For: "to come up again"}
 	bottom := lands(j)
 	var shaft []geom.Cell
 	for bottom.Y > top.Y-downBelow {
 		bottom.Y--
 		shaft = append(shaft, bottom)
 	}
+	query.Start = bottom
 	view := soilOf(b, b.Grid.Freeze(), "").without(shaft...)
 	return routine.Compute(j.Routine, func(ctx context.Context) path.Result {
-		return d.wayOut(ctx, view, path.Query{Start: bottom, Goals: goals}, ticks)
+		return path.Find(ctx, view, query)
 	}).Result().Outcome == path.Found
 }
 
@@ -244,7 +246,7 @@ func comeOut(j *bot.Job) {
 		}
 		if isBelow(feetOf(b)) {
 			*bot.State[caughtAt](b) = caughtAt{} // the trip can have tried it here without digging
-			getOutBy(j, path.Query{Goals: besideHut(b, lid.plan)}, true)
+			getOutBy(j, path.Query{Goals: besideHut(b, lid.plan)}, priceOfDangers, true)
 		}
 		if isBelow(feetOf(b)) {
 			routine.Fail(routine.Blocked, "I do not get up beside it")

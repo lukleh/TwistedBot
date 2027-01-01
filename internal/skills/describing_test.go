@@ -23,15 +23,15 @@ import (
 // What the debug log has to answer, see cmd/debuglog.
 
 type entry struct {
-	Kind, Event, Type, Name, Step, Why, Was, Now, Result, With, Doing, Waits, Code, Outcome string
-	Mobs                                                                                    []any
-	Refused                                                                                 []any
-	Palette                                                                                 []string
-	Next                                                                                    string
-	Steps, Ways                                                                             []any
-	Decides, What, Aside, Dropped                                                           string
-	Left_out                                                                                []refusedInLog
-	Goal_places                                                                             []struct{ Why, Below string }
+	Kind, Event, Type, Name, Step, Why, Chance, Was, Now, Result, With, Doing, Waits, Code, Outcome string
+	Mobs                                                                                            []any
+	Refused                                                                                         []any
+	Palette                                                                                         []string
+	Next                                                                                            string
+	Steps, Ways                                                                                     []any
+	Decides, What, Aside, Dropped                                                                   string
+	Left_out                                                                                        []refusedInLog
+	Goal_places                                                                                     []struct{ Why, Below string }
 }
 
 func openLog(t testing.TB) (entries func() []entry) {
@@ -347,10 +347,11 @@ func TestLogSaysWhyThereIsNoWayThroughTheWalls(t *testing.T) {
 	if way := wayThroughWalls(t.Context(), &world.View, cellAt(0, 1, 0), diggableWalls(b)); way != nil {
 		t.Error(way)
 	}
-	d := newDigger(b)
-	d.isAlone = true
-	if found := d.wayOut(t.Context(), &world.View, path.Query{Start: cellAt(0, 1, 0), Out: mostPocket}, ticksToCut(b)); found.Outcome != path.GaveUp {
-		t.Error(found.Outcome, found.Way)
+	trade := tradeOf(b)
+	d := digger{layer: layerOf(b, trade), isAlone: true, notes: newDigNotes()}
+	query := path.Query{Start: cellAt(0, 1, 0), Out: mostPocket, Hands: d.hands(b, trade)}
+	if found := d.wayOut(t.Context(), world.Freeze(), query); found.Outcome != path.GaveUp || found.Pocket != 1 {
+		t.Error(found.Outcome, found.Pocket)
 	}
 	plans := ofKind(entries(), "dig_plan")
 	if len(plans) != 2 {

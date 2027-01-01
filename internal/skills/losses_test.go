@@ -27,6 +27,7 @@ func diesWith(q *quarry, item string, cell geom.Cell) {
 	q.Apply(protocol.SetHealth{Health: 20}, protocol.SetHealth{Health: 0})
 	q.IsDead = false
 	q.Body.Position = home
+	q.Apply(protocol.SetHealth{Health: fullHealth, Food: fullFood})
 }
 
 func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
@@ -35,7 +36,10 @@ func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
 		diesWith(q, "diamond", cell)
 		q.drop("diamond", middle(cell.Offset(-4, 0, 5)))
 	}
-	diesWith(q, "cobblestone", cellAt(0, 1, 30)) // is everywhere
+	diesWith(q, "cobblestone", cellAt(0, 1, 30))             // is everywhere
+	for i, item := range []string{"stone_sword", "mutton"} { // it does not go with empty hands after it has died again
+		q.Inventory.Slots[21+i] = protocol.Stack{Item: protocol.ItemNamed(item), Count: 1}
+	}
 	for left := 2; left > 0; left-- {
 		if got := len(placesOf(q.Bot).losses); got != left {
 			t.Fatal(got, left)
@@ -83,7 +87,10 @@ func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
 		{"food that does harm", []geom.Cell{near}, "diamond", []string{"stone_sword", "rotten_flesh"}, false},
 		{"a weak sword", []geom.Cell{near}, "diamond", []string{"wooden_sword", "mutton"}, false},
 		{"both", []geom.Cell{near}, "diamond", []string{"stone_sword", "mutton"}, true},
-		{"somewhere else", []geom.Cell{far}, "diamond", nil, true},
+		{"somewhere else, for what it lost there", []geom.Cell{far}, "diamond", nil, true},
+		{"on the way with nothing", []geom.Cell{far}, "", nil, false},
+		{"on the way with only a bone", []geom.Cell{far}, "bone", nil, false},
+		{"on the way with nothing, now with both", []geom.Cell{far}, "", []string{"stone_sword", "mutton"}, true},
 	} {
 		q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
 		diesWith(q, "diamond", first)
@@ -96,6 +103,7 @@ func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
 			q.Body.Position = middle(cell)
 			q.Apply(protocol.SetHealth{Health: 20}, protocol.SetHealth{Health: 0})
 			q.IsDead, q.Body.Position = false, home
+			q.Apply(protocol.SetHealth{Health: fullHealth, Food: fullFood})
 		}
 		for i, item := range c.carries {
 			q.Inventory.Slots[20+i] = protocol.Stack{Item: protocol.ItemNamed(item), Count: 1}
@@ -115,6 +123,48 @@ func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
 		}
 		if !c.goes && len(known.losses) == 0 {
 			t.Errorf("%s: it has forgotten them", c.name)
+		}
+	}
+}
+
+// It went for them with 4 health and nothing to eat, past the zombie that had hit it seven times.
+func TestGetsFoodBeforeItsThingsWhenItCannotHeal(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		x       int // of its things, it is at 0
+		health  float64
+		food    int
+		carries string
+		goes    bool
+	}{
+		{"hurt and hungry", 20, 4, 13, "", false},
+		{"hurt, with food that does harm", 20, 4, 13, "spider_eye", false},
+		{"hurt, and they lie beside it", 8, 4, 13, "", true},
+		{"hurt, with a meal", 20, 4, 13, "mutton", true},
+		{"hurt, and it heals", 20, 4, 18, "", true},
+		{"hungry and well", 20, 20, 13, "", true},
+	} {
+		q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
+		diesWith(q, "diamond", cellAt(c.x, 1, 0))
+		q.drop("diamond", middle(cellAt(c.x, 1, 3)))
+		q.Apply(protocol.SetHealth{Health: c.health, Food: c.food})
+		if c.carries != "" {
+			q.Inventory.Slots[20] = protocol.Stack{Item: protocol.ItemNamed(c.carries), Count: 1}
+		}
+		q.wants(q.ends(goingForThings(), 600), "")
+		if got := q.Inventory.Counts()["diamond"] == 1; got != c.goes {
+			t.Errorf("%s: it got its things: %v", c.name, got)
+		}
+		if c.goes {
+			continue
+		}
+		if losses := placesOf(q.Bot).losses; len(losses) != 1 || losses[0].tries != 0 {
+			t.Errorf("%s: that it waits counts as a try", c.name)
+		}
+		q.Apply(protocol.SetHealth{Health: 20, Food: 20})
+		q.wants(q.ends(goingForThings(), 600), "")
+		if q.Inventory.Counts()["diamond"] != 1 {
+			t.Errorf("%s: it does not get them when it is well", c.name)
 		}
 	}
 }

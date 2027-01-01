@@ -304,6 +304,18 @@ func TestNothingGoesOnWithoutTheBot(t *testing.T) {
 	}
 }
 
+func TestReachesTheFurnaceFromWhereItIs(t *testing.T) {
+	for x, wants := range map[int]bool{2: true, 9: false} {
+		a := startAlone(t)
+		cell := ground(a.Grid, x, 0)
+		testworld.Put(a.Grid, cell, "furnace")
+		a.hasStarted(cell, 600)
+		if comes := arrivals(a.Bot); len(comes) != 1 || comes[0].isHere != wants {
+			t.Error(x, comes)
+		}
+	}
+}
+
 // It goes there when it is ready, and does something else before.
 func TestFetchesItWhenItIsReady(t *testing.T) {
 	a := startAlone(t)

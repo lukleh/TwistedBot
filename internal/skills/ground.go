@@ -46,9 +46,9 @@ const (
 func isMined(item string) bool { _, ok := minedItems[item]; return ok }
 
 func newGround(b *bot.Bot, item string) (wanted, source) {
-	g := &groundSource{bot: b, item: item, mined: minedItems[item], direction: stairDirections[0],
+	g := &groundSource{bot: b, item: item, mined: minedOf(item), direction: stairDirections[0],
 		badSteps: map[digStep]bool{}, useless: map[standing]bool{}, tries: map[geom.Cell]int{}}
-	return wanted{item, "blocks", func(s protocol.Stack) bool { return s.Name() == item }}, g
+	return wanted{item, "blocks", func(s protocol.Stack) bool { return slices.Contains(itemsOf(item), s.Name()) }}, g
 }
 
 // groundSource is for one order.
@@ -245,13 +245,15 @@ func (g *groundSource) hasRoom(lying map[string]int) bool {
 		}
 	}
 	for name, count := range lying {
-		if more := count - room[name]; name != g.item && more > 0 {
+		if more := count - room[name]; !slices.Contains(itemsOf(g.item), name) && more > 0 {
 			size := max(1, protocol.ItemNamed(name).MaxStack())
 			empty -= (more + size - 1) / size
 		}
 	}
 	// Of a new stack only the first one: until the bot has it, something else can take the slot.
-	return lying[g.item] < room[g.item] || empty > 0 && lying[g.item] <= room[g.item]
+	return !slices.ContainsFunc(itemsOf(g.item), func(name string) bool { // any of them can be the next
+		return lying[name] >= room[name] && (empty <= 0 || lying[name] > room[name])
+	})
 }
 
 // ---- what to do next

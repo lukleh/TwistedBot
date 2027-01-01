@@ -148,15 +148,28 @@ func goToChest(j *bot.Job, t *landmark) {
 	}
 }
 
-// openChest goes to the chest and corrects what the bot knows of it, before and after.
+// openChest goes to the chest and corrects what the bot knows of it, before and after. One to which there is no way it
+// leaves out from then on, but not that of its home: it would make another one there.
 func openChest(j *bot.Job, t *landmark, do func(w *window)) {
-	goToChest(j, t)
-	withWindow(j, t.Cell, func(w *window) {
-		t.seen = j.Bot.GameTime
-		t.store.lookInto(w)
-		do(w)
-		t.store.lookInto(w)
+	isOpen := false
+	failed := routine.Try(func() {
+		goToChest(j, t)
+		withWindow(j, t.Cell, func(w *window) {
+			isOpen, t.noWay, t.seen = true, 0, j.Bot.GameTime
+			t.store.lookInto(w)
+			do(w)
+			t.store.lookInto(w)
+		})
 	})
+	if failed == nil {
+		return
+	}
+	mine := placesOf(j.Bot).home
+	isAtHome := mine != nil && mine.Dimension == t.Dimension && slices.Contains(t.cells(), mine.chest())
+	if failed.Reason == routine.NoPath && !isOpen && !isAtHome {
+		t.leaveOut(j.Bot)
+	}
+	panic(failed)
 }
 
 // lookInto the open window, what the server shows there.
