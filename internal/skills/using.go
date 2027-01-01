@@ -2,6 +2,7 @@ package skills
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -32,6 +33,7 @@ type Outcome struct {
 	Got           map[string]int // how many more there are of each item in the bag, below 0 for what is used up
 	Came          []*bot.Entity  // near the block
 	Window        *bot.Window    // that it has opened, or nil
+	beside        geom.Cell      // on the side that was clicked: what does not get into the block comes there
 }
 
 // Change of a block near the one that was used.
@@ -40,13 +42,19 @@ type Change struct {
 	Before, After *blocks.State
 }
 
-// isUsed is whether the item has gone, or is not as it was.
-func (o *Outcome) isUsed() bool { return o.Before != o.After }
+// isUsed is whether the item has gone, or is not as it was. More of the same have only been picked up in the meantime.
+func (o *Outcome) isUsed() bool {
+	return o.Before != o.After && !(o.Before.Item == o.After.Item && o.After.Count > o.Before.Count)
+}
 
-// isAnything is whether something has come of it at all. Farther away something can change by itself.
+// isAnything is whether something has come of it at all. Elsewhere something can change by itself, and water or lava that
+// flows comes by itself everywhere.
 func (o *Outcome) isAnything(cell geom.Cell) bool {
-	return o.isUsed() || len(o.Came) > 0 || o.Window != nil ||
-		slices.ContainsFunc(o.Changed, func(c Change) bool { return c.Cell.Distance(cell) <= 1 })
+	if _, ok := o.at(cell); ok || o.isUsed() || len(o.Came) > 0 || o.Window != nil {
+		return true
+	}
+	c, ok := o.at(o.beside)
+	return ok && (c.After.FluidAmount == 0 || c.After.IsSource())
 }
 
 // at is how the block in the cell has changed, not ok when it is as it was.
@@ -70,21 +78,61 @@ type use struct {
 	find   finder
 	along  bool // the look, and not a click on the block
 	sneaks bool
-	worked func(*Outcome) bool // nil when everything that comes of it is right
+	on     func(*blocks.State) bool // what the block still has to be right before the click, nil for anything
+	worked func(*Outcome) bool      // nil when everything that comes of it is right
+}
+
+// finder of where to click, with all that has to be so right before it.
+func (u use) finder() finder {
+	return func(view *grid.View, eyes geom.Vec) (touch, bool) {
+		if u.on != nil && !u.on(view.At(u.cell)) {
+			return touch{}, false
+		}
+		found, ok := u.find(view, eyes)
+		if ok && u.harms(found.cell.Add(normals[found.face]), eyes) {
+			return touch{}, false
+		}
+		return found, ok
+	}
+}
+
+// harms is whether the bot with its eyes there would stand in the fire that comes into the cell, or where the lava from it
+// gets to first: beside it and below.
+func (u use) harms(cell geom.Cell, eyes geom.Vec) bool {
+	harm := geom.CellBox(cell)
+	switch {
+	case u.along && u.item.name == "lava_bucket":
+		harm = harm.Expand(1, 0, 1)
+		harm.MinY -= 2 * reachDistance
+	case u.item.name != "flint_and_steel" && u.item.name != "fire_charge":
+		return false
+	}
+	height := eyeLevel
+	if u.sneaks {
+		height = crouchingEyes
+	}
+	return geom.PlayerBox(eyes.Offset(0, -height, 0)).Collides(harm)
 }
 
 // try it once. It fails when the bot has no such item or does not get there, and not when nothing comes of it.
 func (u use) try(j *bot.Job) (out *Outcome) {
 	u.item.orMissing(j.Bot.Inventory)
-	find := u.find
+	find := u.finder()
 	if u.sneaks {
 		find = whenSneaking(find)
 	}
-	again(j, func() {
-		reach(j, u.cell, find)
-		holdThe(j, u.item)
-		out = u.once(j)
-	})
+	if failed := routine.Try(func() {
+		again(j, func() {
+			reach(j, u.cell, find)
+			holdThe(j, u.item)
+			out = u.once(j)
+		})
+	}); failed != nil {
+		if state := j.Bot.Grid.At(u.cell); u.on != nil && !u.on(state) && (failed.Reason == routine.NoPath || failed.Reason == routine.Moved) {
+			routine.Fail(routine.NotFound, "what I wanted is not at %v any more, there is %s", u.cell, state)
+		}
+		panic(failed)
+	}
 	if u.worked == nil {
 		out.Worked = out.isAnything(u.cell)
 	} else {
@@ -115,7 +163,8 @@ func (u use) once(j *bot.Job) *Outcome {
 	var counts map[string]int
 	stop, window := func() {}, b.Inventory.Window
 	defer func() { stop() }()
-	lookThen(j, u.find, u.sneaks, func(now touch, number int) {
+	lookThen(j, u.finder(), u.sneaks, func(now touch, number int) {
+		out.beside = now.cell.Add(normals[now.face])
 		before, counts, out.Before = b.Grid.Freeze(), b.Inventory.Counts(), b.Inventory.Held()
 		stop = b.Grid.Observe(seen)
 		for _, e := range b.Entities.All() {
@@ -204,7 +253,7 @@ func toPour(cell geom.Cell, isWater, sneaks bool) finder {
 			return hit.Cell == cell
 		}
 		return hit.Cell.Add(hit.Side) == cell
-	})
+	}, append(slices.Clone(grid.Aims[:]), geom.Vec{X: 0.5, Y: -0.5, Z: 0.5})...) // and on a slab below
 }
 
 // holdsWater is whether water from a bucket gets into the block itself, also when there is some already.
@@ -216,7 +265,15 @@ func holdsWater(state *blocks.State) bool {
 
 func UseOn(item string, cell geom.Cell) bot.Order {
 	return bot.Order{Skill: "use on", Args: map[string]any{"item_name": item, "coords": cell}, Title: "use " + item + " on the block at " + cell.String(),
-		Run: func(j *bot.Job) { useOn(j, itemNamed(item), cell, anySide, nil, false, nil) }}
+		Run: func(j *bot.Job) {
+			useOn(j, itemNamed(item).cheapest(), cell, anySide, nil, needsSneaking(item, j.Bot.Grid.At(cell)), nil)
+		}}
+}
+
+// needsSneaking is whether the click would do something else than use the item there: a chest or a door opens, and with a
+// shield in the other hand an axe leaves the click to that. [AxeItem.playerHasBlockingItemUseIntent]
+func needsSneaking(item string, state *blocks.State) bool {
+	return hasWindow(state.Name) || state.Property("open") != "" || strings.HasSuffix(item, "_axe")
 }
 
 func SetState(cell geom.Cell, property, value string) bot.Order {
@@ -247,11 +304,11 @@ func setState(j *bot.Job, cell geom.Cell, property, value string, hand inHand) {
 	if !slices.Contains(values, value) {
 		routine.Fail(routine.NotFound, "%s at %v has no %s %s", b.Grid.At(cell).Name, cell, property, value)
 	}
-	is := func(view *grid.View) string { return view.At(cell).Property(property) }
+	is := func() string { return b.Grid.At(cell).Property(property) }
 	for range values {
 		isChanged := false
 		again(j, func() {
-			was := is(&b.Grid.View)
+			was := is()
 			if was == value {
 				return
 			}
@@ -260,15 +317,12 @@ func setState(j *bot.Job, cell geom.Cell, property, value string, hand inHand) {
 			}
 			reach(j, cell, find)
 			holdThe(j, hand)
-			use{cell: cell, find: func(view *grid.View, eyes geom.Vec) (touch, bool) {
-				if is(view) != was { // by somebody else, a click would undo it
-					return touch{}, false
-				}
-				return find(view, eyes)
+			use{cell: cell, find: find, on: func(state *blocks.State) bool {
+				return state.Property(property) == was // or somebody else has done it, and a click would undo it
 			}}.once(j)
-			isChanged = is(&b.Grid.View) != was
+			isChanged = is() != was
 		})
-		if is(&b.Grid.View) == value {
+		if is() == value {
 			return
 		}
 		if !isChanged {

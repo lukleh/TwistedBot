@@ -1,10 +1,12 @@
 package skills
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/protocol"
@@ -265,5 +267,270 @@ func TestPlacesWhatItUsesSomethingOn(t *testing.T) {
 		if can != want {
 			t.Errorf("%s: %v", name, can)
 		}
+	}
+}
+
+// ---- what has gone wrong before
+
+// fill the bag but for the slot of the hand.
+func (s *recorded) fill() {
+	for i := bot.MainSlot; i < bot.OffhandSlot; i++ {
+		if i != bot.FirstRowSlot {
+			s.Inventory.Slots[i] = some(1, "iron_sword")
+		}
+	}
+}
+
+// Lava kills who stands in it, and flows to who stands beside it.
+func TestDoesNotPourLavaOnItself(t *testing.T) {
+	for what, cell := range map[string]geom.Cell{"its feet": {Y: 1}, "its head": {Y: 2}, "beside it": {X: 1, Y: 1}, "over its head": {X: 1, Y: 3}} {
+		s := using(t, "air", some(1, "lava_bucket"))
+		if cell.Y > 1 {
+			testworld.Put(s.Grid, cell.Offset(0, 1, 0), "stone")
+		}
+		pours, where := s.pours("lava"), geom.Vec{}
+		s.answers = func(u used) []protocol.Event { where = s.Body.Position; return pours(u) }
+		end := s.run(Pour("lava_bucket", cell).Run)
+		at := where.Cell()
+		if end.Reason != "" || s.Grid.At(cell).Name != "lava" || max(at.X-cell.X, cell.X-at.X, at.Z-cell.Z, cell.Z-at.Z) < 2 {
+			t.Errorf("%s: %s, stood at %v", what, end.Detail, where)
+		}
+	}
+	// A room of three by three has no place for that.
+	s := using(t, "air", some(1, "lava_bucket"))
+	for x := -2; x <= 2; x++ {
+		for z := -2; z <= 2; z++ {
+			if max(x, -x, z, -z) == 2 {
+				testworld.Put(s.Grid, geom.Cell{X: x, Y: 1, Z: z}, "stone")
+				testworld.Put(s.Grid, geom.Cell{X: x, Y: 2, Z: z}, "stone")
+			}
+		}
+	}
+	if end := s.run(Pour("lava_bucket", geom.Cell{Y: 1}).Run); end.Reason != routine.NoPath || len(s.uses) > 0 {
+		t.Errorf("in a small room: %s %s, %d uses", end.Reason, end.Detail, len(s.uses))
+	}
+}
+
+func TestDoesNotLightItself(t *testing.T) {
+	s := using(t, "air", worn("flint_and_steel", 0))
+	isIn := true
+	s.answers = func(u used) []protocol.Event {
+		isIn = s.Body.Box().Collides(geom.CellBox(u.side()))
+		return []protocol.Event{s.is(u.cell), turns(u.side(), "fire"), inHandNow(worn("flint_and_steel", 1))}
+	}
+	if end := s.run(UseOn("flint_and_steel", geom.Cell{}).Run); end.Reason != "" || isIn {
+		t.Errorf("%s, in the fire: %v", end.Detail, isIn)
+	}
+}
+
+// What opens with a click is waxed or scraped only by who sneaks. An axe is used sneaking always, for a shield in the other hand.
+func TestSneaksWhereAClickOpens(t *testing.T) {
+	for _, c := range []struct {
+		block, item string
+		sneaks      bool
+	}{{"waxed_copper_chest", "iron_axe", true}, {"copper_trapdoor", "honeycomb", true}, {"copper_block", "honeycomb", false},
+		{"composter", "wheat_seeds", false}, {"oak_log", "iron_axe", true}} {
+		s := using(t, c.block, some(1, c.item))
+		s.run(UseOn(c.item, besideBot).Run)
+		if len(s.uses) != 1 || s.uses[0].sneaks != c.sneaks {
+			t.Errorf("%s on %s: %+v", c.item, c.block, s.uses)
+		}
+	}
+	s := using(t, "exposed_copper_chest", worn("iron_axe", 0))
+	s.answers = func(u used) []protocol.Event {
+		if !u.sneaks {
+			return s.refusal(u)
+		}
+		return []protocol.Event{turns(u.cell, "copper_chest"), s.is(u.side()), inHandNow(worn("iron_axe", 1))}
+	}
+	order, problem := makeOrder(s.Bot, "make", []string{"1", "block:copper_chest"})
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	if end := s.run(order.Run); end.Reason != "" {
+		t.Error(end.Detail)
+	}
+}
+
+func (s *recorded) cooks(after int) {
+	s.answers = func(u used) []protocol.Event {
+		stack := some(s.Inventory.Held().Count-1, "beef")
+		if stack.Count == 0 {
+			stack = protocol.Stack{}
+		}
+		at := s.Ticks + after
+		for s.later[at] != nil {
+			at++
+		}
+		s.later[at] = func() { s.Apply(s.falls(some(1, "cooked_beef"), besideBot)...) }
+		return []protocol.Event{s.is(u.cell), s.is(u.side()), inHandNow(stack)}
+	}
+}
+
+// The three that it has are not left on the fire.
+func TestCooksWhatItHas(t *testing.T) {
+	s := using(t, "campfire[lit=true]", some(3, "beef"))
+	s.cooks(600)
+	end := s.run(CookOnFire("cooked_beef", 5).Run)
+	if end.Reason != routine.Missing || s.held("cooked_beef") != 3 {
+		t.Errorf("%s %s %v", end.Reason, end.Detail, s.Inventory.Counts())
+	}
+}
+
+func TestPutsNothingOnAFireThatGoesOut(t *testing.T) {
+	s := using(t, "air", some(2, "beef"))
+	far := geom.Cell{X: 14, Y: 1}
+	testworld.Put(s.Grid, far, "campfire[lit=true]")
+	s.later[s.Ticks+20] = func() { testworld.Put(s.Grid, far, "campfire[lit=false]") }
+	if end := s.run(CookOnFire("cooked_beef", 2).Run); end.Reason != routine.NotFound || len(s.uses) > 0 {
+		t.Errorf("%s %s, %d uses", end.Reason, end.Detail, len(s.uses))
+	}
+}
+
+// What the player has put there falls off sooner.
+func TestLeavesTheFoodOfOthers(t *testing.T) {
+	s := using(t, "campfire[lit=true]", some(2, "beef"))
+	for i := range 2 {
+		s.later[s.Ticks+200+i] = func() {
+			kind := entityNumber("item")
+			s.Apply(protocol.AddEntity{Entity: 700 + i, Type: kind, Position: besideBot.Vec().Offset(0.5, 1, 0.8)}, protocol.SetEntityData{Entity: 700 + i,
+				Fields: []protocol.Field{{Index: slices.Index(gamedata.EntityFields[kind], "item"), Value: some(1, "cooked_beef")}}})
+		}
+	}
+	s.cooks(600)
+	from := s.Ticks
+	if end := s.run(CookOnFire("cooked_beef", 2).Run); end.Reason != "" || s.Ticks-from < 600 || s.held("cooked_beef") != 2 ||
+		s.Entities.Get(700) == nil {
+		t.Errorf("%s after %d ticks, %v", end.Detail, s.Ticks-from, s.Inventory.Counts())
+	}
+}
+
+// The ground around it is covered, and there is some farther away that is not.
+func TestUsesABlockThatItReaches(t *testing.T) {
+	for _, cover := range []string{"white_carpet", "short_grass"} { // over grass it sees the ground
+		usesWhatIsNotCovered(t, cover)
+	}
+}
+
+func usesWhatIsNotCovered(t *testing.T, cover string) {
+	s := using(t, "stone", worn("iron_hoe", 0))
+	for x := -4; x <= 4; x++ {
+		for z := -4; z <= 4; z++ {
+			testworld.Put(s.Grid, geom.Cell{X: x, Z: z}, "dirt")
+			testworld.Put(s.Grid, geom.Cell{X: x, Y: -1, Z: z}, "dirt")
+			testworld.Put(s.Grid, geom.Cell{X: x, Y: 1, Z: z}, cover)
+		}
+	}
+	testworld.Put(s.Grid, origin, "air") // where the bot stands
+	testworld.Put(s.Grid, origin.Offset(0, -1, 0), "stone")
+	free := geom.Cell{X: 7}
+	testworld.Put(s.Grid, free, "dirt")
+	s.answers = func(u used) []protocol.Event {
+		if !s.Grid.At(u.cell.Offset(0, 1, 0)).IsAir {
+			return s.refusal(u)
+		}
+		return []protocol.Event{turns(u.cell, "farmland"), s.is(u.side()), inHandNow(worn("iron_hoe", 1))}
+	}
+	order, _ := makeOrder(s.Bot, "make", []string{"1", "block:farmland"})
+	if end := s.run(order.Run); end.Reason != "" || s.Grid.At(free).Name != "farmland" {
+		t.Errorf("%s: %s, %v", cover, end.Detail, s.uses)
+	}
+	testworld.Put(s.Grid, free, "stone")
+	if end := s.run(order.Run); end.Reason != routine.NoPath {
+		t.Errorf("all under %s: %s %s", cover, end.Reason, end.Detail)
+	}
+}
+
+// The block becomes another one while the bot goes there.
+func TestDoesNotUseAnotherBlock(t *testing.T) {
+	s := using(t, "air", worn("iron_hoe", 0))
+	far := geom.Cell{X: 14, Y: 1}
+	testworld.Put(s.Grid, far, "dirt")
+	s.later[s.Ticks+20] = func() { testworld.Put(s.Grid, far, "stone") }
+	order, _ := makeOrder(s.Bot, "make", []string{"1", "block:farmland"})
+	if end := s.run(order.Run); end.Reason != routine.NotFound || len(s.uses) > 0 {
+		t.Errorf("%s %s, %v", end.Reason, end.Detail, s.uses)
+	}
+}
+
+// Fire beside soul sand is no fire of souls.
+func TestLightsTheTop(t *testing.T) {
+	s := using(t, "soul_sand", worn("flint_and_steel", 0))
+	s.answers = func(u used) []protocol.Event {
+		return []protocol.Event{s.is(u.cell), turns(u.side(), "soul_fire"), inHandNow(worn("flint_and_steel", 1))}
+	}
+	order, _ := makeOrder(s.Bot, "make", []string{"1", "block:soul_fire"})
+	if end := s.run(order.Run); end.Reason != "" || len(s.uses) != 1 || s.uses[0].face != protocol.Up {
+		t.Errorf("%s %+v", end.Detail, s.uses)
+	}
+}
+
+// What is filled does not fall on the ground. The last one leaves its place.
+func TestNoRoomForWhatIsFilled(t *testing.T) {
+	for count, want := range map[int]routine.Reason{1: "", 2: routine.Refused} {
+		s := using(t, "water", some(count, "bucket"))
+		s.fill()
+		s.answers = func(u used) []protocol.Event {
+			return []protocol.Event{s.bag(some(1, "water_bucket")), turns(besideBot, "air")}
+		}
+		if end := s.run(Fill("bucket", besideBot).Run); end.Reason != want || len(s.uses) != 2-count {
+			t.Errorf("%d: %s %s, %d uses", count, end.Reason, end.Detail, len(s.uses))
+		}
+	}
+	s := using(t, "composter[level=8]", some(1, "stick"))
+	s.fill()
+	order, _ := makeOrder(s.Bot, "make", []string{"1", "bone", "meal"})
+	if end := s.run(order.Run); end.Reason != routine.Refused || len(s.uses) > 0 {
+		t.Errorf("bone meal: %s %s, %d uses", end.Reason, end.Detail, len(s.uses))
+	}
+	s = using(t, "campfire[lit=true]", some(3, "beef"))
+	s.fill()
+	if end := s.run(CookOnFire("cooked_beef", 2).Run); end.Reason != routine.Refused || len(s.uses) > 0 {
+		t.Errorf("beef: %s %s, %d uses", end.Reason, end.Detail, len(s.uses))
+	}
+}
+
+// Water from one place gets to more lava.
+func TestCountsAllTheObsidian(t *testing.T) {
+	s := using(t, "stone", some(1, "water_bucket"))
+	lava := []geom.Cell{{X: 2}, {X: 3}, {X: 2, Z: 1}, {X: 3, Z: 1}}
+	testworld.Put(s.Grid, besideBot, "air")
+	for _, cell := range lava {
+		testworld.Put(s.Grid, cell, "lava")
+	}
+	pours, water := s.pours("water"), geom.Cell{}
+	s.answers = func(u used) []protocol.Event {
+		if s.Inventory.Held().Name() == "bucket" {
+			return []protocol.Event{s.bag(some(1, "water_bucket")), turns(water, "air")}
+		}
+		s.later[s.Ticks+5] = func() {
+			for _, cell := range lava {
+				testworld.Put(s.Grid, cell, "obsidian")
+			}
+		}
+		hit, _ := s.Grid.Hit(s.Body.Eyes(), geom.Direction(s.Body.Yaw, s.Body.Pitch), 4.5, false)
+		water = hit.Cell.Add(hit.Side)
+		return pours(u)
+	}
+	order, problem := makeOrder(s.Bot, "make", []string{"3", "block:obsidian"})
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	if end := s.run(order.Run); end.Reason != "" || len(s.uses) != 2 {
+		t.Errorf("%s, %d uses", end.Detail, len(s.uses))
+	}
+}
+
+// Bone meal without any effect ends before the whole stack is gone.
+func TestStopsWhenNothingComesOfIt(t *testing.T) {
+	s := using(t, "dirt", some(1, "bone_meal"))
+	testworld.Put(s.Grid, besideBot.Offset(0, 1, 0), "oak_sapling")
+	s.Inventory.Slots[bot.FirstRowSlot] = some(64, "bone_meal")
+	s.answers = func(u used) []protocol.Event {
+		return []protocol.Event{s.is(u.cell), s.is(u.side()), inHandNow(some(s.Inventory.Held().Count-1, "bone_meal"))}
+	}
+	order, _ := makeOrder(s.Bot, "make", []string{"1", "block:oak_log"})
+	if end := s.run(order.Run); end.Reason != routine.Refused || len(s.uses) != mostUsesInVain {
+		t.Errorf("%s %s, %d uses", end.Reason, end.Detail, len(s.uses))
 	}
 }

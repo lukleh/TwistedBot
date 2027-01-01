@@ -37,10 +37,29 @@ func TestHoldsByTheData(t *testing.T) {
 func TestWaterInABottleIsAnItemOfItsOwn(t *testing.T) {
 	water := protocol.Stack{Item: bottleOfWater, Count: 1}
 	healing := protocol.Stack{Item: protocol.ItemNamed("potion").With("potion_contents", []byte{1, 24, 0, 0, 0}), Count: 1}
+	if named := (protocol.Stack{Item: bottleOfWater.With("repair_cost", []byte{1}), Count: 1}); !itemNamed(waterInBottle).isRight(named) {
+		t.Error("other data of it do not matter")
+	}
 	for name, want := range map[string][2]bool{waterInBottle: {true, false}, "potion": {true, true}, "glass_bottle": {}} {
 		if got := [2]bool{itemNamed(name).isRight(water), itemNamed(name).isRight(healing)}; got != want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+// A plain new one rather than an old one with a name or an enchantment, and of the plain ones the old one.
+func TestSparesWhatIsWorthMore(t *testing.T) {
+	plain, old := pickaxeWorn(0), pickaxeWorn(90)
+	named := protocol.Stack{Item: old.With("custom_name", []byte{8, 0, 4, 'G', 'i', 'f', 't'}), Count: 1}
+	if named.CustomName() == "" {
+		t.Fatal("it has no name")
+	}
+	isCheaper := itemNamed("iron_pickaxe").cheapest().isBetter
+	if !isCheaper(plain, named) || isCheaper(named, plain) || !isCheaper(old, plain) || isCheaper(plain, old) {
+		t.Error("the wrong one")
+	}
+	for ever := (protocol.Stack{Item: old.With("unbreakable", nil), Count: 1}); usesLeft(ever) <= usesLeft(plain); {
+		t.Fatal("what does not break lasts longest")
 	}
 }
 
@@ -54,3 +73,5 @@ func TestHoldsNothingThatIsNotThere(t *testing.T) {
 		t.Error("a hand is always there")
 	}
 }
+
+var bottleOfWater = protocol.ItemNamed("potion").With("potion_contents", []byte{1, 0, 0, 0, 0}) // as it was recorded

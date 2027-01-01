@@ -178,6 +178,12 @@ func TestOutcomeOfAUse(t *testing.T) {
 		"composter, ready": {"composter[level=8]", some(2, "stick"), func(s *recorded, u used) []protocol.Event {
 			return append(s.falls(some(1, "bone_meal"), u.cell), turns(u.cell, "composter[level=0]"), s.is(u.side()))
 		}, true, false, "composter", nil},
+		"water comes beside it": {"stone", worn("iron_hoe", 0), func(s *recorded, u used) []protocol.Event {
+			return append(s.refusal(u), turns(u.side(), "water[level=3]"), turns(u.cell.Offset(0, 0, 1), "fire"))
+		}, false, false, "", nil},
+		"one more is picked up": {"stone", some(3, "stick"), func(s *recorded, u used) []protocol.Event {
+			return append(s.refusal(u), inHandNow(some(4, "stick")))
+		}, false, false, "", map[string]int{"stick": 1}},
 		"a tree far away grows": {"stone", some(1, "stick"), func(s *recorded, u used) []protocol.Event {
 			return append(s.refusal(u), turns(up.Offset(5, 0, 0), "oak_log"))
 		}, false, false, "", nil},

@@ -1,6 +1,8 @@
 package skills
 
 import (
+	"math"
+
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -28,7 +30,7 @@ var (
 func itemNamed(names ...string) inHand {
 	return inHand{name: names[0], isRight: func(stack protocol.Stack) bool {
 		for _, name := range names {
-			if stack.Name() == name || name == waterInBottle && stack.Item == bottleOfWater {
+			if stack.Name() == name || name == waterInBottle && isWaterInBottle(stack) {
 				return true
 			}
 		}
@@ -38,7 +40,10 @@ func itemNamed(names ...string) inHand {
 
 const waterInBottle = "potion{water}"
 
-var bottleOfWater = protocol.ItemNamed("potion").With("potion_contents", []byte{1, 0, 0, 0, 0}) // as it was recorded
+func isWaterInBottle(stack protocol.Stack) bool {
+	inside, _ := stack.Potion()
+	return stack.Name() == "potion" && inside.Kind == "water"
+}
 
 // lastsLongest is that one of them which can still be used the most times.
 func (t inHand) lastsLongest() inHand {
@@ -52,8 +57,25 @@ func (t inHand) wornMost() inHand {
 	return t
 }
 
-// usesLeft until the tool or the piece of armor breaks, 0 for what does not wear out.
-func usesLeft(stack protocol.Stack) int { return stack.MaxDamage() - stack.Damage() }
+// cheapest is that one of them which is the smallest loss: without a name and enchantments if there is one, and worn.
+func (t inHand) cheapest() inHand {
+	isPlain := func(stack protocol.Stack) bool { return stack.CustomName() == "" && len(stack.Enchantments()) == 0 }
+	t.isBetter = func(a, b protocol.Stack) bool {
+		if isPlain(a) != isPlain(b) {
+			return isPlain(a)
+		}
+		return usesLeft(a) < usesLeft(b)
+	}
+	return t
+}
+
+// usesLeft until the tool or the piece of armor breaks, 0 for what has no wear at all.
+func usesLeft(stack protocol.Stack) int {
+	if stack.IsUnbreakable() {
+		return math.MaxInt
+	}
+	return stack.MaxDamage() - stack.Damage()
+}
 
 // has is whether the bot could take it into its hand.
 func (t inHand) has(v *bot.Inventory) bool {
