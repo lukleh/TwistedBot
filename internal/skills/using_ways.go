@@ -410,6 +410,7 @@ func onNearest(j *bot.Job, what string, want blocksWanted, do func(cell geom.Cel
 type blocksWanted struct {
 	isRight func(*blocks.State) bool
 	find    func(*blocks.State, geom.Cell) finder // how it clicks on one of them
+	far     float64                               // not beyond that, 0 for farthestTarget
 	spares  func(*grid.View, geom.Cell) bool      // what it leaves to others, see sparing.go
 	may     func(*grid.View, geom.Cell) bool      // what else has to be right, asked last
 }
@@ -423,6 +424,7 @@ type blocksFound struct {
 // nearestBlocks are some of them that the bot can use.
 func nearestBlocks(j *bot.Job, want blocksWanted) blocksFound {
 	view, here, wanted := j.Bot.Grid.Freeze(), j.Bot.Body.Position, map[int]bool{}
+	far := cmp.Or(want.far, farthestTarget)
 	for id := range gamedata.StateCount {
 		if want.isRight(blocks.Of(id)) {
 			wanted[id] = true
@@ -432,11 +434,11 @@ func nearestBlocks(j *bot.Job, want blocksWanted) blocksFound {
 		var found []geom.Cell
 		for _, column := range view.Columns() {
 			away := max(math.Abs(float64(column.X*16+8)-here.X), math.Abs(float64(column.Z*16+8)-here.Z))
-			if away > farthestTarget+8 || ctx.Err() != nil {
+			if away > far+8 || ctx.Err() != nil {
 				continue
 			}
 			for _, cell := range view.Chunk(column).Find(wanted) {
-				if cell.Vec().Distance(here) > farthestTarget {
+				if cell.Vec().Distance(here) > far {
 					continue
 				}
 				if isOpen(view, cell) {

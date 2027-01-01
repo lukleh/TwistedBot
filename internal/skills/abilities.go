@@ -50,7 +50,7 @@ var abilities = map[string]ability{
 		return plan.Step{Key: "cook on fire " + item, Count: count, Ticks: cookingTicks, Elsewhere: ticksToFind,
 			Do: func(count int) bot.Order { return CookOnFire(item, count) }}
 	}},
-	"dig":  {can: canDig, step: getsMore},
+	"dig":  {can: canDigFor, step: getsMore},
 	"kill": {can: canKill, step: getsMore},
 	"craft": {can: canCraft, step: func(w *know.Way, item string, count int) plan.Step {
 		if needsAny(w, "block:"+plan.Table) {
@@ -111,7 +111,7 @@ var smelted = sync.OnceValue(func() map[string][]string {
 func pickaxesFor(item string) []string {
 	return slices.DeleteFunc(slices.Clone(anyMaterial), func(material string) bool {
 		return !slices.ContainsFunc(know.To(named("item:"+item)), func(w *know.Way) bool {
-			return canDig(w) && needsAny(w, "item:"+material+"_pickaxe")
+			return canDigFor(w) && needsAny(w, "item:"+material+"_pickaxe")
 		})
 	})
 }
@@ -155,7 +155,10 @@ func allGives(w *know.Way, is func(item string) bool) bool {
 // canFind is for what it looks for when it gets something: trees, animals, what is in the ground, and what it uses something
 // on. It does not go to other dimensions, nor into buildings.
 func canFind(w *know.Way) bool {
-	return findsOnly(w, func(block string) bool { return isDug(block) || usedBlocks()[block] })
+	return findsOnly(w, func(block string) bool {
+		block, _, _ = strings.Cut(block, "{")
+		return isDug(block) || usedBlocks()[block] || growsWild()[block] && len(digWays()[block]) > 0
+	})
 }
 
 // canMine is for what it digs stairs for. What it uses something on it does not look for under the ground.
@@ -195,14 +198,6 @@ func isHunted(mob string) bool {
 		}
 	}
 	return false
-}
-
-func canDig(w *know.Way) bool {
-	return !needsTouch(w) && allGives(w, func(item string) bool {
-		return isPlainLog(item) && needsAny(w, "block:"+item) || slices.ContainsFunc(minedItems[item].from, func(block string) bool {
-			return needsAny(w, "block:"+block)
-		})
-	})
 }
 
 // needsTouch is whether it takes something enchanted: the bot does not look at that.
@@ -245,10 +240,15 @@ func canEat(w *know.Way) bool {
 	return isEaten && !needsTouch(w)
 }
 
-func getsMore(_ *know.Way, item string, count int) plan.Step {
+func getsMore(w *know.Way, item string, count int) plan.Step {
 	ticks := ticksForAnimal
-	if isPlainLog(item) || isMined(item) {
+	if w.Action.String() == "dig" {
 		ticks = ticksForLog
+		for _, g := range w.Gives {
+			if nameOf(g.Thing) == item && !isMined(item) { // what falls only sometimes takes many blocks
+				ticks = max(ticks, int(w.Ticks/g.Mean))
+			}
+		}
 	}
 	return gettingStep(item, item, count, ticks)
 }

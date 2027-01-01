@@ -15,7 +15,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Living from the world | 1 | 21 | 0 |
 | Redstone and machines | 0 | 7 | 0 |
 | Other dimensions | 0 | 5 | 0 |
-| Breaking blocks, by the tool | 6 | 6 | 1 |
+| Breaking blocks, by the tool | 12 | 0 | 1 |
 | Placing blocks, by how they turn and join | 9 | 87 | 9 |
 | Using a block | 11 | 34 | 7 |
 | Using an item on a block | 8 | 36 | 2 |
@@ -32,7 +32,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 25 | 25 | 19 |
-| **All** | **98** | **669** | **53** |
+| **All** | **104** | **663** | **53** |
 
 ## Own body and inventory
 
@@ -199,18 +199,18 @@ Done means that a test on the official server shows it. Things that work alike s
 ## Breaking blocks, by the tool
 
 - [x] any tool: bamboo_sapling, beacon, black_bed, black_candle and 181 more *first*
-- [ ] any tool, drops nothing without it: cobweb
+- [x] any tool, drops nothing without it: cobweb
 - [x] at once: acacia_sapling, air, allium, attached_melon_stem and 181 more *first*
 - [x] axe: acacia_button, acacia_door, acacia_fence, acacia_fence_gate and 300 more
 - [ ] cannot be broken: barrier, bedrock, chain_command_block, command_block and 11 more (left out: cannot be broken without creative mode)
 - [x] hoe: acacia_leaves, azalea_leaves, birch_leaves, calibrated_sculk_sensor and 29 more *first*
-- [ ] pickaxe: activator_rail, amethyst_cluster, bell, black_shulker_box and 80 more *first*
-- [ ] pickaxe of diamond or better, drops nothing without it: ancient_debris, crying_obsidian, netherite_block, obsidian and 1 more
-- [ ] pickaxe of iron or better, drops nothing without it: deepslate_diamond_ore, deepslate_emerald_ore, deepslate_gold_ore, deepslate_redstone_ore and 8 more
-- [ ] pickaxe of stone or better, drops nothing without it: chiseled_copper, copper_block, copper_bulb, copper_chest and 86 more
+- [x] pickaxe: activator_rail, amethyst_cluster, bell, black_shulker_box and 80 more *first*
+- [x] pickaxe of diamond or better, drops nothing without it: ancient_debris, crying_obsidian, netherite_block, obsidian and 1 more
+- [x] pickaxe of iron or better, drops nothing without it: deepslate_diamond_ore, deepslate_emerald_ore, deepslate_gold_ore, deepslate_redstone_ore and 8 more
+- [x] pickaxe of stone or better, drops nothing without it: chiseled_copper, copper_block, copper_bulb, copper_chest and 86 more
 - [x] pickaxe, drops nothing without it: amethyst_block, andesite, andesite_slab, andesite_stairs and 353 more *first*
 - [x] shovel: black_concrete_powder, blue_concrete_powder, brown_concrete_powder, clay and 30 more *first*
-- [ ] shovel, drops nothing without it: snow, snow_block, snow_brick_slab, snow_brick_stairs and 2 more
+- [x] shovel, drops nothing without it: snow, snow_block, snow_brick_slab, snow_brick_stairs and 2 more
 
 ## Placing blocks, by how they turn and join
 

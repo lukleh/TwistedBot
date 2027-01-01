@@ -80,7 +80,8 @@ func TestWhatTheBotCanDo(t *testing.T) {
 	for name, want := range map[string]bool{
 		"item:stone_pickaxe": true, "item:iron_pickaxe": true, "item:diamond": true, "item:white_bed": true, "item:shield": true,
 		"item:chest": true, "item:torch": true, "item:cobbled_deepslate": true, "item:beef": true, "item:leather": true,
-		"item:cooked_beef": true, "item:glass": true, "item:gold_ingot": true, "item:obsidian": false, "item:water_bucket": true,
+		"item:cooked_beef": true, "item:glass": true, "item:gold_ingot": true, "item:obsidian": true, "item:flint": true, "item:sugar_cane": true, "item:poppy": true, "item:wheat_seeds": true, "item:melon_slice": true,
+		"item:oak_sapling": true, "item:glowstone_dust": false, "item:wheat": false, "item:ice": false, "item:water_bucket": true,
 		"item:lava_bucket": true, "item:bone_meal": true, "item:white_dye": true, "item:campfire": true, "item:sweet_berries": true, "item:bread": false,
 		"item:string": false, "item:blaze_rod": false, "item:elytra": false, "item:diamond_ore": false,
 	} {
@@ -102,7 +103,7 @@ func TestWhatTheBotIsMissing(t *testing.T) {
 		return out
 	}
 	for name, want := range map[string][]string{
-		"item:iron_pickaxe": nil, "item:water_bucket": nil, "item:obsidian": {"dig"}, "item:bedrock": {"nobody can"},
+		"item:iron_pickaxe": nil, "item:water_bucket": nil, "item:obsidian": nil, "item:bread": {"find"}, "item:bedrock": {"nobody can"},
 	} {
 		if got := names(name); !slices.Equal(got, want) {
 			t.Errorf("for %s it is missing %v, not %v", name, got, want)
