@@ -332,11 +332,11 @@ Hours of the bot on a player's server went into one mountain with little iron.
 - [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
       with no light of blocks between, at most 26 cells apart. Monsters come only there. 3 stay for its home, and where
       it does not go again 8. None on a way in an order, and none beside what somebody has built
-- [x] good ways where it goes again, `goodways.go`. Not counted: what the way is for says how many walks are to come, near its
-      home 30, elsewhere 10, and none in an order, for what it has lost or while it looks for something. Who has made the way does
-      not matter; what somebody has built, and what touches it, stays, and so do walls and rooms of plain earth or stone, which
-      it knows by their shape. At most 20 s of work on one trip, so a way gets better a piece at a time. Not at night under
-      the open sky
+- [x] good ways where it goes again, `goodways.go`. Not counted: what the way is for says how many walks are to come, up to 128
+      blocks from its home 30, elsewhere 10, and none in an order, for what it has lost or while it looks for something. Who has
+      made the way does not matter; what somebody has built, and what touches it, stays, and so do walls and rooms of plain earth
+      or stone, which it knows by their shape. At most 20 s of work on one trip, so a way gets better a piece at a time. Not at
+      night under the open sky
     - stairs of stair blocks and room over the head, `stairs.go`, under the ground or between two walls. It lays them as it
       comes along and behind itself where it digs down. The goal `stairs` only makes the blocks. The less stone is left,
       the more that is worth

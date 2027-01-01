@@ -940,8 +940,8 @@ func (g *groundSource) goesOver(j *bot.Job, now *groundPlan) *groundPlan {
 
 func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	b := j.Bot
-	if !isMostlyIn(b, step.from) {
-		(&Trip{Goals: []geom.Cell{step.from}, Return: path.ByEachStep}).Go(j)
+	if !isMostlyIn(b, step.from) { // it can be the whole way down into its mine
+		(&Trip{Goals: []geom.Cell{step.from}, Return: path.ByEachStep, GoesAgain: true}).Go(j)
 	}
 	standStill(j)
 	if !isMostlyIn(b, step.from) {
