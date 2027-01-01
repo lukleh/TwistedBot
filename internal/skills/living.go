@@ -34,6 +34,7 @@ type living struct {
 	searches map[string]*search     // for what was not here
 	step     *underway              // nil between two of them
 	driven   map[string]drivenFrom  // by the key of the step
+	finds    finds
 }
 
 // search for a place where the step can be done.

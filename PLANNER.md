@@ -326,6 +326,8 @@ Cases from runs:
 
 The bot knows only what a player would have seen, so what it has seen is worth remembering. A waypoint can carry it:
 
+- [~] coal, iron and diamonds that it has seen near it are in a list, `internal/skills/finds.go`: each vein with the way there, what
+      it is worth, or why it does not get it. The debug log has it as "finds"
 - [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
       chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
 - [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes

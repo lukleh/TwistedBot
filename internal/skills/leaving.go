@@ -48,6 +48,7 @@ func whyLeave(j *bot.Job) string {
 	if j.Interruptions > step.interruptions && isOnFirmGround(j.Bot) {
 		return "something has gone before it"
 	}
+	livingOf(j.Bot).finds.look(j)
 	return ""
 }
 
