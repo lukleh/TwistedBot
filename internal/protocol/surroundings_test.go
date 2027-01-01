@@ -54,7 +54,7 @@ func TestOfficialPackets(t *testing.T) {
 		"respawn_end":     Respawn{end, 0, false, false},
 		"sound":           Sound{"block.bell.use", "hostile", geom.Vec{X: 1.5, Y: -60.25, Z: -2.5}, 0.75, 1.25, 0},
 		"sound_direct":    Sound{"other:hum", "ui", geom.Vec{X: 1.5, Y: -60.25, Z: -2.5}, 0.75, 1.25, 24},
-		"sound_entity":    EntitySound{"block.bell.use", "players", 300, 0.75, 1.25, 0},
+		"sound_entity":    EntitySound{"block.bell.use", "player", 300, 0.75, 1.25, 0},
 		"border":          Border{10.5, -20.5, 500, 100, 300, 5, 15},
 		"border_center":   BorderMoved{10.5, -20.5},
 		"border_lerp":     BorderResized{500, 100, 300},
@@ -229,9 +229,10 @@ func TestItemData(t *testing.T) {
 	}
 	same(t, stack("stack_book").StoredEnchantments(), both)
 	potion, ok := stack("stack_potion").Potion()
-	if potion.Kind != 25 || len(potion.Effects) != 0 || !ok {
-		t.Error(potion, ok)
+	if !ok {
+		t.Error("it is a potion")
 	}
+	same(t, potion, Potion{"strong_healing", []Effect{{Name: "instant_health", Strength: 1, Duration: 1}}})
 	same(t, stack("stack_crossbow").Loaded(), []Stack{{ItemNamed("arrow"), 1}})
 	same(t, stack("stack_bundle").InBundle(), []Stack{{ItemNamed("apple"), 3}, {ItemNamed("stick"), 2}})
 
@@ -294,6 +295,112 @@ func TestItemData(t *testing.T) {
 	}
 	if _, ok := ItemNamed("compass").Lodestone(); ok {
 		t.Error("a usual compass points to the start")
+	}
+}
+
+// The values are those of "stack_things" in Packets.java.
+func TestDataOfThings(t *testing.T) {
+	registries := officialRegistries(t)
+	item := decoded[SetCursorItem](t, "set_cursor_item", []byte(official(t)["stack_things"].body)).Stack.Item
+	same(t, item.StewEffects(), []Effect{{Name: "poison", Strength: 0, Duration: 120}, {Name: "speed", Strength: 0, Duration: 80}})
+	potion, _ := item.Potion()
+	same(t, potion, Potion{"long_swiftness", []Effect{{Name: "speed", Strength: 0, Duration: 4800}, {Name: "haste", Strength: 2, Duration: 150}, {Name: "poison", Strength: 0, Duration: -1}}}) // half as long
+	age := map[string]any{"Age": int32(7)}
+	same(t, item.Bees(), []Bee{{Kept{"bee", age}, 11, 2400}})
+	same(t, item.PlacedState(), map[string]string{"honey_level": "5"})
+	fish, _ := item.InBucket()
+	same(t, fish, age)
+	boat, _ := item.MadeEntity()
+	same(t, boat, Kept{"oak_boat", age})
+	block, _ := item.PlacedData()
+	same(t, block, Kept{"beacon", map[string]any{"Level": int32(4)}})
+	hiding, _ := item.Hiding()
+	same(t, hiding, Hiding{IDs{Numbers: []int{gamedata.EntityIDs["zombie"], gamedata.EntityIDs["pig"]}}, 0.25})
+	tool, _ := item.Tool()
+	same(t, tool, Tool{Rules: []ToolRule{}, Speed: 1.5, Wear: 2})
+	omen, _ := item.OmenStrength()
+	dye, _ := item.Number("dye")
+	same(t, [3]int{omen, dye, item.VillagerFood()}, [3]int{3, 5, 6}) // lime is the fifth after white
+	kind, _ := item.DamageType()
+	horn, _ := item.Instrument()
+	same(t, registries.Name("damage_type", kind), "cactus")
+	same(t, registries.Name("instrument", horn), "seek_goat_horn")
+}
+
+func TestDataOfUsualItems(t *testing.T) {
+	stick := ItemNamed("stick")
+	_, makes := stick.MadeEntity()
+	_, hides := stick.Hiding()
+	_, hurts := stick.DamageType()
+	_, plays := stick.Instrument()
+	_, isOmen := stick.OmenStrength()
+	_, holds := stick.InBucket()
+	_, isDye := stick.Number("dye")
+	if makes || hides || hurts || plays || isOmen || holds || isDye || stick.VillagerFood() != 0 || stick.IsBrewingFuel() ||
+		len(stick.Bees())+len(stick.PlacedState())+len(stick.StewEffects()) != 0 || stick.DurationScale() != 1 || stick.Has("jukebox_playable") {
+		t.Error("a stick is nothing of that")
+	}
+	boat, _ := ItemNamed("oak_boat").MadeEntity()
+	same(t, boat, Kept{"oak_boat", map[string]any{}})
+	sword, _ := ItemNamed("iron_sword").Tool()
+	pickaxe, _ := ItemNamed("iron_pickaxe").Tool()
+	same(t, [2]int{sword.Wear, pickaxe.Wear}, [2]int{2, 1})
+	if !ItemNamed("blaze_powder").IsBrewingFuel() || !ItemNamed("music_disc_cat").Has("jukebox_playable") ||
+		ItemNamed("bread").VillagerFood() != 4 || ItemNamed("tipped_arrow").DurationScale() != 0.125 {
+		t.Error("data of the game")
+	}
+	// What a newer server could know is only without a name. The rest of the packet is read.
+	potion, ok := stick.With("potion_contents", []byte{1, 99, 0, 0, 0}).Potion()
+	if potion.Kind != "" || len(potion.Effects) != 0 || !ok {
+		t.Error(potion, ok)
+	}
+	for name, wrong := range map[string]func(){"Has": func() { stick.Has("foot") }, "Number": func() { stick.Number("food") }} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error(name, "takes what it does not know")
+				}
+			}()
+			wrong()
+		}()
+	}
+}
+
+// What is wrong beside the blocks must not take the ground from under the bot.
+func TestChunkThatIsPartlyWrong(t *testing.T) {
+	good := chunkWith(0)
+	data, light := append([]byte{1, 0x5f, 0, 70, 1}, 10, 0), make([]byte, 6) // a chest
+	with := func(parts ...[]byte) []byte { return slices.Concat(append([][]byte{good[:len(good)-7]}, parts...)...) }
+	// The biomes of the section with one bit for each block and one kind. In the second one a block has another number.
+	section := good[len(good)-7-2-256*8-8 : len(good)-7-2]
+	biomes := func(first byte) []byte {
+		section := slices.Concat(section, []byte{1, 1, 0}, make([]byte, 7), []byte{first}, make([]byte, 63*8))
+		return slices.Concat(wire.Write().I32(3).I32(-2).Bytes(0).VarInt(len(section)).Bytes(section...).Bytes(0).Done(), light)
+	}
+	for name, test := range map[string]struct {
+		body              []byte
+		data              int
+		light, biome, bad bool
+	}{
+		"all is right":      {with(data, light), 1, true, true, false},
+		"kind of data":      {with([]byte{2, 0x5f, 0, 70, 60, 10, 0}, data[1:], light), 1, true, true, true},
+		"data of no kind":   {with([]byte{1, 0x5f, 0, 70, 1, 99}, light), 0, false, true, true},
+		"count of light":    {with(data, []byte{0, 1, 1, 0, 0, 0, 0}), 1, false, true, true},
+		"no light at all":   {with(data), 1, false, true, true},
+		"more than that":    {with(data, light, []byte{7}), 1, false, true, true},
+		"biomes of one bit": {biomes(0), 0, true, true, false},
+		"no such biome":     {biomes(1), 0, true, false, true},
+	} {
+		event, err := decode("level_chunk_with_light", test.body)
+		chunk, ok := event.(LevelChunk)
+		if err != nil || !ok || chunk.Chunk.Get(48, -64, -32) != 1 {
+			t.Errorf("%s: the blocks are lost, %v", name, err)
+			continue
+		}
+		if len(chunk.Data) != test.data || chunk.Light.IsKnown() != test.light || (chunk.Wrong != nil) != test.bad ||
+			(chunk.Biomes.At(geom.Cell{X: 48, Y: -64, Z: -32}, -64) == 0) != test.biome {
+			t.Errorf("%s: %d data, light %v, biomes %v, %v", name, len(chunk.Data), chunk.Light.IsKnown(), chunk.Biomes[0].single, chunk.Wrong)
+		}
 	}
 }
 

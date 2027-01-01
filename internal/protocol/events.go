@@ -175,6 +175,7 @@ type LevelChunk struct {
 	Data   []BlockData // of all blocks that have some, also of the signs
 	Biomes Biomes
 	Light  Light
+	Wrong  error // what of data, biomes and light could not be read and is missing; the blocks are all here
 }
 
 // Sign has the text of its front.

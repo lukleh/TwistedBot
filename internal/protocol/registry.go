@@ -16,7 +16,7 @@ type Entry struct {
 
 // The others are not needed yet.
 var neededRegistries = []string{"dimension_type", "chat_type", "world_clock", "damage_type", "enchantment",
-	"worldgen/biome"}
+	"worldgen/biome", "instrument"}
 
 // Name in the registry, empty when the server has not sent it.
 func (r Registries) Name(registry string, number int) string {

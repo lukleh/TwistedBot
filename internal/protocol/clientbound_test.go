@@ -44,6 +44,15 @@ func decode(name string, body []byte) (Event, error) {
 	return event, r.End()
 }
 
+// decodeWhole fails also when something besides the blocks of a chunk is wrong.
+func decodeWhole(name string, body []byte) (Event, error) {
+	event, err := decode(name, body)
+	if chunk, ok := event.(LevelChunk); ok && err == nil {
+		err = chunk.Wrong
+	}
+	return event, err
+}
+
 func fromHex(t testing.TB, text string) []byte {
 	data, err := hex.DecodeString(strings.ReplaceAll(text, " ", ""))
 	if err != nil {
@@ -66,7 +75,7 @@ func examples(t testing.TB, file string) (out map[string][]string) {
 // decoded has the event of a packet that has to be right.
 func decoded[T Event](t *testing.T, name string, body []byte) T {
 	t.Helper()
-	event, err := decode(name, body)
+	event, err := decodeWhole(name, body)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -85,14 +94,14 @@ func TestRealPackets(t *testing.T) {
 	for name, bodies := range examples(t, "packets.json") {
 		for _, text := range bodies {
 			body := fromHex(t, text)
-			event, err := decode(name, body)
+			event, err := decodeWhole(name, body)
 			if err != nil {
 				t.Errorf("%s %.80s: %v", name, text, err)
 			}
-			if _, err := decode(name, body[:len(body)-1]); err == nil {
+			if _, err := decodeWhole(name, body[:len(body)-1]); err == nil {
 				t.Errorf("%s %.80s: read without its end", name, text)
 			}
-			if _, err := decode(name, append(slices.Clone(body), 0)); err == nil {
+			if _, err := decodeWhole(name, append(slices.Clone(body), 0)); err == nil {
 				t.Errorf("%s %.80s: read with a byte more", name, text)
 			}
 			// The buffer is used again for the next packet.

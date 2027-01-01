@@ -14,6 +14,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.PositionAndRotation;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -48,15 +49,29 @@ import net.minecraft.world.attribute.BedRule;
 import net.minecraft.world.attribute.EnvironmentAttribute;
 import net.minecraft.world.attribute.EnvironmentAttributeMap;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.food.VillagerFood;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.Instruments;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.component.Bees;
+import net.minecraft.world.item.component.BlockItemStateProperties;
 import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.ChargedProjectiles;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.InstrumentComponent;
+import net.minecraft.world.item.component.MobVisibility;
+import net.minecraft.world.item.component.OminousBottleAmplifier;
+import net.minecraft.world.item.component.SuspiciousStewEffects;
+import net.minecraft.world.item.component.Tool;
+import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
@@ -67,6 +82,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTypes;
 import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.border.WorldBorder;
@@ -80,7 +96,8 @@ import net.minecraft.world.phys.Vec3;
  * tests in internal/protocol know what the values are. No value is the same as the one next to it, so that two in the
  * wrong order do not pass.
  *
- * The second file has names that the server sends as numbers: "sound number name" and "block_entity number name", and
+ * The second file has names that the server sends as numbers: "sound number name", "sound_source number name",
+ * "block_entity number name" and "potion number name [[effect,strength,ticks],...]", and
  * "dimension name {...}" with what holds in the kind of dimension and what the server does not send. Run through
  * packets.py.
  */
@@ -332,8 +349,34 @@ public class Packets {
                 new BundleContents(List.of(new ItemStackTemplate(Items.APPLE, 3), new ItemStackTemplate(Items.STICK, 2))));
         write("stack_bundle", "set_cursor_item", ItemStack.OPTIONAL_STREAM_CODEC, bundle);
 
+        var usual = registries.lookupOrThrow(Registries.DAMAGE_TYPE);
+        var things = new ItemStack(Items.STICK);
+        things.set(DataComponents.SUSPICIOUS_STEW_EFFECTS, new SuspiciousStewEffects(List.of(
+                new SuspiciousStewEffects.Entry(MobEffects.POISON, 120), new SuspiciousStewEffects.Entry(MobEffects.SPEED, 80))));
+        things.set(DataComponents.OMINOUS_BOTTLE_AMPLIFIER, new OminousBottleAmplifier(3));
+        things.set(DataComponents.POTION_DURATION_SCALE, 0.5f);
+        things.set(DataComponents.POTION_CONTENTS, new PotionContents(Optional.of(Potions.LONG_SWIFTNESS), Optional.of(0x112233),
+                List.of(new MobEffectInstance(MobEffects.HASTE, 300, 2), new MobEffectInstance(MobEffects.POISON, -1, 0)), Optional.empty()));
+        var bee = new CompoundTag();
+        bee.putInt("Age", 7);
+        things.set(DataComponents.BEES, new Bees(List.of(new BeehiveBlockEntity.Occupant(TypedEntityData.of(EntityTypes.BEE, bee), 11, 2400))));
+        things.set(DataComponents.BLOCK_STATE, new BlockItemStateProperties(java.util.Map.of("honey_level", "5")));
+        things.set(DataComponents.BUCKET_ENTITY_DATA, CustomData.of(bee));
+        things.set(DataComponents.ENTITY_DATA, TypedEntityData.of(EntityTypes.OAK_BOAT, bee));
+        things.set(DataComponents.BLOCK_ENTITY_DATA, TypedEntityData.of(BlockEntityTypes.BEACON, data));
+        things.set(DataComponents.DAMAGE_TYPE, usual.getOrThrow(net.minecraft.world.damagesource.DamageTypes.CACTUS));
+        things.set(DataComponents.MOB_VISIBILITY, new MobVisibility(HolderSet.direct(
+                BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(EntityTypes.ZOMBIE), BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(EntityTypes.PIG)), 0.25f));
+        things.set(DataComponents.VILLAGER_FOOD, new VillagerFood(6));
+        things.set(DataComponents.INSTRUMENT, new InstrumentComponent(registries.lookupOrThrow(Registries.INSTRUMENT)
+                .getOrThrow(Instruments.SEEK_GOAT_HORN)));
+        things.set(DataComponents.TOOL, new Tool(List.of(), 1.5f, 2, false));
+        things.set(DataComponents.DYE, DyeColor.LIME);
+        write("stack_things", "set_cursor_item", ItemStack.OPTIONAL_STREAM_CODEC, things);
+
         // What the server tells before the game about its own registries.
-        var wanted = Set.of(Registries.DIMENSION_TYPE, Registries.ENCHANTMENT, Registries.BIOME);
+        var wanted = Set.of(Registries.DIMENSION_TYPE, Registries.ENCHANTMENT, Registries.BIOME, Registries.DAMAGE_TYPE,
+                Registries.INSTRUMENT);
         List<ClientboundRegistryDataPacket> packets = new ArrayList<>();
         RegistrySynchronization.packRegistries(registries.createSerializationContext(NbtOps.INSTANCE), registries, Set.of(),
                 (key, entries) -> {
@@ -353,7 +396,7 @@ public class Packets {
         }
         for (var effect : List.of(MobEffects.POISON)) {
             write("effect", "update_mob_effect", ClientboundUpdateMobEffectPacket.STREAM_CODEC, new ClientboundUpdateMobEffectPacket(300,
-                    new net.minecraft.world.effect.MobEffectInstance(effect, 200, 1), false));
+                    new MobEffectInstance(effect, 200, 1), false));
         }
     }
 
@@ -391,7 +434,18 @@ public class Packets {
         }
         try (PrintWriter w = new PrintWriter(args[1], "UTF-8")) {
             names(w, "sound", BuiltInRegistries.SOUND_EVENT);
+            for (var source : SoundSource.values()) {
+                w.println("sound_source " + source.ordinal() + " " + source.getName());
+            }
             names(w, "block_entity", BuiltInRegistries.BLOCK_ENTITY_TYPE);
+            for (var potion : BuiltInRegistries.POTION) {
+                List<String> effects = new ArrayList<>();
+                for (var effect : potion.getEffects()) {
+                    effects.add(String.format("[\"%s\",%d,%d]", effect.getEffect().unwrapKey().orElseThrow().identifier().getPath(),
+                            effect.getAmplifier(), effect.getDuration()));
+                }
+                w.println("potion " + idOf(BuiltInRegistries.POTION, potion) + " [" + String.join(",", effects) + "]");
+            }
             for (var entry : registries.lookupOrThrow(Registries.DIMENSION_TYPE).listElements().toList()) {
                 var a = entry.value().attributes();
                 w.println("dimension " + entry.key().identifier() + " {\"bed\":" + bed(a, EnvironmentAttributes.BED_RULE)

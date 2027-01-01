@@ -7,6 +7,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/protocol"
+	"github.com/lukleh/TwistedBot/internal/sight"
 )
 
 // What the bot knows of the world besides blocks and entities. Nothing here decides anything. What lasts only for a
@@ -72,9 +73,11 @@ type Around struct {
 }
 
 type chunkFacts struct {
-	light  protocol.Light
-	biomes protocol.Biomes
-	data   map[geom.Cell]protocol.BlockData
+	light     protocol.Light
+	biomes    protocol.Biomes
+	sent      map[geom.Cell]protocol.BlockData
+	known     map[geom.Cell]protocol.BlockData // as the bot has seen them last
+	unnoticed map[geom.Cell]bool               // blocks that it knows, with data that have changed out of its sight
 }
 
 // newAround keeps what is the same in all dimensions. The server sends the rest again.
@@ -85,23 +88,26 @@ func (b *Bot) newAround() {
 
 func (b *Bot) facts(cell geom.Cell) *chunkFacts { return b.chunks[grid.ColumnOf(cell.X, cell.Z)] }
 
-// isSeen: the server says also what is in the rock and behind walls. The bot may know only what it has seen, and that
-// only until the block is another one.
+// isSeen: the server says also how light it is in the rock and behind walls. The bot may know it only where it has seen,
+// and that only until the block is another one.
 func (b *Bot) isSeen(cell geom.Cell) bool {
 	state := b.Grid.At(cell)
 	return state.ID >= 0 && (b.Grid != b.known || state.ID == b.sent.At(cell).ID)
 }
 
 // SentLight is the light at the place when the server sent the chunk, from 0 to 15: of torches and the like, and of the
-// sky at noon. Not ok where the bot has not seen. Later changes come only for the chunks at the edge of what the bot
+// sky at noon. Not ok where the bot has not seen and when the light could not be read. Later changes come only for the chunks at the edge of what the bot
 // gets: for the near ones a client has to compute them from the blocks, which nothing here does. So a torch that was put
 // near the bot is not in it. [ChunkHolder.broadcastChanges]
 func (b *Bot) SentLight(cell geom.Cell) (blocks, sky int, ok bool) {
 	facts := b.facts(cell)
-	if facts == nil || !b.isSeen(cell) {
+	if facts == nil || !facts.light.IsKnown() || !b.isSeen(cell) {
 		return 0, 0, false
 	}
-	return facts.light.BlockAt(cell, b.Dimension.MinY), facts.light.SkyAt(cell, b.Dimension.MinY), true
+	if b.Dimension.HasSky {
+		sky = facts.light.SkyAt(cell, b.Dimension.MinY)
+	}
+	return facts.light.BlockAt(cell, b.Dimension.MinY), sky, true
 }
 
 // Biome at the place, without "minecraft:". Empty where the bot has not seen.
@@ -113,13 +119,17 @@ func (b *Bot) Biome(cell geom.Cell) string {
 	return b.Registries.Name("worldgen/biome", facts.biomes.At(cell, b.Dimension.MinY))
 }
 
-// BlockData of a block that the bot has seen, if it has some.
+// BlockData of a block that the bot has seen, if it has some, as they were when it saw it last.
 func (b *Bot) BlockData(cell geom.Cell) (protocol.BlockData, bool) {
 	facts := b.facts(cell)
-	if facts == nil || !b.isSeen(cell) {
+	if facts == nil {
 		return protocol.BlockData{}, false
 	}
-	data, ok := facts.data[cell]
+	if b.Grid != b.known {
+		data, ok := facts.sent[cell]
+		return data, ok
+	}
+	data, ok := facts.known[cell]
 	return data, ok
 }
 
@@ -186,15 +196,22 @@ func (b *Bot) changeAround(event protocol.Event) {
 			w.Offers = &e
 		}
 	case protocol.LevelChunk:
-		facts := &chunkFacts{light: e.Light, biomes: e.Biomes, data: map[geom.Cell]protocol.BlockData{}}
-		for _, data := range e.Data {
-			facts.data[data.Cell] = data
+		if e.Wrong != nil {
+			updatesLog.Msg("the chunk at %v is not whole: %v", e.Chunk.Column, e.Wrong)
 		}
+		facts := &chunkFacts{light: e.Light, biomes: e.Biomes, sent: map[geom.Cell]protocol.BlockData{},
+			known: map[geom.Cell]protocol.BlockData{}, unnoticed: map[geom.Cell]bool{}}
 		b.chunks[e.Chunk.Column] = facts
+		for _, data := range e.Data {
+			facts.sent[data.Cell] = data
+			if b.known.At(data.Cell).ID >= 0 { // it has been here before, and takes the blocks as they are now too
+				facts.known[data.Cell] = data
+			}
+		}
 	case protocol.ForgetLevelChunk:
 		delete(b.chunks, e.Column)
 	case protocol.LightChanged:
-		if facts := b.chunks[e.Column]; facts != nil {
+		if facts := b.chunks[e.Column]; facts != nil && facts.light.IsKnown() {
 			facts.light = facts.light.With(e.Light)
 		}
 	case protocol.BiomesChanged:
@@ -215,14 +232,48 @@ func (b *Bot) changeAround(event protocol.Event) {
 }
 
 func (b *Bot) dataChanged(data protocol.BlockData) {
-	if facts := b.facts(data.Cell); facts != nil {
-		facts.data[data.Cell] = data
+	facts := b.facts(data.Cell)
+	if facts == nil {
+		return
+	}
+	facts.sent[data.Cell] = data
+	if b.known.At(data.Cell).ID < 0 {
+		return // it will learn them with the block
+	}
+	if sight.CanSee(&b.sent.View, b.Body.Eyes(), data.Cell) {
+		facts.learn(data.Cell)
+	} else {
+		facts.unnoticed[data.Cell] = true
 	}
 }
 
-// forgetData of a block when another one is there now. The data of the new one come after it.
+// forgetData of a block when another one is there now. The data of the new one come after it. What the bot knows stays
+// until it sees the new one.
 func (b *Bot) forgetData(change protocol.BlockChange) {
 	if facts := b.facts(change.Cell); facts != nil && b.sent.At(change.Cell).Name != blocks.Of(change.State).Name {
-		delete(facts.data, change.Cell)
+		delete(facts.sent, change.Cell)
+	}
+}
+
+// learn the data of a block that the bot sees now.
+func (f *chunkFacts) learn(cell geom.Cell) {
+	delete(f.unnoticed, cell)
+	if data, ok := f.sent[cell]; ok {
+		f.known[cell] = data
+	} else {
+		delete(f.known, cell)
+	}
+}
+
+// noticeData: a look finds only blocks that are not as the bot knows them. New data of the same block, such as what lies
+// on a campfire, need a look of their own.
+func (b *Bot) noticeData() {
+	eyes := b.Body.Eyes()
+	for _, facts := range b.chunks {
+		for cell := range facts.unnoticed {
+			if sight.CanSee(&b.sent.View, eyes, cell) {
+				facts.learn(cell)
+			}
+		}
 	}
 }

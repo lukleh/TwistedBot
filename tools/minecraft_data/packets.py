@@ -4,8 +4,9 @@
     uv run tools/minecraft_data/packets.py --server-jar server.jar
 
 Needs Docker, like update.py. Packets.java writes both with the code of the official server. wire.json.gz has names of
-what the server sends as a number and what is not in minecraft.json.gz: sounds, and kinds of blocks that have data. And
-rules of the dimensions that the server does not send, such as where a bed explodes.
+what the server sends as a number and what is not in minecraft.json.gz: sounds and their sources, kinds of blocks that
+have data, and potions with their effects. And rules of the dimensions that the server does not send, such as where a
+bed explodes.
 """
 
 import argparse
@@ -38,16 +39,21 @@ def run(server_jar, java_version, out_dir):
 
 
 def parse_names(lines):
-    names, dimensions = {"sound": [], "block_entity": []}, {}
+    names, dimensions, effects = {"sound": [], "sound_source": [], "block_entity": [], "potion": []}, {}, []
     for line in lines:
-        kind, number, name = line.split(" ")
+        kind, number, name, *more = line.split(" ")
         if kind == "dimension":
             dimensions[update.strip(number)] = json.loads(name)
             continue
         if int(number) != len(names[kind]):
             raise SystemExit(f"{line} is out of order, expected {len(names[kind])}")
         names[kind].append(update.strip(name))
-    return {"sounds": names["sound"], "block_entities": names["block_entity"], "dimensions": dimensions}
+        if kind == "potion":
+            effects.append(json.loads(more[0]))
+    return {
+        "sounds": names["sound"], "sound_sources": names["sound_source"], "block_entities": names["block_entity"],
+        "potions": list(zip(names["potion"], effects, strict=True)), "dimensions": dimensions,
+    }
 
 
 def main():

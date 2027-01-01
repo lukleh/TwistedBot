@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -19,8 +20,10 @@ func (b *Bot) passengersChanged(e protocol.SetPassengers) {
 			return
 		}
 		b.Vehicle = b.Entities.get(e.Vehicle)
-		if b.Vehicle == nil { // the server has not said what it is
-			b.Vehicle = &Entity{ID: e.Vehicle, position: b.Body.Position}
+		if b.Vehicle == nil { // after a login the server says what it is only later
+			b.Vehicle = &Entity{ID: e.Vehicle}
+			ridingLog.Msg("I ride something, entity %d", e.Vehicle)
+			return
 		}
 		ridingLog.Msg("I ride %s at %v", b.Vehicle.Name, b.Vehicle.Position())
 	} else if b.Vehicle != nil && b.Vehicle.ID == e.Vehicle {
@@ -28,8 +31,16 @@ func (b *Bot) passengersChanged(e protocol.SetPassengers) {
 	}
 }
 
+// vehicleCame when the server says what the entity is, also when it says it again.
+func (b *Bot) vehicleCame(entity *Entity) {
+	if b.Vehicle != nil && b.Vehicle.ID == entity.ID {
+		b.Vehicle = entity
+		ridingLog.Msg("what I ride is %s at %v", entity.Name, entity.Position())
+	}
+}
+
 func (b *Bot) gotOff() {
-	ridingLog.Msg("I am off %s", b.Vehicle.Name)
+	ridingLog.Msg("I am off %s", cmp.Or(b.Vehicle.Name, "what I rode"))
 	b.Vehicle, b.Body.Velocity = nil, geom.Vec{}
 }
 
@@ -39,6 +50,9 @@ func (b *Bot) gotOff() {
 func (b *Bot) ride() {
 	b.keys = physics.Keys{Sneak: true}
 	b.tellKeys()
-	b.Body.Position, b.Body.Velocity = b.Vehicle.riderPosition(), geom.Vec{}
+	b.Body.Velocity = geom.Vec{}
+	if b.Vehicle.Name != "" { // otherwise nobody has said where it is
+		b.Body.Position = b.Vehicle.riderPosition()
+	}
 	b.Game.Move(b.Body.Position, b.Body.Yaw, b.Body.Pitch, b.Body.OnGround, false)
 }

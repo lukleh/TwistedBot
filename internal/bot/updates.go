@@ -162,7 +162,9 @@ func (b *Bot) change(event protocol.Event) {
 
 	// ---- entities
 	case protocol.AddEntity:
-		b.noticed(b.Entities.add(e, b.players), false)
+		entity := b.Entities.add(e, b.players)
+		b.noticed(entity, false)
+		b.vehicleCame(entity)
 	case protocol.RemoveEntities:
 		b.Entities.remove(e.Entities)
 		if b.Vehicle != nil && slices.Contains(e.Entities, b.Vehicle.ID) {
@@ -287,11 +289,11 @@ func (b *Bot) respawned(e protocol.Respawn) {
 		b.Body.Velocity, b.Body.Yaw, b.Body.Pitch = old.Velocity, old.Yaw, old.Pitch
 	} else {
 		clear(b.Status.Data)
+		clear(b.Status.Cooldowns) // through a portal the server keeps them, and does not say them again
 	}
 	b.Status.GameMode = GameMode(e.GameMode)
 	clear(b.Status.Effects) // the server sends them again
 	clear(b.Status.EffectEnds)
-	clear(b.Status.Cooldowns)
 	b.Status.LastHarm = nil
 	if e.KeepAttributes { // but not these
 		b.Body.Attributes = old.Attributes

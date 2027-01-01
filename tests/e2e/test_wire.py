@@ -193,10 +193,26 @@ def test_wire_trades(hands, arena):
     hands.tell("clickwindow 2 0 0")
     hands.tell("click 40 0 0", "close")
     wait_until(lambda: count(arena, "emerald") == 3 and count(arena, "book") == 1 and count(arena, "diamond") == 1)
-    # In the open window the server does not say that an offer was used. In the next one it does.
+    # This one has no mind, so it does not say the offers again before the next window.
     hands.tell("interact villager")
     offers = hands.know(lambda s: s.get("window", {}).get("offers"))["window"]["offers"]["Offers"]
     assert [offer["Uses"] for offer in offers] == [0, 1]
+
+
+def test_wire_hears_the_offers_again(hands, arena):
+    offer = "{buy:{id:emerald,count:1},sell:{id:bread,count:6},maxUses:12,uses:0,rewardExp:1b,xp:1}"
+    arena(f"give {BOT} emerald 5", f"fill ~-1 {FLOOR} 1 ~1 {FLOOR} 3 oak_fence", f"setblock ~0 {FLOOR} 2 air",
+          f'summon villager ~0.5 {FLOOR} 2.5 {{Xp:20,VillagerData:{{profession:"minecraft:farmer",level:2,'
+          f'type:"minecraft:plains"}},Offers:{{Recipes:[{offer}]}}}}')
+    time.sleep(0.5)
+    hands.tell("interact villager")
+    offers = hands.know(lambda s: s.get("window", {}).get("offers"))["window"]["offers"]["Offers"]
+    assert offers[0]["Uses"] == 0
+    hands.tell("trade 0")
+    hands.know(lambda s: s["window"]["slots"][2] == "6x bread")
+    hands.tell("clickwindow 2 0 0")
+    hands.know(lambda s: s["window"]["offers"]["Offers"][0]["Uses"] == 1, 5)
+    hands.tell("click 40 0 0", "close")
 
 
 def test_wire_sets_a_beacon(hands, arena):
@@ -308,6 +324,30 @@ def test_wire_gets_off_a_boat(hands, arena):
     wait_until(lambda: not rides(arena), 5, "it is out again")
 
 
+def test_wire_joins_in_a_boat(program, arena):
+    """The server says first that the bot rides, and only then what."""
+    first = Hands(program, arena)
+    try:
+        wait_until(lambda: BOT in arena.players(), what=lambda: first.log)
+        time.sleep(1)
+        arena(f"tp {BOT} ~0.5 {FLOOR} 0.5 0 0", "summon oak_boat ~0.5 -60 4.5")
+        time.sleep(0.5)
+        first.tell("stay", "interact oak_boat")
+        wait_until(lambda: rides(arena))
+    finally:
+        first.stop()
+    wait_until(lambda: BOT not in arena.players())
+    again = Hands(program, arena)
+    try:
+        wait_until(lambda: "I am off oak_boat" in again.log, what=lambda: again.log)
+        assert "what I ride is oak_boat" in again.log
+        wait_until(lambda: not rides(arena))
+    finally:
+        print(again.log)
+        again.stop()
+        wait_until(lambda: BOT not in arena.players(), what="the bot left")
+
+
 def test_wire_steers_a_boat(hands, arena):
     hands.tell("stay")
     arena("summon oak_boat ~0.5 -60 4.5")
@@ -355,7 +395,18 @@ def test_wire_glides(hands, arena):
 # ---- what comes
 
 
-def test_wire_kind_of_damage(hands, arena):
+@pytest.fixture
+def dangerous(arena):
+    """In a peaceful world there are no monsters."""
+    old = arena("difficulty").rpartition(" ")[2].strip(".").lower()
+    arena("difficulty easy")
+    yield arena
+    arena(f"difficulty {old}")
+
+
+@pytest.mark.alone
+def test_wire_kind_of_damage(hands, dangerous):
+    arena = dangerous
     arena("summon zombie ~0.5 -60 6.5 {NoAI:1b,equipment:{head:{id:stone,count:1}}}")
     time.sleep(0.5)
     arena(f"damage {BOT} 1 cactus")
@@ -459,7 +510,17 @@ def test_wire_cooldown_and_enchantments(hands, arena):
     time.sleep(1.2)
     hands.tell("hold 1")
     item = hands.ask("item")
-    assert item == {"cooldown": 0, "enchantments": {"sharpness": 5, "mending": 1}}
+    assert (item["cooldown"], item["enchantments"]) == (0, {"sharpness": 5, "mending": 1})
+
+
+def test_wire_potions(hands, arena):
+    arena(f"give {BOT} tipped_arrow[potion_contents={{potion:long_swiftness}}]",
+          f"give {BOT} splash_potion[potion_contents=strong_healing]")
+    time.sleep(0.5)
+    assert hands.ask("item")["potion"] == {
+        "Kind": "long_swiftness", "Effects": [{"Name": "speed", "Strength": 0, "Duration": 1200}]}  # an eighth of it
+    hands.tell("hold 1")
+    assert hands.ask("item")["potion"]["Kind"] == "strong_healing"
 
 
 @pytest.mark.alone
@@ -481,6 +542,10 @@ def test_wire_difficulty_and_dimension(hands, arena):
     names = ("peaceful", "easy", "normal", "hard")
     old = arena("difficulty").rpartition(" ")[2].strip(".").lower()
     assert hands.state()["difficulty"] == old
+    arena(f"give {BOT} snowball[use_cooldown={{seconds:100}}] 2")
+    time.sleep(0.5)
+    hands.tell("look 0 -60", "use")
+    wait_until(lambda: count(arena, "snowball") == 1)
     dimension = hands.state()["dimension"]
     assert {key: dimension[key] for key in ("Name", "MinY", "Height", "Scale", "HasSky", "WaterEvaporates")} == {
         "Name": "overworld", "MinY": -64, "Height": 384, "Scale": 1, "HasSky": True, "WaterEvaporates": False}
@@ -495,6 +560,16 @@ def test_wire_difficulty_and_dimension(hands, arena):
         dimension = hands.know(lambda s: s["dimension"]["Name"] == "the_nether")["dimension"]
         assert (dimension["Scale"], dimension["LogicalHeight"], dimension["WaterEvaporates"]) == (8, 128, True)
         assert dimension["bed"]["explodes"] and dimension["anchor_works"]
+        # No light comes from the sky there. The bot falls onto the roof, where it looks around.
+        wait_until(lambda: arena.cell()[1] == 128)
+        x, y, z = arena.cell()
+        cell = f"{MIDDLE + x} {y} {z}"
+        known = wait_until(lambda: (said := hands.ask(f"at {cell}"))["known"] and said)
+        assert (known["blocks"], known["sky"]) == (0, 0)
+        dark = "{condition:location_check,predicate:{light:{light:0}}}"
+        assert "passed" in arena.rcon(f"execute in the_nether positioned {cell} if predicate {dark}")
+        # The server remembers the cooldown, but does not say it again.
+        assert hands.ask("item")["cooldown"] > 1500
     finally:
         arena(f"execute in overworld run tp {BOT} ~0.5 {FLOOR} 0.5")
     hands.know(lambda s: s["dimension"]["Name"] == "overworld")

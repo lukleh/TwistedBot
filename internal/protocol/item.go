@@ -228,6 +228,7 @@ func readIDs(r *reader) (out IDs) {
 type Tool struct {
 	Rules []ToolRule
 	Speed float64 // with other blocks
+	Wear  int     // of its durability for each block
 }
 
 type ToolRule struct {
@@ -241,8 +242,7 @@ func (i Item) Tool() (Tool, bool) { return get(i, "tool", readTool) }
 func readTool(r *reader) Tool {
 	out := Tool{Rules: wire.List(r.Reader, func() ToolRule {
 		return ToolRule{readIDs(r), wire.Optional(r.Reader, r.float), wire.Optional(r.Reader, r.Bool)}
-	}), Speed: r.float()}
-	varInt(r)  // damage for a block
+	}), Speed: r.float(), Wear: r.VarInt()}
 	boolean(r) // breaks blocks in the creative mode
 	return out
 }
@@ -436,14 +436,14 @@ func componentReaders() map[string]skip {
 		"bundle_contents":            list(template),
 		"potion_contents":            drop(readPotion),
 		"potion_duration_scale":      float32s,
-		"suspicious_stew_effects":    list(all(varInt, varInt)),
+		"suspicious_stew_effects":    drop(readStewEffects),
 		"writable_book_content":      list(all(text, optional(text))),
 		"written_book_content":       drop(readBook),
 		"trim":                       all(trimMaterial, holder(all(text, nbt, boolean))),
 		"debug_stick_state":          nbt,
-		"entity_data":                all(varInt, nbt),
+		"entity_data":                drop(readKeptEntity),
 		"bucket_entity_data":         nbt,
-		"block_entity_data":          all(varInt, nbt),
+		"block_entity_data":          drop(readKeptBlock),
 		"instrument":                 holder(all(sound, float32s, float32s, varInt, nbt)),
 		"provides_trim_material":     trimMaterial,
 		"jukebox_playable":           holder(all(sound, nbt, float32s, varInt)),
@@ -458,7 +458,7 @@ func componentReaders() map[string]skip {
 		"pot_decorations":            all(optional(template), optional(template), optional(template), optional(template)),
 		"container":                  list(optional(template)),
 		"block_state":                list(all(text, text)),
-		"bees":                       list(all(varInt, nbt, varInt, varInt)),
+		"bees":                       drop(readBees),
 		"sulfur_cube_content":        template,
 		"lock":                       nbt,
 		"container_loot":             nbt,
@@ -466,23 +466,26 @@ func componentReaders() map[string]skip {
 		"compostable":                numberOrName,
 		"cooking_fuel":               all(numberOrName, floatOrName),
 		"brewing_fuel":               all(numberOrName, floatOrName),
-		"mob_visibility":             all(idSet, float32s),
+		"mob_visibility":             drop(readHiding),
 		"painting/variant":           painting,
 		"sign_text_front":            sign,
 		"sign_text_back":             sign,
 		"waxed":                      nothing,
 	}
-	for name := range strings.FieldsSeq(`max_stack_size max_damage damage damage_type rarity repair_cost enchantable
-		additional_trade_cost block_transformer villager_food dye map_id map_post_processing ominous_bottle_amplifier
-		base_color villager/variant wolf/variant wolf/sound_variant wolf/collar fox/variant salmon/size parrot/variant
-		tropical_fish/pattern tropical_fish/base_color tropical_fish/pattern_color mooshroom/variant rabbit/variant
-		pig/variant pig/sound_variant cow/variant cow/sound_variant chicken/variant chicken/sound_variant
-		zombie_nautilus/variant frog/variant horse/variant llama/variant axolotl/variant cat/variant cat/sound_variant
-		cat/collar sheep/color shulker/color provides_pottery_pattern cushion/color`) {
-		readers[name] = varInt // one number
+	for _, name := range numberComponents {
+		readers[name] = varInt
 	}
 	return readers
 }
+
+// numberComponents are only one number.
+var numberComponents = strings.Fields(`max_stack_size max_damage damage damage_type rarity repair_cost enchantable
+	additional_trade_cost block_transformer villager_food dye map_id map_post_processing ominous_bottle_amplifier
+	base_color villager/variant wolf/variant wolf/sound_variant wolf/collar fox/variant salmon/size parrot/variant
+	tropical_fish/pattern tropical_fish/base_color tropical_fish/pattern_color mooshroom/variant rabbit/variant
+	pig/variant pig/sound_variant cow/variant cow/sound_variant chicken/variant chicken/sound_variant
+	zombie_nautilus/variant frog/variant horse/variant llama/variant axolotl/variant cat/variant cat/sound_variant
+	cat/collar sheep/color shulker/color provides_pottery_pattern cushion/color`)
 
 var components []skip // by the number on the wire
 

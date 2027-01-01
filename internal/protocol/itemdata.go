@@ -1,6 +1,9 @@
 package protocol
 
 import (
+	"math"
+	"slices"
+
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/wire"
@@ -36,18 +39,32 @@ func (i Item) Enchantability() int { return i.number("enchantable", 0) }
 // RepairCost is what the anvil adds to its price in levels.
 func (i Item) RepairCost() int { return i.number("repair_cost", 0) }
 
-func (i Item) has(name string) bool {
-	_, has := i.value(name)
+// Has says whether the item has the component at all, for those of which that is what matters, such as
+// "jukebox_playable" or "provides_trim_material". It panics when there is no such component.
+func (i Item) Has(component string) bool {
+	if _, ok := componentKinds()[component]; !ok {
+		panic("no component " + component)
+	}
+	_, has := i.value(component)
 	return has
 }
 
-func (i Item) IsUnbreakable() bool { return i.has("unbreakable") }
+// Number of a component that is only a number: an index to a registry or to a list of the game, such as "dye" or
+// "sheep/color", or an amount. It panics for the other components.
+func (i Item) Number(component string) (int, bool) {
+	if !slices.Contains(numberComponents, component) {
+		panic("no number in the component " + component)
+	}
+	return get(i, component, number)
+}
+
+func (i Item) IsUnbreakable() bool { return i.Has("unbreakable") }
 
 // IsGlider says whether one can fly with it.
-func (i Item) IsGlider() bool { return i.has("glider") }
+func (i Item) IsGlider() bool { return i.Has("glider") }
 
 // SavesFromDeath like the totem.
-func (i Item) SavesFromDeath() bool { return i.has("death_protection") }
+func (i Item) SavesFromDeath() bool { return i.Has("death_protection") }
 
 // RepairedBy are the items that repair it on the anvil.
 func (i Item) RepairedBy() (IDs, bool) { return get(i, "repairable", readIDs) }
@@ -55,9 +72,13 @@ func (i Item) RepairedBy() (IDs, bool) { return get(i, "repairable", readIDs) }
 // Resists are the kinds of damage that do nothing to it when it lies on the ground, nor to its durability.
 func (i Item) Resists() (IDs, bool) { return get(i, "damage_resistant", readIDs) }
 
-// IsCompostable and IsFuel: how much they give the server does not say.
-func (i Item) IsCompostable() bool { return i.has("compostable") }
-func (i Item) IsFuel() bool        { return i.has("cooking_fuel") }
+// IsCompostable, IsFuel and IsBrewingFuel: how much they give the server does not say.
+func (i Item) IsCompostable() bool { return i.Has("compostable") }
+func (i Item) IsFuel() bool        { return i.Has("cooking_fuel") }
+func (i Item) IsBrewingFuel() bool { return i.Has("brewing_fuel") }
+
+// VillagerFood is how much a villager gets from it, 0 when it does not eat it.
+func (i Item) VillagerFood() int { return i.number("villager_food", 0) }
 
 // Remainder is what stays when the item is used up, such as a bowl.
 func (i Item) Remainder() (Stack, bool) { return get(i, "use_remainder", readTemplate) }
@@ -233,12 +254,7 @@ func readUsing(r *reader) Using {
 	return out
 }
 
-// Effect that an item gives.
-type Effect struct {
-	Name     string // see gamedata.Effects
-	Strength int    // 0 is the weakest
-	Duration int    // in ticks, -1 without an end
-}
+type Effect = gamedata.Effect
 
 func readEffect(r *reader) Effect {
 	out := Effect{Name: r.nameOf("effect", gamedata.Effects), Strength: r.VarInt(), Duration: r.VarInt()}
@@ -251,22 +267,131 @@ func readEffect(r *reader) Effect {
 
 // Potion in a bottle, or on an arrow.
 type Potion struct {
-	Kind    int      // index to the registry potion, -1 when it has only its own effects
-	Effects []Effect // besides those of the kind
+	Kind    string   // such as "strong_healing" or "water", empty when it has only its own effects or nobody knows it
+	Effects []Effect // all, those of the kind first. They last as long as the item says, see DurationScale.
 }
 
-func (i Item) Potion() (Potion, bool) { return get(i, "potion_contents", readPotion) }
+func (i Item) Potion() (Potion, bool) {
+	out, has := get(i, "potion_contents", readPotion)
+	scale := i.DurationScale()
+	for n, effect := range out.Effects { // [MobEffectInstance.withScaledDuration]
+		if effect.Duration > 0 {
+			out.Effects[n].Duration = max(1, int(math.Floor(float64(float32(effect.Duration)*float32(scale)))))
+		}
+	}
+	return out, has
+}
 
-func readPotion(r *reader) Potion {
-	out := Potion{Kind: -1}
+// DurationScale is how long the effects of a potion last in this item: shorter on an arrow and in a cloud.
+func (i Item) DurationScale() float64 {
+	if scale, has := get(i, "potion_duration_scale", (*reader).float); has {
+		return scale
+	}
+	return 1
+}
+
+func readPotion(r *reader) (out Potion) {
 	if r.Bool() {
-		out.Kind = r.VarInt()
+		if number := r.VarInt(); number >= 0 && number < len(gamedata.Potions) {
+			kind := gamedata.Potions[number]
+			out.Kind, out.Effects = kind.Name, slices.Clone(kind.Effects)
+		}
 	}
 	optional(int32s)(r) // colour
-	out.Effects = wire.List(r.Reader, func() Effect { return readEffect(r) })
+	out.Effects = append(out.Effects, wire.List(r.Reader, func() Effect { return readEffect(r) })...)
 	optional(text)(r) // name
 	return out
 }
+
+// StewEffects are those of a suspicious stew. The server tells them, although a player does not see them.
+func (i Item) StewEffects() []Effect {
+	out, _ := get(i, "suspicious_stew_effects", readStewEffects)
+	return out
+}
+
+func readStewEffects(r *reader) []Effect {
+	return wire.List(r.Reader, func() Effect {
+		return Effect{Name: r.nameIfKnown(gamedata.Effects), Duration: r.VarInt()}
+	})
+}
+
+// OmenStrength is that of the bad omen in an ominous bottle, 0 is the weakest.
+func (i Item) OmenStrength() (int, bool) { return get(i, "ominous_bottle_amplifier", number) }
+
+// Kept is an entity or the data of a block that is in an item, or that the item makes.
+type Kept struct {
+	Kind string         // see gamedata.Entities or gamedata.BlockEntities
+	Data map[string]any // see wire.Reader.NBT; nobody changes it
+}
+
+func readKept(kinds []string) func(*reader) Kept {
+	return func(r *reader) (out Kept) {
+		out.Kind = r.nameIfKnown(kinds)
+		out.Data, _ = r.NBT().(map[string]any)
+		return out
+	}
+}
+
+var readKeptEntity, readKeptBlock = readKept(gamedata.Entities), readKept(gamedata.BlockEntities)
+
+// MadeEntity is what appears when the item is used, such as a boat.
+func (i Item) MadeEntity() (Kept, bool) { return get(i, "entity_data", readKeptEntity) }
+
+// PlacedData are what the block gets when the item is placed.
+func (i Item) PlacedData() (Kept, bool) { return get(i, "block_entity_data", readKeptBlock) }
+
+// PlacedState are the properties that the block gets when the item is placed, such as the honey in a hive.
+func (i Item) PlacedState() map[string]string {
+	out, _ := get(i, "block_state", func(r *reader) map[string]string {
+		out := map[string]string{}
+		for count := r.Count(); count > 0 && r.Err() == nil; count-- {
+			name := r.String()
+			out[name] = r.String()
+		}
+		return out
+	})
+	return out
+}
+
+// InBucket are the data of the animal in a bucket. Its kind is in the name of the item.
+func (i Item) InBucket() (map[string]any, bool) {
+	return get(i, "bucket_entity_data", func(r *reader) map[string]any {
+		out, _ := r.NBT().(map[string]any)
+		return out
+	})
+}
+
+// Bee in a hive that is an item.
+type Bee struct {
+	Kept
+	Ticks    int // since when it is there
+	MinTicks int // before it comes out
+}
+
+func (i Item) Bees() []Bee {
+	out, _ := get(i, "bees", readBees)
+	return out
+}
+
+func readBees(r *reader) []Bee {
+	return wire.List(r.Reader, func() Bee { return Bee{readKeptEntity(r), r.VarInt(), r.VarInt()} })
+}
+
+// DamageType of a blow with the item, for one that has another than the hand: an index to the registry damage_type.
+func (i Item) DamageType() (int, bool) { return get(i, "damage_type", number) }
+
+// Hiding is how the item on the head hides its bearer.
+type Hiding struct {
+	From    IDs     // kinds of entities
+	Visible float64 // times the distance from which they notice it
+}
+
+func (i Item) Hiding() (Hiding, bool) { return get(i, "mob_visibility", readHiding) }
+
+func readHiding(r *reader) Hiding { return Hiding{readIDs(r), r.float()} }
+
+// Instrument of a horn: an index to the registry instrument, -1 when the item describes it itself.
+func (i Item) Instrument() (int, bool) { return get(i, "instrument", (*reader).numberOrNone) }
 
 func readTemplates(r *reader) []Stack {
 	return wire.List(r.Reader, func() Stack { return readTemplate(r) })

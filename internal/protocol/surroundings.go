@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"fmt"
 	"math"
 	"slices"
 
@@ -125,7 +126,7 @@ const (
 // Sound at a place.
 type Sound struct {
 	Name          string // without "minecraft:", for example "entity.creeper.primed"
-	Source        string // one of soundSources
+	Source        string // one of gamedata.SoundSources
 	Position      geom.Vec
 	Volume, Pitch float64
 	Range         float64 // blocks, 0 when it depends on the volume
@@ -139,9 +140,6 @@ type EntitySound struct {
 	Volume, Pitch float64
 	Range         float64
 }
-
-var soundSources = []string{"master", "music", "records", "weather", "blocks", "hostile", "neutral", "players", "ambient",
-	"voice", "ui"}
 
 func readSound(r *reader) (name string, reach float64) {
 	number := r.VarInt()
@@ -162,7 +160,7 @@ func readSound(r *reader) (name string, reach float64) {
 func readPlaceSound(r *reader) Event {
 	var out Sound
 	out.Name, out.Range = readSound(r)
-	out.Source = r.nameOf("source of a sound", soundSources)
+	out.Source = r.nameOf("source of a sound", gamedata.SoundSources)
 	eighth := func() float64 { return float64(r.I32()) / 8 }
 	out.Position = geom.Vec{X: eighth(), Y: eighth(), Z: eighth()}
 	out.Volume, out.Pitch = r.float(), r.float()
@@ -173,7 +171,7 @@ func readPlaceSound(r *reader) Event {
 func readEntitySound(r *reader) Event {
 	var out EntitySound
 	out.Name, out.Range = readSound(r)
-	out.Source, out.Entity = r.nameOf("source of a sound", soundSources), r.VarInt()
+	out.Source, out.Entity = r.nameOf("source of a sound", gamedata.SoundSources), r.VarInt()
 	out.Volume, out.Pitch = r.float(), r.float()
 	r.I64()
 	return out
@@ -254,7 +252,7 @@ func readBlockEvent(r *reader) Event {
 
 // ---- light
 
-// Light of a chunk, or a change of it. Sections are numbered from the one below the lowest of the chunk. One that is in
+// Light of a chunk, or a change of it. The one without maps is not known. Sections are numbered from the one below the lowest of the chunk. One that is in
 // neither of the maps has not been sent, or has not changed. Nobody changes the maps any more.
 type Light struct{ Sky, Block map[int]LightSection }
 
@@ -269,6 +267,8 @@ func (s LightSection) at(index int) int {
 }
 
 const lightSize = 2048
+
+func (l Light) IsKnown() bool { return l.Sky != nil }
 
 func readLight(r *reader) Light {
 	bitSet := func() (numbers []int) {
@@ -335,6 +335,7 @@ func (l Light) BlockAt(cell geom.Cell, minY int) int {
 
 // SkyAt is the light of the sky at noon without clouds, from 0 to 15. The server does not send sections of nothing but
 // air: there it is as at the bottom of the next one above, and above the last one the sky is open.
+// Only for a dimension that HasSky: for another one no sections come, which looks the same as an open sky.
 // [SkyLightSectionStorage.getLightValue]
 func (l Light) SkyAt(cell geom.Cell, minY int) int {
 	section, index := lightPlace(cell, minY)
@@ -364,11 +365,11 @@ type LightChanged struct {
 type Biomes []BiomeSection
 
 type BiomeSection struct {
-	single int
+	single int      // -1 when nobody knows
 	all    []uint16 // nil when all blocks are in the single one
 }
 
-// At is an index to the registry worldgen/biome, -1 out of the world.
+// At is an index to the registry worldgen/biome, -1 out of the world and where it is not known.
 func (b Biomes) At(cell geom.Cell, minY int) int {
 	up := cell.Y - minY
 	number := up >> 4
@@ -381,19 +382,24 @@ func (b Biomes) At(cell geom.Cell, minY int) int {
 	return int(b[number].all[up&15<<8|cell.Z&15<<4|cell.X&15])
 }
 
-// readBiomes: they come like the blocks, one for each. (Older versions had one for 4x4x4 blocks.)
-func readBiomes(r *wire.Reader) BiomeSection {
+// readBiomes: they come like the blocks, one for each. (Older versions had one for 4x4x4 blocks.) The error is for
+// biomes that make no sense. What comes after them can be read all the same.
+func readBiomes(r *wire.Reader) (BiomeSection, error) {
 	size := int(r.U8())
 	if size == 0 {
-		return BiomeSection{single: r.VarInt()}
+		return BiomeSection{single: r.VarInt()}, nil
 	}
 	var palette []int
 	if size <= 8 {
 		palette = wire.List(r, r.VarInt)
 	}
-	if size > 16 {
+	if size > 64 {
 		r.Fail("biomes with %d bits", size)
-		return BiomeSection{}
+		return BiomeSection{single: -1}, r.Err()
+	}
+	var wrong error
+	if size > 16 {
+		wrong = fmt.Errorf("biomes with %d bits", size)
 	}
 	out := BiomeSection{all: make([]uint16, 16*16*16)}
 	perLong, mask := 64/size, uint64(1)<<size-1
@@ -404,15 +410,18 @@ func readBiomes(r *wire.Reader) BiomeSection {
 			long >>= size
 			if size <= 8 {
 				if value >= len(palette) {
-					r.Fail("biome %d in a section that has %d", value, len(palette))
-					break
+					wrong = fmt.Errorf("biome %d in a section that has %d", value, len(palette))
+					continue
 				}
 				value = palette[value]
 			}
 			out.all[n] = uint16(value)
 		}
 	}
-	return out
+	if wrong != nil {
+		return BiomeSection{single: -1}, wrong
+	}
+	return out, nil
 }
 
 // BiomesChanged by a command.
@@ -429,7 +438,11 @@ func readChunksBiomes(r *reader) Event {
 		out := ChunkBiomes{Column: grid.Column{X: x, Z: z}}
 		data := wire.NewReader(r.Bytes(r.VarInt()))
 		for data.Remaining() > 0 {
-			out.Biomes = append(out.Biomes, readBiomes(data))
+			section, err := readBiomes(data)
+			if err != nil {
+				r.Fail("%v", err)
+			}
+			out.Biomes = append(out.Biomes, section)
 		}
 		if err := data.Err(); err != nil {
 			r.Fail("%v", err)
@@ -502,7 +515,8 @@ type OpenSignEditor struct {
 	IsFront bool
 }
 
-// MerchantOffers come after the window of a trader has opened, and again after each trade.
+// MerchantOffers come after the window of a trader has opened. Those of a villager come again after each trade, and when
+// it restocks, learns or changes its prices. A wandering trader says them only once. [Villager.updateSpecialPrices]
 type MerchantOffers struct {
 	Window     int
 	Offers     []Offer

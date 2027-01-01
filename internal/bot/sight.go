@@ -146,6 +146,9 @@ func (b *Bot) watchItsStep() {
 func (b *Bot) learn(cell geom.Cell) {
 	if state := b.sent.At(cell); state.ID >= 0 {
 		b.known.Change(cell, state.ID)
+		if facts := b.facts(cell); facts != nil {
+			facts.learn(cell)
+		}
 	}
 }
 
@@ -165,6 +168,9 @@ func (b *Bot) lookAround() {
 		}
 	}
 	b.watchItsStep()
+	if b.Ticks%ticksOfChange == 0 {
+		b.noticeData()
+	}
 	if b.news != nil {
 		select {
 		case cells := <-b.news:

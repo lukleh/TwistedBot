@@ -177,7 +177,8 @@ func (h *hands) do(line string) {
 		say("entity", facts{"id": entity.ID, "data": fmt.Sprint(entity.Data)})
 	case "item":
 		item := h.Inventory.Held().Item
-		say("item", facts{"cooldown": h.CooldownTicks(item), "enchantments": h.Enchantments(item)})
+		potion, _ := item.Potion()
+		say("item", facts{"cooldown": h.CooldownTicks(item), "enchantments": h.Enchantments(item), "potion": potion})
 	case "state":
 		out := facts{"dimension": h.Dimension, "difficulty": h.Difficulty.String(), "weather": h.Weather,
 			"raining": h.Weather.IsRaining(), "border": h.Border.Size(), "to": h.Border.To, "start": h.Start,

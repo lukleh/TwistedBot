@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/lukleh/TwistedBot/internal/gamedata"
@@ -232,22 +233,49 @@ func readLevelChunk(r *reader) Event {
 		data.U16() // number of blocks
 		data.U16() // number of fluids
 		chunk.Sections = append(chunk.Sections, grid.ReadSection(data))
-		out.Biomes = append(out.Biomes, readBiomes(data))
+		biomes, err := readBiomes(data)
+		out.Biomes, out.Wrong = append(out.Biomes, biomes), errors.Join(out.Wrong, err)
 	}
 	if err := data.Err(); err != nil {
 		r.Fail("%v", err)
 	}
+	if r.Err() != nil {
+		return out
+	}
+	// The bot stands still where it has no blocks, and nobody sends the chunk again. So what is wrong from here on costs
+	// only the data and the light.
+	rest := *r
+	rest.Reader = wire.NewReader(r.Rest())
+	out.Wrong = errors.Join(out.Wrong, out.readBesides(&rest))
+	return out
+}
+
+func (c *LevelChunk) readBesides(r *reader) (wrong error) {
 	for count := r.Count(); count > 0 && r.Err() == nil; count-- {
 		xz, y := int(r.U8()), int(r.I16())
-		cell := geom.Cell{X: x*16 + xz>>4, Y: y, Z: z*16 + xz&15}
-		data := readBlockData(r, cell)
-		if lines, ok := signLines(data.Data); ok {
-			out.Signs = append(out.Signs, Sign{cell, lines})
+		cell := geom.Cell{X: c.Chunk.X*16 + xz>>4, Y: y, Z: c.Chunk.Z*16 + xz&15}
+		kind := r.VarInt()
+		data := BlockData{Cell: cell}
+		data.Data, _ = r.NBT().(map[string]any)
+		if kind < 0 || kind >= len(gamedata.BlockEntities) {
+			wrong = errors.Join(wrong, fmt.Errorf("unknown kind of data of a block %d at %v", kind, cell))
+			continue
 		}
-		out.Data = append(out.Data, data)
+		if r.Err() != nil {
+			break
+		}
+		data.Kind = gamedata.BlockEntities[kind]
+		if lines, ok := signLines(data.Data); ok {
+			c.Signs = append(c.Signs, Sign{cell, lines})
+		}
+		c.Data = append(c.Data, data)
 	}
-	out.Light = readLight(r)
-	return out
+	light := readLight(r)
+	if err := r.End(); err != nil {
+		return errors.Join(wrong, err)
+	}
+	c.Light = light
+	return wrong
 }
 
 func readForgetLevelChunk(r *reader) Event {
