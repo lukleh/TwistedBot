@@ -197,9 +197,22 @@ def join(server, x=0, y=FLOOR, z=0, **kwargs):
 
 
 @pytest.fixture
-def bot(arena, commander):
+def hill(arena, commander):
+    """Stone under two blocks of earth. The bot starts on it, with a wooden pickaxe."""
+    y = FLOOR
+    arena(f"fill ~-9 {y} -9 ~9 {y + 9} 9 stone", f"fill ~-9 {y + 10} -9 ~9 {y + 11} 9 dirt",
+          f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block")
+    return y + 13
+
+
+@pytest.fixture
+def bot(arena, commander, request):
     """The bot in the middle, after the commander, so that it knows about them."""
-    bot = join(arena)
+    if "hill" in request.fixturenames:  # before the bot comes, or it would remember air where the stone is
+        bot = join(arena, y=request.getfixturevalue("hill"))
+        arena(f"give {BOT} wooden_pickaxe")
+    else:
+        bot = join(arena)
     yield bot
     print(bot.log)  # shown when the test fails
     bot.stop()
