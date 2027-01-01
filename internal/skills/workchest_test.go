@@ -148,7 +148,11 @@ func TestThrowsStoneAwayOnlyWhenThereIsAWholeStack(t *testing.T) {
 		f := factsOf(y.Bot)
 		y.wants(c.name+": too full", f.isTooFull, true)
 		y.wants(c.name+": throws it away", f.hasRubble, c.throws)
-		y.wantsEnd(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, "", "")
+		var want routine.Reason // with nothing to throw it must not say that it is done
+		if !c.throws {
+			want = routine.NotFound
+		}
+		y.wants(c.name, y.ends(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, 600).Reason, want)
 		if f := factsOf(y.Bot); f.hasRubble {
 			t.Errorf("%s: it does the same again", c.name)
 		}

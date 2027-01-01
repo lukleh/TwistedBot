@@ -96,8 +96,11 @@ func openLid(j *bot.Job, chest geom.Cell) {
 
 // throwAwayHere the earth and stone that the bot does not need.
 func throwAwayHere(j *bot.Job) {
+	slots, thrown := needlessRubble(j.Bot), map[string]int{}
+	if len(slots) == 0 { // so that the plan leaves this out for a while
+		routine.Fail(routine.NotFound, "there is no whole stack of it that I do not need")
+	}
 	standStill(j)
-	thrown := map[string]int{}
-	throwTo(j, sidesOfCell[:], needlessRubble(j.Bot), thrown)
+	throwTo(j, sidesOfCell[:], slots, thrown)
 	storingLog.Msg("thrown away {%s}", listOf(thrown))
 }
