@@ -889,7 +889,7 @@ def test_shoots_an_archer_that_it_cannot_reach(bot, arena, commander, night):
 @pytest.mark.alone
 @pytest.mark.parametrize("has_shield", [False, True], ids=["sword", "shield"])
 def test_hits_a_witch_right_before_it(bot, arena, commander, night, has_shield):
-    """At the end of a tunnel. Once it took its sword and its bow in turns there, and did nothing with either of them."""
+    """At the end of a tunnel. Once it took the sword and its bow in turns, and did nothing with either of them."""
     give_a_bow(arena, *["shield"] * has_shield)
     arena(f"fill ~-1 {FLOOR} -1 ~16 {FLOOR + 2} 1 stone", f"fill ~ {FLOOR} 0 ~7 {FLOOR + 1} 0 air",
           f"summon witch ~3 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Tags:[mob]}}")
