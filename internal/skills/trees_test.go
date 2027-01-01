@@ -222,3 +222,45 @@ func TestRoom(t *testing.T) {
 		t.Error("what has a name is a stack of its own")
 	}
 }
+
+// It had built its home beside an oak, whose trunk was a piece of the wall and whose leaves were a piece of the roof. When
+// it wanted logs it cut the oak, and had no whole home any more.
+func TestLeavesTheTreeOfItsHome(t *testing.T) {
+	mine := home{Dimension: "overworld", Entrance: geom.Cell{X: 7, Y: 1, Z: 9}, Inwards: geom.Cell{Z: -1}}
+	for _, c := range []struct {
+		name    string
+		x       int  // of the oak, the wall is at 5
+		reaches bool // its leaves come over the house
+		grown   int  // blocks of the house that are of the oak
+		cuts    bool
+	}{
+		{"its trunk is in the wall", 5, false, 2, false},
+		{"its leaves are in the roof", 4, true, 1, false},
+		{"it stands beside the house", 4, false, 0, true},
+	} {
+		world := testworld.Flat()
+		growTree(world, 5, -9, 5, "birch") // another one, for the logs
+		growTree(world, c.x, 7, 5, "oak")
+		if c.reaches {
+			box(world, c.x+1, 3, 7, c.x+2, 3, 7, grownLeaves("oak"))
+		}
+		y := newYard(t, world, home0, boss0)
+		grown := 0
+		for _, p := range homePlan(mine).parts {
+			if name := world.At(p.cell).Name; name == "oak_log" || name == "oak_leaves" {
+				grown++
+			} else if p.of == homeStuff {
+				testworld.Put(world, p.cell, "cobblestone")
+			}
+		}
+		if grown != c.grown {
+			t.Fatalf("%s: %d blocks of the house have grown", c.name, grown)
+		}
+		placesOf(y.Bot).home = &mine
+		y.wants(y.orders("bring 3 logs", 20000), "")
+		kind := world.At(geom.Cell{X: 5, Y: 1, Z: -9}).Name
+		if cutsIt := count(world, "oak_log") < 5; cutsIt != c.cuts || cutsIt != (kind == "birch_log" && count(world, "birch_log") == 5) {
+			t.Errorf("%s: it cuts the oak %v, wants %v; %v", c.name, cutsIt, c.cuts, y)
+		}
+	}
+}

@@ -2,10 +2,12 @@ package skills
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -308,15 +310,27 @@ type remembered struct {
 	Trails  map[string]*trailsInFile `json:"trails"`
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
+	Levels  map[string][]levelInFile `json:"levels,omitempty"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
 	Made    map[string][]madeBlock   `json:"made,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
 	Home    *homeInFile              `json:"home"`
+	Broken  []cellInFile             `json:"broken,omitempty"` // of the home
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
+}
+
+// levelInFile is a level tunnel that the bot has dug to look for ore.
+type levelInFile struct {
+	Item    string     `json:"item"`
+	From    cellInFile `json:"from"`
+	To      cellInFile `json:"to"`
+	Steps   int        `json:"steps"`
+	Ore     int        `json:"ore"`
+	IsEnded bool       `json:"ended"`
 }
 
 // lossInFile is where things of the bot lie. Only the ticks count in which the place was loaded.
@@ -363,7 +377,8 @@ type furnaceInFile struct {
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
-		Respawn: (*placeInFile)(p.respawn)}
+		Respawn: (*placeInFile)(p.respawn),
+		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
 		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
@@ -393,6 +408,15 @@ func (p *places) toJSON() ([]byte, error) {
 		out.Mines[dimension] = toFile(mines)
 	}
 	out.Laid, out.Made = allToFile(p.laid), p.made
+	for dimension, levels := range p.levels {
+		if out.Levels == nil {
+			out.Levels = map[string][]levelInFile{}
+		}
+		for _, l := range levels {
+			out.Levels[dimension] = append(out.Levels[dimension],
+				levelInFile{l.item, cellInFile(l.from), cellInFile(l.to), l.steps, l.ore, l.isEnded})
+		}
+	}
 	for dimension, cell := range p.open {
 		if out.Open == nil {
 			out.Open = map[string]cellInFile{}
@@ -440,8 +464,8 @@ func toFile(cells []geom.Cell) []cellInFile {
 	return out
 }
 
-// fromJSON changes nothing when there is an error. Mines, the blocks on its ways, the chest, the furnaces and the losses came
-// later than the rest, so they can be missing.
+// fromJSON changes nothing when there is an error. Mines, level tunnels, the blocks on its ways, the chest, the furnaces
+// and the losses came later than the rest, so they can be missing.
 func (p *places) fromJSON(text []byte) error {
 	var in remembered
 	if err := json.Unmarshal(text, &in); err != nil {
@@ -476,6 +500,16 @@ func (p *places) fromJSON(text []byte) error {
 	for dimension, cells := range in.Mines {
 		for _, cell := range cells {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
+		}
+	}
+	var levels map[string][]*level
+	for dimension, all := range in.Levels {
+		if levels == nil {
+			levels = map[string][]*level{}
+		}
+		for _, l := range all {
+			levels[dimension] = append(levels[dimension],
+				&level{l.Item, geom.Cell(l.From), geom.Cell(l.To), l.Steps, l.Ore, l.IsEnded})
 		}
 	}
 	open := map[string]geom.Cell{}
@@ -520,8 +554,14 @@ func (p *places) fromJSON(text []byte) error {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
-	p.laid, p.made = allFromFile(in.Laid), in.Made
+	p.laid, p.made, p.levels = allFromFile(in.Laid), in.Made, levels
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
-	p.respawn, p.open = (*knownPlace)(in.Respawn), open
+	p.respawn, p.open, p.broken = (*knownPlace)(in.Respawn), open, nil
+	for _, cell := range in.Broken {
+		if p.broken == nil {
+			p.broken = map[geom.Cell]bool{}
+		}
+		p.broken[geom.Cell(cell)] = true
+	}
 	return nil
 }

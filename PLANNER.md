@@ -275,15 +275,26 @@ Cases from runs that this has to solve, and that get no patch of their own:
 
 After the move to Go. Hours of the bot on a player's server went into one mountain with little iron.
 
-- [ ] rock that it has seen from a tunnel counts as searched. A new mine starts where most of the rock is still unseen
+- [x] an ore that it does not see it looks for with level tunnels, `levels.go`, where that ore is common, `oredepth.go`. The
+      planner knows that as a step of its own, "look under the ground for". It is done under the ground, so also at night
+- [x] the price of that step is the ticks until the bot is at a good height, and for each block of ore the steps until a wall
+      shows one, by the height, times the ticks of a step with its tools. Tunnels near there that gave less make it dearer
+- [x] rock that it has seen from a tunnel counts as searched. A new level tunnel starts where most of the rock is still unseen,
+      and 4 blocks or more beside old ones. It ends after 64 steps without ore. Both hold after a restart
 - [ ] a mine that has ended is used up with all ends of the same tunnels, and stays so. No new stairs run into old ones
 - [ ] after it has given up, the next try is somewhere else, far enough, and farther each time
 - [ ] remembered iron without a known way costs more after each failure
 - [ ] the time to be home, dusk without the way home, is a deadline that each search and each step gets
-- [ ] a night in a hole is time to dig on from there, when home is too far
+- [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
 - [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
       pickaxe before it goes down
 - [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
+
+Known limits of the level tunnels: only in the overworld; no emeralds, which are only in mountains; the numbers leave out the
+few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some. It
+digs no stairs up to above y 20, because over that can be the ground of the sea, so coal it looks for lower than where most of it
+is. Lava and water that a dug step opens it shuts out with a block, but not when it digs itself out of a pit. A tunnel goes on to
+its end also when the bot begins to starve.
 
 Cases from runs:
 

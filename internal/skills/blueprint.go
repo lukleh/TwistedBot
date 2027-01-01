@@ -147,7 +147,7 @@ type buildingStep struct {
 //
 // The lower ones come first, and of these the far ones: a wall that stands would hide what is behind it.
 func (p *blueprint) next(view *grid.View, rules buildingRules, here geom.Cell) (step *buildingStep, left *part) {
-	stands := [][]geom.Cell{p.stands(view, here)}
+	stands := [][]*path.Place{placesAt(view, p.stands(view, here))}
 	for _, isInner := range []bool{false, true} {
 		missing, help := p.missing(view, isInner)
 		if len(missing) == 0 {
@@ -155,7 +155,7 @@ func (p *blueprint) next(view *grid.View, rules buildingRules, here geom.Cell) (
 		}
 		for i := 0; i < len(stands) || i == 1 && rules.fromOutside; i++ {
 			if i == len(stands) {
-				stands = append(stands, p.standsOutside(view, here))
+				stands = append(stands, placesAt(view, p.standsOutside(view, here)))
 			}
 			for _, jumps := range []bool{false, true} {
 				for _, parts := range [][]part{missing, help} {
@@ -245,8 +245,25 @@ func (p *blueprint) isCovered(view *grid.View, cell geom.Cell) bool {
 	return slices.Contains(p.inside, above) && len(view.At(above).Collision) > 0
 }
 
+// placesAt are the cells with the height of the floor in them. Those on a bed or a chest come last: there the bot stands
+// higher, with its head in a hole of the roof, and when that is closed around it, it does not get down any more.
+func placesAt(view *grid.View, cells []geom.Cell) (out []*path.Place) {
+	space := path.NewSpace(view)
+	for _, cell := range cells {
+		out = append(out, space.At(cell))
+	}
+	isOnThing := func(p *path.Place) int {
+		if geom.Gt(p.FloorY, float64(p.Cell.Y)) {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(out, func(a, b *path.Place) int { return isOnThing(a) - isOnThing(b) })
+	return out
+}
+
 // chooseStep takes the first part of the lowest layer that the bot can place from where it is, or after a few steps.
-func chooseStep(view *grid.View, rules buildingRules, parts []part, stands []geom.Cell, jumps bool) *buildingStep {
+func chooseStep(view *grid.View, rules buildingRules, parts []part, stands []*path.Place, jumps bool) *buildingStep {
 	for len(parts) > 0 {
 		end := 1
 		for end < len(parts) && parts[end].cell.Y == parts[0].cell.Y {
@@ -264,15 +281,16 @@ func chooseStep(view *grid.View, rules buildingRules, parts []part, stands []geo
 	return nil
 }
 
-func stepFrom(view *grid.View, rules buildingRules, p part, from geom.Cell, jumps bool) *buildingStep {
-	cells := p.cells()
+func stepFrom(view *grid.View, rules buildingRules, p part, from *path.Place, jumps bool) *buildingStep {
+	cells, feet := p.cells(), from.Middle()
+	head := geom.Cell{X: from.Cell.X, Y: geom.Floor(feet.Y + geom.PlayerHeight), Z: from.Cell.Z}
 	for _, cell := range cells {
-		if cell == from || cell == from.Offset(0, 1, 0) {
+		if cell.X == head.X && cell.Z == head.Z && from.Cell.Y <= cell.Y && cell.Y <= head.Y {
 			return nil // the server places nothing into the bot
 		}
 	}
-	above := view.At(from.Offset(0, 2, 0))
-	if jumps && (len(above.Collision) > 0 || cells[0] == from.Offset(0, 2, 0)) {
+	above := head.Offset(0, 1, 0)
+	if jumps && (len(view.At(above).Collision) > 0 || cells[0] == above) {
 		return nil
 	}
 	for i, cell := range cells {
@@ -281,26 +299,26 @@ func stepFrom(view *grid.View, rules buildingRules, p part, from geom.Cell, jump
 			return nil
 		}
 		if dig {
-			if jumps || !isSeen(view, onBlock(cell), from, eyeLevel) {
+			if jumps || !isSeen(view, onBlock(cell), feet, eyeLevel) {
 				return nil
 			}
-			return &buildingStep{part: p, from: from, clear: &cells[i]}
+			return &buildingStep{part: p, from: from.Cell, clear: &cells[i]}
 		}
 	}
 	find := p.finder(p.of.items[0], rules.replaces)
-	if jumps && isSeen(view, find, from, eyeLevel+jumpRise) ||
-		!jumps && isSeen(view, find, from, eyeLevel) && isSeen(view, find, from, crouchingEyes) {
-		return &buildingStep{part: p, from: from, jumps: jumps}
+	if jumps && isSeen(view, find, feet, eyeLevel+jumpRise) ||
+		!jumps && isSeen(view, find, feet, eyeLevel) && isSeen(view, find, feet, crouchingEyes) {
+		return &buildingStep{part: p, from: from.Cell, jumps: jumps}
 	}
 	return nil
 }
 
 // isSeen is whether the bot sees it also when it does not stand in the middle to the millimetre: a look along an edge,
 // to a cell across the corner, is one that passes from here and not from there.
-func isSeen(view *grid.View, find finder, from geom.Cell, eyesAt float64) bool {
+func isSeen(view *grid.View, find finder, feet geom.Vec, eyesAt float64) bool {
 	for _, x := range []float64{-aboutTheMiddle, aboutTheMiddle} {
 		for _, z := range []float64{-aboutTheMiddle, aboutTheMiddle} {
-			if _, ok := find(view, middle(from).Offset(x, eyesAt, z)); !ok {
+			if _, ok := find(view, feet.Offset(x, eyesAt, z)); !ok {
 				return false
 			}
 		}
@@ -446,13 +464,13 @@ func (p *blueprint) isLit(view *grid.View) bool {
 
 // isReachable is whether the bot can come to a place from which it can use each thing in it.
 func (p *blueprint) isReachable(view *grid.View) bool {
-	stands := p.stands(view, p.inside[0])
+	stands := placesAt(view, p.stands(view, p.inside[0]))
 	for _, part := range p.parts {
 		if !part.isInner || part.isExtra {
 			continue
 		}
-		canUse := func(from geom.Cell) bool {
-			_, ok := onBlock(part.cell)(view, middle(from).Offset(0, eyeLevel, 0))
+		canUse := func(from *path.Place) bool {
+			_, ok := onBlock(part.cell)(view, from.Middle().Offset(0, eyeLevel, 0))
 			return ok
 		}
 		if !slices.ContainsFunc(stands, canUse) {

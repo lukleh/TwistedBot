@@ -304,8 +304,10 @@ func TestWhenItFights(t *testing.T) {
 		{"iron_sword", []string{"zombie", "zombie", "zombie", "zombie", "zombie"}, 20, false},
 		{"oak_log", []string{"zombie"}, 20, false},
 		{"oak_log", []string{"silverfish"}, 20, true},
-		{"iron_sword", []string{"creeper"}, 20, false},
-		{"iron_sword", []string{"silverfish", "creeper"}, 20, false},
+		{"iron_sword", []string{"creeper"}, 20, true},
+		{"iron_sword", []string{"creeper"}, 10, false},
+		{"oak_log", []string{"creeper"}, 20, false},
+		{"iron_sword", []string{"silverfish", "creeper"}, 20, true},
 		{"iron_sword", []string{"skeleton"}, 20, true},
 		{"oak_log", []string{"zombie", "skeleton"}, 20, false},
 	} {
