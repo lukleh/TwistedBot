@@ -378,15 +378,21 @@ func isIn(view *grid.View, body *physics.Body, place *path.Place) bool {
 	return ok && cell == place.Cell && place.IsUnderAllOf(body.Box())
 }
 
-// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it.
+// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it. What it touches
+// already does not count: from the tip of a dripstone it would never get down.
 func comesTo(view *grid.View, body physics.Body, place *path.Place) bool {
+	touched := func() []grid.Block { return view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) } // also under it
+	before := map[geom.Cell]bool{}
+	for _, block := range touched() {
+		before[block.Cell] = true
+	}
 	for range mostSqueezeTicks {
 		if isIn(view, &body, place) {
 			return true
 		}
 		body.Tick(view, physics.Keys{Direction: body.SteerTo(view, place.Middle().X, place.Middle().Z, false)})
-		for _, block := range view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) { // also under it
-			if block.State.IsHarmful {
+		for _, block := range touched() {
+			if block.State.IsHarmful && !before[block.Cell] {
 				return false
 			}
 		}
