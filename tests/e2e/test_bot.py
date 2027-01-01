@@ -1937,9 +1937,9 @@ def test_comes_up_from_under_its_hut_for_an_order(bot, arena, commander, hill):
     bot.wait_for("my hut is the lid", 60)
     time.sleep(20)
     commander.say("follow")
-    wait_until(lambda: arena.cell()[1] >= hill and arena.distance(0.5, -7.5) < 5, 90,
+    wait_until(lambda: arena.cell()[1] >= hill and arena.distance(0.5, -7.5) < 3.5, 20,
                lambda: f"it is with the commander, it is at {arena.cell()}")
-    assert held(arena, "oak_planks") >= 10 and arena.health() == 20 and not bot.count("I am dead")
+    assert arena.health() == 20 and not bot.count("I am dead") and bot.count("my hut stays")
 
 
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
