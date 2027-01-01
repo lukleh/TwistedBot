@@ -346,20 +346,21 @@ func TestGetsOutOfSandThatFallsOnIt(t *testing.T) {
 				testworld.Put(world, head, "sand")
 			}
 		}
-		if isBuried(y.Bot) || buried > c.most || (len(y.broken) > 0) != c.digs || slices.Contains(y.broken, "stone") ||
+		if len(blocksInside(y.Bot)) > 0 || buried > c.most || (len(y.broken) > 0) != c.digs || slices.Contains(y.broken, "stone") ||
 			y.Body.Position.Y != 1 {
 			t.Errorf("%s: buried for %d ticks, has broken %v, is at %v", c.name, buried, y.broken, y.Body.Position)
 		}
 	}
 }
 
+// Or where no way begins, because its feet are in a block.
 func TestIsBuriedOnlyWhereItSuffocates(t *testing.T) {
 	for _, c := range []struct {
 		block, change, order string
 	}{
 		{"sand", "", "dig free"}, {"stone", "", "dig free"}, {"oak_leaves", "", ""}, {"glass", "", ""}, {"red_stained_glass", "", ""},
 		{"tinted_glass", "", ""}, {"weathered_copper_grate", "", ""}, {"muddy_mangrove_roots", "", "dig free"}, {"mangrove_roots", "", ""}, {"short_grass", "", ""},
-		{"oak_slab[type=bottom]", "", ""}, {"sand", "creative", ""}, {"sand", "at the feet", ""},
+		{"oak_slab[type=bottom]", "", ""}, {"sand", "creative", ""}, {"sand", "at the feet", "dig free"}, {"oak_slab[type=bottom]", "at the feet", ""}, {"short_grass", "at the feet", ""},
 	} {
 		f := newField(t)
 		cell := geom.Cell{Y: 2}
