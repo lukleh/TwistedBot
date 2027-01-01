@@ -566,7 +566,7 @@ def test_wire_difficulty_and_dimension(hands, arena):
         cell = f"{MIDDLE + x} {y} {z}"
         known = wait_until(lambda: (said := hands.ask(f"at {cell}"))["known"] and said)
         assert (known["blocks"], known["sky"]) == (0, 0)
-        dark = "{condition:location_check,predicate:{light:{light:0}}}"
+        dark = "{type:location_check,predicate:{light:{light:0}}}"
         assert "passed" in arena.rcon(f"execute in the_nether positioned {cell} if predicate {dark}")
         # The server remembers the cooldown, but does not say it again.
         assert hands.ask("item")["cooldown"] > 1500
