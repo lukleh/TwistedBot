@@ -225,3 +225,32 @@ func TestSaysWhatItWaitsFor(t *testing.T) {
 		isOpen = !strings.HasPrefix(want.what, "1 more")
 	}
 }
+
+// To leave is no failure: a function that tries again what has failed must not do so, but what it has deferred runs.
+func TestLeavingGoesThroughTry(t *testing.T) {
+	tries, closed, why, ok := 0, false, "", false
+	r := New(func(r *Routine) {
+		why, ok = Leaving(func() {
+			for range 3 {
+				Try(func() {
+					defer func() { r.Tick(); closed = true }()
+					tries++
+					r.Tick()
+					Leave("it is not worth it")
+				})
+			}
+		})
+		if _, again := Leaving(func() {}); again {
+			t.Error("nobody has left it")
+		}
+	})
+	for range 10 {
+		if ended, failed := r.Step(); ended {
+			if failed != nil || tries != 1 || !closed || why != "it is not worth it" || !ok {
+				t.Error(failed, tries, closed, why, ok)
+			}
+			return
+		}
+	}
+	t.Error("it has not ended")
+}
