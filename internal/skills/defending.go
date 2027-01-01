@@ -36,6 +36,8 @@ const (
 	sprintPace      = 0.25 // blocks in a tick, with the first ones that are slower
 	waitsTicks      = 10   // without a step, then the bot does not think that the mob comes
 	worthLeaving    = 1    // health, that another step has to spare the bot to leave the way
+	sidesBehind     = 2    // of the directions it tries every second one with the shield up, they differ little then
+	mostRaiseAnswer = 10   // ticks until the server says that the shield is up
 )
 
 func defendMyself(b *bot.Bot) *bot.Order {
@@ -53,6 +55,7 @@ func defendMyself(b *bot.Bot) *bot.Order {
 func defend(j *bot.Job) {
 	getUp(j.Bot)
 	c, followers := newCombat(j, "defend myself"), map[int]bool{}
+	defer c.lowerShield()
 	c.followers = followers
 	blows, flees := c.d.blows, false
 	c.judge = func(e *bot.Entity) (foe, bool, string) { return judge(j.Bot, e, 2, followers) }
@@ -121,6 +124,9 @@ type combat struct {
 	runsFrom   map[int]bool // all so far
 	hasSeen    map[int]bool // the others that it has seen meanwhile
 	isUnderWay bool         // whether the last step was one of the way, and not one aside
+	hands      stance       // for this tick
+	raisedAt   int          // tick, 0 when the shield is down
+	heldBack   int          // ticks since the last blow in which it could have hit, and held its shield
 
 	// for the debug log
 	what      string
@@ -216,6 +222,8 @@ func (c *combat) watch(f foe) *acquaintance {
 	}
 	if flags, _ := f.Data["living_entity_flags"].(int); flags&usesItem == 0 {
 		known.drawsSince = tick
+	} else if known.drawsSince == 0 && canBlock(c.j.Bot) { // it has begun before the bot has seen it: there is time for the shield
+		known.drawsSince = tick - drawTicks/2
 	}
 	return known
 }
@@ -246,6 +254,14 @@ func (c *combat) fight(target foe, foes []foe) bool {
 	if distance <= swordReach && readyIn == 0 && sees(&b.Grid.View, b.Body.Eyes(), target.Position(), target.kind) {
 		c.dropWay("it is near enough to hit")
 		keys := c.footwork(foes, target.ID, 0, false)
+		if c.hands.waits {
+			c.heldBack++
+			c.noted.step = "first block what comes, and hit then"
+			b.LookTowards(chestOf(b, target.Entity, target.kind))
+			c.tick(keys)
+			return true
+		}
+		c.hands, c.heldBack = stance{}, 0                  // down, for the blow
 		if target.kind.explodes && c.isOpenWayTo(target) { // out of a sprint a blow throws it back twice as far
 			way := target.Position().Sub(b.Body.Position)
 			keys = physics.Keys{Direction: geom.Vec2{X: way.X, Z: way.Z}.Normalized(), Sprint: true}
@@ -391,8 +407,14 @@ func (c *combat) flee(foes []foe) {
 	if c.run != nil {
 		c.openDoor()
 	}
-	keys := c.footwork(foes, -1, 0, true)
-	if c.hitsBack(foes[0], keys) {
+	target := -1
+	if canBlock(b) && c.wouldHitBack(foes[0]) {
+		target = foes[0].ID
+	}
+	keys := c.footwork(foes, target, 0, true)
+	if target >= 0 && c.hands.waits {
+		c.heldBack++
+	} else if c.hitsBack(foes[0], keys) {
 		return
 	}
 	if c.run != nil && !c.run.isAtEnd() {
@@ -440,6 +462,13 @@ func (c *combat) withOthers(foes []foe) []foe {
 	return all
 }
 
+// wouldHitBack in this tick, if it does not get away.
+func (c *combat) wouldHitBack(f foe) bool {
+	b := c.j.Bot
+	return (!c.isUnderWay || c.d.of(f.Entity).hasHitUntil > b.Ticks) && isInReach(b, f.Entity, f.kind) &&
+		b.Ticks-c.d.lastBlow >= max(bestWeapon(itemsCarried(b)).ticks, mobCooldown)
+}
+
 // hitsBack who is beside the bot when it does not get away from them: it has nowhere to go, its way leads past them, or
 // they have hit it already. It steps aside meanwhile.
 func (c *combat) hitsBack(f foe, keys physics.Keys) bool {
@@ -454,6 +483,9 @@ func (c *combat) hitsBack(f foe, keys physics.Keys) bool {
 	}
 	b.LookAt(chestOf(b, f.Entity, f.kind))
 	c.noted.step, c.noted.target = "hit back, it does not get away from it", f.ID
+	if isReady {
+		c.hands, c.heldBack = stance{}, 0
+	}
 	c.tick(keys) // the server has to know where the bot looks
 	if isReady {
 		blow(b, f.Entity, f.kind)
@@ -516,6 +548,7 @@ func indexOf(way []geom.Cell, here spot) int {
 
 // tryDoor drops the way when the door does not do it.
 func (c *combat) tryDoor(cell geom.Cell, opens bool) {
+	c.lowerShield() // who uses one hand cannot use the other one
 	if failed := routine.Try(func() { setOpen(c.j, cell, opens) }); failed != nil {
 		dangerLog.Msg("%s", failed.Detail)
 		c.dropWay(failed.Detail)
@@ -555,11 +588,12 @@ func (c *combat) openDoor() {
 
 // ---- both
 
-// footwork chooses the keys for this tick: those of the way, if there is one, or a step that spares the bot something.
+// footwork chooses the keys for this tick: those of the way, if there is one, or a step that spares the bot something. And
+// with them what the hands do: the shield is one more thing that can spare it something.
 func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.Keys {
 	b := c.j.Bot
 	o := outlook{view: &b.Grid.View, food: b.Status.Food, isHot: isHot(b), arrows: c.d.arrows, target: -1, readyIn: readyIn,
-		flees: flees}
+		flees: flees, hasShield: canBlock(b), raised: c.shieldTicks(), heldBack: c.heldBack}
 	if commander := b.Commander.Entity(); commander != nil && !flees {
 		at := commander.Position()
 		o.commander = &at
@@ -572,53 +606,126 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 		known := c.watch(f)
 		g := ghost{kind: f.kind, at: f.Position(), pace: f.kind.pace(f.Entity), swelling: known.swelling, shootsIn: -1,
 			isSwell: f.kind.explodes && isSwelling(f.Entity)}
-		if b.Ticks-known.stillSince > waitsTicks { // not every one comes
+		if f.kind.shoots && f.distance < keepsOff && sees(o.view, b.Body.Eyes(), g.at, g.kind) {
+			g.pace = -goesBack
+		} else if b.Ticks-known.stillSince > waitsTicks { // not every one comes
 			g.pace = 0
 		}
 		sprints = sprints || g.isSwell || f.kind.shoots && f.distance > beginsToStep
 		if f.kind.shoots && known.drawsSince < b.Ticks {
 			g.shootsIn = max(0, known.drawsSince+drawTicks-b.Ticks)
+			g.isSeen = o.hasShield && sees(o.view, b.Body.Eyes(), g.at, g.kind)
 		}
 		o.foes = append(o.foes, g)
 	}
-	c.isUnderWay = false
-	free, harm, unease := o.bestStep(b.Body, sprints)
-	c.noted.harm, c.noted.unease = harm, unease
+	c.isUnderWay, c.hands = false, stance{}
+	free, aside := o.bestStep(b.Body, sprints, stance{}, 1)
+	along, isOpen, why := outcome{}, true, ""
+	if c.run != nil {
+		if along, isOpen, why = c.costOfWay(&o, stance{}); !isOpen {
+			c.dropWay(why)
+			c.lookAgain, c.noted.aside = 0, "it does not get on along the way"
+		}
+	}
+	down := aside
+	if c.run != nil {
+		down = along
+	}
+	var ofFree, ofWay stance
+	for _, hands := range o.stances(down) {
+		if step, cost := o.bestStep(b.Body, false, hands, sidesBehind); cost.sum() < aside.sum() {
+			free, aside, ofFree = step, cost, hands
+		}
+		if c.run == nil {
+			continue
+		}
+		if cost, isOpen, _ := c.costOfWay(&o, hands); isOpen && cost.sum() < along.sum() {
+			along, ofWay = cost, hands
+		}
+	}
+	c.noted.harm, c.noted.unease = aside.harm, aside.unease
+	c.hands = ofFree
 	if c.run == nil {
 		return free(&b.Body)
 	}
-	copied, isOpen, why := *c.run, true, ""
-	wayHarm, wayUnease := o.cost(b.Body, func(body *physics.Body) physics.Keys {
+	c.noted.wayHarm, c.noted.wayUnease, c.noted.hasWay = along.harm, along.unease, true
+	switch {
+	case along.harm > aside.harm+worthLeaving:
+		c.noted.aside = "the way would cost more health"
+		return free(&b.Body)
+	case c.run.isAtEnd() && along.sum() > aside.sum():
+		c.noted.aside = "it is at the end of the way, and another place is better"
+		return free(&b.Body)
+	}
+	c.isUnderWay, c.hands = !c.run.isAtEnd(), ofWay
+	keys, _ := c.run.keys(o.view, &b.Body)
+	return keys
+}
+
+// costOfWay is what it would cost to go on along it. Not open when it does not get on there, and why.
+func (c *combat) costOfWay(o *outlook, hands stance) (cost outcome, isOpen bool, why string) {
+	copied := *c.run
+	isOpen = true
+	cost = o.cost(c.j.Bot.Body, func(body *physics.Body) physics.Keys {
 		keys, ok := copied.keys(o.view, body)
 		if !ok && isOpen && logbook.IsDebugging() {
 			why = copied.whyNot(o.view, body)
 		}
 		isOpen = isOpen && ok
 		return keys
-	})
-	c.noted.wayHarm, c.noted.wayUnease, c.noted.hasWay = wayHarm, wayUnease, true
-	if !isOpen {
-		c.dropWay(why)
-		c.lookAgain, c.noted.aside = 0, "it does not get on along the way"
-		return free(&b.Body)
-	}
-	switch {
-	case wayHarm > harm+worthLeaving:
-		c.noted.aside = "the way would cost more health"
-		return free(&b.Body)
-	case c.run.isAtEnd() && wayHarm+wayUnease > harm+unease:
-		c.noted.aside = "it is at the end of the way, and another place is better"
-		return free(&b.Body)
-	}
-	c.isUnderWay = !c.run.isAtEnd()
-	keys, _ := c.run.keys(o.view, &b.Body)
-	return keys
+	}, hands)
+	return cost, isOpen, why
 }
 
 func (c *combat) tick(keys physics.Keys) {
+	if c.hands.raises && c.hands.from == 0 {
+		keys = slowedDown(keys)
+		c.raiseShield()
+	} else {
+		c.lowerShield()
+	}
 	c.describe(keys)
 	c.j.Bot.Press(keys)
 	c.j.Tick()
+}
+
+// ---- the shield
+
+// canBlock is whether the bot has a shield in its other hand that it can use. A blow with an axe stops it for 5 seconds.
+func canBlock(b *bot.Bot) bool {
+	item := b.Inventory.Slots[bot.OffhandSlot]
+	return !item.IsEmpty() && item.Name() == aShield && b.CooldownTicks(item.Item) == 0
+}
+
+// shieldTicks is how long it is up, 0 when it is down. The server takes it down for an axe or when it breaks, and can
+// refuse to raise it.
+func (c *combat) shieldTicks() int {
+	b := c.j.Bot
+	flags, _ := b.Status.Data["living_entity_flags"].(int)
+	if !canBlock(b) || c.raisedAt > 0 && b.Ticks-c.raisedAt > mostRaiseAnswer && flags&usesItem == 0 {
+		c.raisedAt = 0
+	}
+	if c.raisedAt == 0 {
+		return 0
+	}
+	return b.Ticks - c.raisedAt
+}
+
+// raiseShield, and hold it to where the blow comes from.
+func (c *combat) raiseShield() {
+	b := c.j.Bot
+	b.LookAlong(geom.Vec{X: c.hands.facing.X, Z: c.hands.facing.Z})
+	if c.raisedAt == 0 {
+		b.Game.UseItemWith(protocol.OffHand, b.NextSequence(), b.Body.Yaw, b.Body.Pitch)
+		c.raisedAt = b.Ticks
+	}
+}
+
+func (c *combat) lowerShield() {
+	if c.raisedAt > 0 {
+		c.j.Bot.Game.LetGo()
+		c.raisedAt = 0
+	}
 }
 
 // ---- blows

@@ -75,6 +75,8 @@ type facts struct {
 	forRoom   []string       // what a room or a hut can be made of
 	forHome   []string
 	underWay  []arriving
+	stands    map[string]bool // a table or a furnace of its own that it can use here, not at home
+	field     growing
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
 	repair    plan.Way // of the home that it has had, empty for none
@@ -82,18 +84,23 @@ type facts struct {
 	inTime    bool     // the repair, before the night
 	// hasBedThere is whether the bed stands in the home that it can repair. It went to look for wool instead, away from there.
 	hasBedThere bool
+	stairs      int                     // steps near it where a stair is worth it
+	toStairs    int                     // ticks
 	below       map[string]lookingBelow // how long it would dig for an ore that it does not see
 }
 
-// arriving is something under way as the planner sees it.
+// arriving is something under way as the planner sees it. Fetch gets so many of it, 0 for all.
 type arriving struct {
-	key    string
-	gives  []plan.Amount
-	isIn   bool // the bot does not have to go under the open sky for it
-	isHere bool // it reaches it from where it is
-	way    int  // ticks
-	wait   int  // ticks that are left when the bot is there
-	fetch  func(int) bot.Order
+	key      string
+	gives    []plan.Amount
+	isIn     bool // the bot does not have to go under the open sky for it
+	isHere   bool // it reaches it from where it is
+	way      int  // ticks
+	wait     int  // ticks that are left when the bot is there
+	work     int  // ticks that it takes there
+	grows    bool // for days, so the bot does not wait for it
+	isLittle bool // not worth the way when the bot needs nothing of it now
+	fetch    func(int) bot.Order
 }
 
 // How long it takes to get one of what is dug.
@@ -193,9 +200,9 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.isWeak && f.refused[step.Key] { // those here it does not get, so it looks for others
 			look := exploringStep()
 			look.LooksFor = []string{step.Key}
-			return []plan.Way{{look}}
+			step = look
 		}
-		return []plan.Way{{step}}
+		return append(grownWays(f, enoughFood-f.goodFood()), f.moreFood(step)...)
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
 		if f.isShutIn || f.hasLid { // it is made of them
@@ -206,10 +213,10 @@ func addGoals(p *plan.Planner[facts]) {
 	wants("tools", plan.Tool(swords...), plan.Tool(axes...))
 	p.Goal("food", func(f facts) []plan.Way {
 		// Nothing is put aside for it: how much the bot needs is in what the food fills, and not in how many.
-		if f.food >= enoughFood || f.isShortOfFood() { // then it is planned already
+		if f.goodFood() >= enoughFood || f.isShortOfFood() { // then it is planned already
 			return isReached
 		}
-		return []plan.Way{{moreMeat(f)}}
+		return append(grownWays(f.around(), stockOfFood-f.goodFood()), f.moreFood(moreMeat(f))...)
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
 		if f.hasHome || f.hasBedThere {
@@ -290,19 +297,44 @@ func addGoals(p *plan.Planner[facts]) {
 		here.Inside = f.canDig() // in its mine also at night
 		return append(ways, append(way, here))
 	})
+	addGrowing(p)
 	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
-		way := plan.Way{}
-		if f.food < stockOfFood {
-			way = append(way, moreMeat(f))
-		}
+		way, missing := plan.Way{}, stockOfFood-f.goodFood()
 		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
 			if f.carries(kept.Items) < kept.Count/2 {
 				way = append(way, kept)
 			}
 		}
-		return []plan.Way{way}
+		ways := grownWays(f.around(), missing)
+		if missing > f.growsSoon() {
+			ways = append(ways, f.moreFood(moreMeat(f))...)
+		}
+		if len(ways) == 0 {
+			return []plan.Way{way}
+		}
+		for i := range ways {
+			ways[i] = append(ways[i], way...)
+		}
+		return ways
+	})
+	p.Goal("shield", func(f facts) []plan.Way { // as soon as there is iron left from the pickaxe, which gets more of it
+		if f.carries(toolOf("pickaxe", ironOrBetter).Items) == 0 {
+			return isReached
+		}
+		return []plan.Way{{plan.Tool(aShield)}}
+	})
+	// Before the next ways to the mine, for iron. Only with stone that it has anyway, so that it does not go for more.
+	p.Goal("stairs", func(f facts) []plan.Way {
+		count := min(stairsAtOnce, f.stairs-f.stairs%fewestStairs)
+		missing := max(0, count-f.has[stairBlock])
+		if count == 0 || missing > 0 && (f.has[plan.Table] == 0 && !f.stands[aTable] || f.has["cobblestone"] < stockOfStone/2+missing*6/4) {
+			return isReached
+		}
+		step := simpleStep("lay stairs", f.toStairs+count*ticksForStair, layStairs)
+		step.Inside = f.isInMine
+		return []plan.Way{{plan.Have{Items: []string{stairBlock}, Count: count}, step}}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -337,7 +369,7 @@ func addGoals(p *plan.Planner[facts]) {
 	p.EndlessGoal("what comes", func(f facts) []plan.Way {
 		way := plan.Way{}
 		for _, a := range f.underWay {
-			if a.way <= nearHome*ticksForBlock {
+			if a.way <= nearHome*ticksForBlock && !a.grows {
 				way = append(way, a.step(f))
 			}
 		}
@@ -430,7 +462,7 @@ func (f facts) atChest(step plan.Step) plan.Step {
 	return step
 }
 
-func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.food < scarceFood }
+func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.goodFood() < scarceFood }
 
 func exploringStep() plan.Step {
 	step := simpleStep("explore", ticksToExplore, explore)
@@ -442,7 +474,7 @@ func exploringStep() plan.Step {
 // not start the same again while that is on its way, unless it would take very long. In its hut it takes only what it
 // reaches: once it dug itself out with 6 health for what was 17 blocks away.
 func (a arriving) step(f facts) plan.Step {
-	return plan.Step{Key: a.key, Gives: a.gives, Ticks: ticksAtFurnace + a.way + a.wait/waitingCosts, Wait: a.wait,
+	return plan.Step{Key: a.key, Gives: a.gives, Ticks: ticksAtFurnace + a.way + a.work + a.wait/waitingCosts, Wait: a.wait,
 		Inside: a.isIn && (a.isHere || !f.isShutIn), Do: a.fetch}
 }
 
@@ -568,14 +600,43 @@ func fromChest(f facts, d *plan.Draft, item string, count int) []plan.Way {
 	return []plan.Way{{step}}
 }
 
-func fetching(f facts, d *plan.Draft, item string, _ int) (ways []plan.Way) {
+// fetching from where it is the soonest: of some furnaces that are alike the order does not matter. One under the open sky
+// can be of no use now, so the soonest of the others is another way.
+func fetching(f facts, d *plan.Draft, item string, count int) []plan.Way {
+	var best, inside *plan.Step
 	for _, a := range f.underWay {
-		gives := slices.ContainsFunc(a.gives, func(g plan.Amount) bool { return g.Item == item && g.Count > 0 })
-		if again, _ := d.Planned(a.key); gives && again == 0 {
-			ways = append(ways, plan.Way{a.step(f)})
+		at := slices.IndexFunc(a.gives, func(g plan.Amount) bool { return g.Item == item && g.Count > 0 })
+		if again, _ := d.Planned(a.key); at < 0 || again > 0 || f.refused[a.key] || a.grows && a.wait > 0 {
+			continue
+		}
+		step := a.part(at, count).step(f)
+		if best == nil || step.Ticks < best.Ticks {
+			best = &step
+		}
+		if step.Inside && (inside == nil || step.Ticks < inside.Ticks) {
+			inside = &step
 		}
 	}
+	if best == nil {
+		return nil
+	}
+	ways := []plan.Way{{*best}}
+	if inside != nil && !best.Inside {
+		ways = append(ways, plan.Way{*inside})
+	}
 	return ways
+}
+
+// part of it is ready sooner than all: three ingots for a pickaxe do not wait for the other ones in the furnace. On those
+// the plan still counts for later.
+func (a arriving) part(at, count int) arriving {
+	there, fetch := a.gives[at], a.fetch
+	if a.wait == 0 || count >= there.Count {
+		return a
+	}
+	a.wait = max(0, a.wait-(there.Count-count)*smeltingTicks)
+	a.fetch = func(int) bot.Order { return fetch(count) }
+	return a
 }
 
 // ---- the furnace
@@ -599,20 +660,28 @@ var fuels = sync.OnceValue(func() []fuel {
 })
 
 // smelting is two steps: the bot puts it to the furnace, and gets it from there later. The furnace is in use meanwhile.
-func smelting(f facts, _ *plan.Draft, item string, count int) (ways []plan.Way) {
+func smelting(f facts, _ *plan.Draft, item string, count int) []plan.Way {
 	if !slices.Contains(smeltedForGoals, item) {
 		return nil
 	}
+	return smeltingWays(f, item, count)
+}
+
+// smeltingWays are one for each fuel.
+func smeltingWays(f facts, item string, count int) (ways []plan.Way) {
 	from := smelted()[item]
 	for _, fuel := range fuels() {
-		furnace := plan.Have{Items: []string{"furnace"}, Count: 1}
 		load := plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace, Adds: true,
 			Elsewhere: ticksToExplore, Inside: f.hasWorkshop(), Do: func(count int) bot.Order { return smeltAtFurnace(item, count) }}
 		later := arriving{key: "fetch " + item, isIn: f.hasWorkshop(), wait: count * smeltingTicks,
 			gives: []plan.Amount{{Item: item, Count: count}, {Item: "furnace", Count: 1}}}.step(f)
 		later.Ticks = ticksAtFurnace + later.Wait // nothing is won yet, other ways can be quicker
-		ways = append(ways, plan.Way{furnace, plan.Have{Items: from, Count: count},
-			plan.Have{Items: fuel.names, Count: (count*smeltingTicks + fuel.ticks - 1) / fuel.ticks}, load, later})
+		way := plan.Way{plan.Have{Items: []string{aFurnace}, Count: 1}}
+		if f.stands[aFurnace] {
+			way, later.Gives = nil, later.Gives[:1]
+		}
+		ways = append(ways, append(way, plan.Have{Items: from, Count: count},
+			plan.Have{Items: fuel.names, Count: (count*smeltingTicks + fuel.ticks - 1) / fuel.ticks}, load, later))
 	}
 	return ways
 }
@@ -662,6 +731,9 @@ func factsOf(b *bot.Bot) facts {
 		distance := home.Entrance.Vec().Distance(b.Body.Position)
 		f.hasHome, f.toHome, f.isAtHome = true, int(distance*ticksWayHome), distance <= nearHome
 		f.isBurning = isInUse(b, home.furnace())
+		if f.isAtHome {
+			f.field = growingNear(b, home)
+		}
 		if atHome, ok := chestAtHome(b); ok {
 			more := surplus(b)
 			f.hasChest, f.chest, f.isTooFull, f.hasRubble = true, inChests(b), len(more) > 0, hasRubbleToThrow(b, more)
@@ -673,7 +745,7 @@ func factsOf(b *bot.Bot) facts {
 				f.chests = onlyChest(b, atHome)
 			}
 			for name, count := range notNeeded(b) {
-				f.throws = f.throws || isRubble(name) && count > roomForRubble(into.store.content, name)
+				f.throws = f.throws || isPlenty(name) && count > roomForRubble(into.store.content, name)
 			}
 		}
 	} else {
@@ -681,8 +753,11 @@ func factsOf(b *bot.Bot) facts {
 		f.inTime = isInTimeToRepair(b, f.repair)
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
-	f.underWay = arrivals(b)
+	f.underWay, f.stands = arrivals(b), standingHere(b)
 	f.below = looksBelow(b)
+	if steps := stepsForStairs(b); len(steps) > 0 {
+		f.stairs, f.toStairs = len(steps), ticksToWalk(b, steps[0].Low)
+	}
 	return f
 }
 

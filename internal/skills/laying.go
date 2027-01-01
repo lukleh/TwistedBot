@@ -68,13 +68,13 @@ func toLay(b *bot.Bot) (names []string, count int) {
 type layer struct {
 	*soil
 	replaces replaceable
-	laid     map[geom.Cell]bool // rubble on its ways
 	things   map[geom.Cell]bool // such as its table
 }
 
 func layerOf(b *bot.Bot, t *trade) *layer {
-	known := placesOf(b)
-	l := &layer{t.soil, t.replaces, known.laidIn(b.Dimension.Name), map[geom.Cell]bool{}}
+	known, s := placesOf(b), *t.soil
+	s.laid = known.laidIn(b.Dimension.Name) // with those since the trade began
+	l := &layer{&s, t.replaces, map[geom.Cell]bool{}}
 	for at, thing := range known.things {
 		if thing.isOwn && at.Dimension == b.Dimension.Name {
 			l.things[at.Cell] = true
@@ -84,8 +84,8 @@ func layerOf(b *bot.Bot, t *trade) *layer {
 }
 
 // hasLaid is whether the block is one that the bot has placed on its ways.
-func (l *layer) hasLaid(view *grid.View, cell geom.Cell) bool {
-	return l.laid[cell] && isRubble(view.At(cell).Name)
+func (s *soil) hasLaid(view *grid.View, cell geom.Cell) bool {
+	return s.laid[cell] && (isRubble(view.At(cell).Name) || view.At(cell).Name == stairBlock)
 }
 
 // isBuilt is whether somebody else has placed the block. It can only tell that of one that is not there by nature.
@@ -119,22 +119,29 @@ func (l *layer) mayLay(view *grid.View, cell geom.Cell) bool {
 
 // hasLaid remembers the block, so that the bot does not take it for one of a player. Also over a restart.
 func (p *places) hasLaid(b *bot.Bot, cell geom.Cell) {
-	if p.laid == nil {
-		p.laid = map[string][]geom.Cell{}
-	}
-	name := b.Dimension.Name
-	if slices.Contains(p.laid[name], cell) {
-		return
-	}
-	p.laid[name] = append(p.laid[name], cell)
-	if n := len(p.laid[name]); n > mostLaid {
-		p.laid[name] = slices.Clone(p.laid[name][n-mostLaid:])
-	}
+	p.laid = withCell(p.laid, b.Dimension.Name, cell)
 }
 
-func (p *places) laidIn(dimension string) map[geom.Cell]bool {
-	out := make(map[geom.Cell]bool, len(p.laid[dimension]))
-	for _, cell := range p.laid[dimension] {
+func (p *places) laidIn(dimension string) map[geom.Cell]bool { return cellsOf(p.laid[dimension]) }
+
+// withCell is the same list with one more, and without the oldest when there are too many.
+func withCell(all map[string][]geom.Cell, dimension string, cell geom.Cell) map[string][]geom.Cell {
+	if all == nil {
+		all = map[string][]geom.Cell{}
+	}
+	if slices.Contains(all[dimension], cell) {
+		return all
+	}
+	all[dimension] = append(all[dimension], cell)
+	if n := len(all[dimension]); n > mostLaid {
+		all[dimension] = slices.Clone(all[dimension][n-mostLaid:])
+	}
+	return all
+}
+
+func cellsOf(cells []geom.Cell) map[geom.Cell]bool {
+	out := make(map[geom.Cell]bool, len(cells))
+	for _, cell := range cells {
 		out[cell] = true
 	}
 	return out

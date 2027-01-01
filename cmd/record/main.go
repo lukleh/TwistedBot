@@ -16,6 +16,8 @@
 //	use                  what it holds, along the look
 //	release              what it was using
 //	hit TYPE             the nearest entity of the type
+//	interact TYPE        a click on it with what it holds
+//	mark                 asks for an answer that comes after all that was done before, see bot.Bot.Mark
 //	dig X Y Z FACE       starts to dig, and stop X Y Z FACE says that it is done
 //	wait N               ticks between two of these
 //	ticks N              how long to write, 40 without it

@@ -33,12 +33,15 @@ type Entity struct {
 	Equipment map[string]protocol.Stack // see protocol.Equipment
 	Vehicle   *Entity
 	IsOnLead  bool
+	Holder    int // of the lead: an entity, which can be the knot on a fence. 0 without one
 	BodyYaw   float64
 	Pitch     float64
 	Yaw       float64 // where it looks
 	position  geom.Vec
 	seenAt    int      // tick
 	seenIn    geom.Vec // the position then
+	fallsTill int      // tick; what falls out of a block of the bot's own, and that it has not seen. 0 for all others
+	isTold    bool     // the debug log has it
 }
 
 func (e *Entity) IsPlayer() bool { return e.Name == "player" }

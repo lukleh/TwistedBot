@@ -20,7 +20,7 @@ const (
 )
 
 var allOfIron = itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1, "iron_leggings": 1, "iron_helmet": 1,
-	"iron_boots": 1}
+	"iron_boots": 1, aShield: 1}
 
 // inMineWithIron is as on a player's server at 14:28 on 1 January: in its mine at night with all of iron, and there it waited.
 func inMineWithIron(t *testing.T, more itemCounts) *life {

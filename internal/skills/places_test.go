@@ -203,6 +203,20 @@ func TestRemembersItsTrailWhileItWalks(t *testing.T) {
 	}
 }
 
+// While it runs it jumps, and then it is on the ground in one of twelve ticks.
+func TestRemembersItsTrailWheneverItBeginsToRun(t *testing.T) {
+	for phase := range lookEvery {
+		q := startWithMemory(t, testworld.New(5, "stone"), cellAt(0, 1, 0))
+		q.Ticks += phase
+		q.Status.Food = healsFrom // or it does not run
+		q.wants(q.ends(bot.Order{Skill: "run", Title: "run", Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{cellAt(70, 1, 0)}}).Go(j) }}, 3000), "")
+		trail, here := placesOf(q.Bot).trailsOf(q.Bot), standsOn(q.Bot).cell
+		if route := trail.route(here, cellAt(0, 1, 0), closedEnds{}); len(route) < 5 {
+			t.Error(phase, here, route, trail.points)
+		}
+	}
+}
+
 func TestRemembersWhereItDiedOnlyWithThings(t *testing.T) {
 	q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
 	known := placesOf(q.Bot)
@@ -248,12 +262,14 @@ func somePlaces() *places {
 		home: &home{"overworld", cellAt(1, 64, 2), geom.Cell{Z: 1}}, trails: map[string]*trails{"overworld": {}, "the_nether": {}},
 		mines:  map[string][]geom.Cell{"overworld": {cellAt(5, 40, 5), cellAt(9, 12, -3)}},
 		levels: map[string][]*level{"overworld": {{"raw_iron", cellAt(9, 12, -3), cellAt(50, 12, -3), 41, 3, true}}},
+		worn:   map[string][]wornStep{"overworld": {{cellAt(5, 40, 5), cellAt(6, 41, 5), 7}}},
 		open:   map[string]geom.Cell{"overworld": cellAt(8, 70, 8)}}
 	p.trails["overworld"].walked(64, [2]int{0, 0}, [2]int{50, 12})
-	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000, true)
+	burning := inFurnace("iron_ingot", 5, cellAt(7, 64, 8), 9000)
 	burning.dimension = "overworld"
 	p.underWay = underWay{all: []*started{burning}, last: 8000}
 	p.losses = []*loss{{knownPlace{"overworld", cellAt(343, -42, -744)}, 1200, 1, 2}}
+	p.deaths = []death{{knownPlace{"overworld", cellAt(343, -42, -744)}, 7500}}
 	return p
 }
 
@@ -274,14 +290,20 @@ func TestMemoryKeepsEverything(t *testing.T) {
 		t.Errorf("%s\n%s", a, b)
 	}
 	if s := after.underWay.all; len(s) != 1 || after.underWay.last != 8000 || s[0].gives[0] != (plan.Amount{Item: "iron_ingot", Count: 5}) ||
-		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 || !s[0].isOwn {
+		s[0].cell != cellAt(7, 64, 8) || s[0].ready != 9000 {
 		t.Error("the furnace is forgotten", s)
+	}
+	if !reflect.DeepEqual(after.worn, before.worn) {
+		t.Error("how often it goes over its steps is forgotten", after.worn)
 	}
 	if !reflect.DeepEqual(after.levels, before.levels) {
 		t.Error("its level tunnels are forgotten", after.levels)
 	}
 	if len(after.losses) != 1 || *after.losses[0] != *before.losses[0] {
 		t.Error("its things are forgotten", after.losses)
+	}
+	if !slices.Equal(after.deaths, before.deaths) {
+		t.Error("where it has died is forgotten", after.deaths)
 	}
 	route := after.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})
 	if len(route) < 3 || !slices.Equal(route, before.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})) {

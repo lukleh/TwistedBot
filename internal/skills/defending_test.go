@@ -24,6 +24,8 @@ type field struct {
 	digs    int
 	bites   int
 	wakesUp int
+
+	holdsShield bool
 }
 
 func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone"), geom.Cell{Y: 1}) }
@@ -37,9 +39,17 @@ func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 		case "attack":
 			f.attacks = append(f.attacks, wire.NewReader(body).VarInt())
 		case "use_item":
-			f.bites++
+			if protocol.Hand(wire.NewReader(body).VarInt()) == protocol.OffHand {
+				f.holdsShield = f.Inventory.Slots[bot.OffhandSlot].Name() == aShield
+			} else {
+				f.bites++
+			}
 		case "player_action":
-			f.digs++
+			if wire.NewReader(body).VarInt() == 6 { // it lets go
+				f.holdsShield = false
+			} else {
+				f.digs++
+			}
 		case "use_item_on":
 			r := wire.NewReader(body)
 			r.VarInt()
@@ -452,10 +462,10 @@ func TestStepsOutOfTheWayOfAnArrow(t *testing.T) {
 	wouldHit := false
 	box := f.Body.Box()
 	for range 12 {
-		if f.run(1); shot.hitsNow(f.Body.Box()) {
+		if f.run(1); shot.hitsNow(f.Body.Box(), 0) {
 			t.Error("it was hit at", f.Body.Position)
 		}
-		wouldHit = wouldHit || still.hitsNow(box)
+		wouldHit = wouldHit || still.hitsNow(box, 0)
 		shot, still = shot.next(), still.next()
 	}
 	if !wouldHit {
@@ -894,7 +904,7 @@ func TestForeseesTheExplosion(t *testing.T) {
 	for swelling, isBad := range map[int]bool{20: true, 0: false} {
 		o := outlook{view: &f.Grid.View, food: 20, target: -1,
 			foes: []ghost{{kind: kind, at: geom.Vec{X: 2.5, Y: 1, Z: 0.5}, isSwell: true, swelling: swelling}}}
-		harm, _ := o.cost(f.Body, func(*physics.Body) physics.Keys { return physics.Keys{} })
+		harm := o.cost(f.Body, func(*physics.Body) physics.Keys { return physics.Keys{} }, stance{}).harm
 		if harm > 20 != isBad {
 			t.Error(swelling, harm)
 		}
@@ -918,7 +928,7 @@ func (f *field) archery(ticks int) (hits int) {
 			f.Apply(protocol.AddEntity{Entity: 100 + tick, Type: gamedata.EntityIDs["arrow"], Position: shot.at, Velocity: shot.velocity})
 		}
 		shots = slices.DeleteFunc(shots, func(a arrow) bool {
-			isHit := a.hitsNow(f.Body.Box())
+			isHit := a.hitsNow(f.Body.Box(), 0)
 			if isHit {
 				hits++
 			}

@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"maps"
 	"math"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -20,7 +21,12 @@ const (
 	enoughDeeper = 5   // steps down that stairs have to have before them
 	mostTunnel   = 16  // steps to ore
 	mostTunnels  = 600 // steps that the search looks at
-	eachDeeper   = 1 + path.CostFall + 3*digPrice
+	// A hole that is wider it does not cross. Its own tunnels and the corridors of a mineshaft have up to 3 blocks. To lay one is
+	// no dearer than to dig a step, but on a bridge there is no wall beside the bot, and what hits it there throws it down.
+	mostFloors = 4
+	layPrice   = (ticksToLay + ticksToGetAgain) / path.TicksPerBlock
+	lavaBelow  = 16 // blocks, in which there must be none under a floor that it lays
+	eachDeeper = 1 + path.CostFall + 3*digPrice
 )
 
 var stairDirections = [...]geom.Cell{{X: 1}, {Z: 1}, {X: -1}, {Z: -1}}
@@ -65,10 +71,17 @@ func roomFor(space *path.Space, step digStep) (out []geom.Cell) {
 	return out
 }
 
-// toDig are the blocks to dig for the step, in order, or why the bot must not do it: the floor has to be firm, all that
-// is in the way has to be the bot's to take, and there has to be a way there and back when that is gone.
+// toDig are the blocks to dig for the step, in order, or why the bot must not do it: the floor has to be firm, or the bot
+// has to be able to lay one, all that is in the way has to be the bot's to take, and there has to be a way there and back
+// when that is gone.
 func (s *soil) toDig(step digStep) (dug []geom.Cell, no noDig) {
-	if no = s.whyNoFloor(step.to.Offset(0, -1, 0)); !no.isAllowed() {
+	lays := s.lacksFloor(step)
+	if lays {
+		no = s.whyNotLay(step)
+	} else {
+		no = s.whyNoFloor(step.to.Offset(0, -1, 0))
+	}
+	if !no.isAllowed() {
 		return nil, no
 	}
 	space := path.NewSpace(s.View)
@@ -87,7 +100,11 @@ func (s *soil) toDig(step digStep) (dug []geom.Cell, no noDig) {
 			dug = append(dug, cell)
 		}
 	}
-	after := path.NewSpace(s.after(step, dug))
+	changed := s.after(step, dug)
+	if below := step.to.Offset(0, -2, 0); lays && closesIn(s.View, changed, []geom.Cell{below}) {
+		return dug, noDig{why: "a floor there would be in somebody's way", at: below}
+	}
+	after := path.NewSpace(changed)
 	here, there := after.At(step.from), after.At(step.to)
 	if why := after.WhyNot(here, there); why != path.Allowed {
 		return dug, noDig{"there would be no step there", step.to, why}
@@ -115,11 +132,63 @@ func (s *soil) whyNoFloor(under geom.Cell) noDig {
 	return noDig{}
 }
 
-// after the step is dug. Its floor and what is over it are stone when the bot does not see them yet. It looks again when they
-// are open.
+// lacksFloor is whether there is nothing where the floor of the step has to be, and the bot could lay one.
+func (s *soil) lacksFloor(step digStep) bool {
+	state := s.At(step.to.Offset(0, -1, 0))
+	return s.mayLay != nil && state.IsKnown() && isNothing(state) && state.FluidAmount == 0
+}
+
+// whyNotLay a floor for the step: only under the ground, over a narrow hole without lava, and beside something firm.
+func (s *soil) whyNotLay(step digStep) noDig {
+	under, way := step.to.Offset(0, -1, 0), step.to.Sub(step.from)
+	switch {
+	case !isUnderGround(s.View, step.to):
+		return noDig{why: "there is no ground under the open sky", at: under}
+	case under.Y < s.lowest:
+		return noDig{why: "it is too near to the bottom of the world", at: under}
+	case !s.mayLay(s.View, under):
+		return noDig{why: "the bot must not place a floor there", at: under}
+	}
+	if no := s.whyUnsafe(under); !no.isAllowed() {
+		return no
+	}
+	isOpen := func(cell geom.Cell) bool { return s.At(cell) != blocks.Unseen && !s.At(cell).IsFull }
+	width := 1
+	for at := under.Add(way); isOpen(at) && width <= mostFloors; at = at.Add(way) {
+		width++
+	}
+	for at := under.Sub(way); !isOpen(at) && isOpen(at.Offset(0, -1, 0)) && width <= mostFloors; at = at.Sub(way) {
+		width++ // it stands on a bridge already
+	}
+	if width > mostFloors {
+		return noDig{why: "the hole is too wide", at: under}
+	}
+	if width > s.blocks {
+		return noDig{why: "the bot has too few blocks for the hole", at: under}
+	}
+	isFirm := false
+	for _, side := range touching {
+		if side.Y > 0 {
+			continue
+		}
+		isFirm = isFirm || !isOpen(under.Add(side))
+		for at, n := under.Add(side), 0; n < lavaBelow && len(s.At(at).Collision) == 0; at, n = at.Offset(0, -1, 0), n+1 {
+			if s.At(at).IsLava {
+				return noDig{why: "there is lava below", at: at}
+			}
+		}
+	}
+	if !isFirm {
+		return noDig{why: "there is nothing beside it to place a floor on", at: under}
+	}
+	return noDig{}
+}
+
+// after the step is dug, and its floor is laid when there is none. That and what is over it are stone when the bot does not
+// see them yet. It looks again when they are open.
 func (s *soil) after(step digStep, dug []geom.Cell) *grid.View {
 	view, hidden := s.without(dug...), map[geom.Cell]*blocks.State{}
-	if floor := step.to.Offset(0, -1, 0); s.At(floor) == blocks.Unseen {
+	if floor := step.to.Offset(0, -1, 0); s.At(floor) == blocks.Unseen || s.lacksFloor(step) {
 		hidden[floor] = stone
 	}
 	for _, cell := range dug {
@@ -144,8 +213,9 @@ type digSearch struct {
 	seeds     []digSeed
 	direction geom.Cell // to go on with
 	bad       map[digStep]bool
-	targets   map[geom.Cell]bool // blocks to get, one is enough; nil for stairs
-	isUp      bool               // stairs up, which stay under the ground
+	targets   map[geom.Cell]bool       // blocks to get, one is enough; nil for stairs
+	isWorth   func(way []digStep) bool // whether what such a way gets is worth it; the search goes on to other targets when not
+	isUp      bool                     // stairs up, which stay under the ground
 
 	notes *digNotes // nil when there is no debug log
 }
@@ -182,7 +252,14 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 			break
 		}
 		if here.isGoal || q.targets == nil && here.depth >= enoughDeeper {
-			return here.way(), looked
+			way := here.way()
+			if !here.isGoal || q.isWorth == nil || q.isWorth(way) {
+				return way, looked
+			}
+			maps.DeleteFunc(q.targets, func(c geom.Cell, _ bool) bool { return isNothing(here.soil.At(c)) })
+			if len(q.targets) == 0 {
+				break
+			}
 		}
 		if closed[here.step.to] {
 			continue
@@ -224,7 +301,11 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 			}
 			next := &dugCell{step: step, before: here, soil: here.soil, cost: here.cost + 1, steps: here.steps + 1,
 				depth: here.depth + deeper}
-			if len(dug) > 0 {
+			lays := here.soil.lacksFloor(step)
+			if lays {
+				next.cost += layPrice
+			}
+			if len(dug) > 0 || lays {
 				next.soil = here.soil.in(here.soil.after(step, dug))
 			}
 			switch {
@@ -240,7 +321,7 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 				if len(here.soil.At(cell).Collision) > 0 {
 					next.cost += digPrice
 				}
-				next.isGoal = next.isGoal || q.targets[cell]
+				next.isGoal = next.isGoal || q.targets[cell] && !lays // it would fall into the hole before that has a floor
 			}
 			waiting.push(next.cost+q.estimate(next), next)
 		}

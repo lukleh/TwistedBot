@@ -140,7 +140,11 @@ func quench(j *bot.Job, lava geom.Cell) (made int) {
 			})
 			if scoop(j, itemNamed("bucket"), cell); failed == nil {
 				return countAround(lava, waterFlows, func(c geom.Cell) bool {
-					return before.At(c).IsLava && b.Grid.At(c).Name == "obsidian"
+					isMade := before.At(c).IsLava && b.Grid.At(c).Name == "obsidian"
+					if isMade {
+						placesOf(b).hasMade(b, c)
+					}
+					return isMade
 				})
 			}
 		}
@@ -197,7 +201,7 @@ func CookOnFire(result string, count int) bot.Order {
 			raw := itemNamed(cookedOnFire()[result]...)
 			raw.orMissing(j.Bot.Inventory)
 			find := func(_ *blocks.State, cell geom.Cell) finder { return onCampfire(raw, cell).finder() }
-			onNearest(j, "a campfire that burns", isLitFire, find, func(cell geom.Cell) {
+			onNearest(j, "a campfire that burns", blocksWanted{isRight: isLitFire, find: find}, func(cell geom.Cell) { // whose ever it is
 				for count > 0 {
 					raw.orMissing(j.Bot.Inventory)
 					raw.orNoRoom(j.Bot.Inventory, result, count)
@@ -377,11 +381,11 @@ var usedBlocks = sync.OnceValue(func() map[string]bool {
 })
 
 // onNearest does it with the nearest such block that the bot could use from somewhere, or with the next one when it does not
-// get there. Find is how it clicks on one of them, nil when it does something else with it.
-func onNearest(j *bot.Job, what string, isRight func(*blocks.State) bool, find func(*blocks.State, geom.Cell) finder, do func(cell geom.Cell)) {
+// get there.
+func onNearest(j *bot.Job, what string, want blocksWanted, do func(cell geom.Cell)) {
 	var failed *routine.Failed
-	cells, isAny := nearestBlocks(j, isRight, find)
-	for _, cell := range cells {
+	found := nearestBlocks(j, want)
+	for _, cell := range found.near {
 		if failed = routine.Try(func() { do(cell) }); failed == nil {
 			return
 		}
@@ -393,50 +397,76 @@ func onNearest(j *bot.Job, what string, isRight func(*blocks.State) bool, find f
 	if failed != nil {
 		panic(failed)
 	}
-	if isAny {
+	switch {
+	case found.isAny:
 		routine.Fail(routine.NoPath, "there is no place from which I could use %s", what)
+	case found.isSpared:
+		routine.Fail(routine.NotFound, "I see %s only where somebody has built", what)
 	}
 	routine.Fail(routine.NotFound, "I do not see %s", what)
 }
 
-// nearestBlocks are some of them that the bot can use, and whether there are any at all.
-func nearestBlocks(j *bot.Job, isRight func(*blocks.State) bool, find func(*blocks.State, geom.Cell) finder) (near []geom.Cell, isAny bool) {
+// blocksWanted are those that the bot looks for. What is nil is not asked.
+type blocksWanted struct {
+	isRight func(*blocks.State) bool
+	find    func(*blocks.State, geom.Cell) finder // how it clicks on one of them
+	far     float64                               // not beyond that, 0 for farthestTarget
+	spares  func(*grid.View, geom.Cell) bool      // what it leaves to others, see sparing.go
+	may     func(*grid.View, geom.Cell) bool      // what else has to be right, asked last
+}
+
+type blocksFound struct {
+	near     []geom.Cell // the nearest first
+	isAny    bool        // there are some, also when the bot gets to none
+	isSpared bool        // there are some that it leaves to others
+}
+
+// nearestBlocks are some of them that the bot can use.
+func nearestBlocks(j *bot.Job, want blocksWanted) blocksFound {
 	view, here, wanted := j.Bot.Grid.Freeze(), j.Bot.Body.Position, map[int]bool{}
+	far := cmp.Or(want.far, farthestTarget)
 	for id := range gamedata.StateCount {
-		if isRight(blocks.Of(id)) {
+		if want.isRight(blocks.Of(id)) {
 			wanted[id] = true
 		}
 	}
-	near = routine.Compute(j.Routine, func(ctx context.Context) (near []geom.Cell) {
+	return routine.Compute(j.Routine, func(ctx context.Context) (out blocksFound) {
 		var found []geom.Cell
 		for _, column := range view.Columns() {
 			away := max(math.Abs(float64(column.X*16+8)-here.X), math.Abs(float64(column.Z*16+8)-here.Z))
-			if away > farthestTarget+8 || ctx.Err() != nil {
+			if away > far+8 || ctx.Err() != nil {
 				continue
 			}
 			for _, cell := range view.Chunk(column).Find(wanted) {
-				if cell.Vec().Distance(here) <= farthestTarget {
-					isAny = true
-					if isOpen(view, cell) {
-						found = append(found, cell)
-					}
+				if cell.Vec().Distance(here) > far {
+					continue
+				}
+				if isOpen(view, cell) {
+					found = append(found, cell)
+				} else {
+					out.isAny = true
 				}
 			}
 		}
 		slices.SortStableFunc(found, func(a, b geom.Cell) int {
 			return cmp.Compare(a.Vec().Distance(here), b.Vec().Distance(here))
 		})
-		for _, cell := range found[:min(len(found), mostBlocksAsked)] {
-			if find == nil || canUse(ctx, view, cell, find(view.At(cell), cell)) {
-				near = append(near, cell)
+		asked := 0
+		for _, cell := range found {
+			if want.spares != nil && want.spares(view, cell) {
+				out.isSpared = true
+				continue
 			}
-			if len(near) == mostBlocksTried || ctx.Err() != nil {
+			out.isAny = true
+			if asked++; asked > mostBlocksAsked || len(out.near) == mostBlocksTried || ctx.Err() != nil {
 				break
 			}
+			if (want.find == nil || canUse(ctx, view, cell, want.find(view.At(cell), cell))) && (want.may == nil || want.may(view, cell)) {
+				out.near = append(out.near, cell)
+			}
 		}
-		return near
+		return out
 	}).Result()
-	return near, isAny
 }
 
 // isOpen is whether the block has a side that is not covered. Most blocks of the ground have none.
@@ -481,7 +511,8 @@ func (m making) make(j *bot.Job, count int) {
 			plain, _, _ := strings.Cut(item, "{")
 			m.item.orNoRoom(j.Bot.Inventory, plain, leave)
 		}
-		onNearest(j, strings.Join(m.on, " or "), m.wantedState, find, func(cell geom.Cell) { count -= m.makeAt(j, cell) })
+		want := blocksWanted{isRight: m.wantedState, find: find, spares: sparingOf(j.Bot).spares}
+		onNearest(j, strings.Join(m.on, " or "), want, func(cell geom.Cell) { count -= m.makeAt(j, cell) })
 	}
 }
 
@@ -514,6 +545,11 @@ func (m making) makeAt(j *bot.Job, cell geom.Cell) int {
 	}
 	kind, name, _ := strings.Cut(m.gives, ":")
 	isMade := func(state *blocks.State) bool { return kind == "block" && isState(state, name) }
+	defer func() { // also when the job ends in the middle of it
+		if isMade(b.Grid.At(cell)) {
+			placesOf(b).hasMade(b, cell)
+		}
+	}()
 	plain, _, _ := strings.Cut(name, "{")
 	u := m.use(b.Grid.At(cell), cell)
 	u.worked = func(o *Outcome) bool {
@@ -522,6 +558,11 @@ func (m making) makeAt(j *bot.Job, cell geom.Cell) int {
 	for inVain := 0; inVain < mostUsesInVain; inVain++ {
 		out, had := u.try(j), b.Inventory.Counts()[plain]
 		if out.Worked {
+			for _, c := range out.Changed {
+				if isMade(c.After) {
+					placesOf(b).hasMade(b, c.Cell)
+				}
+			}
 			return max(1, out.Got[plain])
 		}
 		for _, e := range out.Came {

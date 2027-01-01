@@ -6,6 +6,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/physics"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -13,6 +14,8 @@ import (
 
 // The rules are those of the official game: Player.getDestroySpeed, BlockState.getDestroyProgress, and
 // MultiPlayerGameMode of the client for the order of what is sent.
+
+var diggingLog = logbook.Log("DIGGING")
 
 const (
 	mostDigTicks     = 1200 // what takes longer is not worth it
@@ -149,17 +152,22 @@ func looksAt(b *bot.Bot, cell geom.Cell) bool {
 // Done when the server says that the block is not there. It asks in every tick whether it may go on, because anything can
 // change while it turns, takes a tool and digs.
 func dig(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
+	digWith(j, nil, cell, point, mayGoOn)
+}
+
+// digWith a tool that is not just the fastest one, for what falls out of the block.
+func digWith(j *bot.Job, tool *inHand, cell geom.Cell, point geom.Vec, mayGoOn func() bool) {
 	j.Until(func() bool { return j.Bot.Body.OnGround }, mostLandingTicks, routine.Moved, "nothing to stand on")
-	digFrom(j, cell, point, mayGoOn, nil)
+	described(j, "dig", cell, "", func() { digAt(j, tool, cell, point, mayGoOn, nil) })
 }
 
 // digFrom where the bot is, also in the water. Stay says with which keys it keeps its place there: then its head goes up
 // and down, and it aims again in each tick. Without it stands on the ground.
 func digFrom(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
-	described(j, "dig", cell, "", func() { digAt(j, cell, point, mayGoOn, stay) })
+	described(j, "dig", cell, "", func() { digAt(j, nil, cell, point, mayGoOn, stay) })
 }
 
-func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
+func digAt(j *bot.Job, with *inHand, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay func() physics.Keys) {
 	b := j.Bot
 	state := b.Grid.At(cell)
 	defer j.Doing("dig %s at %v", state.Name, cell)()
@@ -175,7 +183,9 @@ func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay
 			b.LookAt(now)
 		}
 	}
-	if tool := bestTool(b, state); tool != "" {
+	if with != nil {
+		holdThe(j, *with)
+	} else if tool := bestTool(b, state); tool != "" {
 		hold(j, tool)
 	}
 	ticks := ticksToDig(b, state)
@@ -210,6 +220,7 @@ func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay
 			game.Dig(protocol.DigAbort, cell, face, b.NextSequence())
 		}
 	}()
+	b.Breaks(cell)
 	game.Dig(protocol.DigStart, cell, face, b.NextSequence())
 	game.Punch()
 	if ticks > 0 {
@@ -247,24 +258,51 @@ func digAt(j *bot.Job, cell geom.Cell, point geom.Vec, mayGoOn func() bool, stay
 
 func always() bool { return true }
 
-// Break the block, from wherever the bot reaches it.
-func Break(cell geom.Cell) bot.Order {
-	return bot.Order{Skill: "break", Args: map[string]any{"coords": cell}, Title: "break the block at " + cell.String(),
-		Run: func(j *bot.Job) { breakBlock(j, cell) }}
+// Break the block, from wherever the bot reaches it. Who wants what falls out of it gets a tool that is right for that,
+// and a failure when the bot has none.
+func Break(cell geom.Cell, wantsDrop bool) bot.Order {
+	return bot.Order{Skill: "break", Args: map[string]any{"coords": cell, "drop": wantsDrop}, Title: "break the block at " + cell.String(),
+		Run: func(j *bot.Job) { breakBlock(j, cell, wantsDrop) }}
 }
 
-func breakBlock(j *bot.Job, cell geom.Cell) {
+func breakBlock(j *bot.Job, cell geom.Cell, wantsDrop bool) {
 	b := j.Bot
 	find := onBlock(cell)
 	again(j, func() {
-		if b.Grid.At(cell).IsAir {
+		state := b.Grid.At(cell)
+		if state.IsAir {
 			routine.Fail(routine.NotFound, "there is no block at %v", cell)
 		}
+		toolToBreak(b, cell, wantsDrop) // before it goes there
 		reach(j, cell, find, cell.Offset(0, 1, 0))
 		chosen, ok := find(&b.Grid.View, b.Body.Eyes())
 		if !ok {
 			routine.Fail(routine.Moved, "it cannot be reached from here any more")
 		}
-		dig(j, cell, chosen.point, always)
+		tool := toolToBreak(b, cell, wantsDrop)
+		if comes := leavesBehind(b, cell, holdThe(j, *tool)); comes != "" {
+			diggingLog.Msg("when I break %s at %v, there comes %s", state.Name, cell, comes)
+		}
+		digWith(j, tool, cell, chosen.point, always)
 	})
+}
+
+// toolToBreak the block with. Rather one with which nothing bad comes out of it.
+func toolToBreak(b *bot.Bot, cell geom.Cell, wantsDrop bool) *inHand {
+	state := b.Grid.At(cell)
+	isRight := func(stack protocol.Stack) bool { return !wantsDrop || len(dropsOf(b, state, stack)) > 0 }
+	tool, ok := fastest(b, state, isRight)
+	switch {
+	case wantsDrop && len(digWays()[state.Name]) == 0:
+		routine.Fail(routine.Refused, "nothing falls out of %s", state.Name)
+	case !ok && state.Hardness < 0:
+		routine.Fail(routine.Missing, "cannot break %s", state.Name)
+	case !ok:
+		routine.Fail(routine.Missing, "nothing falls out of %s with what I have", state.Name)
+	}
+	isCalm := func(stack protocol.Stack) bool { return isRight(stack) && leavesBehind(b, cell, stack) == "" }
+	if calm, ok := fastest(b, state, isCalm); ok {
+		tool = calm
+	}
+	return &tool
 }

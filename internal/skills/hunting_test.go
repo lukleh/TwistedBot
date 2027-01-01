@@ -14,9 +14,85 @@ import (
 	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
+// herd of which the bot spares none: most of these tests have only one animal. See TestSparesTheLastTwo.
 func (f *field) herd(item string) *herd {
 	_, from := newHunt(f.Bot, item)
-	return from.(*herd)
+	h := from.(*herd)
+	h.spares = false
+	return h
+}
+
+// What can have young ones later is left. A young one is none of them, and another kind neither.
+func TestSparesTheLastTwo(t *testing.T) {
+	for what, c := range map[string]struct {
+		cows, calves, pigs int
+		isAlone, isHunted  bool
+	}{"three cows": {3, 0, 0, false, true}, "two": {2, 0, 0, false, false}, "two, a calf and pigs": {2, 1, 3, false, false},
+		"one": {1, 0, 0, false, false}, "one, and the bot lives alone": {1, 0, 0, true, true}} {
+		f := newField(t)
+		for i := range c.cows + c.calves {
+			cow := f.mob(20+i, "cow", 5.5+float64(i), 0.5)
+			if i >= c.cows {
+				cow.Data["baby"] = true
+			}
+		}
+		for i := range c.pigs {
+			f.mob(40+i, "pig", 5.5+float64(i), 5.5)
+		}
+		skill := "get"
+		if c.isAlone {
+			skill = liveAlone
+		}
+		f.Jobs.Give(bot.Order{Skill: skill, Title: skill, Run: func(j *bot.Job) { j.Wait(99) }})
+		f.tick()
+		_, from := newHunt(f.Bot, "beef")
+		h := from.(*herd)
+		if _, ok := h.nearest(nil, nil); ok != c.isHunted {
+			t.Errorf("%s: %v", what, ok)
+		}
+		if reason, why := h.whyNoMore(); !c.isHunted && (reason != routine.Refused || !strings.Contains(why, "last two")) {
+			t.Errorf("%s: %s", what, why)
+		}
+	}
+}
+
+// Another one dies while the bot is on its way, and it leaves the last two. But it goes on when it only does not see the
+// others any more.
+func TestSparesTheLastTwoOnItsWay(t *testing.T) {
+	for what, c := range map[string]struct {
+		dies, hides bool
+		spares      bool
+	}{"one dies": {dies: true, spares: true}, "nothing": {}, "they are out of sight": {hides: true}} {
+		f := pasture(t)
+		cow := f.mob(20, "cow", 44.5, 0.5)
+		others := []*bot.Entity{f.mob(21, "cow", 0.5, -12.5), f.mob(22, "cow", 3.5, -12.5)}
+		for _, e := range others {
+			f.Apply(now(e, "custom_name", "Berta")) // it never goes for these
+		}
+		f.tick()
+		h := f.herd("beef")
+		h.spares = true
+		done := f.startsToHunt(h)
+		f.until(60, func() bool { return f.Body.Position.X > 3 })
+		switch {
+		case c.dies:
+			f.Apply(now(others[0], "health", 0.0))
+			f.until(20, func() bool { return false })
+			f.Apply(protocol.RemoveEntities{Entities: []int{21}})
+		case c.hides:
+			for _, e := range others {
+				f.put(e, geom.Vec{X: -30.5, Y: 1, Z: 8.5}) // behind the wall
+			}
+		}
+		hasForgotten := false
+		f.until(900, func() bool {
+			hasForgotten = hasForgotten || f.Entities.Get(21) == nil
+			return len(f.attacks) > 0 || len(done) > 0
+		})
+		if len(f.attacks) == 0 != c.spares || hasForgotten != (c.dies || c.hides) || h.isUnreachable(cow) {
+			t.Errorf("%s: %d blows, at %v, forgotten: %v", what, len(f.attacks), f.Body.Position, hasForgotten)
+		}
+	}
 }
 
 func TestWhatIsCaught(t *testing.T) {

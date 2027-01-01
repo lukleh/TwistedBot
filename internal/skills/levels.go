@@ -40,7 +40,6 @@ const (
 	leastUses      = 48
 	leastTorches   = 8
 	deepRock       = 4  // below it is mostly deepslate
-	torchEvery     = 20 // steps; its light goes 13 blocks far
 	mostToCover    = 8  // blocks, from the open ground down to rock on all sides
 	underTheSea    = 20 // the bot digs up no higher: it does not see what is over it, and water or sand would come down
 )
@@ -216,6 +215,7 @@ type levelSearch struct {
 	highest int
 	height  int   // that the stairs have to get to
 	goesUp  *bool // the stairs that it digs already, nil when there are none
+	perils  perils
 }
 
 // toHeight are the stairs without what goes past it.
@@ -250,8 +250,11 @@ func (q *levelSearch) next(l *look, reached stands) (plan *groundPlan, stairs in
 			continue
 		}
 		for _, side := range stairDirections {
-			if to := cell.Add(side); l.soil.At(to).IsFull || l.soil.At(to.Offset(0, 1, 0)).IsFull {
-				same := slices.IndexFunc(q.old, func(o level) bool { return !o.isEnded && o.to == cell && o.direction() == side })
+			to, same := cell.Add(side), slices.IndexFunc(q.old, func(o level) bool {
+				return !o.isEnded && o.to == cell && o.direction() == side
+			})
+			// An old one also goes on over a hole.
+			if l.soil.At(to).IsFull || l.soil.At(to.Offset(0, 1, 0)).IsFull || same >= 0 && l.soil.lacksFloor(digStep{cell, to}) {
 				starts = append(starts, start{cell, side, ticks, same})
 			}
 		}
@@ -323,10 +326,10 @@ func (q *levelSearch) line(s *soil, from, side geom.Cell) (out []digStep) {
 	for range stepsOfLevel {
 		step := digStep{from, from.Add(side)}
 		dug, no := s.toDig(step)
-		if !no.isAllowed() || q.bad[step] || len(dug) > 0 && closesAWay(s.View, dug) || !isUnderGround(s.View, step.to) {
+		if !no.isAllowed() || q.bad[step] || len(dug) > 0 && closesAWay(s.View, dug) || !isUnderGround(s.View, step.to) || q.perils.has(step.to) {
 			break
 		}
-		if len(dug) > 0 {
+		if len(dug) > 0 || s.lacksFloor(step) {
 			s = s.in(s.after(step, dug))
 		}
 		out, from = append(out, step), step.to
@@ -374,20 +377,4 @@ func lookUnderGround(item string, more int) bot.Order {
 				miningLog.Msg("%s", failed.Detail)
 			}
 		}}
-}
-
-// lightLevel behind the bot, where it is dark: monsters come out of a long dark tunnel.
-func lightLevel(j *bot.Job, at, side geom.Cell) {
-	b := j.Bot
-	if _, ok := b.Inventory.Find("torch"); !ok || hasLight(b, at) || !isFree(b, at) {
-		return
-	}
-	for back, n := at, 0; n < torchEvery; n++ {
-		if back = back.Sub(side); isLight(b.Grid.At(back)) {
-			return
-		}
-	}
-	if failed := routine.Try(func() { place(j, "torch", at) }); failed != nil {
-		miningLog.Msg("no light here: %s", failed.Detail)
-	}
 }

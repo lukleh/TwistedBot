@@ -8,6 +8,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/sight"
+	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
 // What the bot knows of the world besides blocks and entities. Nothing here decides anything. What lasts only for a
@@ -150,6 +151,9 @@ func (b *Bot) CooldownTicks(item protocol.Item) int {
 	cooldown, _ := item.UseCooldown()
 	return max(0, b.Status.Cooldowns[cooldown.Group]-b.Ticks)
 }
+
+// UUID is the identity of the bot, such as for what belongs to it.
+func (b *Bot) UUID() wire.UUID { return b.uuid }
 
 // Enchantments of the item by name, with their levels from 1. Those in a book count too.
 func (b *Bot) Enchantments(item protocol.Item) map[string]int {
