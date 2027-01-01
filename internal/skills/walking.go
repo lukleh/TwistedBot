@@ -547,10 +547,11 @@ func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, is
 		} else if isOnLadder && !body.OnGround {
 			if !geom.Eq(rise, 0) {
 				// Whoever touches a wall while on a ladder climbs up, so the bot keeps in the middle of the column. It
-				// leaves for another one only below the ceiling that may be over the way there.
+				// leaves for another one only below the ceiling that may be over the way there. Up to a higher place it is
+				// over its floor now, and goes on: it would only come down again.
 				if to.IsUnder(body.Position.X, body.Position.Z) {
 					keys.Direction = body.SteerTo(view, target.X, target.Z, false)
-				} else if geom.Lte(body.Position.Y, from.FloorY) {
+				} else if geom.Gt(to.FloorY, from.FloorY) || geom.Lte(body.Position.Y, from.FloorY) {
 					keys.Direction = s.direction(space, view, body, from, to, stops)
 				} else if from.IsUnder(body.Position.X, body.Position.Z) && body.Position.Y > from.FloorY+stillSlides {
 					// It may have come here with speed, and would drift out.

@@ -237,3 +237,71 @@ func TestStaysInTheVineWhileItSlides(t *testing.T) {
 	}
 	t.Errorf("it is at %v", body.Position)
 }
+
+// On a vine it turned back to the middle as soon as it was higher than the leaves beside it, where it was going. It slid
+// down and began again, until it was stuck.
+func TestGetsOffALadderThatGoesOnAboveItsTarget(t *testing.T) {
+	steps := 0
+	for facing, side := range map[string]geom.Cell{"east": {X: 1}, "west": {X: -1}, "south": {Z: 1}, "north": {Z: -1}} {
+		// On whose side the ladder hangs makes a difference, its own shape is in the way.
+		for hangs := range map[string]bool{"east": true, "west": true, "south": true, "north": true} {
+			for _, climbed := range []string{"vine[" + hangs + "=true]", "ladder[facing=" + hangs + "]"} {
+				for _, floor := range []string{"stone", "oak_leaves", "stone_slab[type=bottom]"} {
+					for _, ceiling := range []string{"air", "stone"} {
+						g := testworld.New(2, "stone")
+						testworld.Fill(g, geom.Cell{Y: 2}, geom.Cell{Y: 9}, climbed)
+						testworld.Fill(g, side.Offset(0, 2, 0), side.Offset(0, 5, 0), "stone")
+						testworld.Put(g, side.Offset(0, 5, 0), floor)
+						testworld.Put(g, side.Offset(0, 8, 0), ceiling)
+						s := stride{from: geom.Cell{Y: 5}, to: side.Offset(0, 6, 0)}
+						if floor == "stone_slab[type=bottom]" {
+							s.to.Y = 5
+						}
+						if !s.isPossible(&g.View) {
+							continue
+						}
+						name := fmt.Sprintf("%s, hangs to the %s, %s to the %s, below %s", climbed, hangs, floor, facing, ceiling)
+						climbs(t, name, g, s, 0.118)
+						steps++
+					}
+				}
+			}
+		}
+	}
+	if steps < 100 {
+		t.Errorf("only %d steps", steps)
+	}
+}
+
+// The same rule is for these: up and down in one column, and over to the next ladder at the same height.
+func TestKeepsToTheLadder(t *testing.T) {
+	for _, climbed := range []string{"vine[north=true]", "ladder[facing=south]"} {
+		g := testworld.New(2, "stone")
+		testworld.Fill(g, geom.Cell{Z: -1, Y: 2}, geom.Cell{X: 1, Z: -1, Y: 9}, "stone")
+		testworld.Fill(g, geom.Cell{Y: 2}, geom.Cell{X: 1, Y: 9}, climbed)
+		for name, to := range map[string]geom.Cell{"up": {Y: 6}, "down": {Y: 4}, "over": {X: 1, Y: 5}} {
+			for _, speed := range []float64{-0.15, 0, 0.118} {
+				climbs(t, fmt.Sprintf("%s %s with speed %v", climbed, name, speed), g, stride{from: geom.Cell{Y: 5}, to: to}, speed)
+			}
+		}
+	}
+}
+
+// climbs makes the step once, from the middle of the ladder, with this speed upwards. It must not take longer than a
+// second and a half.
+func climbs(t *testing.T, name string, g *grid.Grid, s stride, speed float64) {
+	t.Helper()
+	body := physics.New(geom.Vec{X: 0.5, Y: float64(s.from.Y), Z: 0.5})
+	body.Velocity.Y = speed
+	for range 30 {
+		keys, isThere, ok := s.keys(&g.View, &body)
+		if isThere {
+			return
+		}
+		if !ok {
+			break
+		}
+		body.Tick(&g.View, keys)
+	}
+	t.Errorf("%s: it is at %v", name, body.Position)
+}
