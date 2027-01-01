@@ -2116,6 +2116,7 @@ def test_lays_stairs_where_it_goes_again(arena, commander, morning, tmp_path):
             def walk(name):
                 done = f"done: go to {name} after "
                 before = bot.count(done)
+                time.sleep(1)  # it still slides from the last walk
                 commander.say(f"go {name}")
                 wait_until(lambda: bot.count(done) > before, 40, lambda: f"{arena.position()}")
                 return int(re.findall(done + r"(\d+) ticks", bot.log)[-1])
@@ -2152,11 +2153,16 @@ def test_lays_stairs_where_it_goes_again(arena, commander, morning, tmp_path):
                 "furnace", "crafting_table", "coal 32")))
             commander.say("live")
             wait_until(lambda: bot.count("a stair at ") >= 5, 150, "it lays stairs")
+            laid = 0
+            while laid < bot.count("a stair at "):  # until it has done what it does on one walk
+                laid = bot.count("a stair at ")
+                time.sleep(4)
             commander.say("stop")
             walk("attic")
             then_down, then_up = walk("cellar"), walk("attic")
             print(f"down {down} ticks, then {then_down}; up {up}, then {then_up}")
-            assert then_down < down and then_up < 0.8 * up
+            # A step up takes about 7 ticks with a jump and 4 over a stair. How many it lays at once differs.
+            assert then_down < down and then_up <= up - 2 * laid
             assert arena.health() == 20 and "I am dead" not in bot.log
             assert bot.count("received location") == bot.teleports, "the server corrected the position"
         finally:
