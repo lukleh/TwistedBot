@@ -309,6 +309,9 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [ ] the time to be home, dusk without the way home, is a deadline that each search and each step gets
 - [x] stairs and tunnels go on over a hole: the bot lays the floor, `whyNotLay` in `tunnel.go`. At most 4 blocks wide, because on
       a bridge nothing is beside it, never over lava or beside water, and only while it lives alone
+- [x] ore in the floor and under its own stairs: the bot digs it from the edge, jumps in for what falls, and puts a block where
+  the ore was (`skills/hole.go`). What one more of the ore is worth is in `worthOf`, in ticks; a planner that weighs gain
+  against time puts its own number there
 - [x] a way that it has walked before, such as its stairs, and that is broken now, it mends when it goes there (`mends` in
       `places.go`), so that it can go there and back from then on
 - [x] light where it digs and goes again: `lightsTheWay` in `lighting.go` puts up a torch when the next one would leave a place
