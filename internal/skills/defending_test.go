@@ -26,6 +26,8 @@ type field struct {
 	wakesUp int
 
 	holdsShield bool
+	drawnFor    int   // ticks since it has drawn its bow, 0 when it is not
+	looses      []int // the arrows of the last ticks: how long the bow was drawn
 }
 
 func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone"), geom.Cell{Y: 1}) }
@@ -33,20 +35,36 @@ func newField(t *testing.T) *field { return fieldAt(t, testworld.New(5, "stone")
 func fieldAt(t *testing.T, world *grid.Grid, cell geom.Cell) *field {
 	f := &field{game: start(t, world, cell)}
 	Safety(f.Bot)
+	f.ID = 1 // an arrow says who has shot it
 	f.Status.GameMode, f.Status.IsKnown, f.Status.Health, f.Status.Food = bot.Survival, true, 20, 20
 	f.Game = protocol.NewGame(func(name string, body []byte) {
 		switch name {
 		case "attack":
 			f.attacks = append(f.attacks, wire.NewReader(body).VarInt())
 		case "use_item":
-			if protocol.Hand(wire.NewReader(body).VarInt()) == protocol.OffHand {
+			held := f.Inventory.Held()
+			switch {
+			case protocol.Hand(wire.NewReader(body).VarInt()) == protocol.OffHand:
+				if f.drawnFor > 0 {
+					t.Error("it raises its shield and its bow is drawn")
+				}
 				f.holdsShield = f.Inventory.Slots[bot.OffhandSlot].Name() == aShield
-			} else {
+			case !held.IsEmpty() && held.Name() == aBow:
+				if f.holdsShield {
+					t.Error("it draws its bow and its shield is up")
+				}
+				f.drawnFor = 1
+			default:
 				f.bites++
 			}
+		case "set_carried_item": // that stops the draw
+			f.drawnFor = 0
 		case "player_action":
 			if wire.NewReader(body).VarInt() == 6 { // it lets go
-				f.holdsShield = false
+				if f.drawnFor > 0 {
+					f.looses = append(f.looses, f.drawnFor-1)
+				}
+				f.holdsShield, f.drawnFor = false, 0
 			} else {
 				f.digs++
 			}
@@ -145,6 +163,48 @@ func TestWhoIsADanger(t *testing.T) {
 	}
 	if found := threats(f.Bot, 0, nil); len(found) > 0 {
 		t.Error(found[0].Name)
+	}
+}
+
+// A spider goes for players where it is dark: in the night, and under the ground at any time. In a night of logs 19 of 45 bites
+// came from one that the bot thought to be harmless. With a light of 12 it does nothing. An enderman stays calm.
+func TestSpiderIsADangerInTheDark(t *testing.T) {
+	light := func(f *field, blocks, sky int) {
+		section := func(light int) map[int]protocol.LightSection {
+			out := make(protocol.LightSection, 2048)
+			for i := range out {
+				out[i] = byte(light | light<<4)
+			}
+			return map[int]protocol.LightSection{1: out}
+		}
+		f.Dimension.HasSky, f.Dimension.MinY = true, 0
+		f.Apply(protocol.LevelChunk{Chunk: f.Grid.Chunk(grid.Column{}), Light: protocol.Light{Sky: section(sky), Block: section(blocks)}})
+	}
+	roof := func(f *field) {
+		testworld.Fill(f.Grid, geom.Cell{X: -9, Y: 4, Z: -9}, geom.Cell{X: 15, Y: 4, Z: 9}, "stone")
+	}
+	night := func(f *field) {
+		f.Apply(protocol.SetTime{Clocks: map[string]protocol.Clock{"overworld": {Ticks: 18000}}})
+	}
+	for name, c := range map[string]struct {
+		change   func(f *field)
+		isDanger bool
+	}{
+		"day":                       {func(*field) {}, false},
+		"night":                     {night, true},
+		"day, under a roof":         {roof, true},
+		"day, a roof since then":    {func(f *field) { light(f, 0, 15); roof(f) }, true},
+		"day, light of the sky":     {func(f *field) { light(f, 0, 12) }, false},
+		"day, in the shade":         {func(f *field) { light(f, 0, 11) }, true},
+		"night, light of the sky":   {func(f *field) { night(f); light(f, 0, 15) }, true},
+		"night, right at the torch": {func(f *field) { night(f); light(f, 13, 15) }, false},
+	} {
+		f := newField(t)
+		f.mob(20, "spider", 4.5, 0.5)
+		f.mob(21, "enderman", 4.5, 3.5)
+		if c.change(f); f.isDangerous("spider") != c.isDanger || f.isDangerous("enderman") {
+			t.Errorf("%s: the spider %v, the enderman %v", name, f.isDangerous("spider"), f.isDangerous("enderman"))
+		}
 	}
 }
 
@@ -380,14 +440,14 @@ func TestWaitsBetweenTwoBlows(t *testing.T) {
 	}
 }
 
-// Alone it waits until the mob comes.
-func TestDoesNotGoToAZombie(t *testing.T) {
+// It does not wait until the mob comes: in a night of logs it stood for 3000 ticks because of that. This one stands still, and
+// it is 2.5 blocks to where the bot can hit it.
+func TestGoesToMeetAZombie(t *testing.T) {
 	f := newField(t)
 	f.has(bot.FirstRowSlot, "iron_sword")
 	f.mob(20, "zombie", 6, 0.5)
-	f.run(40)
-	if len(f.attacks) > 0 || f.Body.Position.Distance(geom.Vec{X: 0.5, Y: 1, Z: 0.5}) > 1 {
-		t.Error(f.attacks, f.Body.Position)
+	if f.run(25); len(f.attacks) == 0 {
+		t.Error("it is still at", f.Body.Position)
 	}
 }
 
@@ -786,6 +846,117 @@ func TestLeavesOneThatItCannotGetTo(t *testing.T) {
 	f.run(60)
 	if len(monstersAtCommander(f.Bot)) > 0 {
 		t.Error("it tries again and again")
+	}
+}
+
+// Two zombies stood 9 blocks from the bot and came no nearer. It was at the end of a tunnel with 20 health and waited for them
+// for three hours. It waited in the same way with a sword, for one behind fences, who could have gone around them. Who does not come is no danger until it does,
+// and who is right beside the bot always is.
+func TestDoesNotWaitForWhoDoesNotCome(t *testing.T) {
+	for _, item := range []string{"oak_log", "iron_sword"} {
+		f := newField(t)
+		f.has(bot.FirstRowSlot, item)
+		if item == "oak_log" {
+			f.boxedIn()
+		} else {
+			testworld.Fill(f.Grid, geom.Cell{X: 2, Y: 1, Z: -3}, geom.Cell{X: 2, Y: 1, Z: 3}, "oak_fence")
+		}
+		e := f.mob(20, "zombie", 6.2, 0.5)
+		for tick := range 120 {
+			f.run(1)
+			f.put(e, geom.Vec{X: 6.2 + 0.03*float64(tick%3), Y: 1, Z: 0.5}) // it is stuck and presses on
+			if isBusy := f.isBusy(); tick < 15 && !isBusy || tick > 60 && isBusy {
+				t.Fatalf("%s: after %d ticks it is in a fight: %v", item, tick, isBusy)
+			}
+		}
+		if f.put(e, geom.Vec{X: 5.4, Y: 1, Z: 0.5}); !f.isBusy() {
+			t.Error(item, "it comes, and the bot does not care")
+		}
+		f.Body.Position = e.Position().Offset(-1.5, 0, 0)
+		for range 60 {
+			if f.run(1); !f.isBusy() && f.Body.Position.Distance(e.Position()) < 2 {
+				t.Fatal(item, "it is right beside the bot, which does not care")
+			}
+		}
+	}
+}
+
+// In a log of a night a creeper was behind the bot for 27 ticks, as near as 0.7 blocks, and the bot ran on without a blow. Its
+// feet go on while it hits. It does not stop for that, and hits a second one too that is not the nearest.
+func TestHitsWhoIsBesideItsWay(t *testing.T) {
+	for _, names := range [][]string{{"creeper"}, {"zombie"}, {"zombie", "creeper"}} {
+		f := newField(t)
+		f.has(bot.FirstRowSlot, "iron_sword")
+		f.Status.Health = 6
+		var mobs []*bot.Entity
+		for i, name := range names {
+			mobs = append(mobs, f.mob(20+i, name, -4.5, 0.5+float64(i)))
+		}
+		f.run(15)
+		for i, e := range mobs {
+			f.put(e, f.Body.Position.Offset(-1.9-0.3*float64(i), 0, 0))
+		}
+		at, last := f.Body.Position, mobs[len(mobs)-1].ID
+		f.run(3)
+		if !slices.Equal(f.attacks, []int{last}) {
+			t.Error(names, "it has hit", f.attacks)
+		}
+		if f.run(7); f.Body.Position.Distance(at) < 1.5 {
+			t.Error(names, "it has only got to", f.Body.Position, "from", at)
+		}
+	}
+}
+
+// An archer on a pillar, without a bow. In a log of a night the bot took one step to it and one back in turns, for a minute, and
+// lost 16 health. It remembers that there is no way, and goes behind the wall.
+func TestTakesCoverFromAnArcherThatItCannotGetTo(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 8, Y: 1}, geom.Cell{X: 8, Y: 3}, "stone")
+	testworld.Fill(f.Grid, geom.Cell{X: -4, Y: 1, Z: -4}, geom.Cell{X: -4, Y: 4, Z: 4}, "stone")
+	e := f.mobAt(20, "skeleton", geom.Vec{X: 8.5, Y: 4, Z: 0.5})
+	turns, goes := 0, 0.0
+	for range 80 {
+		before := f.Body.Position.X
+		f.run(1)
+		if step := f.Body.Position.X - before; step*goes < 0 {
+			turns, goes = turns+1, step
+		} else if step != 0 {
+			goes = step
+		}
+	}
+	if turns > 10 || sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type]) {
+		t.Errorf("it has turned round %d times and is at %v", turns, f.Body.Position)
+	}
+}
+
+// As on the official server: the cover is further away than the 15 blocks from which an archer shoots, and on the way there the
+// bot took it for harmless, stood still in the open and was hit.
+func TestGoesAllTheWayToTheCover(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 9, Y: 1}, geom.Cell{X: 9, Y: 4}, "stone")
+	testworld.Fill(f.Grid, geom.Cell{X: -5, Y: 1, Z: -4}, geom.Cell{X: -5, Y: 4, Z: 4}, "stone")
+	e := f.mobAt(20, "skeleton", geom.Vec{X: 9.5, Y: 5, Z: 0.5})
+	f.run(60)
+	if sees(&f.Grid.View, f.Body.Eyes(), e.Position(), mobKinds[e.Type]) {
+		t.Error("the archer sees it at", f.Body.Position)
+	}
+}
+
+// It jumps down, and there is a way to it.
+func TestGoesToAnArcherThatHasComeDown(t *testing.T) {
+	f := newField(t)
+	f.has(bot.FirstRowSlot, "iron_sword")
+	testworld.Fill(f.Grid, geom.Cell{X: 8, Y: 1}, geom.Cell{X: 8, Y: 3}, "stone")
+	e := f.mobAt(20, "skeleton", geom.Vec{X: 8.5, Y: 4, Z: 0.5})
+	f.run(10)
+	if canWin(f.Bot, threats(f.Bot, 0, nil)) {
+		t.Error("it goes for an archer to whom it has no way")
+	}
+	f.put(e, geom.Vec{X: 5.5, Y: 1, Z: 0.5})
+	if !canWin(f.Bot, threats(f.Bot, 0, nil)) {
+		t.Error("it still thinks that there is no way")
 	}
 }
 

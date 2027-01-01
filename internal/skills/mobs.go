@@ -26,6 +26,9 @@ const (
 	comingCheckTicks = 20  // between two looks whether it has one
 	afraidTicks      = 100 // of who has hit the bot
 	remembersTicks   = 60  // so long the bot knows that a danger is still there, when something hides it
+	goneFromThere    = 2   // blocks: then there may be a way to it
+	stuckTicks       = 40  // who stands for so long does not come. In the logs of a night 313 zombies stood for 10 ticks, and 2 came after 40
+	staysWithin      = 0.5 // blocks: one that is stuck moves a little
 	angryTicks       = 200 // so long a mob goes for the bot that has hit it
 	hitFrom          = 16  // blocks: who has hit the bot is a danger at least from there
 	shotFrom         = 24  // the same for who shoots
@@ -49,7 +52,8 @@ type mobKind struct {
 	speed         float64 // the attribute, with what it adds when it is after somebody
 	fromAfar      float64 // what cannot come nearer than this to the bot is harmless
 	canFight      bool
-	isNeutral     bool // until somebody hits it, or in the light
+	isNeutral     bool // until somebody hits it
+	huntsInDark   bool // and is neutral only where it is light
 	shoots        bool
 	explodes      bool // the bot steps back after each blow
 	passesShield  bool // what it throws is magic
@@ -69,7 +73,8 @@ func (k *mobKind) pace(e *bot.Entity) float64 {
 var (
 	zombieKind = mobKind{damage: 3, health: 20, height: 1.95, width: 0.6, notice: 6, safe: 40, speed: 0.23, fromAfar: 2,
 		canFight: true, followsFar: true} // it follows from 35
-	archerKind = mobKind{damage: 4, health: 20, height: 1.99, width: 0.6, notice: 15, safe: 20, speed: 0.25, fromAfar: 15,
+	// An archer shoots from 15, and the bot has to get further away than that to be safe from one that cannot come.
+	archerKind = mobKind{damage: 4, health: 20, height: 1.99, width: 0.6, notice: 15, safe: 20, speed: 0.25, fromAfar: 17,
 		canFight: true, shoots: true}
 	// strangerKind is for others that have hit the bot, such as a polar bear, or a blaze that shoots.
 	strangerKind = mobKind{damage: 7, health: 30, height: 1.4, width: 1.4, notice: 22, safe: 22, speed: 0.31, fromAfar: 2,
@@ -79,7 +84,7 @@ var (
 		"zombie": zombieKind, "husk": zombieKind, "zombie_villager": zombieKind, "drowned": zombieKind,
 		"skeleton": archerKind, "stray": archerKind, "bogged": archerKind, "pillager": archerKind,
 		"spider": {damage: 2, health: 16, height: 0.9, width: 1.4, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
-			canFight: true, isNeutral: true},
+			canFight: true, isNeutral: true, huntsInDark: true},
 		"cave_spider": {damage: 5, health: 12, height: 0.5, width: 0.7, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
 			canFight: true},
 		"silverfish": {damage: 1, health: 8, height: 0.3, width: 0.4, notice: 6, safe: 12, speed: 0.25, fromAfar: 2,
@@ -129,7 +134,7 @@ type acquaintance struct {
 	isAngryUntil       int // because the bot has hit it
 	harmlessUntil      int // it has no way to the bot
 	checkedUntil       int
-	outOfReachUntil    int // the bot has no way to it
+	outOfReachUntil    int // the bot has no way to it, as long as it stays at outOfReachAt
 	shutOutUntil       int // by the door at shutOutBy, as long as it is closed
 	inVainUntil        int // the bot has hunted it and lost it
 	inVain             int // so many times
@@ -138,11 +143,15 @@ type acquaintance struct {
 	flightsUntil       int
 	at                 geom.Vec
 	shutOutBy          geom.Cell
-	staysWithCommander bool // a creeper, whatever the bot does
-	drawsSince         int  // tick; the bow
-	stillSince         int  // tick
-	seenUntil          int  // as a danger, and a little longer
-	swelling           int  // ticks that a creeper has swollen, as far as the bot has seen it
+	outOfReachAt       geom.Vec
+	staysWithCommander bool     // a creeper, whatever the bot does
+	drawsSince         int      // tick; the bow
+	stillSince         int      // tick
+	goes               geom.Vec // blocks in a tick, as it has gone last
+	stays              geom.Vec // where it was at staysSince, and near which it has been since then
+	staysSince         int      // tick
+	seenUntil          int      // as a danger, and a little longer
+	swelling           int      // ticks that a creeper has swollen, as far as the bot has seen it
 }
 
 // dangers is what the bot remembers of them, by the number of the entity. It ends with the entity.
@@ -154,7 +163,13 @@ type dangers struct {
 	fought   int // times that it has hit somebody and has not run
 	killed   int
 	lastBlow int // tick
+	lastShot int // tick
+	lastAway int // tick; in which it was on its way to get away
 	held     string
+
+	shots       int
+	ownArrows   map[int]int // by the number, the tick in which the bot has shot it
+	spoilsUntil int         // tick; what lies around comes from a fight
 }
 
 func dangersOf(b *bot.Bot) *dangers { return bot.State[dangers](b) }
@@ -180,26 +195,53 @@ func (d *dangers) about(e *bot.Entity) *acquaintance {
 	return &nobody
 }
 
+// putOutOfReach remembers that the bot has found no way to it. Or it would turn round in each tick, to the mob and away from it.
+func (a *acquaintance) putOutOfReach(b *bot.Bot, e *bot.Entity) {
+	a.outOfReachUntil, a.outOfReachAt = b.Ticks+outOfReachTicks, e.Position()
+}
+
+// isOutOfReach is whether the bot has found no way to it, and it has not gone somewhere else since.
+func (a *acquaintance) isOutOfReach(b *bot.Bot, e *bot.Entity) bool {
+	return a.outOfReachUntil > b.Ticks && a.outOfReachAt.Distance(e.Position()) < goneFromThere
+}
+
+// staysFor so many ticks it has been at the same place, as far as the bot has watched it in a fight.
+func (a *acquaintance) staysFor(b *bot.Bot, at geom.Vec) int {
+	if a.staysSince == 0 || a.stays.Distance(at) > staysWithin {
+		return 0
+	}
+	return b.Ticks - a.staysSince
+}
+
 // watchDangers keeps up what the bot remembers.
 func watchDangers(b *bot.Bot) {
 	d := dangersOf(b)
-	bot.On(b, func(bot.NewSurroundings) { d.known, d.arrows = nil, nil })
+	bot.On(b, func(bot.NewSurroundings) { d.known, d.arrows, d.ownArrows = nil, nil, nil })
 	bot.On(b, func(e protocol.RemoveEntities) {
 		for _, id := range e.Entities {
 			delete(d.known, id)
+			delete(d.ownArrows, id)
 		}
 		forgetAtDoors(b, e.Entities)
 		d.arrows = slices.DeleteFunc(d.arrows, func(a arrow) bool { return slices.Contains(e.Entities, a.id) })
 	})
 	bot.On(b, func(e protocol.AddEntity) {
 		delete(d.known, e.Entity)
-		if name := gamedata.Entities[e.Type]; name == "arrow" || name == "spectral_arrow" {
+		switch name := gamedata.Entities[e.Type]; {
+		case name != "arrow" && name != "spectral_arrow":
+		case e.Extra == b.ID: // who has shot it [AbstractArrow.getAddEntityPacket]
+			if d.ownArrows == nil {
+				d.ownArrows = map[int]int{}
+			}
+			d.ownArrows[e.Entity] = b.Ticks
+		default:
 			d.arrows = append(d.arrows, arrow{id: e.Entity, at: e.Position, velocity: e.Velocity})
 		}
 	})
 	bot.On(b, func(e protocol.SetEntityData) {
 		if o := b.Entities.Get(e.Entity); o != nil && isDying(o) && d.about(o).isAngryUntil > b.Ticks {
 			d.killed++
+			d.spoilsUntil = b.Ticks + spoilsTicks
 			d.of(o).isAngryUntil = 0 // more about the same one can come
 		}
 	})
@@ -294,6 +336,9 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, false, "the bot has shut the door on it"
 	}
 	isHarmless := known.harmlessUntil > b.Ticks && !hasHit
+	if distance > kind.fromAfar && !hasHit && min(known.staysFor(b, at), b.Ticks-max(d.lastBlow, d.lastShot, d.lastAway)) > stuckTicks {
+		return f, false, "it stays where it is and does not come"
+	}
 	isThere := func() bool { // or was right now, and has only gone behind something
 		f.isSeen = sees(&b.Grid.View, eyes, at, kind)
 		return f.isSeen || known.seenUntil > b.Ticks
@@ -307,10 +352,14 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 	} else if hasHit {
 		notice = max(notice, hitFrom)
 	}
+	if distance > notice+extra && distance <= shootsFrom+extra && (kind.canFight || kind.explodes) && canShoot(b) {
+		notice = shootsFrom
+	}
 	switch {
 	case distance > notice+extra:
+		known.staysSince = 0 // when the bot comes back, it may come
 		return f, false, "too far"
-	case kind.isNeutral && !isAngry:
+	case isCalm(b, e, kind) && !isAngry:
 		return f, false, "it does nothing as long as nobody hits it"
 	case distance > kind.fromAfar && isHarmless:
 		return f, false, "it has no way to the bot"
@@ -326,6 +375,27 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 		return f, true, "it is near and was in sight a moment ago"
 	}
 	return f, false, "something stands between it and the bot"
+}
+
+// calmLight is with how much light a spider looks for nobody: its brightness is half of the most then, and with 11 it is less.
+// [Spider.SpiderTargetGoal, LevelReader.getLightLevelDependentMagicValue]
+const calmLight = 12
+
+// isCalm is whether it does nothing as long as nobody hits it, where it is now.
+func isCalm(b *bot.Bot, e *bot.Entity, kind *mobKind) bool {
+	return kind.isNeutral && !(kind.huntsInDark && isDarkAt(b, e.Position().Cell()))
+}
+
+// isDarkAt the place, for a mob there. In the night the sky gives 4 at most. The server does not say when a roof has come over it.
+func isDarkAt(b *bot.Bot, cell geom.Cell) bool {
+	blocks, sky, ok := b.SentLight(cell)
+	if !ok {
+		sky = brightest
+	}
+	if isDark(b) || isUnderGround(&b.Grid.View, cell) {
+		sky = 0
+	}
+	return max(blocks, sky) < calmLight
 }
 
 // guardsACub: a grown polar bear goes for a player within 10 blocks when a cub is near it.
