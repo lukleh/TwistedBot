@@ -1,16 +1,15 @@
 package skills
 
 import (
-	"maps"
-	"slices"
-
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
 // Far from a chest with room the bot does not carry everything home: it makes a chest where it is, such as at its mine.
-// Earth and stone alone are not worth one, those it throws away there.
+// Earth and stone are not worth one, also with a few other things: those it throws away there.
+
+const fewThings = 5 // kinds of them that it goes on carrying
 
 // chestWays are what the planner has to know of its chests.
 type chestWays struct {
@@ -42,8 +41,16 @@ func onlyChest(b *bot.Bot, c *landmark) chestWays {
 // isFar is whether no chest with room is near.
 func (w *chestWays) isFar() bool { return !w.hasRoom || w.toRoom > nearHome*ticksWayHome }
 
-func onlyRubble(items map[string]int) bool {
-	return !slices.ContainsFunc(slices.Collect(maps.Keys(items)), isNoRubble)
+// isMostlyRubble is whether there is some, and few other things. When the bag is still too full without the rubble, only
+// those are left, and the bot makes a chest for them.
+func isMostlyRubble(items map[string]int) bool {
+	others := 0
+	for name := range items {
+		if isNoRubble(name) {
+			others++
+		}
+	}
+	return others < len(items) && others <= fewThings
 }
 
 // putAwayHere what the bot does not need, in a new chest.
