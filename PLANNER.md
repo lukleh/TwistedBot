@@ -23,7 +23,8 @@ A goal gets only what the goals before it do not need.
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [ ] shield, bucket, shears, bow and arrows
-- [ ] cooked food, a field with wheat, animals to breed
+- [~] cooked food: cooking is one more way to it, compared by time with hunting
+- [ ] a field with wheat, animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [ ] a chest at home for what it does not carry, a mine to come back to
 - [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there
@@ -44,7 +45,9 @@ A goal gets only what the goals before it do not need.
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
-- [ ] cook meat
+- [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and iron that it needs goes
+      first. Smokers and campfires are not used yet
+- [ ] the bot does not go to new land while meat is in the furnace, so it waits up to 80 s when there is nothing to do near
 - [ ] gather plants, seeds, sugar cane; plant and harvest
 - [ ] shear, milk, breed, fish, trade, open chests that it finds
 
