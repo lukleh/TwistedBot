@@ -861,7 +861,13 @@
  "live: ores: at which height, in caves and by digging": {},
  "live: speed of breaking: tool, effects, slower under water and in the air": {},
  "live: fishing: wait for the bite": {},
- "live: breeding: which food, wait, young ones grow up": {},
+ "live: breeding: which food, wait, young ones grow up": {
+  "tests": [
+   "test_breeds_two",
+   "test_breeds_those_that_can",
+   "test_feeds_a_calf"
+  ]
+ },
  "live: taming: wolf, cat, parrot, horse, and what they do then": {},
  "live: leading and keeping animals: food in hand, lead, fence": {},
  "live: wool, milk, eggs, honey and what else animals give again": {},
@@ -869,7 +875,11 @@
  "live: villagers: jobs, levels, prices, new stock": {},
  "live: villagers: beds, breeding, gossip, danger at night": {},
  "live: zombie villager: cure it": {},
- "live: piglins: barter with gold": {},
+ "live: piglins: barter with gold": {
+  "tests": [
+   "test_barters"
+  ]
+ },
  "live: allay and copper golem: carry items": {},
  "live: golems: build them": {},
  "live: enchanting: bookshelves around the table, lapis": {},
@@ -918,6 +928,65 @@
  "touch: base fire": {
   "tests": [
    "test_steps_out_of_fire"
+  ]
+ },
+ "use entity: armadillo": {
+  "tests": [
+   "test_scute_of_an_armadillo",
+   "test_breeds_two"
+  ]
+ },
+ "use entity: bee": {
+  "tests": [
+   "test_breeds_two"
+  ]
+ },
+ "use entity: cow": {
+  "tests": [
+   "test_milks",
+   "test_breeds_two"
+  ]
+ },
+ "use entity: fish": {
+  "tests": [
+   "test_takes_a_fish_out_of_the_water"
+  ]
+ },
+ "use entity: iron golem": {
+  "tests": [
+   "test_heals_a_golem"
+  ]
+ },
+ "use entity: name tag": {
+  "tests": [
+   "test_names_and_dyes"
+  ]
+ },
+ "use entity: ocelot": {
+  "tests": [
+   "test_breeds_two"
+  ]
+ },
+ "use entity: piglin": {
+  "tests": [
+   "test_barters"
+  ]
+ },
+ "use entity: sheep": {
+  "tests": [
+   "test_shears_a_sheep",
+   "test_names_and_dyes",
+   "test_breeds_two"
+  ]
+ },
+ "use entity: snow golem": {
+  "tests": [
+   "test_shears_others"
+  ]
+ },
+ "use entity: zombie villager": {
+  "tests": [
+   "test_cures_one_behind_a_fence"
   ]
  }
 }

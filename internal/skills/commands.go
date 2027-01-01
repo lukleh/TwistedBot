@@ -14,6 +14,7 @@ import (
 func Basics(b *bot.Bot) {
 	b.Idle = Idle(b)
 	watchClicked(b)
+	watchAnimals(b)
 	give := func(verb, help string, order func() bot.Order) {
 		b.Command(bot.Command{Verb: verb, Help: []string{help}, Do: func([]string) { b.Jobs.Give(order()) }})
 	}

@@ -12,7 +12,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Moving | 6 | 19 | 0 |
 | Fighting | 2 | 28 | 0 |
 | What happens by itself | 3 | 30 | 0 |
-| Living from the world | 1 | 21 | 0 |
+| Living from the world | 3 | 19 | 0 |
 | Redstone and machines | 0 | 7 | 0 |
 | Other dimensions | 0 | 5 | 0 |
 | Breaking blocks, by the tool | 6 | 6 | 1 |
@@ -21,7 +21,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Using an item on a block | 8 | 36 | 2 |
 | Using an item | 1 | 24 | 2 |
 | What else items do, by their data | 4 | 45 | 7 |
-| Using an entity | 0 | 51 | 2 |
+| Using an entity | 11 | 40 | 2 |
 | Living with entities: hit, avoid, follow | 0 | 8 | 0 |
 | Windows | 4 | 22 | 0 |
 | Recipes, by type | 4 | 18 | 0 |
@@ -32,7 +32,7 @@ Done means that a test on the official server shows it. Things that work alike s
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
 | What a client can tell the server | 25 | 25 | 19 |
-| **All** | **98** | **669** | **53** |
+| **All** | **111** | **656** | **53** |
 
 ## Own body and inventory
 
@@ -160,7 +160,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] ores: at which height, in caves and by digging
 - [ ] speed of breaking: tool, effects, slower under water and in the air
 - [ ] fishing: wait for the bite
-- [ ] breeding: which food, wait, young ones grow up
+- [x] breeding: which food, wait, young ones grow up
 - [ ] taming: wolf, cat, parrot, horse, and what they do then
 - [ ] leading and keeping animals: food in hand, lead, fence
 - [ ] wool, milk, eggs, honey and what else animals give again
@@ -168,7 +168,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] villagers: jobs, levels, prices, new stock
 - [ ] villagers: beds, breeding, gossip, danger at night
 - [ ] zombie villager: cure it
-- [ ] piglins: barter with gold
+- [x] piglins: barter with gold
 - [ ] allay and copper golem: carry items
 - [ ] golems: build them
 - [ ] enchanting: bookshelves around the table, lapis
@@ -518,10 +518,10 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] ageable mob: glow_squid, magma_cube, slime, squid
 - [ ] allay
 - [ ] animal: chicken, fox, frog, polar_bear and 2 more
-- [ ] armadillo
+- [x] armadillo
 - [ ] armor stand
 - [ ] axolotl
-- [ ] bee
+- [x] bee
 - [ ] boat: acacia_boat, bamboo_raft, birch_boat, cherry_boat and 7 more
 - [ ] bogged
 - [ ] camel: camel, camel_husk
@@ -530,17 +530,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] chest boat: acacia_chest_boat, bamboo_chest_raft, birch_chest_boat, cherry_chest_boat and 7 more
 - [ ] chested horse: donkey, llama, mule, trader_llama
 - [ ] copper golem
-- [ ] cow
+- [x] cow
 - [ ] creeper
 - [ ] cushion
 - [ ] dolphin
-- [ ] fish: cod, pufferfish, salmon, tropical_fish
+- [x] fish: cod, pufferfish, salmon, tropical_fish
 - [ ] goat
 - [ ] happy ghast
 - [ ] hoglin
 - [ ] horse
 - [ ] interaction (left out: only an operator or creative mode)
-- [ ] iron golem
+- [x] iron golem
 - [ ] item frame: glow_item_frame, item_frame
 - [ ] leash fence knot: leash_knot
 - [ ] minecart
@@ -549,17 +549,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] minecart container: hopper_minecart
 - [ ] minecart furnace: furnace_minecart
 - [ ] mushroom cow: mooshroom
-- [ ] name tag
+- [x] name tag
 - [ ] nautilus: nautilus, zombie_nautilus
-- [ ] ocelot
+- [x] ocelot
 - [ ] panda
 - [ ] parrot
 - [ ] pig
-- [ ] piglin
-- [ ] sheep
+- [x] piglin
+- [x] sheep
 - [ ] skeleton horse
 - [ ] sniffer
-- [ ] snow golem
+- [x] snow golem
 - [ ] strider
 - [ ] sulfur cube
 - [ ] tadpole
@@ -567,7 +567,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] wandering trader
 - [ ] wolf
 - [ ] zombie horse
-- [ ] zombie villager
+- [x] zombie villager
 
 ## Living with entities: hit, avoid, follow
 

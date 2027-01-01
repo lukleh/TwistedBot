@@ -62,7 +62,8 @@ func TestAbilitiesHaveOrders(t *testing.T) {
 			}
 		}
 	}
-	for _, action := range []string{"dig", "kill", "craft", "smelt", "eat", "place", "use on block", "cook on fire"} {
+	for _, action := range []string{"dig", "kill", "craft", "smelt", "eat", "place", "use on block", "cook on fire", "shear",
+		"use on mob", "breed", "tame", "barter"} {
 		if kinds[action] == 0 {
 			t.Errorf("there is no way with %s that the bot can do", action)
 		}
@@ -82,6 +83,9 @@ func TestWhatTheBotCanDo(t *testing.T) {
 		"item:chest": true, "item:torch": true, "item:cobbled_deepslate": true, "item:beef": true, "item:leather": true,
 		"item:cooked_beef": true, "item:glass": true, "item:gold_ingot": true, "item:obsidian": false, "item:water_bucket": true,
 		"item:lava_bucket": true, "item:bone_meal": true, "item:white_dye": true, "item:campfire": true, "item:sweet_berries": true, "item:bread": false,
+		"item:milk_bucket": true, "item:mushroom_stew": true, "item:cod_bucket": true, "item:armadillo_scute": true,
+		"mob:sheep{color=red}": true, "mob:parrot{tame}": true, "mob:cat{tame}": false, "mob:wolf{tame}": false, // it goes to no village, and has no bones
+		"mob:axolotl": true, "mob:mule": false, "mob:villager{baby}": false, "item:ender_pearl": false,
 		"item:string": false, "item:blaze_rod": false, "item:elytra": false, "item:diamond_ore": false,
 	} {
 		if got := can(wishFor(t, name, 1)[0].Of[0]); got != want {
