@@ -221,6 +221,7 @@ func collect(j *bot.Job, w wanted, count int, from source) {
 			takeAlong(j, w, from)
 			return
 		}
+		mayLeave(j)
 		gained += max(0, held-before)
 		if !w.hasRoom(b) {
 			routine.Fail(routine.Refused, "I have %d and no room for more %s", held, w.name)

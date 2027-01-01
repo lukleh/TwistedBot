@@ -32,6 +32,8 @@ type living struct {
 	planner  *plan.Planner[facts]
 	refused  map[string]refusedStep // by the key of the step
 	searches map[string]*search     // for what was not here
+	step     *underway              // nil between two of them
+	driven   map[string]drivenFrom  // by the key of the step
 }
 
 // search for a place where the step can be done.
@@ -52,6 +54,7 @@ func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
 		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]*search{}
+		l.driven = map[string]drivenFrom{}
 	}
 	return l
 }
@@ -182,8 +185,11 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 
 // liveOn does one step. False when there is none now.
 func liveOn(j *bot.Job) bool {
-	b, l := j.Bot, livingOf(j.Bot)
+	b, l, interruptions := j.Bot, livingOf(j.Bot), j.Interruptions
 	made := makePlan(j, nil, factsOf(b))
+	if j.Interruptions > interruptions { // it was made for how things were before
+		return true
+	}
 	step, ok := made.Next()
 	if !ok {
 		return false
@@ -197,8 +203,20 @@ func liveOn(j *bot.Job) bool {
 	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
 		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
 	}
-	ticks := j.Ticks
-	failed := routine.Try(func() { doStep(j, step) })
+	ticks, fought, before, failed := j.Ticks, dangersOf(b).fought, l.step, (*routine.Failed)(nil)
+	why, hasLeft := routine.Leaving(func() {
+		l.step = &underway{interruptions: interruptions}
+		defer func() { l.step = before }() // a step of the night is done within one of the day
+		failed = routine.Try(func() { doStep(j, step) })
+	})
+	if hasLeft {
+		livingLog.Msg("left: %v, after %d ticks: %s", step, j.Ticks-ticks, why)
+		// Who has won is not driven off.
+		if j.Interruptions-interruptions <= dangersOf(b).fought-fought || !l.countDrivenOff(b, step.Key) {
+			return true
+		}
+		failed = &routine.Failed{Reason: routine.Danger, Detail: "a danger has driven me off it again and again"}
+	}
 	l.hasLooked(b, step.LooksFor, failed == nil)
 	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
@@ -213,6 +231,7 @@ func liveOn(j *bot.Job) bool {
 	}
 	delete(l.searches, step.Key)
 	delete(l.refused, step.Key)
+	delete(l.driven, step.Key)
 	livingLog.Msg("done: %v, after %d ticks", step, j.Ticks-ticks)
 	return true
 }

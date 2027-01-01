@@ -78,6 +78,7 @@ type drivenOff struct {
 func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
+	mayLeave(j)
 	t.looked, t.worked = nil, 0
 	if !slices.Equal(t.Goals, t.driven.goals) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
@@ -111,6 +112,7 @@ func (t *Trip) Go(j *bot.Job) {
 		t.avoid = nil
 		j.Tick()
 		j.LookAfterItself() // the danger can have hurt it, and the way can be long
+		mayLeave(j)
 	}
 }
 
@@ -399,6 +401,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 	}
 	opened := map[geom.Cell]bool{}
 	for i := 0; i < len(way); {
+		if len(opened) == 0 {
+			mayLeave(j)
+		}
 		if len(t.avoid) == 0 {
 			if next := t.walkStraight(j, way, i); next > i {
 				i = next
@@ -520,6 +525,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 		if here := standsOn(b); here.found {
 			j.Walked()[here.cell] = true
 		}
+		mayLeave(j)
 	}
 }
 

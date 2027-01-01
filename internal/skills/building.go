@@ -130,6 +130,7 @@ func (h *building) isOver(b *bot.Bot) bool {
 // build until all of it is there. When the bot does not have enough it does not begin.
 func (h *building) build(j *bot.Job, rules buildingRules) {
 	defer j.Doing("build my %s at %v", h.plan.name, h.plan.inside[0])()
+	defer unfinished(j.Bot)()
 	b, plan := j.Bot, *h.plan
 	has := func(p part) bool { return itemFor(b, p.of) != "" }
 	plan.parts = slices.DeleteFunc(slices.Clone(plan.parts), func(p part) bool { return p.isExtra && !has(p) })

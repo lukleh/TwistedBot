@@ -62,6 +62,7 @@ func explore(j *bot.Job) {
 	known.goUp(j)
 	for range mostLegs {
 		lands(j)
+		mayLeave(j)
 		getFree(j)
 		start := lands(j)
 		q := newLeg(b, start, known.places[dimension], known.seen[dimension])
