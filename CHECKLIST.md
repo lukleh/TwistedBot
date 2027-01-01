@@ -31,8 +31,8 @@ Done means that a test on the official server shows it. Things that work alike s
 | Effects | 0 | 39 | 2 |
 | Kinds of damage | 4 | 45 | 2 |
 | Enchantments | 0 | 43 | 0 |
-| What a client can tell the server | 13 | 37 | 19 |
-| **All** | **69** | **698** | **53** |
+| What a client can tell the server | 25 | 25 | 19 |
+| **All** | **81** | **686** | **53** |
 
 ## Own body and inventory
 
@@ -859,7 +859,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [x] accept teleportation
 - [x] attack *first*
 - [ ] block entity tag query (left out: only an operator or creative mode)
-- [ ] bundle item selected
+- [x] bundle item selected
 - [ ] change difficulty (left out: only an operator or creative mode)
 - [ ] change game mode (left out: only an operator or creative mode)
 - [x] chat
@@ -873,17 +873,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] client tick end
 - [ ] command suggestion
 - [ ] configuration acknowledged
-- [ ] container button click
+- [x] container button click
 - [x] container click
 - [x] container close *first*
-- [ ] container slot state changed
+- [x] container slot state changed
 - [ ] cookie response
 - [ ] custom click action
 - [ ] custom payload
 - [ ] debug subscription request (left out: only an operator or creative mode)
-- [ ] edit book
+- [x] edit book
 - [ ] entity tag query (left out: only an operator or creative mode)
-- [ ] interact
+- [x] interact
 - [ ] jigsaw generate (left out: only an operator or creative mode)
 - [ ] keep alive
 - [ ] lock difficulty (left out: only an operator or creative mode)
@@ -891,8 +891,8 @@ Done means that a test on the official server shows it. Things that work alike s
 - [x] move player pos rot
 - [ ] move player rot
 - [ ] move player status only
-- [ ] move vehicle
-- [ ] paddle boat
+- [x] move vehicle
+- [x] paddle boat
 - [ ] pick item from block
 - [ ] pick item from entity
 - [ ] ping request
@@ -900,17 +900,17 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] player abilities
 - [x] player action
 - [x] player command *first*
-- [ ] player input *first*
+- [x] player input *first*
 - [ ] player loaded
 - [ ] pong
 - [ ] punch
 - [ ] recipe book change settings
 - [ ] recipe book seen recipe
-- [ ] rename item
+- [x] rename item
 - [ ] resource pack
 - [ ] seen advancements
-- [ ] select trade
-- [ ] set beacon
+- [x] select trade
+- [x] set beacon
 - [x] set carried item
 - [ ] set command block (left out: only an operator or creative mode)
 - [ ] set command minecart (left out: only an operator or creative mode)
@@ -919,7 +919,7 @@ Done means that a test on the official server shows it. Things that work alike s
 - [ ] set jigsaw block (left out: only an operator or creative mode)
 - [ ] set structure block (left out: only an operator or creative mode)
 - [ ] set test block (left out: only an operator or creative mode)
-- [ ] sign update
+- [x] sign update
 - [ ] spectator action (left out: only an operator or creative mode)
 - [ ] teleport to entity (left out: only an operator or creative mode)
 - [ ] test instance block action (left out: only an operator or creative mode)

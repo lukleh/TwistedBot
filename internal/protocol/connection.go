@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -222,43 +223,63 @@ func (c *connection) readAll() error {
 	return net.ErrClosed
 }
 
-// receive returns an error when the connection has to end.
+// receive returns an error when the connection has to end. In the game no packet does that, whatever is in it, unless it
+// says that the game is over.
 func (c *connection) receive(id int, body []byte) error {
 	name, ok := gamedata.PacketNames[c.state]["clientbound"][int32(id)]
 	if !ok {
-		return bad(fmt.Sprintf("unknown packet %d in %s", id, c.state))
+		return c.wrong(fmt.Sprintf("%s packet %d", c.state, id), errors.New("nobody knows it"))
 	}
 	c.log.Debug("received", "packet", name, "bytes", len(body))
 	r := &reader{Reader: wire.NewReader(body), registries: c.registries, minY: c.minY}
-	if act := c.control(name, r); act != nil {
-		if err := r.End(); err != nil {
-			return c.wrong(name, name, err)
+	var act func() error
+	var event Event
+	err := understood(r, func() {
+		if act = c.control(name, r); act != nil {
+			return
 		}
+		if read := clientbound[name]; c.state == "play" && read != nil {
+			event = read(r)
+		} else {
+			r.Rest()
+		}
+	})
+	switch {
+	case err != nil:
+		return c.wrong(name, err)
+	case act != nil:
 		return act()
-	}
-	read := clientbound[name]
-	if c.state != "play" || read == nil {
-		return nil
-	}
-	event := read(r)
-	if err := r.End(); err != nil {
-		return c.wrong(name, name, err)
-	}
-	if event == nil {
+	case event == nil:
 		return nil
 	}
 	c.notice(event)
 	return c.client.emit(event)
 }
 
-// wrong packet. In the game the bot does not know what it has missed, so it connects again, but only once for the same
-// thing: otherwise it would go on forever.
-func (c *connection) wrong(what, packet string, err error) error {
-	c.log.Error("cannot process", "packet", packet, "error", err)
-	if c.state == "play" && !c.client.isNewlyBroken(what) {
-		return nil
+// understood reads the whole packet. A bug in the reading is the same as a wrong packet.
+func understood(r *reader, read func()) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("bug: %v\n%s", p, debug.Stack())
+		}
+	}()
+	read()
+	return r.End()
+}
+
+// wrong packet. In the game it is only skipped: the bot plays on without what was in it. Before the game the server waits
+// for answers and the bot needs all that it says, so there the connection has to end.
+func (c *connection) wrong(packet string, err error) error {
+	if c.state != "play" {
+		c.log.Error("cannot process", "packet", packet, "error", err)
+		return fmt.Errorf("cannot process %s: %w", packet, err)
 	}
-	return fmt.Errorf("cannot process %s: %w", packet, err)
+	if c.client.isNewlyBroken(packet) {
+		c.log.Error("cannot process, skipped", "packet", packet, "error", err)
+	} else {
+		c.log.Debug("cannot process, skipped", "packet", packet, "error", err)
+	}
+	return nil
 }
 
 // failed is from the tick.

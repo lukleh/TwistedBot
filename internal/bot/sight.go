@@ -102,6 +102,7 @@ func (b *Bot) unloadChunk(column grid.Column) {
 // blocksChanged: the bot notices at once what it sees, also what was behind. The rest it notices when it looks there.
 func (b *Bot) blocksChanged(changes []protocol.BlockChange) {
 	for _, change := range changes {
+		b.forgetData(change)
 		b.sent.Change(change.Cell, change.State)
 	}
 	if b.Grid != b.known {
@@ -147,6 +148,9 @@ func (b *Bot) watchItsStep() {
 func (b *Bot) learn(cell geom.Cell) {
 	if state := b.sent.At(cell); state.ID >= 0 {
 		b.known.Change(cell, state.ID)
+		if facts := b.facts(cell); facts != nil {
+			facts.learn(cell)
+		}
 	}
 }
 
@@ -166,6 +170,9 @@ func (b *Bot) lookAround() {
 		}
 	}
 	b.watchItsStep()
+	if b.Ticks%ticksOfChange == 0 {
+		b.noticeData()
+	}
 	if b.news != nil {
 		select {
 		case cells := <-b.news:

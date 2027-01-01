@@ -60,15 +60,11 @@ func (b *Bot) Tick() {
 		b.keys, b.moves = physics.Keys{}, false
 		b.Jobs.step()
 		b.debugging.ends("job")
-		if !b.moves {
-			b.keys = b.Body.Hold(b.world())
+		if b.Vehicle != nil {
+			b.ride()
+		} else {
+			b.walk()
 		}
-		if b.keys.Sprint && !b.Body.CanSprint(b.world(), b.keys, b.Status.Food) {
-			b.keys.Sprint = false
-		}
-		b.tellKeys()
-		b.Body.Tick(b.world(), b.keys)
-		b.Game.Move(b.Body.Position, b.Body.Yaw, b.Body.Pitch, b.Body.OnGround, b.Body.HitsWall)
 		b.debugging.ends("body")
 	} else if b.IsDead && b.respawnAt == b.Ticks {
 		b.Game.Respawn()
@@ -76,6 +72,19 @@ func (b *Bot) Tick() {
 	b.Chat.tick()
 	b.Game.TickEnd()
 	b.Ticks++
+}
+
+// walk, or whatever the pressed keys do with the body.
+func (b *Bot) walk() {
+	if !b.moves {
+		b.keys = b.Body.Hold(b.world())
+	}
+	if b.keys.Sprint && !b.Body.CanSprint(b.world(), b.keys, b.Status.Food) {
+		b.keys.Sprint = false
+	}
+	b.tellKeys()
+	b.Body.Tick(b.world(), b.keys)
+	b.Game.Move(b.Body.Position, b.Body.Yaw, b.Body.Pitch, b.Body.OnGround, b.Body.HitsWall)
 }
 
 // SprintEnds is what a blow of full strength does to who sprints: the server ends the sprint and brakes the bot.
