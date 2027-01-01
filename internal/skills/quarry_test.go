@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -119,11 +120,20 @@ func (q *quarry) place(r *wire.Reader) {
 	beside, face := r.Position(), protocol.Face(r.VarInt())
 	r.Bytes(3*4 + 2) // the point, inside, at the border
 	q.Acknowledged = r.VarInt()
+	if q.Grid.At(beside).Property("open") != "" {
+		q.click(beside)
+		return
+	}
 	stack, cell := &q.Inventory.Slots[bot.FirstRowSlot+q.Inventory.ActiveSlot], beside.Add(normals[face])
 	if stack.IsEmpty() || !blockNames[stack.Name()] || len(q.Grid.At(cell).Collision) > 0 || q.Body.Box().Collides(geom.CellBox(cell)) {
 		return
 	}
-	testworld.Put(q.Grid, cell, stack.Name())
+	block := stack.Name()
+	if block == stairBlock { // it goes up to where who places it looks, by StairBlock of the official game
+		sides := []string{"south", "west", "north", "east"}
+		block += "[facing=" + sides[int(math.Floor(q.Body.Yaw/90+0.5))&3] + ",half=bottom]"
+	}
+	testworld.Put(q.Grid, cell, block)
 	if stack.Count--; stack.Count == 0 {
 		*stack = protocol.Stack{}
 	}

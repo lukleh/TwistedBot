@@ -64,6 +64,7 @@ type Hands struct {
 	MayPut func(view *grid.View, cell geom.Cell) bool
 	PutFor float64 // ticks for one, with those to get it again
 	Blocks int     // that it has
+	Walks  float64 // over the way that are to come, among which the work is shared out. 0 is for this one only
 
 	Breath *Breath // nil when it does not need any
 }
@@ -512,7 +513,7 @@ func (w *worker) begin() {
 
 // takes so many ticks there. Not ok when the breath does not last.
 func (w *worker) takes(ticks float64) (ok bool) {
-	w.price += ticks / TicksPerBlock
+	w.price += ticks / TicksPerBlock / max(1, w.changing.hands.Walks)
 	w.used.air, ok = w.changing.breathe(&w.here.place, w.used.air, ticks)
 	return ok
 }
