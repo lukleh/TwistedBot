@@ -45,8 +45,11 @@ A goal gets only what the goals before it do not need.
 - [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [ ] mine down to where ores are, instead of only those in sight
 - [ ] other ores, sand, clay, gravel for flint
-- [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and iron that it needs goes
-      first. Smokers and campfires are not used yet
+- [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and a part at a time, so that
+      it can eat and get well meanwhile. Iron gets another furnace then, when the bot has the stone. Smokers and
+      campfires are not used yet
+- [ ] fetch food that it has left in a furnace more than 64 blocks away when it is hungry and sees no animals
+- [ ] with an empty stomach hunt the animal in sight, and not wait for the meat in the furnace
 - [ ] the bot does not go to new land while meat is in the furnace, so it waits up to 80 s when there is nothing to do near
 - [ ] gather plants, seeds, sugar cane; plant and harvest
 - [ ] shear, milk, breed, fish, trade, open chests that it finds

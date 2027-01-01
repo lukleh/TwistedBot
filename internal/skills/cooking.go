@@ -37,53 +37,46 @@ var dishes = sync.OnceValue(func() (all []dish) {
 	return all
 })
 
-// moreFood are the ways to it: to hunt, to get what is in a furnace, or to cook what the bot carries.
+// moreFood are the ways to it: to hunt, to get what is in a furnace near by, or to cook what the bot carries.
 func (f facts) moreFood(hunt plan.Step) []plan.Way {
-	ways, isCooking := []plan.Way{{hunt}}, false
+	ways := []plan.Way{{hunt}}
 	for _, a := range f.underWay {
+		if a.way > nearHome*ticksForBlock { // what it has left far away stays there
+			continue
+		}
 		// Only the food, or iron would wait for this furnace when the bot has the stone for another one.
 		a.gives = slices.DeleteFunc(slices.Clone(a.gives), func(g plan.Amount) bool {
 			return know.FactsOf(named("item:"+g.Item)).Food == 0
 		})
 		if len(a.gives) > 0 {
 			ways = append(ways, plan.Way{a.step(f)})
-			isCooking = isCooking || a.way <= nearHome*ticksForBlock // what it has left far away may stay there
 		}
 	}
-	if isCooking {
+	if len(ways) > 1 {
 		return ways
 	}
 	return append(ways, f.cooking()...)
 }
 
 // cooking in the furnace that it has with it, or at home when it is there. It makes none for that and does not go for it.
-// Iron that it needs goes first. What the bot keeps raw is enough until the rest is done.
+// What the bot keeps is as much as it always wants to have: with less it could not get well when something hits it meanwhile.
+// So it cooks a part first, and the rest when it has that.
 func (f facts) cooking() (ways []plan.Way) {
-	switch {
-	case f.isAtHome && (f.isBurning || !f.isInHome && f.toHome > nearFurnace*ticksWayHome),
-		!f.isAtHome && f.has["furnace"] == 0,
-		f.carries(smelted()["iron_ingot"]) > 0 && f.needsIron():
+	if f.isAtHome && (f.isBurning || !f.isInHome && f.toHome > nearFurnace*ticksWayHome) || !f.isAtHome && f.has["furnace"] == 0 {
 		return nil
 	}
 	for _, d := range dishes() {
-		count := min(f.has[d.raw], mostAtOnce, (f.stomach+f.food-scarceFood)/d.fills)
+		count := min(f.has[d.raw], mostAtOnce, (f.stomach+f.food-enoughFood)/d.fills)
 		if count*d.more < worthCooking {
 			continue
 		}
 		for _, way := range smeltingWays(f, d.cooked, count) {
-			last := len(way) - 1
-			later := way[last].(plan.Step)
+			load, later := way[len(way)-2].(plan.Step), way[len(way)-1].(plan.Step)
+			load.Adds = false                                      // two goals want it, and together they would take all
 			later.Ticks = ticksAtFurnace + later.Wait/waitingCosts // it does something else meanwhile
-			way[last] = later
+			way[len(way)-2], way[len(way)-1] = load, later
 			ways = append(ways, way)
 		}
 	}
 	return ways
-}
-
-// needsIron is whether a tool or a piece of armor is missing that it makes of iron.
-func (f facts) needsIron() bool {
-	return slices.ContainsFunc(append([]string{"pickaxe", "sword", "axe"}, armors...), func(kind string) bool {
-		return f.carries(toolOf(kind, ironOrBetter).Items) == 0
-	})
 }

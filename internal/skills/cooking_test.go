@@ -26,23 +26,50 @@ func TestCooksWhatFillsMore(t *testing.T) {
 		count int
 		next  string
 	}{
-		{"beef", 5, "smelt at my furnace cooked_beef 5"}, {"mutton", 5, "smelt at my furnace cooked_mutton 5"},
-		{"chicken", 5, "smelt at my furnace cooked_chicken 5"}, {"potato", 7, "smelt at my furnace baked_potato 7"},
+		{"beef", 9, "smelt at my furnace cooked_beef 7"}, {"mutton", 9, "smelt at my furnace cooked_mutton 7"},
+		{"chicken", 9, "smelt at my furnace cooked_chicken 7"}, {"potato", 9, "smelt at my furnace baked_potato 5"},
 		{"cod", 11, "smelt at my furnace cooked_cod 8"}, // for one coal
 		{"beef", 1, "get more meat 3"},                  // not for one piece
 		{"bread", 4, "get more meat 3"}, {"cooked_beef", 2, "get more meat 3"},
 	} {
 		l := canCook(t, itemCounts{c.raw: c.count})
-		l.wants(nextOf(l.plan("food")), c.next)
+		l.wants(nextOf(l.plan("stock")), c.next)
 	}
 }
 
-func TestKeepsEnoughRawWhileItCooks(t *testing.T) {
-	l := canCook(t, itemCounts{"beef": 5})
-	l.stomach = 12
-	l.wants(nextOf(l.plan("food")), "smelt at my furnace cooked_beef 3")
-	l.stomach = 8 // that is all to eat
-	l.wants(nextOf(l.plan("food")), "get more meat 3")
+// A zombie takes up to 4.5 health with each hit, and for each point of health the body needs 1.5 of food. So what it can
+// eat has to fill 6 more than the 18 from which it heals.
+func TestKeepsEnoughToGetWellWhileItCooks(t *testing.T) {
+	for _, c := range []struct {
+		stomach, beef, cooked int
+		next                  string
+	}{
+		{20, 5, 0, "smelt at my furnace cooked_beef 3"},
+		{18, 5, 0, "smelt at my furnace cooked_beef 3"},
+		{18, 4, 0, "smelt at my furnace cooked_beef 2"},
+		{18, 3, 0, "get more meat 6"},
+		{12, 5, 0, "get more meat 6"},
+		{18, 2, 1, "smelt at my furnace cooked_beef 2"}, // now it has that to eat
+	} {
+		l := canCook(t, itemCounts{"beef": c.beef, "cooked_beef": c.cooked})
+		l.stomach = c.stomach
+		l.wants(nextOf(l.plan("food", "stock")), c.next)
+	}
+}
+
+// It is hurt and has nothing to eat, and did not get the animals here. What is in the furnace beside it is food too.
+func TestHurtItTakesWhatIsInTheFurnace(t *testing.T) {
+	for _, wait := range []int{0, 800} {
+		l := canCook(t, nil)
+		l.isWeak, l.stomach = true, 12
+		l.cooks(wait)
+		l.refused["get more meat"] = true
+		question := plan.Question{Together: len(basicGoals), Stays: wait > 0, Goals: []string{"hunger"}}
+		l.wants(nextOf(l.ask(question)), "fetch cooked_beef at <9 64 0>")
+		l.underWay = nil
+		question.Stays = false
+		l.wants(nextOf(l.ask(question)), "explore")
+	}
 }
 
 func TestHuntsWhenItCannotCook(t *testing.T) {
@@ -64,7 +91,7 @@ func TestHuntsWhenItCannotCook(t *testing.T) {
 	}
 	l := canCook(t, itemCounts{"beef": 5, "furnace": 0})
 	l.livesAt(10 * ticksWayHome)
-	l.wants(nextOf(l.plan("food")), "smelt at my furnace cooked_beef 5")
+	l.wants(nextOf(l.plan("food")), "smelt at my furnace cooked_beef 3")
 }
 
 // No animals in sight and nothing to burn: it always has something to do, and cooks in the end.
@@ -84,16 +111,54 @@ func TestGetsFuelWhenThereAreNoAnimals(t *testing.T) {
 	t.Errorf("it never cooks: %q", l.done)
 }
 
-func TestIronGoesToTheFurnaceFirst(t *testing.T) {
-	l := canCook(t, itemCounts{"beef": 15, "raw_iron": 3})
-	got := textsOf(l.plan("food", "stock", "iron pickaxe"))
-	if slices.Contains(got, "smelt at my furnace cooked_beef 8") || !slices.Contains(got, "smelt at my furnace iron_ingot 3") {
-		t.Errorf("%q", got)
+// Cooking takes the furnace for a while, and hunting takes the bot itself. So iron is in a furnace sooner with it.
+func TestIronDoesNotWaitLongerForMeat(t *testing.T) {
+	for _, c := range []struct{ beef, iron int }{{5, 3}, {8, 3}, {15, 3}, {5, 1}} {
+		ticksToIron := func(cooks bool) int {
+			l := canCook(t, itemCounts{"beef": c.beef, "raw_iron": c.iron})
+			l.refused["smelt at my furnace cooked_beef"] = !cooks
+			ticks := 0
+			for range 40 {
+				step := mustNext(l.ask(plan.Question{Together: len(basicGoals), Stays: len(l.underWay) > 0}))
+				ticks += step.Ticks
+				for i := range l.underWay {
+					l.underWay[i].wait = max(0, l.underWay[i].wait-step.Ticks)
+				}
+				switch {
+				case step.Key == "smelt at my furnace iron_ingot":
+					return ticks
+				case step.Key == "smelt at my furnace cooked_beef": // the furnace is in use meanwhile
+					l.has["beef"] -= step.Count
+					l.has["furnace"]--
+					l.has["coal"]--
+					l.cooks(step.Count * smeltingTicks)
+					l.underWay[0].gives[0].Count = step.Count
+				case strings.HasPrefix(step.Key, "fetch"):
+					ticks += l.underWay[0].wait
+					for _, g := range l.underWay[0].gives {
+						l.has[g.Item] += g.Count
+					}
+					l.underWay = nil
+				default:
+					l.do(step)
+				}
+			}
+			t.Fatalf("%v: no iron, it did %q", c, l.done)
+			return 0
+		}
+		with, without := ticksToIron(true), ticksToIron(false)
+		t.Logf("%v: %d ticks, %d without cooking", c, with, without)
+		if with >= without {
+			t.Errorf("%v: %d ticks, and %d without cooking", c, with, without)
+		}
 	}
-	for _, kind := range append([]string{"pickaxe", "sword", "axe"}, armors...) {
-		l.has["iron_"+kind] = 1
-	}
-	l.wants(nextOf(l.plan("food", "stock")), "smelt at my furnace cooked_beef 8") // nobody needs it now
+}
+
+// One piece of raw iron that is left over is no reason to eat all meat raw.
+func TestCooksWithIronLeftOver(t *testing.T) {
+	l := canCook(t, itemCounts{"beef": 8, "raw_iron": 1})
+	l.refused["get more raw_iron"] = true
+	l.wants(nextOf(l.plan("food", "stock", "boots")), "smelt at my furnace cooked_beef 6")
 }
 
 // The iron came when the furnace was full of meat. It has stone for another furnace, and does not wait.
@@ -124,11 +189,21 @@ func TestWorksWhileItsMeatCooks(t *testing.T) {
 	l.wants(nextOf(l.nextGoals()), "fetch cooked_beef at <9 64 0>")
 }
 
-// It had to run from its furnace, and is far away now. It does not go back for that, and cooks again.
-func TestCooksAgainFarFromTheMeatThatItHasLeft(t *testing.T) {
+// It had to run from its furnace, and is far away now. It does not go back for that, also when it sees no animals, and cooks
+// again.
+func TestLeavesTheMeatThatIsFarAway(t *testing.T) {
 	l := canCook(t, itemCounts{"beef": 5})
 	l.cooks(1500)
 	l.wants(nextOf(l.plan("food")), "fetch cooked_beef at <9 64 0>") // nothing else to do, so it waits for that
 	l.underWay[0].way = 3000
-	l.wants(nextOf(l.plan("food")), "smelt at my furnace cooked_beef 5")
+	l.wants(nextOf(l.plan("food")), "smelt at my furnace cooked_beef 3")
+	for _, wait := range []int{0, 1500} {
+		l = canCook(t, nil)
+		l.seesMeat = false
+		l.cooks(wait)
+		l.underWay[0].way = 3000
+		if got := nextOf(l.ask(plan.Question{Together: len(basicGoals)})); got == "" || strings.HasPrefix(got, "fetch") {
+			t.Errorf("%q", got)
+		}
+	}
 }

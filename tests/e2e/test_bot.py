@@ -2582,11 +2582,12 @@ def test_heals_fast_with_steaks(bot, arena, commander, morning):
 
 @pytest.mark.alone
 def test_cooks_its_meat_beside_other_work(arena, commander, morning):
-    """It has raw meat, coal and a furnace. The server cooks a piece in 10 seconds, and the bot works meanwhile."""
+    """It has raw meat, coal and a furnace. The server cooks a piece in 10 seconds, and the bot works meanwhile.
+    Five of seven, as it keeps two to eat meanwhile."""
     bot = join(arena, options=())
     try:
         arena(*(f"give {BOT} {item}" for item in (
-            "white_bed", "beef 5", "oak_planks 10", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "white_bed", "beef 7", "oak_planks 10", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 16", "furnace", "crafting_table", "coal 3")))
         grow(arena, (8, 6), (-7, 7), (2, 13))
         bot.wait_for("is under way for", 90)
@@ -2595,8 +2596,36 @@ def test_cooks_its_meat_beside_other_work(arena, commander, morning):
         meanwhile = bot.log.partition("is under way for")[2].partition("next: fetch cooked_beef")[0]
         assert re.search(r"done: (?!smelt)", meanwhile), "it has done something else before it goes there"
         wait_until(lambda: held(arena, "furnace") == 1, 20, "and its furnace")
-        assert held(arena, "beef") == 0
+        assert held(arena, "beef") <= 2
     finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_gets_well_while_its_meat_cooks(arena, commander, morning):
+    """It is hit when its meat is in the furnace. With 18 food the server heals, and each point of health costs 1.5 food: so
+    after a few it needs something to eat, and does not get well before that."""
+    bot = join(arena, options=())
+    arena("gamerule natural_health_regeneration true", "difficulty easy")
+    try:
+        arena(f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) <= 18, 40, "it is a little hungry")
+        arena(f"effect clear {BOT} hunger", *(f"give {BOT} {item}" for item in (
+            "white_bed", "oak_planks 10", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe", "torch 16",
+            "crafting_table", "coal 3", "furnace", "beef 5")))
+        bot.wait_for("is under way for", 60)
+        raw = held(arena, "beef")
+        arena(f"damage {BOT} 13 minecraft:generic")
+        start = time.monotonic()
+        wait_until(lambda: arena.health() >= 12, 90, "it gets well")
+        half = time.monotonic() - start
+        wait_until(lambda: arena.health() >= 16, 90, "it is well")
+        print("TOOK", round(half, 1), round(time.monotonic() - start, 1), "RAW", raw, "FOOD", food_of(arena))
+        assert raw >= 2, "it keeps something to eat"
+        assert half < 40, "it does not wait for its meat"
+    finally:
+        arena("difficulty peaceful")
         print(bot.log)
         bot.stop()
 

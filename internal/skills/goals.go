@@ -175,7 +175,7 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.isWeak && f.refused[step.Key] { // those here it does not get, so it looks for others
 			look := exploringStep()
 			look.LooksFor = []string{step.Key}
-			return []plan.Way{{look}}
+			step = look
 		}
 		return f.moreFood(step)
 	})
