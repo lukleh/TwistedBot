@@ -233,7 +233,8 @@ func (t *Trip) once(j *bot.Job) {
 
 // wayToLook leads to where the bot can see something new on the way to its goals, as a player goes to a corner or to a
 // door and looks behind it. Nil when there is nothing like that, then there is no way for certain. The cost is that to go
-// there and on to the goal, if nothing is in the way, and without a place to look from the most that it would walk.
+// there and on to the goal, if nothing is in the way, and without a place to look from the most that it would walk. It does not
+// count where the bot has died: or it would not look for the way out of there.
 func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost float64) {
 	distance := distanceToNearest(from, t.Goals)
 	if len(t.looked) >= mostLookouts || !t.isGoalLoaded(j.Bot) { // farther away it takes waypoints
@@ -246,7 +247,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	t.price = query.Price
-	goals, detour := t.Goals, t.detour
+	goals, detour, perils := t.Goals, t.detour, perilsOf(j.Bot, view)
 	cost = mostExtra + extraPerBlock*distance
 	query.For = "to look for a way to " + oneOf(goals)
 	way = routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
@@ -271,7 +272,7 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 			best, least = reach.WayTo(place.Cell), total
 			l.places++
 		}
-		if least > detour {
+		if least -= perils.priceOf(best); least > detour {
 			return nil
 		}
 		cost = least

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -443,7 +444,7 @@ func TestWaitsForACreeperThatItDoesNotSeeAnyMore(t *testing.T) {
 		testworld.Fill(world, geom.Cell{X: 3, Y: 2, Z: 1}, geom.Cell{X: 3, Y: 2, Z: 4}, "glass")
 		f := sightedAt(t, world, geom.Cell{X: 8, Y: 1, Z: -4}) // from where it sees the ground outside
 		f.Apply(protocol.PlayerPosition{Position: middle(behindDoor)})
-		for range 60 {
+		for seen := f.Looks() + 3; f.Looks() < seen; time.Sleep(time.Millisecond) { // it looks on another thread, in real time
 			f.tick()
 		}
 		f.has(bot.FirstRowSlot, "iron_sword")

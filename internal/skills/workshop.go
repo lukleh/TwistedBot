@@ -10,13 +10,15 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// The crafting table and the furnace of the bot: at home, or placed for a while where it is.
+// The crafting table and the furnace of the bot: at home, or placed where it is. What it has placed stays there, and the
+// bot remembers it and uses it again when it is near. It takes along only what is worth more than the time for that.
 
 const (
 	tableFallTicks = 15 // until what falls from a block can be picked up
@@ -24,6 +26,17 @@ const (
 	mostTableLooks = 4  // places from where it looks for it; somebody else can have taken it
 	workshopSize   = 3  // cells around the bot where it places something
 	yardOfHome     = 8  // blocks around the entrance where it digs no hole for that
+
+	// Measured in 5 hours of a bot that took 34 tables and 16 furnaces with it again and again.
+	ticksToTake   = 45 // to dig it and pick it up, a table in 38
+	ticksForNew   = 40 // to make a new one and place it, without the material
+	ticksPerLog   = 72
+	ticksPerStone = 30
+	ticksForMore  = 80 // of the bot for one more furnace: to make it, place it, fill it and come back to it
+
+	fullCoal       = 8  // pieces that one coal smelts
+	mostInOne      = 16 // pieces that it puts into one furnace beyond what it needs: the bot stays near until they are done
+	takesAlongFrom = 32 // blocks
 )
 
 // isNamed is for functions that ask whether a block or an item is the one.
@@ -44,10 +57,152 @@ func bringsHome(j *bot.Job) (home, bool) {
 	return mine, true
 }
 
-// craftAtTable at home when that is near. Otherwise the bot places its table and takes it with it again.
+// ---- what stands where the bot is
+
+// material of a thing that the bot places, and how long it takes to get that.
+type material struct {
+	get   string
+	needs float64
+	ticks float64 // for all that it needs
+	has   func(counts map[string]int) float64
+}
+
+func sumOf(counts map[string]int, names []string) (sum float64) {
+	for _, name := range names {
+		sum += float64(counts[name])
+	}
+	return sum
+}
+
+var materials = map[string]material{
+	aTable: {"logs", 1, ticksPerLog, func(counts map[string]int) float64 {
+		return sumOf(counts, logNames) + sumOf(counts, plankNames)/planksOfLog
+	}},
+	aFurnace: {"cobblestone", 8, 8 * ticksPerStone, func(counts map[string]int) float64 { return sumOf(counts, stones) }},
+}
+
+// worthOf a table or a furnace is the time to get its material, and less the more of that the bot has. Where it has looked
+// for some and has not found any it is the time of a long search.
+func worthOf(b *bot.Bot, item string) float64 {
+	m := materials[item]
+	ticks := m.ticks
+	if s := bot.State[living](b).searches["get more "+m.get]; s != nil && (s.isMissing || s.failed > 0) {
+		ticks = ticksToFind
+	}
+	return ticks * m.needs / (m.needs + m.has(b.Inventory.Counts()))
+}
+
+// itsNearest table or furnace outside of its home where nothing is going on. At night it goes out to none. The one in a home
+// that is not whole it uses too.
+func itsNearest(b *bot.Bot, kind string, is func(*landmark) bool) (t *landmark, ticks int, ok bool) {
+	mine, hasHome := homeOf(b)
+	isNight := isAlone(b) && isTimeToGoIn(b)
+	return nearest(b, kind, func(t *landmark) bool {
+		return t.isOwn && is(t) && !(hasHome && mine.isPartOf(t.Cell)) && !isBusyAt(b, t.Cell) &&
+			!(isNight && !isUnderGround(&b.Grid.View, t.Cell))
+	})
+}
+
+// standsHere is the one that the bot uses, because the way to it is shorter than what a new one costs.
+func standsHere(b *bot.Bot, kind string) (*landmark, bool) {
+	t, ticks, ok := itsNearest(b, kind, func(*landmark) bool { return true })
+	return t, ok && ticks <= nearHome*ticksWayHome && float64(ticks) <= ticksForNew+worthOf(b, kind)
+}
+
+func standingHere(b *bot.Bot) map[string]bool {
+	out := map[string]bool{}
+	for kind := range materials {
+		_, out[kind] = standsHere(b, kind)
+	}
+	return out
+}
+
+// use what stands there. What the bot does not get to it leaves out from then on, and makes another one.
+func (t *landmark) use(j *bot.Job, do func()) {
+	failed := routine.Try(do)
+	if failed == nil {
+		t.seen = j.Bot.GameTime
+		return
+	}
+	if failed.Reason == routine.NoPath || failed.Reason == routine.Blocked {
+		t.leaveOut(j.Bot)
+	}
+	panic(failed)
+}
+
+// goesAway is whether the bot leaves for the step what stands here. To a furnace it only goes and comes back.
+func goesAway(step plan.Step) bool {
+	return !slices.ContainsFunc([]string{"craft ", "smelt at ", "fetch ", "throw away "}, func(start string) bool {
+		return strings.HasPrefix(step.Key, start)
+	})
+}
+
+func hasFreeSlot(b *bot.Bot) bool {
+	return slices.ContainsFunc(b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot], protocol.Stack.IsEmpty)
+}
+
+// takeWhatItPlaced for its work along, when the bot has no other of it and it is worth the time. What belongs to its home, or
+// what somebody has told it to place, stays.
+func takeWhatItPlaced(j *bot.Job) {
+	b := j.Bot
+	for _, kind := range []string{aTable, aFurnace} {
+		if !hasFreeSlot(b) || b.Inventory.Counts()[kind] > 0 || housingOf(b).isClosedIn(b) {
+			continue
+		}
+		t, ticks, ok := itsNearest(b, kind, func(t *landmark) bool { return t.forWork })
+		if !ok || ticks > takesAlongFrom*ticksWayHome || worthOf(b, kind) <= float64(ticksToTake+ticks) || !isDroppedWith(b, b.Grid.At(t.Cell)) {
+			continue
+		}
+		if !t.takeAlong(j) {
+			t.leaveOut(b)
+		}
+	}
+}
+
+// takeAlong with what is in it. While something burns there, or without room for it, it stays.
+func (t *landmark) takeAlong(j *bot.Job) (isDone bool) {
+	failed := routine.Try(func() {
+		if t.kind == aFurnace && !clearOut(j, t.Cell) {
+			routine.Fail(routine.Blocked, "something burns in it")
+		}
+		if !hasFreeSlot(j.Bot) { // it could be that not all came out
+			routine.Fail(routine.Refused, "I have no room for it")
+		}
+		takeAway(j, t.Cell, isNamed(t.kind))
+	})
+	if failed != nil {
+		livingLog.Msg("I leave my %s at %v: %s", t.kind, t.Cell, failed.Detail)
+	}
+	return failed == nil
+}
+
+// leaveOrTake what the bot has just used. In its home, its closed hut and its way nothing stays. Alone it takes the rest along
+// before it goes away, see liveOn; after an order it does that at once.
+func leaveOrTake(j *bot.Job, cell geom.Cell) {
+	b := j.Bot
+	mine, t := placesOf(b).home, placesOf(b).at(b, cell)
+	isAtHome := mine != nil && mine.Dimension == b.Dimension.Name && mine.isPartOf(cell)
+	if t != nil && t.forWork && (isAtHome || housingOf(b).isClosedIn(b) || isInTheWay(&b.Grid.View, cell)) {
+		t.takeAlong(j)
+	} else if !isAlone(b) {
+		takeWhatItPlaced(j)
+	}
+}
+
+// isInTheWay is whether the bot could go from one side of it to another if it was not there.
+func isInTheWay(view *grid.View, cell geom.Cell) bool {
+	return closesIn(view.With(map[geom.Cell]*blocks.State{cell: blocks.Air}), view, []geom.Cell{cell.Offset(0, -1, 0)})
+}
+
+// craftAtTable that stands here, or at home when that is near. Otherwise the bot places one.
 func craftAtTable(item string, count int) bot.Order {
 	title := fmt.Sprintf("craft %d %s at my table", count, item)
 	return bot.Order{Skill: "craft at my table", Title: title, Run: func(j *bot.Job) {
+		if t, ok := standsHere(j.Bot, aTable); ok {
+			t.use(j, func() { craft(j, item, count, &t.Cell) })
+			leaveOrTake(j, t.Cell)
+			return
+		}
 		if mine, isHome := bringsHome(j); isHome {
 			table := mine.table()
 			craft(j, item, count, &table)
@@ -57,11 +212,17 @@ func craftAtTable(item string, count int) bot.Order {
 			makePlanks(j, planksOfLog)
 			craft(j, plan.Table, 1, nil)
 		}
-		craftAtOwnTable(j, item, count)
+		cell := placeForWork(j, plan.Table)
+		failed := routine.Try(func() { craft(j, item, count, &cell) })
+		leaveOrTake(j, cell)
+		if failed != nil {
+			panic(failed)
+		}
 	}}
 }
 
-// craftAtOwnTable, which the bot carries: it puts it up where it is, and takes it again.
+// craftAtOwnTable, which the bot carries: it puts it up where it is, and takes it again. Only for stairs while it digs them:
+// it goes on at once, and needs the table again some steps farther.
 func craftAtOwnTable(j *bot.Job, item string, count int) {
 	cell := placeOwn(j, plan.Table)
 	failed := routine.Try(func() { craft(j, item, count, &cell) })
@@ -80,11 +241,15 @@ func PlaceNear(item string) bot.Order {
 		}}
 }
 
-// placeOwn on the ground near the bot, or in a hole that it digs for it. It returns where.
+// placeOwn on the ground near the bot where nobody has to go, or in a hole that it digs for it. Only when there is neither,
+// in the way, see leaveOrTake. It returns where.
 func placeOwn(j *bot.Job, item string) geom.Cell {
-	cell, ok := roomForBlock(j.Bot)
+	cell, ok := roomForBlock(j.Bot, false)
 	if !ok {
 		cell, ok = digRoom(j)
+	}
+	if !ok {
+		cell, ok = roomForBlock(j.Bot, true)
 	}
 	if !ok {
 		routine.Fail(routine.NotFound, "there is no room for my %s", item)
@@ -94,8 +259,18 @@ func placeOwn(j *bot.Job, item string) geom.Cell {
 	return cell
 }
 
-// roomForBlock is the nearest free cell on the ground, but not one beside which the bot could not move any more.
-func roomForBlock(b *bot.Bot) (best geom.Cell, ok bool) {
+// placeForWork is to place a table or a furnace that nobody else has asked for.
+func placeForWork(j *bot.Job, item string) geom.Cell {
+	cell := placeOwn(j, item)
+	if t := placesOf(j.Bot).at(j.Bot, cell); t != nil {
+		t.forWork = true
+	}
+	return cell
+}
+
+// roomForBlock is the nearest free cell on the ground, but not one beside which the bot could not move any more, and one in
+// the way only when that is allowed.
+func roomForBlock(b *bot.Bot, inTheWay bool) (best geom.Cell, ok bool) {
 	here := standsOn(b)
 	if !here.found {
 		return best, false
@@ -107,7 +282,8 @@ func roomForBlock(b *bot.Bot) (best geom.Cell, ok bool) {
 			}
 			for _, y := range []int{0, 1, -1} {
 				cell := here.cell.Offset(x, y, z)
-				if (!ok || cell.Distance(here.cell) < best.Distance(here.cell)) && isFree(b, cell) {
+				if (!ok || cell.Distance(here.cell) < best.Distance(here.cell)) && isFree(b, cell) &&
+					(inTheWay || !isInTheWay(b.Grid.With(map[geom.Cell]*blocks.State{cell: stone}), cell)) {
 					best, ok = cell, true
 				}
 			}
@@ -285,34 +461,127 @@ func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
 // ---- the furnace
 
 // smeltAtFurnace puts it to the furnace and leaves it to burn: what is most of that from which the result comes, with a
-// fuel of one kind that is enough for all, or for as much as possible.
+// fuel of one kind that is enough for all, or for as much as possible. The bot comes back for it anyway, so it takes what
+// else there is to smelt too, in some furnaces at once when that saves more time than they cost.
 func smeltAtFurnace(result string, count int) bot.Order {
 	title := fmt.Sprintf("make %d %s in my furnace", count, result)
 	return bot.Order{Skill: "smelt at my furnace", Title: title, Run: func(j *bot.Job) {
-		item, fuel, burns, count := toSmelt(j.Bot.Inventory, smelted()[result], count)
-		if count == 0 {
+		b, from := j.Bot, smelted()[result]
+		_, _, _, needed := toSmelt(b.Inventory, from, count)
+		if needed == 0 {
 			routine.Fail(routine.Missing, "I have nothing to make %s of, or no fuel", result)
 		}
-		cell, isOwn := geom.Cell{}, false
-		if mine, isHome := bringsHome(j); isHome && !isInUse(j.Bot, mine.furnace()) {
-			cell = mine.furnace()
-		} else {
-			cell, isOwn = placeOwn(j, "furnace"), true
-		}
-		ticks := 0
-		if failed := routine.Try(func() { ticks = loadFurnace(j, item, count, fuel, burns, cell) }); failed != nil {
-			if isOwn {
-				takeAway(j, cell, isNamed("furnace"))
+		all := allToSmelt(b.Inventory, from, needed)
+		_, stands := standsHere(b, aFurnace)
+		furnaces := 0
+		if !stands {
+			if mine, isHome := bringsHome(j); isHome && !isInUse(b, mine.furnace()) && clearOut(j, mine.furnace()) {
+				loadOne(j, mine.furnace(), result, min(all, max(needed, mostInOne)))
+				return
+			} else if isHome { // not a house full of them
+				furnaces = 1
 			}
-			panic(failed)
 		}
-		underWayOf(j.Bot).add(j.Bot, inFurnace(result, count, cell, j.Bot.GameTime+ticks+arrivalMargin, isOwn))
+		if furnaces == 0 {
+			furnaces = furnacesFor(b, all)
+		}
+		each := min(all, max(needed, mostInOne))
+		if furnaces > 1 {
+			each = (all + furnaces*fullCoal - 1) / (furnaces * fullCoal) * fullCoal // no coal burns for nothing
+		}
+		loadNext(j, result, min(all, each))
+		for left := all - each; furnaces > 1 && left > 0; left -= each {
+			if failed := routine.Try(func() { moreFurnaces(j, (left+each-1)/each); loadNext(j, result, min(left, each)) }); failed != nil {
+				livingLog.Msg("no more furnaces: %s", failed.Detail) // those that burn are enough
+				return
+			}
+		}
 	}}
 }
 
-func inFurnace(result string, count int, cell geom.Cell, ready int, isOwn bool) *started {
-	return &started{what: result, cell: cell, isThere: isFurnace, ready: ready, isOwn: isOwn, fetch: fetchSmelted,
-		gives: []plan.Amount{{Item: result, Count: count}, {Item: "furnace", Count: 1}}}
+// allToSmelt is how much the bot puts in when it needs so many: all that is good for nothing else. Food and wood it also
+// needs as they are, and for more than it needs it burns only coal.
+func allToSmelt(inventory *bot.Inventory, from []string, needed int) int {
+	item, _, _, _ := toSmelt(inventory, from, needed)
+	_, isFood := protocol.ItemNamed(item).Food()
+	coal := fuels()[0]
+	if isFood || isPlainLog(item) {
+		return needed
+	}
+	return max(needed, min(inventory.CountShared(item), int(sumOf(inventory.Counts(), coal.names))*coal.ticks/smeltingTicks))
+}
+
+// furnacesFor so many pieces. One more is worth it while it saves more time than it costs, but the time to wait has only a
+// part of its price. New ones it makes only of stone that it does not miss.
+func furnacesFor(b *bot.Bot, pieces int) int {
+	counts, count := b.Inventory.Counts(), 1
+	for (count+1)*fullCoal <= pieces && pieces*smeltingTicks/(count*(count+1))/waitingCosts > ticksForMore {
+		count++
+	}
+	there := counts[aFurnace]
+	if _, ok := standsHere(b, aFurnace); ok {
+		there++
+	}
+	if _, ok := standsHere(b, aTable); ok || counts[aTable] > 0 {
+		there += max(0, (int(materials[aFurnace].has(counts))-stockOfStone/2)/int(materials[aFurnace].needs))
+	}
+	return max(1, min(count, there))
+}
+
+// moreFurnaces when none is left for the next load, all that are missing at once.
+func moreFurnaces(j *bot.Job, count int) {
+	if _, ok := standsHere(j.Bot, aFurnace); !ok && j.Bot.Inventory.Counts()[aFurnace] == 0 {
+		craftAtTable(aFurnace, count).Run(j)
+	}
+}
+
+// loadNext furnace that stands here, or a new one. What is ready in it the bot takes before. Where something still burns it
+// goes on to another.
+func loadNext(j *bot.Job, result string, count int) {
+	for t, ok := standsHere(j.Bot, aFurnace); ok; t, ok = standsHere(j.Bot, aFurnace) {
+		isFree := false
+		t.use(j, func() {
+			if isFree = clearOut(j, t.Cell); isFree {
+				loadOne(j, t.Cell, result, count)
+			}
+		})
+		if isFree {
+			return
+		}
+	}
+	moreFurnaces(j, 1)
+	loadOne(j, placeForWork(j, aFurnace), result, count)
+}
+
+// clearOut takes what is ready in its furnace, also what the bot has forgotten. False while something still burns there. Of
+// what it does not know it looks again only after some time.
+func clearOut(j *bot.Job, cell geom.Cell) (isFree bool) {
+	b := j.Bot
+	if s := startedAt(b, cell); s != nil {
+		takeReady(j, s)
+		return startedAt(b, cell) == nil
+	}
+	_, isBusy := emptyFurnace(j, cell)
+	if t := placesOf(b).at(b, cell); isBusy && t != nil {
+		t.burns = b.GameTime + mostInOne*smeltingTicks
+	}
+	return !isBusy
+}
+
+// loadOne furnace, which is empty.
+func loadOne(j *bot.Job, cell geom.Cell, result string, count int) {
+	b := j.Bot
+	item, fuel, burns, count := toSmelt(b.Inventory, smelted()[result], count)
+	if count == 0 {
+		routine.Fail(routine.Missing, "I have no more to make %s of, or no fuel", result)
+	}
+	ticks := loadFurnace(j, item, count, fuel, burns, cell)
+	underWayOf(b).add(b, inFurnace(result, count, cell, b.GameTime+ticks+arrivalMargin))
+}
+
+func inFurnace(result string, count int, cell geom.Cell, ready int) *started {
+	return &started{what: result, cell: cell, isThere: isFurnace, ready: ready, fetch: fetchSmelted,
+		gives: []plan.Amount{{Item: result, Count: count}}}
 }
 
 // toSmelt chooses what goes to the furnace, at most a stack. Plain things only: what has a name is not used up.
@@ -335,10 +604,22 @@ func toSmelt(inventory *bot.Inventory, from []string, count int) (item, fuel str
 	return item, fuel, burns, most
 }
 
-// fetchSmelted takes what is done. The furnace stays while something is in it, and at home for ever.
+// fetchSmelted takes what is done, and then the furnace too when that is worth it.
 func fetchSmelted(j *bot.Job, s *started) {
-	b := j.Bot
 	comesHomeFor(j, s.cell)
+	results := takeReady(j, s)
+	if startedAt(j.Bot, s.cell) != nil { // not all of it
+		return
+	}
+	leaveOrTake(j, s.cell)
+	if results == 0 {
+		routine.Fail(routine.NotFound, "there is no %s any more", s.what)
+	}
+}
+
+// takeReady what is done out of the furnace, and forget it when that is all.
+func takeReady(j *bot.Job, s *started) (results int) {
+	b := j.Bot
 	if name := b.Grid.At(s.cell).Name; !isFurnace(name) {
 		underWayOf(b).forget(s)
 		routine.Fail(routine.NotFound, "%v is gone, there is %s", s, name)
@@ -346,19 +627,12 @@ func fetchSmelted(j *bot.Job, s *started) {
 	results, isBusy := emptyFurnace(j, s.cell)
 	if isBusy {
 		s.gives[0].Count = max(1, s.gives[0].Count-results)
-		s.ready = b.GameTime + smeltingTicks
+		s.ready = max(s.ready, b.GameTime+smeltingTicks)
 		livingLog.Msg("%v is not done yet, I got %d", s, results)
-		return
+		return results
 	}
 	underWayOf(b).forget(s)
-	if s.isOwn {
-		if failed := routine.Try(func() { takeAway(j, s.cell, isNamed("furnace")) }); failed != nil {
-			livingLog.Msg("I leave my furnace at %v: %s", s.cell, failed.Detail)
-		}
-	}
-	if results == 0 {
-		routine.Fail(routine.NotFound, "there is no %s any more", s.what)
-	}
+	return results
 }
 
 // comesHomeFor the furnace in the house: through the door, and it is closed behind the bot.

@@ -209,6 +209,7 @@ type levelSearch struct {
 	highest int
 	height  int   // that the stairs have to get to
 	goesUp  *bool // the stairs that it digs already, nil when there are none
+	perils  perils
 }
 
 // toHeight are the stairs without what goes past it.
@@ -319,7 +320,7 @@ func (q *levelSearch) line(s *soil, from, side geom.Cell) (out []digStep) {
 	for range stepsOfLevel {
 		step := digStep{from, from.Add(side)}
 		dug, no := s.toDig(step)
-		if !no.isAllowed() || q.bad[step] || len(dug) > 0 && closesAWay(s.View, dug) || !isUnderGround(s.View, step.to) {
+		if !no.isAllowed() || q.bad[step] || len(dug) > 0 && closesAWay(s.View, dug) || !isUnderGround(s.View, step.to) || q.perils.has(step.to) {
 			break
 		}
 		if len(dug) > 0 || s.lacksFloor(step) {

@@ -50,7 +50,7 @@ func (l *life) plan(goals ...string) *plan.Plan {
 
 func (l *life) ask(q plan.Question) *plan.Plan {
 	l.t.Helper()
-	q.Has, q.Refused, q.Searches, q.Stored = maps.Clone(l.has), l.refused, l.searches, l.stored()
+	q.Has, q.Refused, q.Searches, q.Stored, q.HasTable = maps.Clone(l.has), l.refused, l.searches, l.stored(), l.stands[aTable]
 	made := newPlanner().Make(context.Background(), l.look(), q)
 	if len(made.Bugs) > 0 {
 		l.t.Fatal(made.Bugs)
@@ -89,7 +89,7 @@ func (l *life) do(step plan.Step) {
 	what := step.Key[strings.LastIndex(step.Key, " ")+1:]
 	switch {
 	case strings.HasPrefix(step.Key, "craft at my table"):
-		if l.has[plan.Table] == 0 && !l.isAtHome {
+		if l.has[plan.Table] == 0 && !l.isAtHome && !l.stands[aTable] {
 			l.t.Fatalf("no table for %v", step)
 		}
 		l.craft(what, step.Count, true)

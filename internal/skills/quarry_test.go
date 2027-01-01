@@ -161,7 +161,8 @@ func (q *quarry) drop(item string, at geom.Vec) *bot.Entity {
 	return entity
 }
 
-// giveWhatIsNear by Player.aiStep: what touches the body with one block more to the sides and a half up and down.
+// giveWhatIsNear by Player.aiStep: what touches the body with one block more to the sides and a half up and down. It goes into
+// the hand first, by Inventory.getFreeSlot.
 func (q *quarry) giveWhatIsNear() {
 	body := q.Body.Box()
 	body = geom.Box{MinX: body.MinX - 1, MinY: body.MinY - 0.5, MinZ: body.MinZ - 1,
@@ -177,7 +178,9 @@ func (q *quarry) giveWhatIsNear() {
 			protocol.RemoveEntities{Entities: []int{e.ID}})
 		slot, ok := q.Inventory.Find(stack.Name())
 		if !ok {
-			slot = bot.MainSlot + slices.IndexFunc(q.Inventory.Slots[bot.MainSlot:], protocol.Stack.IsEmpty)
+			if slot = bot.FirstRowSlot + slices.IndexFunc(q.Inventory.Slots[bot.FirstRowSlot:bot.OffhandSlot], protocol.Stack.IsEmpty); slot < bot.FirstRowSlot {
+				slot = bot.MainSlot + slices.IndexFunc(q.Inventory.Slots[bot.MainSlot:], protocol.Stack.IsEmpty)
+			}
 		}
 		stack.Count += q.Inventory.Slots[slot].Count
 		q.Inventory.Slots[slot] = stack
