@@ -26,6 +26,7 @@ A goal gets only what the goals before it do not need.
 - [~] cooked food, a field with wheat, animals to breed. The field is there (`internal/skills/growing.go`): near its home, by
       water or with a bucket. It goes on with other work, takes what is ripe when it is around anyway, plants again, bakes
       bread and puts what is too much into its chest. It hunts for its stock only what the field does not give
+      soon. It does not come home for any of it, unless it is hungry and that is the nearest food
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [ ] a chest at home for what it does not carry, a mine to come back to
 - [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there

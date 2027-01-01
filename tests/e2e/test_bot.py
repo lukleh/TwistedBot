@@ -2435,8 +2435,8 @@ def test_fetches_its_iron_after_it_was_started_again(arena, commander, morning, 
 
 # ---- a field
 
-ON_A_FARM = ("white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe", "torch 24",
-             "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "chest")
+ON_A_FARM = ("white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+             "torch 24", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "chest")
 
 
 @pytest.fixture
@@ -2480,7 +2480,8 @@ def test_grows_wheat_from_the_grass_to_the_bread(farm, commander):
         planted = blocks_around(farm, "wheat", x, z)
         assert planted >= 4 and blocks_around(farm, "farmland", x, z, FLOOR - 1) > planted
         assert (x, z) == (12, 0)
-        farm(f"setblock ~{x} {FLOOR - 1} {z + 9} farmland", f"setblock ~{x} {FLOOR} {z + 9} wheat[age=7]")  # of a player
+        farm(f"setblock ~{x} {FLOOR - 1} {z + 9} farmland", f"setblock ~{x} {FLOOR} {z + 9} wheat[age=7]")
+        # That was the plant of a player.
         bot.wait_for("next: explore", 60)
         farm("gamerule random_tick_speed 300", "time set 11500")  # it comes home for the night
         bot.wait_for("nothing to do in here", 90)
@@ -2497,12 +2498,18 @@ def test_grows_wheat_from_the_grass_to_the_bread(farm, commander):
 
 
 @pytest.mark.alone
-def test_remembers_its_field_when_it_is_started_again(farm, commander, tmp_path):
+@pytest.mark.parametrize("is_killed", [False, True], ids=["ended", "killed"])
+def test_remembers_its_field_when_it_is_started_again(farm, commander, tmp_path, is_killed):
     options = "--memory", str(tmp_path)
     bot = farmer(farm, "wheat_seeds 50", options=options)
     try:
         x, z = field_of(bot)
         bot.wait_for("44 of 44 places are planted", 90)
+        if is_killed:
+            bot.wait_for("done: plant my field", 30)
+            time.sleep(1)
+            bot.process.kill()
+            wait_until(lambda: BOT not in farm.players(), 60, "the server has noticed it")
     finally:
         print(bot.log)
         bot.stop()
@@ -2530,7 +2537,8 @@ def test_brings_the_water_for_its_field(farm, commander):
         x, z = field_of(bot)
         bot.wait_for("places are planted", 90)
         assert "Test passed" in farm(f"execute if block ~{x} {FLOOR - 1} {z} water[level=0]")
-        assert blocks_around(farm, "wheat", x, z) >= 10 and held(farm, "water_bucket") == 0 and held(farm, "bucket") == 1
+        assert blocks_around(farm, "wheat", x, z) >= 10
+        assert held(farm, "water_bucket") == 0 and held(farm, "bucket") == 1
         wait_until(lambda: blocks_around(farm, "farmland[moisture=7]", x, z, FLOOR - 1) > 0, 90, "it is wet")
     finally:
         print(bot.log)
@@ -2539,17 +2547,25 @@ def test_brings_the_water_for_its_field(farm, commander):
 
 @pytest.mark.alone
 def test_works_elsewhere_while_its_field_grows(farm, commander):
-    """Trees are 40 blocks away. It goes there as ever, and the field waits for it."""
-    bot = farmer(farm, "wheat_seeds 24")
+    """Trees are 40 blocks away. It goes there as ever, and the field waits for it. Nor does it come back for its bread
+    at home or to plant the places that are free, with 21 food in the bag and not hungry."""
+    bot = farmer(farm, "wheat_seeds 24", "bread 40")
     try:
         x, z = field_of(bot)
         bot.wait_for("places are planted", 60)
+        wait_until(lambda: held(farm, "bread") <= 16, 90, "its bread is in the chest")
         farm(f"clear {BOT} #minecraft:logs")
         wait_until(lambda: farm.distance(x, z) > 30, 120, "it goes away for its work")
-        farm(f"fill ~{x - 4} {FLOOR} {z - 4} ~{x + 4} {FLOOR} {z + 4} wheat[age=7] replace wheat")
-        for _ in range(60):
-            away = farm.distance(x, z) > 30
-            assert not away or bot.count("next: harvest my field") == 0, "it turned back for its field"
+        farm(f"fill ~{x - 4} {FLOOR} {z - 4} ~{x + 4} {FLOOR} {z + 4} wheat[age=7] replace wheat",
+             f"clear {BOT} bread", f"clear {BOT} cooked_beef", f"give {BOT} beef 7", f"give {BOT} wheat_seeds 8",
+             f"effect give {BOT} saturation 1 20")
+        begun = len(bot.lines)
+        for _ in range(120):
+            if farm.distance(x, z) <= 30:
+                break  # it has come for something else
+            since = "".join(bot.lines[begun:])
+            for step in ("harvest my field", "plant my field", "take out bread"):
+                assert f"next: {step}" not in since, "it turned back for its field"
             time.sleep(0.5)
         assert "next: wait for my field" not in bot.log
     finally:

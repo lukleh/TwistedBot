@@ -58,7 +58,7 @@ const (
 	fewSeeds    = 4  // that are worth going to the field for
 
 	siteTicks      = 1200 // until it looks again for a place
-	nearField      = 24   // blocks; the bot is around. From farther away it goes there only for food that it needs
+	nearField      = 24   // blocks; the bot is around. From farther away it goes there only when it is hungry
 	ticksToMake    = 200  // the first time
 	ticksToPlant   = 12
 	ticksForSeed   = 50
@@ -66,7 +66,8 @@ const (
 	worthOfPlant   = 50 // ticks; to get as much food from animals takes longer
 	ticksToHarvest = 200
 	ticksToGrow    = 37000
-	grassAround    = 32 // blocks
+	soonRipe       = 12000 // ticks; the bot counts on it
+	grassAround    = 32    // blocks
 	grassAtOnce    = 24
 	leavesOnField  = 12 // blocks from the water, where the bot picks up what has fallen
 	sparesTorches  = 6
@@ -202,14 +203,16 @@ func amountsOf(counts map[string]int) (out []plan.Amount) {
 	return out
 }
 
-// whenRipe is how long the one that is the farthest still takes, as far as the bot has seen it.
+// whenRipe is what will be ripe soon, and how long the first of it still takes, as far as the bot has seen it.
 func (f *ownField) whenRipe(view *grid.View) (ticks int, gives []plan.Amount) {
 	counts, ticks := map[string]int{}, ticksToGrow
 	for earth := range f.planted {
 		state := view.At(earth.Offset(0, 1, 0))
 		if c := cropAt(state); c != nil && !c.isRipe(state) {
-			counts[c.gives]++
-			ticks = min(ticks, ticksToGrow*(numberIn(c.ripe)-numberIn(state.Property("age")))/numberIn(c.ripe))
+			if left := ticksToGrow * (numberIn(c.ripe) - numberIn(state.Property("age"))) / numberIn(c.ripe); left <= soonRipe {
+				counts[c.gives]++
+				ticks = min(ticks, left)
+			}
 		}
 	}
 	return ticks, amountsOf(counts)
@@ -236,7 +239,7 @@ func grownAt(b *bot.Bot) (out []arriving) {
 	way := ticksToWalk(b, f.water)
 	if ripe, gives := f.ripe(&b.Grid.View); len(ripe) > 0 {
 		out = append(out, arriving{key: "harvest my field", gives: gives, way: way, work: ticksForPlant * len(ripe), grows: true,
-			isLittle: way > nearField*ticksForBlock || len(ripe)*worthOfPlant < ticksToHarvest+2*way,
+			isLittle: !isWorthTheWay(way, len(ripe)),
 			fetch: func(int) bot.Order {
 				return bot.Order{Skill: "harvest my field", Title: "harvest my field", Run: harvest}
 			}})
@@ -248,6 +251,11 @@ func grownAt(b *bot.Bot) (out []arriving) {
 			}})
 	}
 	return out
+}
+
+// isWorthTheWay is whether the bot goes there for so many plants when it needs none of them now: only when it is around.
+func isWorthTheWay(way, plants int) bool {
+	return way <= nearField*ticksForBlock && plants*worthOfPlant >= ticksToHarvest+2*way
 }
 
 // growingNear the home, or where it could. Nothing when the bot is somewhere else.
@@ -291,14 +299,36 @@ func siteNear(b *bot.Bot, h home) *ownField {
 	}
 	s := bot.State[sites](b)
 	if !s.isDone || s.from != h.Entrance || b.Ticks-s.looked >= siteTicks {
-		_, hasBucket := itemNamed("water_bucket", "bucket").find(b)
-		s.best = bestSite(layerOf(b, tradeOf(b)), &b.Grid.View, h, hasBucket, s.bad)
+		s.best = bestSite(layerOf(b, tradeOf(b)), &b.Grid.View, h, canBringWater(b), s.bad)
 		s.isDone, s.looked, s.from = true, b.Ticks, h.Entrance
 	}
 	return s.best
 }
 
-func (t inHand) find(b *bot.Bot) (slot int, ok bool) { return b.Inventory.Best(t.isRight, t.isBetter) }
+// canBringWater is whether the bot has some, or an empty bucket and knows where to fill it.
+func canBringWater(b *bot.Bot) bool {
+	has := b.Inventory.Counts()
+	if has["water_bucket"] > 0 || has["bucket"] == 0 {
+		return has["water_bucket"] > 0
+	}
+	wanted, here := map[int]bool{}, b.Body.Position
+	for id := range gamedata.StateCount {
+		if isWaterSource(blocks.Of(id)) {
+			wanted[id] = true
+		}
+	}
+	for _, column := range b.Grid.Columns() {
+		if max(math.Abs(float64(column.X*16+8)-here.X), math.Abs(float64(column.Z*16+8)-here.Z)) > farthestTarget+8 {
+			continue
+		}
+		for _, cell := range b.Grid.Chunk(column).Find(wanted) {
+			if cell.Vec().Distance(here) <= farthestTarget && isOpen(&b.Grid.View, cell) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 const (
 	siteReach = fieldWay + wetted + besideField
@@ -419,7 +449,8 @@ func (m *siteMap) fieldAt(water geom.Cell, x, z int, alongX bool, odd int) *ownF
 
 // ---- for the planner
 
-// addGrowing are the goals of the field. They come after all that the bot needs to live, and only where it is at home.
+// addGrowing are the goals of the field. They come after all that the bot needs to live, and only while it is around: it does not
+// turn back for them, neither to make the field nor to plant more.
 func addGrowing(p *plan.Planner[facts]) {
 	p.Goal("bread", func(f facts) []plan.Way { // also in the night, when it is in its house
 		way := plan.Way{}
@@ -437,7 +468,7 @@ func addGrowing(p *plan.Planner[facts]) {
 		return []plan.Way{{f.atChest(simpleStep("put away", 0, putAway))}}
 	})
 	p.Goal("field", func(f facts) []plan.Way {
-		if !f.hasHome || !f.isAtHome || f.isShortOfFood() || f.field.free == 0 {
+		if !f.isAroundHome() || f.isShortOfFood() || f.field.free == 0 {
 			return isReached
 		}
 		has, wants := 0, max(0, firstSeeds-f.field.plants)
@@ -458,6 +489,9 @@ func addGrowing(p *plan.Planner[facts]) {
 			way = append(way, hoeFor(f))
 		}
 		count := min(f.field.free, max(has, wants))
+		if f.field.plants > 0 && !isWorthTheWay(f.field.way, count) {
+			return isReached // the next harvest fills the free places too
+		}
 		ticks := f.field.way + count*ticksToPlant
 		if f.field.plants == 0 {
 			ticks += ticksToMake
@@ -514,22 +548,35 @@ func fillsOf(item string) int {
 	return max(1, food.Nutrition)
 }
 
-// storedOrGrowing is what fills the bot without a hunt: in its chests, and in the field also when it is not ripe yet. So it
-// hunts for its stock only when that is not enough, and for what it needs now as ever.
-func (f facts) storedOrGrowing() (fills int) {
+// around has only the food that the bot can get on its way, for a reserve. For that it does not turn back.
+func (f facts) around() facts {
+	near := map[string]int{}
+	for item, count := range f.chest {
+		way, ok := f.chests.toItem[item]
+		if !ok {
+			way = f.toHome
+		}
+		if way <= nearField*ticksWayHome {
+			near[item] = count
+		}
+	}
+	f.chest = near
+	f.underWay = slices.DeleteFunc(slices.Clone(f.underWay), func(a arriving) bool { return a.isLittle })
+	return f
+}
+
+// growsSoon is what the field will fill of the bot when that is around, so it does not hunt for that much of its stock.
+func (f facts) growsSoon() (fills int) {
 	for _, c := range crops {
 		raw := 0
-		if c.makes != c.gives {
-			raw = f.has[c.gives] + f.chest[c.gives]
-		}
 		for _, a := range f.underWay {
 			for _, g := range a.gives {
-				if a.grows && g.Item == c.gives {
+				if a.grows && a.way <= nearField*ticksForBlock && g.Item == c.gives {
 					raw += g.Count
 				}
 			}
 		}
-		fills += (f.chest[c.makes] + raw/c.of) * fillsOf(c.makes)
+		fills += raw / c.of * fillsOf(c.makes)
 	}
 	return fills
 }
@@ -665,6 +712,7 @@ func plantField(j *bot.Job) {
 		placesOf(b).field = f
 		bot.State[sites](b).isDone = false
 	}
+	defer func() { placesOf(b).isToSave = true }() // after a crash it would not know its own plants
 	isNew := len(f.planted) == 0
 	count := 0
 	failed := routine.Try(func() { goToField(j, f); count = f.work(j) })
@@ -805,6 +853,7 @@ func harvest(j *bot.Job) {
 	if f == nil {
 		routine.Fail(routine.NotFound, "I have no field here")
 	}
+	defer func() { placesOf(b).isToSave = true }()
 	goToField(j, f)
 	ripe, _ := f.ripe(&b.Grid.View)
 	took, all := 0, len(f.planted)

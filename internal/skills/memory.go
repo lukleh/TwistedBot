@@ -65,6 +65,10 @@ func Memory(file string) bot.Plugin {
 		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
 		seen.loadSeen(b)
 		b.EachTick(func() {
+			if known.isToSave {
+				known.isToSave = false
+				kept.save(known, false)
+			}
 			if b.Ticks%saveEvery == saveEvery-1 {
 				kept.save(known, false)
 				seen.write(b.Seen(), false)
@@ -370,7 +374,7 @@ func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
 		Respawn: (*placeInFile)(p.respawn), Field: p.field.toFile(),
-		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
+		Broken: toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
 		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {

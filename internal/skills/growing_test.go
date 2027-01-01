@@ -3,9 +3,11 @@ package skills
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -240,13 +242,17 @@ func TestDoesNotStayForItsField(t *testing.T) {
 	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 12})
 	y.pond()
 	y.does(plantField)
+	y.wants("it counts on what has just been planted", factsOf(y.Bot).growsSoon(), 0)
+	for earth := range placesOf(y.Bot).field.planted {
+		y.grows(earth, 5)
+	}
 	now := factsOf(y.Bot)
 	y.wants("under way", len(now.underWay), 1)
 	y.wants("it stays", hasToStay(y.Bot), false)
 	if got := y.plan("what comes", "fetch"); len(got) > 0 {
 		t.Error("it waits for it", got)
 	}
-	y.wants("it counts on it", now.storedOrGrowing(), 4*5)
+	y.wants("it counts on it", now.growsSoon(), 4*5)
 	for earth := range placesOf(y.Bot).field.planted {
 		y.grows(earth, 7)
 	}
@@ -268,7 +274,7 @@ func TestDoesNotStayForItsField(t *testing.T) {
 			t.Error("from far away", goal, got)
 		}
 	}
-	y.wants("counts from afar", factsOf(y.Bot).storedOrGrowing(), 0)
+	y.wants("counts from afar", factsOf(y.Bot).growsSoon(), 0)
 }
 
 func TestRemembersItsField(t *testing.T) {
@@ -313,7 +319,7 @@ func TestPlanOfAField(t *testing.T) {
 	}
 	for name, change := range map[string]func(*life){
 		"no home":              func(l *life) { l.hasHome = false },
-		"far away":             func(l *life) { l.isAtHome = false },
+		"not around":           func(l *life) { l.livesAt(40 * ticksWayHome) },
 		"food is short now":    func(l *life) { l.stomach, l.has["beef"] = 8, 0 },
 		"hurt":                 func(l *life) { l.isWeak = true },
 		"no place":             func(l *life) { l.field.free = 0 },
@@ -364,16 +370,112 @@ func TestEatsWhatItHasGrownBeforeItHunts(t *testing.T) {
 	}
 }
 
-func TestHuntsForItsStockOnlyWhatTheFieldDoesNotGive(t *testing.T) {
-	for plants, want := range map[int]string{0: "get more meat 3", 9: "get more meat 3", 44: ""} {
+// The field and its bread are no reason to come home: the bot takes them for its reserve when it is around.
+func TestDoesNotTurnBackForAReserve(t *testing.T) {
+	const meat = "explore" // for animals
+	for _, c := range []struct {
+		blocks int // from its home
+		want   string
+	}{{5, "take out bread 7"}, {20, "take out bread 7"}, {40, meat}, {110, meat}, {400, meat}} {
+		l := newLife(t, withItems(settled, itemCounts{"beef": 7}))
+		l.livesAt(c.blocks * ticksWayHome)
+		l.isAtHome = c.blocks <= nearHome
+		l.seesMeat = false // so that to hunt takes long
+		l.hasInChest(itemCounts{"bread": 7})
+		if got := nextOf(l.plan("food")); got != c.want {
+			t.Error(c.blocks, got)
+		}
+		l.chests.toItem = map[string]int{"bread": 10} // another chest, where it works
+		l.wants(nextOf(l.plan("food")), "take out bread 7")
+	}
+	for isLittle, want := range map[bool]string{true: meat, false: "harvest my field"} {
+		l := newLife(t, withItems(settled, itemCounts{"beef": 7}))
+		l.livesAt(200)
+		l.seesMeat = false
+		l.underWay = []arriving{{key: "harvest my field", gives: []plan.Amount{{Item: "wheat", Count: 3}}, way: 100, grows: true, isLittle: isLittle}}
+		l.wants(nextOf(l.plan("food")), want)
+		l.has["beef"], l.stomach = 0, 8 // what it needs now is worth each way
+		l.wants(nextOf(l.plan("hunger")), "harvest my field")
+	}
+}
+
+func TestPlantsMoreOnlyWhenItIsWorthTheWay(t *testing.T) {
+	for _, c := range []struct {
+		blocks, free int
+		isPlanted    bool
+	}{{5, 1, false}, {5, 10, true}, {20, 5, false}, {20, 10, true}, {23, 30, true}, {40, 30, false}, {60, 1, false}} {
+		l := newLife(t, withItems(settled, itemCounts{"wheat_seeds": 40, "stone_hoe": 1}))
+		l.livesAt(c.blocks * ticksWayHome)
+		l.field = growing{free: c.free, plants: 44 - c.free, way: c.blocks * ticksForBlock}
+		if got := nextOf(l.plan("field")); (got == "plant my field") != c.isPlanted {
+			t.Error(c, got)
+		}
+	}
+}
+
+func TestFillsItsStockFromTheFieldOnlyWhenThatIsAround(t *testing.T) {
+	const near, far = 10 * ticksWayHome, 300 * ticksWayHome
+	for _, c := range []struct {
+		name             string
+		home             int
+		bread, soon, way int
+		want             string
+	}{
+		{"no field", near, 0, 0, 0, "get more meat 3"},
+		{"bread at home", near, 12, 0, 0, "take out bread 7"},
+		{"bread far away", far, 12, 0, 0, "explore"}, // for animals
+		{"a few plants", near, 0, 9, 50, "get more meat 3"},
+		{"many plants", near, 0, 44, 50, ""},
+		{"many plants far away", 50 * ticksWayHome, 0, 44, 50 * ticksForBlock, "get more meat 3"},
+	} {
 		l := newLife(t, withItems(settled, itemCounts{"beef": 9, "oak_log": 32, "cobblestone": 64}))
-		l.livesAt(10)
-		if plants > 0 {
-			l.underWay = []arriving{{key: "wait for my field", gives: []plan.Amount{{Item: "wheat", Count: plants}}, wait: 20000, grows: true}}
+		l.livesAt(c.home)
+		l.isAtHome = c.home <= nearHome*ticksWayHome
+		l.seesMeat = c.want != "explore"
+		l.hasInChest(itemCounts{"bread": c.bread})
+		if c.soon > 0 {
+			l.underWay = []arriving{{key: "wait for my field", gives: []plan.Amount{{Item: "wheat", Count: c.soon}}, way: c.way, wait: 5000, grows: true}}
 		}
-		if got := nextOf(l.plan("stock")); got != want {
-			t.Error(plants, got)
+		if got := nextOf(l.plan("stock")); got != c.want {
+			t.Error(c.name, got)
 		}
+	}
+}
+
+// An empty bucket is of use only when the bot knows where there is water.
+func TestPlansNoFieldWithAnEmptyBucketAndNoWater(t *testing.T) {
+	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10, "bucket": 1})
+	if f := siteNear(y.Bot, y.home); f != nil {
+		t.Error("there is no water", f.water)
+	}
+	testworld.Put(y.Grid, feetOf(y.Bot).Offset(-35, -1, 0), "water") // too far from the home for a field there
+	bot.State[sites](y.Bot).isDone = false
+	if f := siteNear(y.Bot, y.home); f == nil || isWaterSource(y.Grid.At(f.water)) {
+		t.Error("it can bring the water", f)
+	}
+}
+
+// After a crash the bot would not know its own plants.
+func TestSavesItsFieldAtOnce(t *testing.T) {
+	y := onFarm(t, grassland(), map[string]int{"stone_hoe": 1, "wheat_seeds": 10})
+	file := MemoryFile(t.TempDir(), "::1", 25565, "bot")
+	Memory(file)(y.Bot)
+	y.pond()
+	y.Ticks = saveEvery // just saved
+	y.does(plantField)
+	if y.Ticks >= 2*saveEvery-1 {
+		t.Fatal("too late to show it", y.Ticks)
+	}
+	y.ticks(1)
+	saved := &places{}
+	for range 100 { // it is written on another thread
+		if text, err := os.ReadFile(file); err == nil && saved.fromJSON(text) == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if saved.field == nil || len(saved.field.planted) != 10 {
+		t.Error("not saved", saved.field)
 	}
 }
 
