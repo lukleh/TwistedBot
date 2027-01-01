@@ -7,13 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from twistedbot import gamedata
-
 ROOT = Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "minecraft_data"))
 
 import checklist  # noqa: E402
 
+DATA = checklist.DATA
 MECHANICS = json.loads(checklist.MECHANICS.read_text())
 LINES = MECHANICS["lines"]
 STATUS = json.loads(checklist.STATUS.read_text())
@@ -35,7 +34,7 @@ def test_status_is_about_lines_that_exist():
 
 def test_list_is_of_the_version_of_the_bot():
     """Otherwise run the whole checklist.py, which makes the list from the server again."""
-    assert MECHANICS["version"] == gamedata.VERSION
+    assert MECHANICS["version"] == DATA["version"]
 
 
 def test_what_is_done_has_a_live_test():
@@ -45,17 +44,17 @@ def test_what_is_done_has_a_live_test():
 
 
 @pytest.mark.parametrize(("section", "names"), [
-    ("break", {block["name"] for block in gamedata.BLOCKS}),
-    ("entity", set(gamedata.ENTITIES)),
+    ("break", {block["name"] for block in DATA["blocks"]}),
+    ("entity", set(DATA["entities"])),
 ])
 def test_nothing_is_missing(section, names):
     assert names == {name for line, members in LINES.items() if line.split(": ")[0] == section for name in members}
 
 
 @pytest.mark.parametrize(("section", "names"), [
-    ("window", gamedata.MENUS),
-    ("effect", gamedata.EFFECTS),
-    ("send", gamedata.PACKET_IDS["play"]["serverbound"]),
+    ("window", DATA["menus"]),
+    ("effect", DATA["effects"]),
+    ("send", DATA["packets"]["play"]["serverbound"]),
 ])
 def test_no_line_is_missing(section, names):
     assert {f"{section}: {name}" for name in names} == {k for k in LINES if k.split(": ")[0] == section}
@@ -68,8 +67,8 @@ def test_no_line_of_items_is_missing():
 
 def test_every_block_that_is_an_item_can_be_placed():
     placed = {name for line, members in LINES.items() if line.startswith("place: ") for name in members}
-    assert placed <= set(gamedata.ITEMS)
-    blocks = {b["name"] for b in gamedata.BLOCKS if b["name"] in gamedata.ITEM_IDS}
+    assert placed <= set(DATA["items"])
+    blocks = {b["name"] for b in DATA["blocks"] if b["name"] in DATA["items"]}
     assert blocks - placed == {"air", "wheat"}  # wheat grows from seeds, the item is what it gives
 
 

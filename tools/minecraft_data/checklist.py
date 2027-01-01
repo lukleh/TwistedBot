@@ -11,6 +11,7 @@ CHECKLIST.md is made from both:
 """
 
 import argparse
+import gzip
 import json
 import re
 import tempfile
@@ -18,10 +19,9 @@ import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-from update import HERE, docker, download_server, strip
+from update import HERE, OUTPUT, docker, download_server, strip
 
-from twistedbot import gamedata
-
+DATA = json.loads(gzip.decompress(OUTPUT.read_bytes()))  # what the bot knows, see update.py
 MECHANICS = HERE / "mechanics.json"
 STATUS = HERE / "checklist.json"
 TEXT = HERE.parent.parent / "CHECKLIST.md"
@@ -84,7 +84,7 @@ def break_lines(jar):
     tools = {tool: read_tag(jar, f"mineable/{tool}") for tool in ("pickaxe", "axe", "shovel", "hoe")}
     tiers = {tier: read_tag(jar, f"needs_{tier}_tool") for tier in ("stone", "iron", "diamond")}
     lines = defaultdict(set)
-    for block in gamedata.BLOCKS:
+    for block in DATA["blocks"]:
         name = block["name"]
         tool = next((t for t, names in tools.items() if name in names), "any tool")
         if block["hardness"] < 0:
@@ -119,21 +119,21 @@ def data_lines(jar):
 def item_lines():
     """Components that all items have are left out, for example the size of a stack."""
     lines = defaultdict(set)
-    for name, components in zip(gamedata.ITEMS, gamedata.ITEM_COMPONENTS, strict=True):
+    for name, components in zip(DATA["items"], DATA["item_components"], strict=True):
         for number in components:
             lines[f"item with: {component_of(number)}"].add(name)
-    return {line: names for line, names in lines.items() if len(names) < len(gamedata.ITEMS)}
+    return {line: names for line, names in lines.items() if len(names) < len(DATA["items"])}
 
 
 def component_of(number):
     """The value starts with the number of its kind."""
-    value = gamedata.COMPONENT_VALUES[number]
+    value = DATA["component_values"][number]
     data, kind, shift = bytes.fromhex(value) if isinstance(value, str) else value, 0, 0
     for byte in data:
         kind |= (byte & 0x7F) << shift
         shift += 7
         if byte < 0x80:
-            return gamedata.COMPONENTS[kind]
+            return DATA["components"][kind]
     raise SystemExit(f"component value {number} has no kind")
 
 
@@ -153,16 +153,16 @@ def build(version, work):
     finally:
         docker("rm", "-f", container)
     with zipfile.ZipFile(next((work / "versions").glob("*/*.jar"))) as jar:
-        if json.loads(jar.read("version.json"))["id"] != gamedata.VERSION:
-            raise SystemExit(f"run update.py first, the bot has the data of {gamedata.VERSION}")
+        if json.loads(jar.read("version.json"))["id"] != DATA["version"]:
+            raise SystemExit(f"run update.py first, the bot has the data of {DATA["version"]}")
         lines = break_lines(jar) | data_lines(jar)
     lines |= class_lines((work / "mechanics.txt").read_text().splitlines()) | item_lines()
-    lines |= {f"window: {name}": set() for name in gamedata.MENUS}
-    lines |= {f"effect: {name}": set() for name in gamedata.EFFECTS}
-    lines |= {f"send: {name}": set() for name in gamedata.PACKET_IDS["play"]["serverbound"]}
+    lines |= {f"window: {name}": set() for name in DATA["menus"]}
+    lines |= {f"effect: {name}": set() for name in DATA["effects"]}
+    lines |= {f"send: {name}": set() for name in DATA["packets"]["play"]["serverbound"]}
     order = list(SECTIONS)
     lines = {line: sorted(lines[line]) for line in sorted(lines, key=lambda k: (order.index(k.split(": ")[0]), k))}
-    return {"version": gamedata.VERSION, "lines": lines}
+    return {"version": DATA["version"], "lines": lines}
 
 
 def text(mechanics, status):
@@ -201,7 +201,7 @@ def text(mechanics, status):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("version", nargs="?", default=gamedata.VERSION)
+    parser.add_argument("version", nargs="?", default=DATA["version"])
     parser.add_argument("--only-text", action="store_true", help="make only CHECKLIST.md")
     args = parser.parse_args()
     if not args.only_text:

@@ -7,13 +7,12 @@ import sys
 import time
 from pathlib import Path
 
-import generate
 import pytest
-import run
-
-from twistedbot import blocks
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "physics_reference"))
+import generate  # noqa: E402
+import run  # noqa: E402
 
 
 @pytest.fixture
@@ -30,7 +29,7 @@ def start(tmp_path):
         started.append(subprocess.Popen(
             [sys.executable, ROOT / "tools/physics_reference/run.py", "--eula", "--count", "0", "--java", java,
              "--server", tmp_path / "server"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={**os.environ, "PYTHONPATH": str(ROOT), "TMPDIR": str(tmp_path / "work")}))
+            env={**os.environ, "TMPDIR": str(tmp_path / "work")}))
         return started[0]
     yield run
     started[0].kill()
@@ -71,6 +70,6 @@ def test_names_all_blocks_that_are_in_no_arena():
     left_out = generator.left_out()
     assert {"moving_piston", "bamboo", "pointed_dripstone", "piston_head"} & set(left_out) >= {
         "moving_piston", "bamboo", "pointed_dripstone"}
-    used = {blocks.state(state).name for arena in [*generator.arenas(3, 1), *generator.uncounted(1)]
+    used = {generate.STATES[state].name for arena in [*generator.arenas(3, 1), *generator.uncounted(1)]
             for state in arena.blocks.values()}
     assert not used & set(left_out) and "stone" in used

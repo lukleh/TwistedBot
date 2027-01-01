@@ -1,4 +1,4 @@
-"""Compare twistedbot/physics.py with the movement code of the official server, tick by tick.
+"""Compare the physics of the bot, internal/physics, with the movement code of the official server, tick by tick.
 
     uv run tools/physics_reference/run.py --eula
     uv run tools/physics_reference/run.py --eula --java /path/to/jdk --server /path/to/server.jar
@@ -31,17 +31,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import urllib.request
 import zipfile
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
-from arena import commands, first_difference, read_answers, replay, to_json
+from arena import commands, first_difference, read_answers, to_json
 from generate import Generator
-
-from twistedbot import blocks, gamedata
+from ours import STATES, VERSION, replay
 
 HERE = Path(__file__).resolve().parent
 CASES = HERE.parent.parent / "internal" / "physics" / "testdata" / "physics_cases.json.gz"
@@ -180,7 +178,7 @@ def ask_referee(todo, version, java, server):
 
 def describe(arena, number, difference):
     tick, distance, ours, theirs = difference
-    names = Counter(blocks.state(s).name for (_, y, _), s in arena.blocks.items())
+    names = Counter(STATES[s].name for (_, y, _), s in arena.blocks.items())
     def line(who, state):
         position, velocity, on_ground = state
         return f"    {who:8} at {position}, velocity {velocity}, {'on the ground' if on_ground else 'in the air'}"
@@ -192,11 +190,10 @@ def describe(arena, number, difference):
 def report(todo, answers, shown, tolerance):
     """Print how many arenas are the same and return the numbers of the others."""
     totals, different = {}, []
-    ticks = spent = 0
-    for number, (arena, answer) in enumerate(zip(todo, answers, strict=True)):
-        started = time.perf_counter()
-        difference = first_difference(arena, answer, tolerance)
-        spent += time.perf_counter() - started
+    ticks = 0
+    ours = replay(todo, [answer.changes for answer in answers])
+    for number, (arena, answer, own) in enumerate(zip(todo, answers, ours, strict=True)):
+        difference = first_difference(own, answer, tolerance)
         ticks += len(arena.keys) if difference is None else difference[0] + 1
         total = totals.setdefault(arena.kind, [0, 0])
         total[0] += difference is None
@@ -205,8 +202,7 @@ def report(todo, answers, shown, tolerance):
             different.append((number, difference))
     for kind, (same, count) in totals.items():
         print(f"  {kind:22} {same:5} of {count:5} arenas the same")
-    print(f"  {'together':22} {len(todo) - len(different):5} of {len(todo):5}; {ticks} ticks, "
-          f"{spent / max(ticks, 1) * 1000:.3f} ms each")
+    print(f"  {'together':22} {len(todo) - len(different):5} of {len(todo):5}; {ticks} ticks")
     for number, difference in different[:shown]:
         print(describe(todo[number], number, difference))
     if len(different) > shown:
@@ -223,14 +219,18 @@ def without_far_blocks(arena, answer):
     return replace(arena, blocks={p: s for p, s in arena.blocks.items() if (p[0], p[2]) in near})
 
 
-def kinds_that_matter(arena, answer, kinds):
-    """The kinds of blocks without which the player would get elsewhere."""
-    path = [position for position, *_ in answer.ticks]
-    out = set()
-    for kind in kinds.intersection(arena.blocks.values()):
-        rest = replace(arena, blocks={p: s for p, s in arena.blocks.items() if s != kind})
-        if any(math.dist(p, q) > 1e-3 for p, (q, *_) in zip(path, replay(rest, answer.changes), strict=True)):
-            out.add(kind)
+def kinds_that_matter(cases, kinds):
+    """For each case the kinds of blocks without which the player would get elsewhere."""
+    tries = [(number, kind) for number, (arena, _) in enumerate(cases)
+             for kind in kinds.intersection(arena.blocks.values())]
+    without = [replace(cases[number][0], blocks={p: s for p, s in cases[number][0].blocks.items() if s != kind})
+               for number, kind in tries]
+    paths = replay(without, [cases[number][1].changes for number, _ in tries])
+    out = [set() for _ in cases]
+    for (number, kind), path in zip(tries, paths, strict=True):
+        answer = cases[number][1]
+        if any(math.dist(p, q) > 1e-3 for (p, *_), (q, *_) in zip(answer.ticks, path, strict=True)):
+            out[number].add(kind)
     return out
 
 
@@ -238,29 +238,27 @@ def save(generator, ask):
     """Write a few arenas in which every kind of a block matters, and some of each other sort."""
     todo = list(generator.few(SAVED_ROUNDS))
     kinds = set(generator.kinds)
-    chosen, choice = [], []
-    for arena, answer in zip(todo, ask(todo), strict=True):
-        arena = without_far_blocks(arena, answer)
-        if first_difference(arena, answer, TOLERANCE):
-            raise SystemExit("the physics is not the same as the official code, nothing is saved")
-        if arena.kind == "shapes":
-            choice.append((kinds_that_matter(arena, answer, kinds), arena, answer))
-        else:
-            chosen.append((arena, answer))
+    cases = [(without_far_blocks(arena, answer), answer) for arena, answer in zip(todo, ask(todo), strict=True)]
+    ours = replay([arena for arena, _ in cases], [answer.changes for _, answer in cases])
+    if any(first_difference(own, answer, TOLERANCE) for own, (_, answer) in zip(ours, cases, strict=True)):
+        raise SystemExit("the physics is not the same as the official code, nothing is saved")
+    chosen = [case for case in cases if case[0].kind != "shapes"]
+    shapes = [case for case in cases if case[0].kind == "shapes"]
+    choice = list(zip(kinds_that_matter(shapes, kinds), shapes, strict=True))
     missing = set(kinds)
     while missing and choice:
         best = max(choice, key=lambda c: len(c[0] & missing))
         if not best[0] & missing:
             break
         missing -= best[0]
-        chosen.append(best[1:])
-    data = {"version": gamedata.VERSION, "digits": SAVED_DIGITS,
-            "cases": [to_json(*case, SAVED_DIGITS) for case in chosen]}
+        chosen.append(best[1])
+    data = {"version": VERSION, "digits": SAVED_DIGITS,
+            "cases": [to_json(*case, SAVED_DIGITS, lambda s: STATES[s].text) for case in chosen]}
     CASES.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), mtime=0))
     print(f"{CASES}: {len(chosen)} arenas, {CASES.stat().st_size} bytes, {len(kinds) - len(missing)} of {len(kinds)} "
           f"kinds of blocks change the path")
     if missing:
-        print("  not these:", ", ".join(sorted(repr(blocks.state(s)) for s in missing)))
+        print("  not these:", ", ".join(sorted(STATES[s].text for s in missing)))
 
 
 def main():
@@ -273,7 +271,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=1, help="arenas for each shape, default 1")
     parser.add_argument("--show", type=int, default=5, help="how many differences to describe, default 5")
     parser.add_argument("--tolerance", type=float, default=TOLERANCE, help="default %(default)s")
-    parser.add_argument("--version", default=gamedata.VERSION, help="Minecraft release, default %(default)s")
+    parser.add_argument("--version", default=VERSION, help="Minecraft release, default %(default)s")
     parser.add_argument("--java", type=Path, help="directory of a JDK, or its java, instead of Docker")
     parser.add_argument("--server", type=Path, help="server.jar from Mojang, or a directory with its versions/ and "
                         "libraries/; needs --java")
