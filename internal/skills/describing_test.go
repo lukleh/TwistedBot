@@ -347,8 +347,9 @@ func TestLogSaysWhyThereIsNoWayThroughTheWalls(t *testing.T) {
 	if way := wayThroughWalls(t.Context(), &world.View, cellAt(0, 1, 0), diggableWalls(b)); way != nil {
 		t.Error(way)
 	}
-	d := digger{isAlone: true, notes: newDigNotes()}
-	query := path.Query{Start: cellAt(0, 1, 0), Out: mostPocket, Hands: d.hands(b, tradeOf(b))}
+	trade := tradeOf(b)
+	d := digger{layer: layerOf(b, trade), isAlone: true, notes: newDigNotes()}
+	query := path.Query{Start: cellAt(0, 1, 0), Out: mostPocket, Hands: d.hands(b, trade)}
 	if found := d.wayOut(t.Context(), world.Freeze(), query); found.Outcome != path.GaveUp || found.Pocket != 1 {
 		t.Error(found.Outcome, found.Pocket)
 	}

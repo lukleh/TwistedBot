@@ -36,11 +36,12 @@ const (
 	outsideBits  = 3    // places outside in the same 8 x 8 x 8 blocks are close together
 	overestimate = 1.05 // of the way through rock. So it finishes one way and does not try all that are as good
 
-	ticksASwim = 10 // for a block
-	ticksAStep = 5
-	airBack    = 4  // ticks of breath in a tick with the eyes out of the water
-	airReserve = 40 // that has to be left; with less the bot stops what it does and comes up
-	eyesUp     = 1.62
+	ticksASwim  = 10 // for a block
+	TicksToSink = 40 // one block
+	ticksAStep  = 5
+	airBack     = 4  // ticks of breath in a tick with the eyes out of the water
+	airReserve  = 40 // that has to be left; with less the bot stops what it does and comes up
+	eyesUp      = 1.62
 
 	// How far from a cell a block can matter to the steps from there or to there.
 	nearAside, nearAbove, nearBelow = 2, 5, 2
@@ -186,11 +187,15 @@ func (s *site) breathe(p *Place, air int, ticks float64) (left int, ok bool) {
 
 // goes is how much breath is left after a step.
 func (s *site) goes(from, to *Place, air int) (left int, ok bool) {
-	way, ticks := to.Cell.Sub(from.Cell), ticksAStep
+	way, each := to.Cell.Sub(from.Cell), ticksAStep
 	if to.Block.IsWater {
-		ticks = ticksASwim
+		each = ticksASwim
 	}
-	return s.breathe(to, air, float64(ticks)*geom.Vec{X: float64(way.X), Y: float64(way.Y), Z: float64(way.Z)}.Size())
+	ticks := float64(each) * geom.Vec{X: float64(way.X), Y: float64(way.Y), Z: float64(way.Z)}.Size()
+	if to.Block.IsWater {
+		ticks = max(ticks, float64(-TicksToSink*way.Y))
+	}
+	return s.breathe(to, air, ticks)
 }
 
 // fall is what the bot loses on a step: one point for each block after the third. [LivingEntity.calculateFallDamage] A
@@ -606,7 +611,7 @@ func (o *outside) lookIn(part geom.Cell) {
 				if here.IsFull || here.IsHarmful || floor.IsAir && here.IsAir { // most of them
 					continue
 				}
-				if c := (geom.Cell{X: x, Y: y, Z: z}); !o.small[c] && o.space.reachable(c) != nil {
+				if c := (geom.Cell{X: x, Y: y, Z: z}); !o.small[c] && o.canStay(c) {
 					a.places = append(a.places, c)
 				}
 			}
@@ -661,9 +666,15 @@ func (o *outside) getsFar(c geom.Cell) bool {
 	return true
 }
 
+// canStay is whether the bot can be there for long. With its head in water it has to come up again, where it has come from or
+// somewhere else. Only there it is right to ask how far it gets.
+func (o *outside) canStay(c geom.Cell) bool {
+	return o.space.reachable(c) != nil && !o.view.At(c.Offset(0, 1, 0)).IsWater
+}
+
 // has is whether the bot is out at the cell. IsAnother says that it has just learned of another small place.
 func (o *outside) has(c geom.Cell) (isOut, isAnother bool) {
-	if o.small[c] || o.space.reachable(c) == nil {
+	if o.small[c] || !o.canStay(c) {
 		return false, false
 	}
 	isOut = o.getsFar(c)

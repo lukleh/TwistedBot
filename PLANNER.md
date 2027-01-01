@@ -180,15 +180,21 @@ How a search digs and places (`internal/path/change.go`):
   step up. It needs a side to click on, and only so many are placed as the bot carries. For those beside, the bot has to stand on dry
   ground.
 - In water it digs too, five times slower with the eyes under water and five times slower without ground. The breath that it has is
-  a limit of the way like the blocks: with less than two seconds left it may not go on.
+  a limit of the way like the blocks: with less than two seconds left it may not go on. It sinks slowly, 40 ticks for a block.
 - What the bot has not seen counts as stone. It lets itself fall only onto ground that it has seen.
 - The goal `Out` is any place from which it can walk far. To look in the right direction it guesses what the way through the rock
   costs to the nearest such place that it knows. In the place where it is caught it does not guess, there it can walk to where the
   work is least. When it knows no place outside at all, it stays: it does not dig into the unknown.
+- Out is only where it can breathe. From under water it can often swim to more places than from any of them, and would dive again
+  and again.
 - Caught is who cannot get to the goal and whose search has looked at everything that it can walk to, however much that is. Then it
   works its way to where it can walk to more than now (`Trip.Go`, `getOutOf`).
 - Placing is allowed only while the bot lives alone, with stone and earth, and never beside something that is not there by nature
   (`skills/laying.go`). What it has placed itself it knows, and may use and dig.
+- It digs neither beside what somebody has built: without blocks it goes one deeper under the wall of a yard. A wall of plain stone
+  or earth looks like nature, so it goes through that.
+- A step that is not possible in the real world is not tried a second time on the same trip.
+- At night it does not begin a way out over the open ground for its work, only for a need.
 - The result says which blocks go before which step. The walker (`Trip.walkAndWork`) goes over the whole rest of the way with
   `path.Check` before it breaks anything and after each block, and searches again when the world is not as it was thought.
 

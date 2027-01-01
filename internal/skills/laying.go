@@ -68,11 +68,34 @@ func toLay(b *bot.Bot) (names []string, count int) {
 type layer struct {
 	*soil
 	replaces replaceable
-	laid     map[geom.Cell]bool
+	laid     map[geom.Cell]bool // rubble on its ways
+	things   map[geom.Cell]bool // such as its table
+}
+
+func layerOf(b *bot.Bot, t *trade) *layer {
+	known := placesOf(b)
+	l := &layer{t.soil, t.replaces, known.laidIn(b.Dimension.Name), map[geom.Cell]bool{}}
+	for at, thing := range known.things {
+		if thing.isOwn && at.Dimension == b.Dimension.Name {
+			l.things[at.Cell] = true
+		}
+	}
+	return l
+}
+
+// hasLaid is whether the block is one that the bot has placed on its ways.
+func (l *layer) hasLaid(view *grid.View, cell geom.Cell) bool {
+	return l.laid[cell] && isRubble(view.At(cell).Name)
+}
+
+// isBuilt is whether somebody else has placed the block. It can only tell that of one that is not there by nature.
+func (l *layer) isBuilt(view *grid.View, cell geom.Cell) bool {
+	state := view.At(cell)
+	return len(state.Collision) > 0 && !l.isByNature(state) && !l.hasLaid(view, cell) && !(l.things[cell] && kindOf(state) != "")
 }
 
 // mayLay a block there: into air, water and grass, and never where it touches what somebody has built, also over a
-// corner. What the bot has placed itself on its ways does not count.
+// corner.
 func (l *layer) mayLay(view *grid.View, cell geom.Cell) bool {
 	if !l.replaces.isFor(view.At(cell), "") || l.hanging[cell] {
 		return false
@@ -80,8 +103,7 @@ func (l *layer) mayLay(view *grid.View, cell geom.Cell) bool {
 	for x := -1; x <= 1; x++ {
 		for y := -1; y <= 1; y++ {
 			for z := -1; z <= 1; z++ {
-				beside := cell.Offset(x, y, z)
-				if state := view.At(beside); len(state.Collision) > 0 && !l.isByNature(state) && !(l.laid[beside] && isRubble(state.Name)) {
+				if l.isBuilt(view, cell.Offset(x, y, z)) {
 					return false
 				}
 			}

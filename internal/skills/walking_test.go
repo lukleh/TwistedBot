@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
@@ -405,4 +407,36 @@ func TestTheWayOverTheRoofLeadsThroughAClosedDoor(t *testing.T) {
 			t.Error("the door at", doorway, "the bot is at", g.Body.Position)
 		}
 	}
+}
+
+// A step for which it does not see the floor it does not take, and it does not try the same one again.
+func TestAvoidsAStepThatItCannotTake(t *testing.T) {
+	world := testworld.Flat()
+	from, to := geom.Cell{Y: 1}, geom.Cell{X: 1, Y: 1}
+	world.Change(to.Offset(0, -1, 0), blocks.UnseenID)
+	g, trip := start(t, world, from), &Trip{}
+	g.ends(bot.Order{Skill: "step", Title: "step", Run: func(j *bot.Job) {
+		failed := routine.Try(func() { trip.step(j, stride{from: from, to: to, ahead: to}) })
+		if failed == nil || failed.Reason != routine.Stuck || !slices.Equal(trip.avoid, []path.Step{{From: from, To: to}}) {
+			t.Error(failed, trip.avoid)
+		}
+	}}, 50)
+}
+
+// From a ledge under water to the bottom three lower: that takes the bot 120 ticks.
+func TestSinksAsLongAsItTakes(t *testing.T) {
+	world := testworld.New(2, "obsidian")
+	testworld.Fill(world, geom.Cell{X: -3, Y: 1, Z: -3}, geom.Cell{X: 3, Y: 6, Z: 3}, "water")
+	testworld.Fill(world, geom.Cell{X: -3, Y: 1, Z: -3}, geom.Cell{X: 0, Y: 3, Z: 3}, "obsidian")
+	from, to := geom.Cell{Y: 4}, geom.Cell{X: 1, Y: 1}
+	g := start(t, world, from)
+	g.ends(bot.Order{Skill: "step", Title: "step", Run: func(j *bot.Job) {
+		began := j.Ticks
+		if failed := routine.Try(func() { (&Trip{}).step(j, stride{from: from, to: to, ahead: to}) }); failed != nil {
+			t.Error(failed.Detail)
+		}
+		if took := j.Ticks - began; took <= mostStepTicks {
+			t.Error("this shows nothing:", took)
+		}
+	}}, 400)
 }

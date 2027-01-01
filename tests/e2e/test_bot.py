@@ -434,7 +434,7 @@ def test_gets_out_of_the_leaves(bot, arena, commander, persistent):
     commander.say("follow")
     if persistent == "false":
         wait_until(lambda: arena.distance(8.5, 0.5) < 3.5, 30, "the bot is there")
-        assert "cut a way through the leaves" in bot.log
+        assert "through oak_leaves," in bot.log
     else:
         time.sleep(8)
         assert arena.distance(0.5, 0.5) < 1
@@ -2247,6 +2247,19 @@ def is_closed_in(arena):
                    for dx, dy, dz in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 2, 0)))
 
 
+@pytest.mark.alone
+def test_builds_its_way_out_of_a_well(bot, arena, commander, morning):
+    """Three deep in water, and the rim is five above that. It places earth under its feet until it is out."""
+    y = FLOOR
+    arena(f"clear {BOT}", f"give {BOT} dirt 20", f"fill ~-4 {y} -4 ~5 {y + 7} 5 obsidian",
+          f"fill ~0 {y} 0 ~1 {y + 7} 1 air", f"fill ~0 {y} 0 ~1 {y + 2} 1 water", f"tp {BOT} ~0.5 {y + 2} 0.5")
+    bot.teleports += 1
+    commander.say("live")
+    wait_until(lambda: arena.cell()[1] == y + 8, 60, "the bot is out")
+    assert arena.health() == 20 and 14 <= held(arena, "dirt") <= 16
+    assert is_whole(arena, "obsidian", (-4, y, -4), (5, y + 7, -1))
+
+
 def test_goes_home_over_the_way_it_knows(bot, arena, commander):
     """Farther than one search, and round a wall."""
     commander.say("remember home")
@@ -2722,7 +2735,7 @@ def test_gets_down_from_the_trunk_that_it_has_cut(bot, arena, commander):
     arena(f"tp {BOT} ~8.5 {top + 1} 6.5", f"tp {COMMANDER} ~0.5 {y} 0.5")
     commander.say("follow")
     wait_until(lambda: arena.distance(0.5, 0.5) < 3.5, 40, "the bot is there")
-    assert "cut a way through the tree" in bot.log and arena.health() == 20
+    assert "through birch_log," in bot.log and arena.health() == 20
 
 
 @pytest.mark.alone  # the bots of the others would take them

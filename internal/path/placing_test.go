@@ -3,6 +3,7 @@ package path_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 
@@ -162,6 +163,39 @@ func TestDigsUnderWaterOnlyAsLongAsItsBreathLasts(t *testing.T) {
 		q.Hands.Breath = &path.Breath{Now: now, Full: 90}
 		if got := path.Find(context.Background(), pipe.Freeze(), q).Outcome == path.Found; got != isFound {
 			t.Errorf("a pipe with %d ticks: %v", now, got)
+		}
+	}
+}
+
+// It sinks four times slower than it swims: 3 blocks take 120 ticks, and 40 have to be left.
+func TestSinksSlowly(t *testing.T) {
+	shaft := tubeless(fill(-9, 1, -9, 9, 9, 9, "obsidian"), fill(0, 1, 0, 1, 7, 0, "water"), fill(0, 1, 0, 0, 3, 0, "obsidian"))
+	for now, isFound := range map[int]bool{170: true, 150: false} {
+		q := path.Query{Start: cell(0, 4, 0), Goals: []geom.Cell{cell(1, 1, 0)}, Hands: builder(0, 0)}
+		q.Hands.Breath = &path.Breath{Now: now, Full: 300}
+		if got := path.Find(context.Background(), shaft.Freeze(), q).Outcome == path.Found; got != isFound {
+			t.Errorf("with %d ticks of breath: %v", now, got)
+		}
+	}
+}
+
+// From under water it can swim to both chambers, but from each of them it does not dive. So it is out in none of them, and not
+// under water either.
+func TestIsNotOutUnderWater(t *testing.T) {
+	chambers := tubeless(fill(-9, 1, -9, 12, 9, 9, "obsidian"), fill(0, 1, 0, 6, 2, 0, "water"), fill(0, 3, 0, 0, 9, 0, "air"),
+		fill(5, 3, 0, 6, 5, 0, "air"), fill(0, 3, 0, 1, 3, 0, "water"), fill(5, 3, 0, 6, 3, 0, "water"))
+	isUnder := func(p *path.Place) bool { return chambers.At(p.Cell.Offset(0, 1, 0)).IsWater }
+	for blocks, want := range map[int]path.Outcome{9: path.Found, 0: path.GaveUp} {
+		q := path.Query{Start: cell(0, 3, 0), Out: 8, Hands: builder(0, blocks), WalkPrice: func(from, to *path.Place) float64 {
+			if isUnder(to) && !isUnder(from) {
+				return math.Inf(1)
+			}
+			return 0
+		}}
+		q.Hands.Breath = &path.Breath{Now: 300, Full: 300}
+		result := wants(t, path.Find(context.Background(), chambers.Freeze(), q), want)
+		if n := len(result.Way); want == path.Found && result.Way[n-1].Y < 10 {
+			t.Errorf("with %d blocks it wants to get to %v", blocks, result.Way[n-1])
 		}
 	}
 }

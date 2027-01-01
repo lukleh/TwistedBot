@@ -377,7 +377,7 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 
 func (t *Trip) step(j *bot.Job, s stride) {
 	b := j.Bot
-	for range mostStepTicks {
+	for range s.mostTicks() {
 		keys, isThere, ok := s.keys(&b.Grid.View, &b.Body)
 		if isThere {
 			return
@@ -388,6 +388,9 @@ func (t *Trip) step(j *bot.Job, s stride) {
 		b.Press(keys)
 		lookAhead(b, s.ahead)
 		j.Tick()
+	}
+	if why := s.whyNot(&b.Grid.View); why != path.Allowed { // it has not seen it, or somebody has changed it
+		t.stuck(j, s.from, s.to, "cannot go from %v to %v: %v", s.from, s.to, why)
 	}
 	t.stuck(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
 }
@@ -400,10 +403,18 @@ type stride struct {
 	sprints  bool
 }
 
+// mostTicks it may take. In water the bot sinks slowly.
+func (s stride) mostTicks() int { return mostStepTicks + path.TicksToSink*max(0, s.from.Y-s.to.Y) }
+
 // isPossible is whether the blocks still let the bot go there.
-func (s stride) isPossible(view *grid.View) bool {
+func (s stride) isPossible(view *grid.View) bool { return s.whyNot(view) == path.Allowed }
+
+func (s stride) whyNot(view *grid.View) path.Refusal {
+	if s.from == s.to {
+		return path.Allowed
+	}
 	space := path.NewSpaceFrom(view, s.from)
-	return s.from == s.to || space.CanGo(space.At(s.from), space.At(s.to))
+	return space.WhyNot(space.At(s.from), space.At(s.to))
 }
 
 // goesDown here or right after it. Who runs there jumps over what is narrow below, or falls into what is beside it.
@@ -411,12 +422,12 @@ func (s stride) goesDown(space *path.Space, from, to *path.Place) bool {
 	return to.FloorY < from.FloorY || s.after != nil && space.At(*s.after).FloorY < to.FloorY
 }
 
-// keys for the next tick. Not ok when the bot is too far from there.
+// keys for the next tick. Not ok when the bot is too far from there, or when the blocks do not let it go there any more.
 func (s stride) keys(view *grid.View, body *physics.Body) (keys physics.Keys, isThere, ok bool) {
 	space := path.NewSpaceFrom(view, s.from)
 	from, to := space.At(s.from), space.At(s.to)
 	if s.from != s.to && !space.CanGo(from, to) {
-		routine.Fail(routine.Blocked, "cannot go from %v (%s) to %v (%s) any more", s.from, from.Block.Name, s.to, to.Block.Name)
+		return keys, false, false
 	}
 	target := to.Middle()
 	away := geom.Vec2{X: target.X - body.Position.X, Z: target.Z - body.Position.Z}

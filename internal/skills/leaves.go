@@ -21,8 +21,8 @@ import (
 // a way does that, with what the bot may dig (see path.Hands). Here is only the rule for that, and the call.
 //
 // It cuts through leaves, but not through those that a player has placed, or that hold something, and through the logs
-// of trees that it knows. When it lives alone it also digs through earth and stone as they are in nature. And then it
-// jumps down from where it gets hurt, when that is better than all other ways, and places the earth and the rubble that it
+// of trees that it knows. When it lives alone it also digs through earth and stone as they are in nature, where nobody has
+// built anything beside them, and through the rubble that it has placed itself. And then it jumps down from where it gets hurt, when that is better than all other ways, and places the earth and the rubble that it
 // has: under its feet, or over a gap. See laying.go.
 //
 // A trip does this by itself when it has looked at everything that it can walk to, and what it looks for is not there.
@@ -48,6 +48,10 @@ func whyNoEarth(view *grid.View, cell geom.Cell) noDig {
 	if !isEarthOrStone(view.At(cell).Name) {
 		return noDig{why: "the bot does not dig through this", at: cell}
 	}
+	return whyUnsafe(view, cell)
+}
+
+func whyUnsafe(view *grid.View, cell geom.Cell) noDig {
 	if above := cell.Offset(0, 1, 0); endsWithAny(view.At(above).Name, fallingEnds) {
 		return noDig{why: "this would fall down", at: above}
 	}
@@ -64,6 +68,7 @@ func whyNoEarth(view *grid.View, cell geom.Cell) noDig {
 // digger knows through what the bot may get out, as values for other threads. The rest of what its hands can do is in
 // trade.
 type digger struct {
+	*layer                   // nil when it does not live alone
 	logs    grid.Places[int] // of trees
 	hanging []hanging
 	isAlone bool
@@ -72,10 +77,10 @@ type digger struct {
 	notes *digNotes // of a search, nil when there is no debug log
 }
 
-func newDigger(b *bot.Bot) digger {
+func newDigger(b *bot.Bot, t *trade) digger {
 	d := digger{logs: knownLogs(b), hanging: hangingAround(b), isAlone: isAlone(b)}
 	if d.isAlone {
-		d.hurts = int(healthOf(b) / 2)
+		d.layer, d.hurts = layerOf(b, t), int(healthOf(b)/2)
 	}
 	return d
 }
@@ -86,11 +91,11 @@ func (d digger) canCut(view *grid.View, cell geom.Cell) bool {
 
 func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
 	state := view.At(cell)
-	if log, isLog := d.logs[cell]; !isGrownLeaf(state) && !(isLog && log == state.ID) && !(d.isAlone && state == blocks.Unseen) {
+	if log, isLog := d.logs[cell]; !isGrownLeaf(state) && !(isLog && log == state.ID) {
 		if !d.isAlone {
 			return noDig{why: "it cuts only leaves and trees that it knows while it has an order", at: cell}
 		}
-		if no := whyNoEarth(view, cell); !no.isAllowed() {
+		if no := d.whyNotGround(view, cell); !no.isAllowed() {
 			return no
 		}
 	}
@@ -98,6 +103,27 @@ func (d digger) whyNotCut(view *grid.View, cell geom.Cell) noDig {
 		return noDig{why: "something hangs on it", at: cell}
 	}
 	return noDig{}
+}
+
+// whyNotGround for earth and stone, for what the bot has not seen, which is mostly that, and for its own rubble. What
+// somebody has built stands on the ground beside it.
+func (d digger) whyNotGround(view *grid.View, cell geom.Cell) (no noDig) {
+	switch {
+	case view.At(cell) == blocks.Unseen:
+	case d.hasLaid(view, cell):
+		no = whyUnsafe(view, cell)
+	default:
+		no = whyNoEarth(view, cell)
+	}
+	for _, side := range touching {
+		if beside := cell.Add(side); no.isAllowed() && d.isBuilt(view, beside) {
+			no = noDig{why: "this is beside it and not from nature", at: beside}
+		}
+	}
+	if no.isAllowed() && d.home != nil && d.home.standsOn(cell) {
+		no = noDig{why: "the home of the bot stands on it", at: cell}
+	}
+	return no
 }
 
 // trade is what the hands of the bot can do, with what it has. It does not change while the bot gets out of one place,
@@ -135,7 +161,7 @@ func (t *trade) ticksToDig(number int, how path.Stance) float64 {
 }
 
 // handsOf the bot as it is now, for a search or to look again before a block.
-func handsOf(b *bot.Bot, t *trade) *path.Hands { return newDigger(b).hands(b, t) }
+func handsOf(b *bot.Bot, t *trade) *path.Hands { return newDigger(b, t).hands(b, t) }
 
 func (d digger) hands(b *bot.Bot, t *trade) *path.Hands {
 	d.logs = maps.Clone(d.logs)
@@ -152,8 +178,7 @@ func (d digger) hands(b *bot.Bot, t *trade) *path.Hands {
 			return t.ticksToDig(state.BlockID, how)
 		}}
 	if _, count := toLay(b); count > 0 && d.isAlone {
-		l := &layer{t.soil, t.replaces, placesOf(b).laidIn(b.Dimension.Name)}
-		h.Put, h.PutFor, h.Blocks, h.MayPut = laidState, ticksToLay+ticksToGetAgain, count, l.mayLay
+		h.Put, h.PutFor, h.Blocks, h.MayPut = laidState, ticksToLay+ticksToGetAgain, count, d.mayLay
 	}
 	return h
 }
@@ -173,7 +198,7 @@ func ticksToCut(b *bot.Bot) map[int]float64 {
 	out := map[int]float64{}
 	for number := range gamedata.Blocks {
 		kind := &gamedata.Blocks[number]
-		if strings.HasSuffix(kind.Name, "_leaves") || isEarthOrStone(kind.Name) || b.IsInTag("block", "logs", number) {
+		if strings.HasSuffix(kind.Name, "_leaves") || isRubble(kind.Name) || b.IsInTag("block", "logs", number) {
 			out[number] = ticksOnGround(b, blocks.Of(kind.FirstState))
 		}
 	}
@@ -218,7 +243,7 @@ func getOutOf(j *bot.Job, size int, price priceRule) bool {
 			break
 		}
 		view := b.Grid.Freeze()
-		d := newDigger(b)
+		d := newDigger(b, trade)
 		d.notes = newDigNotes()
 		query := path.Query{Start: here.cell, Out: size, Avoid: t.avoid, Hands: d.hands(b, trade), For: "to get out"}
 		query.WalkPrice, _ = price(b, view)

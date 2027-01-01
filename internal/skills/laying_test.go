@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -403,6 +404,93 @@ func TestGetsOutOfALargeClosedPlace(t *testing.T) {
 	}
 }
 
+// twoChambers with air over their water, joined by a flooded passage. The land is ten above the water of the first one.
+func twoChambers(deep, long int) *grid.Grid {
+	world := testworld.New(3, "obsidian")
+	box(world, -48, 1, -48, 47, 29, 47, "obsidian")
+	box(world, 0, 20-deep, 0, 1, 20, 1, "water")
+	box(world, 0, 21, 0, 1, 29, 1, "air")
+	box(world, 2, 20-deep, 0, 1+long, 21-deep, 1, "water")
+	box(world, 2+long, 20-deep, -9, 20+long, 20, 9, "water")
+	box(world, 2+long, 21, -9, 20+long, 23, 9, "air")
+	return world
+}
+
+// Under water it is not out, however much it can swim to from there: it has to come up again. So it builds where it is, and
+// without blocks it waits there and keeps its breath.
+func TestDoesNotDiveToAndFro(t *testing.T) {
+	for _, deep := range []int{7, 9} {
+		for _, has := range []int{64, 0} {
+			d := inDen(t, twoChambers(deep, 2), geom.Cell{Y: 20}, map[string]int{"dirt": has})
+			took, isOut := d.goesTo(geom.Cell{X: -6, Y: 30, Z: 2}, 1000)
+			if isOut != (has > 0) || d.leastOf < fullBreath-20 {
+				t.Errorf("%d deep with %d blocks: out %v after %d ticks, least breath %d, at %v", deep, has, isOut, took, d.leastOf, d.Body.Position)
+			}
+		}
+	}
+}
+
+// aYard of a player with a wall on all sides, on deep earth.
+func aYard(wall string, high int) *grid.Grid {
+	world := testworld.New(3, "obsidian")
+	box(world, -48, 1, -48, 47, 9, 47, "dirt")
+	box(world, -7, 10, -7, 7, 9+high, 7, wall)
+	box(world, -6, 10, -6, 6, 9+high, 6, "air")
+	return world
+}
+
+// With blocks it goes over the wall, and without any under it. It neither takes the wall nor what the wall stands on, and
+// builds nothing at it.
+func TestLeavesTheWallOfAPlayer(t *testing.T) {
+	for _, wall := range []string{"cobblestone", "stone_bricks", "oak_planks"} {
+		for _, has := range []int{20, 0} {
+			d := inDen(t, aYard(wall, 3), geom.Cell{X: 1, Y: 10, Z: 1}, map[string]int{"dirt": has})
+			_, isOut := d.goesTo(geom.Cell{X: 12, Y: 10, Z: 2}, 1500)
+			if !isOut || len(d.dug) > 0 != (has == 0) {
+				t.Errorf("%s with %d blocks: out %v, placed %v, dug %v, at %v", wall, has, isOut, d.laid, d.dug, d.Body.Position)
+			}
+			for _, cell := range slices.Concat(d.dug, d.laid) {
+				for _, side := range touching {
+					if d.Grid.At(cell.Add(side)).Name == wall || d.Grid.At(cell).Name == wall {
+						t.Errorf("%s: it works at the wall: %v", wall, cell)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Its own cobblestone closes the pit over its head.
+func TestDigsWhatItHasLaid(t *testing.T) {
+	for _, isOwn := range []bool{true, false} {
+		world := aPit(6, 1, "obsidian")
+		testworld.Put(world, geom.Cell{Y: 5}, "cobblestone")
+		d := inDen(t, world, geom.Cell{Y: 1}, map[string]int{"cobblestone": 9})
+		if isOwn {
+			placesOf(d.Bot).hasLaid(d.Bot, geom.Cell{Y: 5})
+		}
+		if _, isOut := d.goesTo(geom.Cell{X: 6, Y: 7, Z: 2}, 1000); isOut != isOwn || !isOwn && len(d.dug) > 0 {
+			t.Errorf("own %v: out %v, dug %v, placed %v", isOwn, isOut, d.dug, d.laid)
+		}
+	}
+}
+
+// At night no work is worth the open ground, so it does not begin to dig out of its cave. A need is.
+func TestStaysInTheCaveAtNight(t *testing.T) {
+	for _, isNight := range []bool{false, true} {
+		world := testworld.New(3, "obsidian")
+		box(world, -48, 1, -48, 47, 9, 47, "dirt")
+		box(world, 0, 1, 0, 2, 2, 2, "air")
+		d := inDen(t, world, geom.Cell{X: 1, Y: 1, Z: 1}, map[string]int{"dirt": 9})
+		if isNight {
+			d.setTime(14000)
+		}
+		if _, isOut := d.goesTo(geom.Cell{X: 9, Y: 10, Z: 2}, 1500); isOut == isNight || isNight && len(d.dug)+len(d.laid) > 0 {
+			t.Errorf("night %v: out %v, dug %v, placed %v", isNight, isOut, d.dug, d.laid)
+		}
+	}
+}
+
 // ---- what it may, and how long it takes
 
 func TestWhereItMayLayBlocks(t *testing.T) {
@@ -424,6 +512,27 @@ func TestWhereItMayLayBlocks(t *testing.T) {
 		{X: -8, Y: 1}: false, {Y: 1, Z: 5}: true, {Y: 1, Z: -5}: false, {X: 9, Y: 1, Z: 9}: true, {X: 8, Y: 1, Z: -9}: true, {X: 1}: false} {
 		if may(&d.Grid.View, cell) != want {
 			t.Errorf("%v: %v", cell, !want)
+		}
+	}
+}
+
+// Earth it digs where nobody has built beside it. Its own rubble and its own table do not count, and the rubble it digs too.
+func TestWhereItMayDig(t *testing.T) {
+	world := testworld.Flat()
+	for cell, block := range map[geom.Cell]string{{X: 5, Y: 1}: "cobblestone", {X: -5, Y: 1}: "cobblestone", {X: 5, Y: 1, Z: 5}: "crafting_table",
+		{X: -5, Y: 1, Z: 5}: "crafting_table", {Y: 1, Z: 5}: "oak_planks", {Y: 1, Z: -5}: "oak_log"} {
+		testworld.Put(world, cell, block)
+	}
+	d := inDen(t, world, geom.Cell{Y: 1}, nil)
+	placesOf(d.Bot).hasLaid(d.Bot, geom.Cell{X: 5, Y: 1})
+	placesOf(d.Bot).hasPlaced(d.Bot, geom.Cell{X: 5, Y: 1, Z: 5})
+	d.Jobs.Give(alone())
+	d.tick()
+	dig := handsOf(d.Bot, tradeOf(d.Bot)).Dig
+	for cell, want := range map[geom.Cell]bool{{X: 5, Y: 1}: true, {X: 5}: true, {X: -5, Y: 1}: false, {X: -5}: false, {X: -4}: true,
+		{X: 5, Z: 5}: true, {X: 5, Y: 1, Z: 5}: false, {X: -5, Z: 5}: false, {Z: 5}: false, {Z: -5}: true, {X: 1}: true} {
+		if got := !math.IsInf(dig(&d.Grid.View, cell, path.Stance{}), 1); got != want {
+			t.Errorf("%v: %v", cell, got)
 		}
 	}
 }

@@ -31,8 +31,8 @@ func TestQuestionsAboutWhatIsNotSeen(t *testing.T) {
 		}
 		b := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe").Bot
 		view := &world.View
-		s, d, space := soilOf(b, view, "cobblestone"), newDigger(b), path.NewSpace(view)
-		d.isAlone, d.hurts = true, 5
+		s, d, space := soilOf(b, view, "cobblestone"), newDigger(b, tradeOf(b)), path.NewSpace(view)
+		d.isAlone, d.hurts, d.layer = true, 5, layerOf(b, tradeOf(b))
 		for x := -4; x <= 4; x++ {
 			for z := -4; z <= 4; z++ {
 				for y := 1; y <= 5; y++ {
@@ -52,7 +52,7 @@ func TestQuestionsAboutWhatIsNotSeen(t *testing.T) {
 		}
 		closesAWay(view, []geom.Cell{cellAt(0, 0, 0)})
 		hands := d.hands(b, tradeOf(b))
-		hands.Put, hands.MayPut, hands.Blocks = laidState, (&layer{s, replaceableBlocks(b), nil}).mayLay, 9
+		hands.Put, hands.MayPut, hands.Blocks = laidState, d.mayLay, 9
 		for _, how := range []path.Return{path.Anyhow, path.ByEachStep} {
 			for _, q := range []path.Query{{Out: 300}, {Goals: []geom.Cell{cellAt(3, 2, 3), cellAt(-4, 3, 1)}}} {
 				q.Start, q.Return, q.Hands = cellAt(0, 1, 0), how, hands
