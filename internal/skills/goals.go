@@ -24,6 +24,7 @@ const (
 	meatAtOnce     = 3
 	wantedTorches  = 16
 	stringInBow    = 3
+	arrowsAtOnce   = 4
 	wantedArrows   = 16 // when fewer than half of them are left
 	stockOfLogs    = 32
 	stockOfStone   = 64
@@ -314,7 +315,11 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.has[aBow] == 0 || f.carries(shotFromBow) >= wantedArrows/2 {
 			return isReached
 		}
-		return []plan.Way{{plan.Have{Items: shotFromBow, Count: wantedArrows}}}
+		count := wantedArrows
+		if begun := max(f.has["flint"], f.has["feather"]); begun > 0 { // once it looked for a fourth flint and made none of three
+			count = min(count, f.carries(shotFromBow)+arrowsAtOnce*begun)
+		}
+		return []plan.Way{{plan.Have{Items: shotFromBow, Count: count}}}
 	})
 	p.EndlessGoal("more stock", moreStock) // it is never idle, and more of this is always of use
 	p.EndlessGoal("what comes", func(f facts) []plan.Way {

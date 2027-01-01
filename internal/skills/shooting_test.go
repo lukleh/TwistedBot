@@ -450,6 +450,10 @@ func TestMakesArrowsForItsBow(t *testing.T) {
 	if l.has[anArrow] != wantedArrows {
 		t.Error("it has made", l.has[anArrow], "arrows:", l.done)
 	}
+	l.has = withItems(rich, itemCounts{aBow: 1, "flint": 2}) // it has found no more
+	if made := textsOf(l.plan("arrows")); len(made) != 2 || made[0] != "get more feather 2" || made[1] != "craft at my table arrow 8" {
+		t.Error("with two flints:", made)
+	}
 	for count, makes := range map[int]bool{7: true, 8: false} {
 		l.has = withItems(rich, itemCounts{aBow: 1, anArrow: count})
 		if got := len(textsOf(l.plan("arrows"))) > 0; got != makes {
