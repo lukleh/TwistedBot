@@ -823,14 +823,14 @@ def test_shoots_an_archer_that_it_cannot_reach(bot, arena, commander, night):
 
 @pytest.mark.alone
 def test_takes_cover_from_an_archer_that_it_cannot_reach(bot, arena, commander, night):
-    """It has only a sword. Once it took one step to the archer and one back in turns, and lost all its health."""
+    """It has only a sword. Once it took one step to the archer and one back in turns, and the fight had no end."""
     arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~9 {FLOOR} 0 ~9 {FLOOR + 3} 0 stone",
           f"fill ~-5 {FLOOR} -4 ~-5 {FLOOR + 3} 4 stone",
           f"summon skeleton ~9.5 {FLOOR + 4} 0.5 {{PersistenceRequired:1b,Tags:[mob],"
           'equipment:{mainhand:{id:"bow",count:1}},attributes:[{id:"movement_speed",base:0.0}]}')
     least = lowest_health(arena, 20)
     print(f"lowest health {least}, now at {arena.position()}")
-    assert least >= 12 and not bot.count("I am dead")
+    assert least >= 12 and bot.count("done: defend myself") and not bot.count("I am dead")
 
 
 @pytest.mark.alone
