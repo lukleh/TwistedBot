@@ -346,7 +346,7 @@ func TestFetchesItWhenItIsReady(t *testing.T) {
 	testworld.Put(a.Grid, cell, "furnace")
 	planner := livingOf(a.Bot).planner
 	planner.Source(nil, fetching)
-	planner.Goal("iron", func(facts) []plan.Way { return []plan.Way{{plan.Tool("iron_ingot")}} })
+	planner.Goal("iron", func(facts) []plan.Way { return []plan.Way{{plan.Have{Items: []string{"iron_ingot"}, Count: 3}}} }) // all of it
 	planner.Goal("other", func(facts) []plan.Way {
 		return []plan.Way{{simpleStep("other", 10, func(j *bot.Job) { a.did = append(a.did, "other"); j.Wait(20) })}}
 	})
@@ -388,13 +388,13 @@ func TestChoosesWhatToSmeltAndWithWhat(t *testing.T) {
 func TestFindsRoomForItsTable(t *testing.T) {
 	a := startAlone(t)
 	here := standsOn(a.Bot).cell
-	cell, ok := roomForBlock(a.Bot)
+	cell, ok := roomForBlock(a.Bot, false)
 	if !ok || cell.Distance(here) != 2 {
 		t.Error(cell, here)
 	}
 	testworld.Fill(a.Grid, here.Offset(-4, 0, -4), here.Offset(4, 3, 4), "stone")
 	testworld.Fill(a.Grid, here, here.Offset(0, 1, 0), "air")
-	if cell, ok := roomForBlock(a.Bot); ok {
+	if cell, ok := roomForBlock(a.Bot, false); ok {
 		t.Error("there is stone at", cell)
 	}
 }
