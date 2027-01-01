@@ -2431,6 +2431,25 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
 
 
 @pytest.mark.alone
+def test_looks_only_for_food_when_it_cannot_heal(bot, arena, commander, morning):
+    """It is hurt and has only spider eyes, which are poison. The tree beside it has to wait until it has a meal."""
+    grow(arena, (6, 5))
+    arena("difficulty easy", f"clear {BOT}", f"effect clear {BOT}",
+          f"effect give {BOT} instant_health 1 4", f"effect give {BOT} hunger 60 100 true")
+    try:
+        wait_until(lambda: food_of(arena) <= 12, 40, "it is hungry")
+        arena(f"effect clear {BOT} hunger", f"give {BOT} spider_eye 5", f"damage {BOT} 12 minecraft:generic")
+        commander.say("live")
+        bot.wait_for("I look for get more meat", 20)
+        time.sleep(8)
+        assert "next: get more logs" not in bot.log
+        arena(f"give {BOT} cooked_beef 5")
+        bot.wait_for("next: get more logs", 120)
+    finally:
+        arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
+
+
+@pytest.mark.alone
 def test_leaves_a_hut_of_stone_without_a_pickaxe(bot, arena, commander, morning):
     """A block takes 10 seconds by hand and gives nothing. It digs two, and leaves the others."""
     arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with cobblestone 20", f"effect clear {BOT}",
