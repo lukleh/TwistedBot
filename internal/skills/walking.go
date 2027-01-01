@@ -46,6 +46,7 @@ type Trip struct {
 	Goals         []geom.Cell // it goes to the one that is the easiest to get to
 	Near          *geom.Vec   // somebody to go to: the bot stops a little before the end, but close to them
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
+	Mends         bool        // it will go there again, so it rather makes a broken way good than that it only gets out of a hole
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 
 	avoid  []path.Step
@@ -83,7 +84,7 @@ func (t *Trip) Go(j *bot.Job) {
 		}
 		// To where it gets farther than now. Of a treetop, a pit or a cave.
 		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
-			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
+			(t.Mends && mends(j, t.Goals) || getOutOf(j, t.caught+mostPocket, priceOfDangers)) {
 			hasGotOut = true
 			continue
 		}
