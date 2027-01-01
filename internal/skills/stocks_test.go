@@ -49,9 +49,12 @@ func (h *hoard) carries(has itemCounts) {
 	clear(slots[:])
 	rest := maps.Clone(has)
 	for i, piece := range armorPieces {
-		if name := "iron_" + piece; rest[name] > 0 {
-			slots[firstArmorSlot+i] = one(name)
-			rest[name]--
+		for _, name := range []string{"diamond_" + piece, "iron_" + piece} {
+			if rest[name] > 0 {
+				slots[firstArmorSlot+i] = one(name)
+				rest[name]--
+				break
+			}
 		}
 	}
 	slot := bot.MainSlot
@@ -274,7 +277,11 @@ func (h *hoard) owned() map[string]int {
 	return out
 }
 
-var hasEverything = withItems(hasTools, ofIron, itemCounts{"white_bed": 1, "crafting_table": 1, "furnace": 1, "dirt": 24, "torch": 16,
+// madeOfDiamonds is what the bot makes of them before it gets more of its stocks.
+var madeOfDiamonds = itemCounts{"diamond_pickaxe": 1, "diamond_sword": 1, "diamond_chestplate": 1, "diamond_leggings": 1,
+	"diamond_helmet": 1, "diamond_boots": 1}
+
+var hasEverything = withItems(hasTools, madeOfDiamonds, itemCounts{"iron_axe": 1, "white_bed": 1, "crafting_table": 1, "furnace": 1, "dirt": 24, "torch": 16,
 	"oak_log": 32, "cobblestone": 64, "coal": 9, "stick": 9, "cooked_beef": 10, "chest": 1, "shield": 1})
 
 // The case from the server: all of iron, and 8 times each stock. It had nothing to do, day and night.

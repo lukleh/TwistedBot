@@ -256,6 +256,25 @@ func TestTakesPickaxesOfStoneForTheWay(t *testing.T) {
 	}
 }
 
+// When it has made all that it wants of diamonds, it takes nothing along for them any more.
+func TestTakesNothingAlongWhenItHasAllOfDiamonds(t *testing.T) {
+	l := inMineWithIron(t, nil)
+	l.below["diamond"] = lookingBelow{start: 8000, way: 325, blocks: 620}
+	maps.Copy(l.has, madeOfDiamonds)
+	delete(l.has, "raw_iron")
+	delete(l.has, "iron_ingot")
+	if got := nextOf(l.atNight()); strings.Contains(got, wayPickaxe) || strings.Contains(got, "raw_iron 3") {
+		t.Error(got)
+	}
+	q := inRock(t, asItIs, "stone_pickaxe", "stone_pickaxe", "iron_axe", "diamond")
+	for i, name := range slices.Sorted(maps.Keys(madeOfDiamonds)) {
+		q.Inventory.Slots[bot.MainSlot+10+i] = one(name)
+	}
+	if more := notNeeded(q.Bot); !maps.Equal(more, map[string]int{"stone_pickaxe": 1, "diamond": 1}) {
+		t.Error(more)
+	}
+}
+
 // What stone gets it digs with stone, and only for ore that needs iron.
 func TestSparesThePickaxeOfIron(t *testing.T) {
 	for _, test := range []struct {

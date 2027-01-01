@@ -305,7 +305,7 @@ func addGoals(p *plan.Planner[facts]) {
 	p.Goal("stock", func(f facts) []plan.Way {
 		// It does not come up from the diamonds for what it can do without for a while, but then it fills up all of it.
 		way, missing, part := plan.Way{}, stockOfFood-f.goodFood(), 1
-		if f.isInMine && f.hasAllOfIron() {
+		if f.isInMine && f.digsForDiamonds() {
 			part = 2
 		}
 		if f.goodFood() >= stockOfFood/part {
@@ -356,14 +356,14 @@ func addGoals(p *plan.Planner[facts]) {
 		} else if isThere {
 			return isReached
 		}
-		if !f.hasAllOfIron() || there.uses >= there.blocks {
+		if !f.digsForDiamonds() || there.uses >= there.blocks {
 			return isReached
 		}
 		return []plan.Way{{iron}}
 	})
 	p.Goal("pickaxes for the way", func(f facts) []plan.Way { // down to the diamonds it digs with stone, see spares
 		there, one := f.below["diamond"], protocol.Stack{Item: protocol.ItemNamed(wayPickaxe), Count: 1}.MaxDamage()
-		if !f.hasAllOfIron() || there.start < farDown || there.uses > manyUses || there.others >= there.way {
+		if !f.digsForDiamonds() || there.start < farDown || there.uses > manyUses || there.others >= there.way {
 			return isReached
 		}
 		more := min((there.way-there.others+one-1)/one, mostForWay-f.has[wayPickaxe])
@@ -412,6 +412,13 @@ func addGoals(p *plan.Planner[facts]) {
 func (f facts) hasAllOfIron() bool {
 	return !slices.ContainsFunc(append(slices.Clip(armors), toolKinds...), func(kind string) bool {
 		return f.carries(toolOf(kind, ironOrBetter).Items) == 0
+	})
+}
+
+// digsForDiamonds is whether it still makes something of them.
+func (f facts) digsForDiamonds() bool {
+	return f.hasAllOfIron() && slices.ContainsFunc(ofDiamonds, func(kind string) bool {
+		return f.carries(toolOf(kind, diamondOrBetter).Items) == 0
 	})
 }
 

@@ -78,7 +78,7 @@ func notNeeded(b *bot.Bot) map[string]int {
 	}
 	keepFood(more)
 	groups := kept
-	if (facts{has: b.Inventory.Counts()}).hasAllOfIron() {
+	if (facts{has: b.Inventory.Counts()}).digsForDiamonds() {
 		groups = append(slices.Clone(keptForDiamonds), kept...)
 	}
 	for _, group := range groups {
