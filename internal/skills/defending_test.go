@@ -318,6 +318,22 @@ func TestWhenItFights(t *testing.T) {
 	}
 }
 
+// On the server it went for a skeleton 13 blocks away with bare hands and 20 health, and thought that it would lose 10. It
+// lost 18, and the skeleton was still alive.
+func TestGoesForAnArcherOnlyWithAWeapon(t *testing.T) {
+	for _, c := range []struct {
+		item string
+		wins bool
+	}{{"oak_log", false}, {"wooden_sword", true}, {"iron_sword", true}} {
+		f := newField(t)
+		f.has(bot.FirstRowSlot, c.item)
+		f.mob(20, "skeleton", 13.9, 0.5)
+		if got := chanceOf(f.Bot, threats(f.Bot, 0, nil)); got.wins != c.wins {
+			t.Errorf("%+v: %+v", c, got)
+		}
+	}
+}
+
 // [CombatRules.getDamageAfterAbsorb] Iron armour has 15 points, a zombie does 3: 3 * (1 - (15 - 3/2)/25) = 1.38.
 func TestArmour(t *testing.T) {
 	f := newField(t)
