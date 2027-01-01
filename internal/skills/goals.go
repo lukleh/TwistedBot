@@ -317,7 +317,7 @@ func addGoals(p *plan.Planner[facts]) {
 	// with stone that it has anyway, so that it does not go for more.
 	p.Goal("stairs", func(f facts) []plan.Way {
 		count := stairsToMake(f.stairs, f.has["cobblestone"], f.walks, 0)
-		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 && !f.stands[aTable] {
+		if count == 0 || f.has[stairBlock] >= fewestStairs || f.has[plan.Table] == 0 && !f.stands[aTable] && !f.isInHome {
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: []string{stairBlock}, Count: count}}}
