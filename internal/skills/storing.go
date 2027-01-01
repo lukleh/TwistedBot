@@ -188,7 +188,7 @@ func putInto(j *bot.Job, c *landmark) {
 	thrown := map[string]int{}
 	if home, ok := chestAtHome(j.Bot); ok && home == c {
 		thrown = throwAway(j)
-	} else if slots := needlessRubble(j.Bot); len(slots) > 0 {
+	} else if len(needlessRubble(j.Bot)) > 0 && !comesBack(j.Bot) {
 		throwAwayHere(j)
 		return
 	}
@@ -293,10 +293,9 @@ func throwAway(j *bot.Job) map[string]int {
 	return thrown
 }
 
-// throwTo the side where it flies the farthest, whole slots, and count them.
-func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) {
-	b := j.Bot
-	eyes, farthest, side, lies := b.Body.Eyes(), -1.0, sides[0], geom.Vec{}
+// farthestThrow is the side to which it flies the farthest, and where it lies then.
+func farthestThrow(b *bot.Bot, sides []geom.Cell) (side geom.Cell, lies geom.Vec) {
+	eyes, farthest := b.Body.Eyes(), -1.0
 	for _, at := range sides {
 		speed, rise := thrownAt(0)
 		lands := landing(&b.Grid.View, handOf(eyes), geom.Vec{X: float64(at.X) * speed, Y: rise, Z: float64(at.Z) * speed})
@@ -304,6 +303,21 @@ func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) 
 			farthest, side, lies = way, at, lands
 		}
 	}
+	return side, lies
+}
+
+// comesBack is whether the bot would take up again at once what it throws away here, as it lies at its feet: between
+// walls it threw away 309 stones, and had them all back after two seconds.
+func comesBack(b *bot.Bot) bool {
+	_, lies := farthestThrow(b, sidesOfCell[:])
+	return slices.Contains(cellsToPickUpFrom(&b.Grid.View, lies), feetOf(b))
+}
+
+// throwTo the side where it flies the farthest, whole slots, and count them.
+func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) {
+	b := j.Bot
+	eyes := b.Body.Eyes()
+	side, lies := farthestThrow(b, sides)
 	b.LookAt(eyes.Offset(float64(side.X), 0, float64(side.Z)))
 	j.Tick() // the server has to know where the bot looks
 	litterOf(b).add(b, lies)
