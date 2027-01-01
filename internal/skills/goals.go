@@ -55,6 +55,7 @@ type facts struct {
 	isInHome  bool // in the house
 	isInMine  bool // so deep under the ground that the night changes nothing
 	isShutIn  bool // in its hut or room, where it has only its hands
+	isLate    bool // it does not go out any more before the morning
 	hasLid    bool // it is under its hut, which it takes along in the morning
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
@@ -182,9 +183,9 @@ func addGoals(p *plan.Planner[facts]) {
 		if f.isWeak && f.refused[step.Key] { // those here it does not get, so it looks for others
 			look := exploringStep()
 			look.LooksFor = []string{step.Key}
-			return []plan.Way{{look}}
+			step = look
 		}
-		return []plan.Way{{step}}
+		return f.moreFood(step)
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
 		if f.isShutIn || f.hasLid { // it is made of them
@@ -195,10 +196,10 @@ func addGoals(p *plan.Planner[facts]) {
 	wants("tools", plan.Tool(swords...), plan.Tool(axes...))
 	p.Goal("food", func(f facts) []plan.Way {
 		// Nothing is put aside for it: how much the bot needs is in what the food fills, and not in how many.
-		if f.food >= enoughFood || f.isShortOfFood() { // then it is planned already
+		if f.goodFood() >= enoughFood || f.isShortOfFood() { // then it is planned already
 			return isReached
 		}
-		return []plan.Way{{moreMeat(f)}}
+		return f.moreFood(moreMeat(f))
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
 		if f.hasHome || f.hasBedThere {
@@ -267,7 +268,8 @@ func addGoals(p *plan.Planner[facts]) {
 			step.Inside = step.Inside && !f.throws // that goes before the house
 			ways = append(ways, plan.Way{step})
 		}
-		if !f.chests.isFar() || f.isInHome {
+		// A chest near its mine is as good as far away at night: it waited for the morning with a full bag.
+		if f.isInHome || !f.chests.isFar() && !(f.isLate && f.canDig()) {
 			return ways
 		}
 		here, way := simpleStep("throw away earth and stone", ticksAtChest, throwAwayHere), plan.Way{}
@@ -281,16 +283,25 @@ func addGoals(p *plan.Planner[facts]) {
 	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
 	// night, through caves with monsters, for one log that it had made into planks.
 	p.Goal("stock", func(f facts) []plan.Way {
-		way := plan.Way{}
-		if f.food < stockOfFood {
-			way = append(way, moreMeat(f))
+		ways, way := []plan.Way{{}}, plan.Way{}
+		if f.goodFood() < stockOfFood {
+			ways = f.moreFood(moreMeat(f))
 		}
 		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
 			if f.carries(kept.Items) < kept.Count/2 {
 				way = append(way, kept)
 			}
 		}
-		return []plan.Way{way}
+		for i := range ways {
+			ways[i] = append(ways[i], way...)
+		}
+		return ways
+	})
+	p.Goal("shield", func(f facts) []plan.Way { // as soon as there is iron left from the pickaxe, which gets more of it
+		if f.carries(toolOf("pickaxe", ironOrBetter).Items) == 0 {
+			return isReached
+		}
+		return []plan.Way{{plan.Tool(aShield)}}
 	})
 	// Before the next ways to the mine, for iron. Only with stone that it has anyway, so that it does not go for more.
 	p.Goal("stairs", func(f facts) []plan.Way {
@@ -397,7 +408,7 @@ func (f facts) atChest(step plan.Step) plan.Step {
 	return step
 }
 
-func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.food < scarceFood }
+func (f facts) isShortOfFood() bool { return f.isWeak || f.stomach+f.goodFood() < scarceFood }
 
 func exploringStep() plan.Step {
 	step := simpleStep("explore", ticksToExplore, explore)
@@ -563,10 +574,15 @@ var fuels = sync.OnceValue(func() []fuel {
 })
 
 // smelting is two steps: the bot puts it to the furnace, and gets it from there later. The furnace is in use meanwhile.
-func smelting(f facts, _ *plan.Draft, item string, count int) (ways []plan.Way) {
+func smelting(f facts, _ *plan.Draft, item string, count int) []plan.Way {
 	if !slices.Contains(smeltedForGoals, item) {
 		return nil
 	}
+	return smeltingWays(f, item, count)
+}
+
+// smeltingWays are one for each fuel.
+func smeltingWays(f facts, item string, count int) (ways []plan.Way) {
 	from := smelted()[item]
 	for _, fuel := range fuels() {
 		furnace := plan.Have{Items: []string{"furnace"}, Count: 1}
@@ -603,7 +619,7 @@ func factsOf(b *bot.Bot) facts {
 	f := facts{food: foodOf(b), stomach: fullFood, isWeak: needsFoodToHeal(b),
 		has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
 		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
-		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b),
+		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b), isLate: isTimeToGoIn(b),
 		hasLid: housingOf(b).lid != nil}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {

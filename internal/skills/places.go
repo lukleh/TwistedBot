@@ -2,6 +2,7 @@ package skills
 
 import (
 	"cmp"
+	"math"
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -47,6 +48,7 @@ type places struct {
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 	levels map[string][]*level    // the level tunnels that it has dug, by the dimension
 	laid   map[string][]geom.Cell // blocks that it has placed on its ways, the oldest first, by the dimension
+	made   map[string][]madeBlock // the same for other blocks that it has placed or changed, see sparing.go
 	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
 	underWay underWay
@@ -240,7 +242,7 @@ func mends(j *bot.Job, goals []geom.Cell) bool {
 		return false
 	}
 	defer j.Doing("mend the way to %s", oneOf(goals))()
-	getOutBy(j, path.Query{Goals: goals, Return: path.ByEachStep}, priceOfDangers, false)
+	getOutBy(j, path.Query{Goals: goals, Return: path.ByEachStep}, priceOfDangers, false, math.Inf(1))
 	bot.State[caughtAt](b).until = 0 // it can still get out to somewhere else
 	here := standsOn(b)
 	return here.found && slices.Contains(goals, here.cell)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
+	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/plan"
 )
 
@@ -35,7 +36,10 @@ func newLife(t *testing.T, has itemCounts) *life {
 func (l *life) look() facts {
 	f := l.facts
 	f.has = maps.Clone(l.has)
-	f.food = 3*l.has["beef"] + l.food
+	f.food = l.food
+	for item, count := range l.has {
+		f.food += count * know.FactsOf(named("item:"+item)).Food
+	}
 	f.refused = l.refused
 	return f
 }
@@ -555,7 +559,7 @@ func TestDoesNotGoBackAndForthBetweenLookingAndWork(t *testing.T) {
 // More of a stock is always possible. That does not keep it from what it still needs.
 func TestGoesToLookWhenAllIsDoneHere(t *testing.T) {
 	l := newLife(t, withItems(forIron, itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
-		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1}))
+		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1, "shield": 1}))
 	delete(l.has, "white_bed")
 	l.has["oak_planks"] = 13 // three are for the bed
 	l.meets = func(leg int) { l.sheep["white_wool"] = max(0, leg-19) }
@@ -630,7 +634,7 @@ func TestGoesToLookForFoodWhileIronIsSmelted(t *testing.T) {
 
 func TestDoesNotGoToLookInTheDark(t *testing.T) {
 	l := newLife(t, withItems(forIron, itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
-		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1}))
+		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1, "shield": 1}))
 	delete(l.has, "white_bed")
 	l.has["oak_planks"] = 13 // three are for the bed
 	ask := func(isLate bool) string { return nextOf(l.ask(plan.Question{Together: len(basicGoals), Late: isLate})) }
@@ -662,7 +666,7 @@ func TestDoesTheRestWhenThereAreNoTrees(t *testing.T) {
 // With all that it wants it gets more, a little of each, and then looks at new land.
 func TestIsNeverIdle(t *testing.T) {
 	l := newLife(t, withItems(forIron, itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1,
-		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1}))
+		"iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1, "shield": 1}))
 	l.has["coal"] = 7
 	for _, want := range []string{"get more raw_iron 8", "get more coal 8", "get more logs 16"} {
 		got := nextOf(l.nextGoals())

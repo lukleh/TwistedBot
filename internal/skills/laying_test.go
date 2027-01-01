@@ -191,6 +191,76 @@ func (d *den) goesTo(goal geom.Cell, ticks int) (took int, isThere bool) {
 	return ticks, false
 }
 
+// The bot stands on its stairs, and blocks are in the way to both sides: a few to a large cave, more to its goal. It had
+// gone to the cave, beside it or down below, because there it can walk farther.
+func TestDigsToItsGoalAndNotToTheLargestPlace(t *testing.T) {
+	for _, isBelow := range []bool{false, true} {
+		world, y := testworld.New(3, "obsidian"), 1
+		box(world, -40, 1, -20, 20, 9, 20, "obsidian")
+		box(world, -30, 1, -12, -4, 2, 12, "air") // the cave
+		way := geom.Cell{X: -3, Y: 1}
+		box(world, -3, 1, 0, -3, 2, 0, "dirt")
+		if isBelow {
+			y, way = 5, geom.Cell{X: -2, Y: 4}
+			box(world, -3, 1, 0, -2, 2, 0, "air")
+			box(world, -2, 3, 0, -2, 4, 0, "dirt")
+		}
+		box(world, -2, y, -19, 0, y+2, 19, "air") // the stairs, with more air than where it is shut in
+		box(world, 1, y, 0, 3, y+1, 0, "dirt")
+		box(world, 4, y, 0, 8, y+1, 0, "air")
+		d := inDen(t, world, geom.Cell{Y: y}, nil)
+		took, isThere := d.goesTo(geom.Cell{X: 7, Y: y}, 1200)
+		if !isThere || world.At(way).IsAir {
+			t.Error("below ", isBelow, ": it is at ", d.Body.Position, " after ", took, " ticks")
+		}
+	}
+}
+
+// The bot has fallen out of its tunnel into a large cave. Its goal is at the other end of the tunnel, too far away for a
+// search with digging, but the tunnel itself is only a few blocks above it.
+func TestDigsToItsKnownWayWhenTheGoalIsFar(t *testing.T) {
+	for _, isKnown := range []bool{true, false} {
+		world := testworld.New(3, "obsidian")
+		box(world, -48, 1, -48, 47, 12, 47, "obsidian")
+		box(world, -44, 1, -44, 44, 2, 44, "air") // the cave
+		box(world, -40, 6, 0, 40, 7, 0, "air")    // the tunnel
+		box(world, -38, 3, 0, -34, 5, 0, "dirt")
+		start, goal := geom.Cell{X: -38, Y: 1, Z: 4}, geom.Cell{X: 40, Y: 6}
+		d := inDen(t, world, start, map[string]int{"dirt": 10})
+		if isKnown {
+			trails := placesOf(d.Bot).trailsOf(d.Bot)
+			trails.leave()
+			for x := 40; x >= -40; x -= 8 {
+				trails.step(geom.Cell{X: x, Y: 6})
+			}
+			trails.step(start) // the fall
+		}
+		if took, isThere := d.goesTo(goal, 900); isThere != isKnown {
+			t.Error("knows the tunnel ", isKnown, ": it is at ", d.Body.Position, " after ", took, " ticks")
+		}
+	}
+}
+
+// The goal is so far away that the server has not sent it. Then no search for a way with digging begins: that would look
+// at thousands of cells for nothing.
+func TestDigsToNoGoalThatTheServerHasNotSent(t *testing.T) {
+	world := aPit(3, 1, "dirt")
+	d := inDen(t, world, geom.Cell{Y: 1}, nil)
+	worked := -1
+	d.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, GoesOn: true, Run: func(j *bot.Job) {
+		trip := &Trip{Goals: []geom.Cell{{X: 500, Y: 4}}, StopsAtDanger: true}
+		routine.Try(func() { trip.once(j) })
+		worked = trip.worked
+		j.Wait(1000)
+	}})
+	for i := 0; i < 300 && worked < 0; i++ {
+		d.tick()
+	}
+	if worked != 0 {
+		t.Error("it has asked ", worked, " times")
+	}
+}
+
 // ---- the places where a bot was caught
 
 // deepCave is that of caveMap, with stone around.

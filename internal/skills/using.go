@@ -190,15 +190,7 @@ func (u use) once(j *bot.Job) *Outcome {
 			out.Changed = append(out.Changed, c)
 		}
 	}
-	out.After, out.Got = b.Inventory.Held(), b.Inventory.Counts()
-	for name, count := range counts {
-		out.Got[name] -= count
-	}
-	for name, count := range out.Got {
-		if count == 0 {
-			delete(out.Got, name)
-		}
-	}
+	out.After, out.Got = b.Inventory.Held(), moreThan(counts, b.Inventory.Counts())
 	for _, e := range b.Entities.Near(u.cell.Vec().Offset(0.5, 0.5, 0.5), entitiesNear) {
 		if !known[e.ID] {
 			out.Came = append(out.Came, e)

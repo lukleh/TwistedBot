@@ -808,9 +808,6 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 		if g.level = placesOf(b).dugLevel(b, g.item, step); falls > 0 {
 			g.foundOre(falls)
 		}
-		if g.vain >= mostInVain {
-			placesOf(b).endLevel(b, step.to, "there is nothing in it")
-		}
 	} else if falls > 0 {
 		g.foundOre(falls)
 	}

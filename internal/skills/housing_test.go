@@ -959,7 +959,7 @@ func TestSeesItAlsoWhenItStandsABitBeside(t *testing.T) {
 		sees bool
 	}{{func(geom.Vec) bool { return true }, true}, {func(eyes geom.Vec) bool { return eyes.X < 0.55 }, false},
 		{func(eyes geom.Vec) bool { return eyes.Z > 0.45 }, false}} {
-		if isSeen(nil, onlyFrom(c.is), origin, eyeLevel) != c.sees {
+		if isSeen(nil, onlyFrom(c.is), middle(origin), eyeLevel) != c.sees {
 			t.Error("not", c.sees)
 		}
 	}

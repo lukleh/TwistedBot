@@ -17,14 +17,15 @@ import (
 // are those of tunnel.go. It goes to the height over its own stairs, or digs some,
 // down or up.
 //
-// A tunnel ends when the rock lets it go no farther, or after some steps without ore. The bot remembers them all, and
+// A tunnel ends only when the rock lets it go no farther: what is ahead is as good as anywhere else, and no way leads there
+// but this one. After some steps without ore the planner says whether the bot digs on. The bot remembers them all, and
 // begins the next one where it has not seen the rock yet.
 
 const (
-	mostInVain     = 64  // steps without ore, then the tunnel ends
+	mostInVain     = 64  // steps without ore, then the planner decides again
 	stepsOfLevel   = 16  // that it plans at once
 	leastOfLevel   = 4   // steps
-	besideOld      = 4   // blocks between two tunnels
+	besideOld      = 4   // from one tunnel to the next: with 3 it sees all the rock, but gets 10 to 15 % less for each step
 	mostSeen       = 0.3 // part of the rock around a new one that it has seen before
 	mostLevels     = 100 // that it remembers
 	worthTheWay    = 8   // for so many of the ore it goes to another height

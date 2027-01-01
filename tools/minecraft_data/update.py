@@ -4,8 +4,8 @@
 
 Needs Docker, for the Java version the server requires. Everything comes from the official jar: Mojang's own
 data generator (which does not start a server) and Extract.java, which reads the block shapes, the data
-components of the items and the fields of the entities. What there is in the game and how to get it goes into
-know.json.gz, see know.py.
+components of the items and the fields of the entities. Bodies.java writes how big the entities are into bodies.json.
+What there is in the game and how to get it goes into know.json.gz, see know.py.
 """
 
 import argparse
@@ -24,6 +24,7 @@ import know
 
 HERE = Path(__file__).resolve().parent
 OUTPUT = HERE.parent.parent / "twistedbot" / "data" / "minecraft.json.gz"
+BODIES = OUTPUT.with_name("bodies.json")
 EXAMPLES = HERE.parent.parent / "tests" / "unit" / "components.json"
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 PREFIX = "minecraft:"
@@ -50,17 +51,18 @@ def run_generators(server_jar, java_version, out_dir):
         "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java "
         "blocks.txt components.txt entities.txt; "
         "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Know.java know.txt; "
+        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Bodies.java bodies.json; "
         "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Biomes.java biomes.txt"
     )
     image = f"eclipse-temurin:{java_version}-jdk"
     container = docker("create", "-w", "/w", image, "sh", "-c", script)
     try:
         docker("cp", "-q", str(server_jar), f"{container}:/w/server.jar")
-        for name in ("Extract.java", "Know.java", "Biomes.java"):
+        for name in ("Extract.java", "Know.java", "Bodies.java", "Biomes.java"):
             docker("cp", "-q", str(HERE / name), f"{container}:/w/{name}")
         docker("start", "-a", container)
         docker("cp", "-q", f"{container}:/w/generated/reports", str(out_dir / "reports"))
-        for name in ("blocks.txt", "components.txt", "entities.txt", "know.txt", "biomes.txt"):
+        for name in ("blocks.txt", "components.txt", "entities.txt", "know.txt", "bodies.json", "biomes.txt"):
             docker("cp", "-q", f"{container}:/w/{name}", str(out_dir / name))
         docker("cp", "-q", f"{container}:/w/versions", str(out_dir / "versions"))
     finally:
@@ -299,8 +301,10 @@ def main():
         prepare(args.version, args.server, work)
         data = build(work)
         examples = examples_of((work / "components.txt").read_text().splitlines())
+        bodies = (work / "bodies.json").read_text()
         know.write(work)
     OUTPUT.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), compresslevel=9, mtime=0))
+    BODIES.write_text(bodies)
     EXAMPLES.write_text(json.dumps(examples, indent=1) + "\n")
     print(f"{OUTPUT}: Minecraft {data['version']}, protocol {data['protocol']}, {len(data['blocks'])} blocks, "
           f"{data['state_count']} states, {len(data['shapes'])} shapes, {OUTPUT.stat().st_size} bytes")

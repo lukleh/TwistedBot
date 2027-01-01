@@ -71,7 +71,7 @@ func PlaceNear(item string) bot.Order {
 	return bot.Order{Skill: "place near", Args: map[string]any{"item_name": item}, Title: "place " + item + " near me",
 		Run: func(j *bot.Job) {
 			itemNamed(item).orMissing(j.Bot.Inventory)
-			placeOwn(j, item)
+			placesOf(j.Bot).hasMade(j.Bot, placeOwn(j, item))
 		}}
 }
 
@@ -260,7 +260,7 @@ func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
 		}
 	}
 	before, falls := held(), isDroppedWith(b, b.Grid.At(cell))
-	breakBlock(j, cell)
+	breakBlock(j, cell, false)
 	j.Wait(tableFallTicks)
 	pickUpSeen()
 	places := cellsToPickUpFrom(&b.Grid.View, middle(cell))

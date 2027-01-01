@@ -168,3 +168,33 @@ func TestKnowsFromAfarThatItsHomeIsBroken(t *testing.T) {
 		t.Error("without a bed there it needs one:", got)
 	}
 }
+
+// On its bed the head of the bot is in the cell of the roof, and the server places nothing into it. It tried three times. And
+// when it closes the roof around itself there, it does not get down any more.
+func TestRepairsTheRoofAboveItsBed(t *testing.T) {
+	for _, far := range []int{2, 3} { // the foot of the bed, and its head
+		for name, isGone := range map[string]func(h home, c geom.Cell) bool{
+			"all of it": func(h home, c geom.Cell) bool { return c.Y == h.Entrance.Y+2 },
+			"two": func(h home, c geom.Cell) bool {
+				return c == h.at(-1, far).Offset(0, 2, 0) || c == h.at(0, far).Offset(0, 2, 0)
+			},
+			"three": func(h home, c geom.Cell) bool {
+				return c == h.at(-1, 2).Offset(0, 2, 0) || c == h.at(-1, 3).Offset(0, 2, 0) || c == h.at(0, far).Offset(0, 2, 0)
+			},
+		} {
+			y, h, _ := furnished(t, isGone)
+			y.Body.Position = middle(h.at(-1, far)).Offset(0, 0.5625, 0)
+			y.ticks(5)
+			if at := standsOn(y.Bot).cell; at != h.at(-1, far) {
+				t.Fatal("it does not stand on the bed, but at", at)
+			}
+			y.wantsEnd(repairOrder, "", "")
+			if _, ok := homeOf(y.Bot); !ok {
+				t.Errorf("%s of the roof gone, %d from the door: it is not whole", name, far)
+			}
+			if y.Body.Position.Y > float64(h.Entrance.Y) {
+				t.Errorf("%s of the roof gone, %d from the door: it is on a thing, at %v", name, far, y.Body.Position)
+			}
+		}
+	}
+}

@@ -635,6 +635,18 @@ func TestJumpsFarOnlyWhenItMay(t *testing.T) {
 	wants(t, path.Find(context.Background(), g.Freeze(), path.Query{Start: cell(0, 6, 0), Out: 300, Hands: hands(3)}), path.GaveUp)
 }
 
+// The bot has not seen what is under a block beside the diagonal. It walks by the rule of everybody, which forbids that step.
+func TestWayWithHandsHasOnlyDiagonalsThatItWalks(t *testing.T) {
+	g := testworld.Flat()
+	g.Change(cell(1, 0, 0), blocks.UnseenID)
+	testworld.Put(g, cell(1, 1, 0), "stone")
+	testworld.Put(g, cell(1, 1, 1), "stone")
+	found := path.Find(context.Background(), &g.View, path.Query{Start: cell(0, 1, 0), Goals: []geom.Cell{cell(1, 2, 1)}, Hands: hands(0)})
+	if want := []geom.Cell{cell(0, 1, 0), cell(0, 1, 1), cell(1, 2, 1)}; !slices.Equal(found.Way, want) {
+		t.Error(found.Outcome, found.Way, "instead of", want)
+	}
+}
+
 // What is under its feet it digs only when it knows where it comes down.
 func TestDigsDownOnlyOntoWhatItHasSeen(t *testing.T) {
 	for floor, isThere := range map[int]bool{testworld.State("obsidian"): true, blocks.UnseenID: false} {
