@@ -2137,8 +2137,8 @@ def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, 
     finally:
         print(bot.log)
         bot.stop()
-    chest, = (thing for thing in json.loads(file.read_text())["things"] if thing["kind"] == "chest")
-    assert chest["no_way_until"] > 0, chest
+    left_out = [thing["at"][1] for thing in json.loads(file.read_text())["things"] if "no_way_until" in thing]
+    assert left_out == [[MIDDLE + far, FLOOR, -16]], left_out
 
 
 @pytest.mark.alone
