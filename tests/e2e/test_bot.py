@@ -2371,8 +2371,8 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
     bot.wait_for("start: live on my own")
     arena(f"damage {BOT} 14 minecraft:generic")
     wait_until(lambda: "I hide until I am well" in bot.log, 20, "it hides")
+    assert arena.health() < 12  # it can be at 12 again before it is closed in
     wait_until(lambda: is_closed_in(arena), 40, "it is closed in")
-    assert arena.health() < 12
     bot.wait_for("I go on, health", 90)
     assert arena.health() >= 15
     wait_until(lambda: not is_closed_in(arena), 40, "it comes out again")
