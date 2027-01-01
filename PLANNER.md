@@ -25,7 +25,11 @@ A goal gets only what the goals before it do not need.
 - [x] shield, right after the iron pickaxe; a new one when it breaks
 - [ ] bucket, shears, bow and arrows
 - [~] cooked food: cooking is one more way to it, compared by time with hunting
-- [ ] a field with wheat, animals to breed
+- [~] a field with wheat (`internal/skills/growing.go`): near its home, by water or with a bucket. It goes on with other
+      work, takes what is ripe when it is around anyway, plants again, bakes bread and puts what is too much into its
+      chest. It hunts for its stock only what the field does not give soon. It does not come home for any of it, unless it
+      is hungry and that is the nearest food
+- [ ] animals to breed
 - [x] places that it knows, such as home, and the ways between them; it fetches its things after it has died
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
   further one. Its things it fetches once, its home it never gives up, and ways are only more expensive there (perils.go)
@@ -54,7 +58,7 @@ A goal gets only what the goals before it do not need.
 - [ ] fetch food that it has left in a furnace more than 64 blocks away when it is hungry and sees no animals
 - [ ] with an empty stomach hunt the animal in sight, and not wait for the meat in the furnace
 - [ ] the bot does not go to new land while meat is in the furnace, so it waits up to 80 s when there is nothing to do near
-- [ ] gather plants, seeds, sugar cane; plant and harvest
+- [~] gather plants, seeds, sugar cane; plant and harvest: wheat from the grass to the bread
 - [ ] shear, milk, breed, fish, trade, open chests that it finds
 
 ## From recipes, without a method

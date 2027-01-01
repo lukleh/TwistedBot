@@ -65,6 +65,10 @@ func Memory(file string) bot.Plugin {
 		seen := &memoryFile{name: strings.TrimSuffix(file, ".json") + ".seen"}
 		seen.loadSeen(b)
 		b.EachTick(func() {
+			if known.isToSave {
+				known.isToSave = false
+				kept.save(known, false)
+			}
 			if b.Ticks%saveEvery == saveEvery-1 {
 				kept.save(known, false)
 				seen.write(b.Seen(), false)
@@ -322,6 +326,7 @@ type remembered struct {
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
+	Field   *fieldInFile             `json:"field,omitempty"`
 	Deaths  []deathInFile            `json:"deaths,omitempty"`
 }
 
@@ -392,8 +397,8 @@ type furnaceInFile struct {
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
-		Respawn: (*placeInFile)(p.respawn),
-		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
+		Respawn: (*placeInFile)(p.respawn), Field: p.field.toFile(),
+		Broken: toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
 		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
@@ -588,6 +593,7 @@ func (p *places) fromJSON(text []byte) error {
 	for _, l := range in.Losses {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
+	p.field = in.Field.toField()
 	p.deaths = nil
 	for _, d := range in.Deaths {
 		p.deaths = append(p.deaths, death{knownPlace(d.At), d.When})
