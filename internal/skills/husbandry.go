@@ -2,6 +2,7 @@ package skills
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,10 +11,14 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
+	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/logbook"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
 // Keeping animals, and what else a player does to them with an item: shear, milk, feed, breed, tame, lead, name, dye,
@@ -32,10 +37,13 @@ const (
 	mostTreats    = 60   // to tame one. The smallest chance is that of a parrot, 1 of 10
 	mostAnimals   = 8    // that the bot goes to for one thing
 	tameBit       = 4    // of the flags of cats, wolves and parrots
+	sitsBit       = 1    // the same
 	tameHorseBit  = 2
 	wellGolem     = 100 // health
 	barterTicks   = 160 // a piglin looks at its gold for 120
 	twoParents    = 2
+	cellsToMeet   = 500 // of a search for the way from one to the other
+	mostToMeet    = 2 * mateDistance
 )
 
 // ---- what one knows of an animal
@@ -107,6 +115,12 @@ func isTame(e *bot.Entity) bool {
 	flags, _ := e.Data["flags"].(int)
 	horse, _ := e.Data["id_flags"].(int)
 	return e.Data["owneruuid"] != nil || flags&tameBit != 0 && slices.Contains(gamedata.EntityFields[e.Type], "owneruuid") || horse&tameHorseBit != 0
+}
+
+// isMine is whether it is an animal that belongs to the bot. Of a horse nobody says whose it is.
+func isMine(b *bot.Bot, e *bot.Entity) bool {
+	owner, isSaid := e.Data["owneruuid"].(wire.UUID)
+	return isSaid && owner == b.UUID()
 }
 
 // isMob is whether the entity is what package know calls so, such as "mob:sheep{color=red}".
@@ -269,14 +283,29 @@ func feedToBreed(j *bot.Job, e *bot.Entity) {
 	routine.Fail(routine.Refused, "the %s eats, but does not get hearts", e.Name)
 }
 
-// breed the two, and wait for the young one.
-func breed(j *bot.Job, one, other *bot.Entity) {
-	defer j.Doing("breed two of %s", one.Name)()
+// waitForYoung of the two, that have hearts.
+func waitForYoung(j *bot.Job, one, other *bot.Entity) {
 	b := j.Bot
-	feedToBreed(j, one)
-	feedToBreed(j, other)
 	hasBred := func(e *bot.Entity) bool { return animalsOf(b).about(e).restsUntil > b.Ticks }
 	j.Until(func() bool { return hasBred(one) || hasBred(other) }, matingTicks, routine.Refused, "the two %s have no young one", one.Name)
+}
+
+// canMeet is whether one of them can get to the other, without a detour that an animal does not find. Of those
+// that are not on the ground, such as bees, nobody knows.
+func canMeet(j *bot.Job, one, other *bot.Entity) bool {
+	view := j.Bot.Grid.Freeze()
+	from, isOn := cellUnder(view, one)
+	to, isOnToo := cellUnder(view, other)
+	return !isOn || !isOnToo || routine.Compute(j.Routine, func(ctx context.Context) bool {
+		way := path.Find(ctx, view, path.Query{Start: from, Goals: []geom.Cell{to}, MaxCells: cellsToMeet, Price: asAnAnimal,
+			Forbids: because(noAnimalOpens), For: "for two " + one.Name + " to meet"}).Way
+		return 0 < len(way) && len(way) <= mostToMeet
+	}).Result()
+}
+
+func cellUnder(view *grid.View, e *bot.Entity) (geom.Cell, bool) {
+	body := bodyOf(e)
+	return view.StandingOn(geom.BodyBox(e.Position(), body.height, body.width/2))
 }
 
 // BreedNear me so many young ones, of animals of that kind that the bot sees.
@@ -294,47 +323,69 @@ func breedNear(j *bot.Job, kind string) {
 	if !ok {
 		routine.Fail(routine.Refused, "I do not know what a %s eats", kind)
 	}
-	itemNamed(diet.food...).orMissing(j.Bot.Inventory)
-	refused := map[*bot.Entity]bool{} // those that rest: nobody says so
+	food := itemNamed(diet.food...)
+	food.orMissing(j.Bot.Inventory)
+	refused := map[*bot.Entity]bool{} // those that rest, which nobody says, and those that had no young one
+	var last *routine.Failed
 	for range mostAnimals {
-		one, other := pairOf(j.Bot, kind, refused)
+		one, other := pairOf(j, kind, refused)
 		if one == nil {
 			break
 		}
+		hungry, has := 0, 0
 		for _, e := range []*bot.Entity{one, other} {
-			if failed := routine.Try(func() { feedToBreed(j, e) }); failed != nil {
-				if failed.Reason == routine.Missing || failed.Reason == routine.Danger {
-					panic(failed)
-				}
-				animalsLog.Msg("%s", failed.Detail)
-				refused[e] = true
-				break
+			if !StageOf(j.Bot, e).IsInLove {
+				hungry++
 			}
 		}
-		if !refused[one] && !refused[other] {
-			breed(j, one, other)
+		for _, name := range diet.food {
+			has += j.Bot.Inventory.Counts()[name]
+		}
+		if has < hungry {
+			routine.Fail(routine.Missing, "don't have enough %s for two", food.name)
+		}
+		tried := []*bot.Entity{one}
+		last = routine.Try(func() {
+			defer j.Doing("breed two of %s", kind)()
+			feedToBreed(j, one)
+			tried = []*bot.Entity{other}
+			feedToBreed(j, other)
+			tried = []*bot.Entity{one, other}
+			waitForYoung(j, one, other)
+		})
+		if last == nil {
 			return
 		}
+		if last.Reason == routine.Missing || last.Reason == routine.Danger {
+			panic(last)
+		}
+		animalsLog.Msg("%s", last.Detail)
+		for _, e := range tried {
+			refused[e] = true
+		}
+	}
+	if last != nil {
+		panic(last)
 	}
 	routine.Fail(routine.NotFound, "I see no two %s near each other that could have a young one", kind)
 }
 
-// pairOf the kind that can have a young one: the nearest to the bot, and the nearest to that one. Nil when there is
-// none.
-func pairOf(b *bot.Bot, kind string, without map[*bot.Entity]bool) (one, other *bot.Entity) {
-	can := seenMobs(b, func(e *bot.Entity) bool {
-		stage := StageOf(b, e)
-		return e.Name == kind && !without[e] && (stage.CanBreed || stage.IsInLove)
+// pairOf the kind that can have a young one: the nearest to the bot, and the nearest to that one that it can get to. Not
+// one that sits: it stays where it is. Nil when there is none.
+func pairOf(j *bot.Job, kind string, without map[*bot.Entity]bool) (one, other *bot.Entity) {
+	can := seenMobs(j.Bot, func(e *bot.Entity) bool {
+		stage := StageOf(j.Bot, e)
+		flags, _ := e.Data["flags"].(int)
+		return e.Name == kind && !without[e] && (stage.CanBreed || stage.IsInLove) && !(isTame(e) && flags&sitsBit != 0)
 	})
-	for _, one := range can {
+	for i, one := range can {
 		away := func(e *bot.Entity) float64 { return e.Position().Distance(one.Position()) }
-		for _, e := range can {
-			if e != one && away(e) <= mateDistance && (other == nil || away(e) < away(other)) {
-				other = e
+		mates := slices.DeleteFunc(slices.Clone(can[i+1:]), func(e *bot.Entity) bool { return away(e) > mateDistance })
+		slices.SortStableFunc(mates, func(a, b *bot.Entity) int { return cmp.Compare(away(a), away(b)) })
+		for _, other := range mates {
+			if canMeet(j, one, other) {
+				return one, other
 			}
-		}
-		if other != nil {
-			return one, other
 		}
 	}
 	return nil, nil
@@ -351,10 +402,13 @@ func tame(j *bot.Job, e *bot.Entity) {
 	}
 	for range mostTreats {
 		if isTame(e) {
+			if e.Data["owneruuid"] != nil && !isMine(j.Bot, e) {
+				routine.Fail(routine.Refused, "the %s belongs to somebody else", e.Name)
+			}
 			return
 		}
 		onEntity{item: itemNamed(food...).theMost(), entity: e, is: func(e *bot.Entity) bool { return !isTame(e) }, // else it sits down
-			worked: func(o *EntityOutcome) bool { return o.heard(isTamed) || isTame(e) }}.do(j)
+			worked: func(o *EntityOutcome) bool { return o.isUsed() || isTame(e) }}.do(j) // mostly it is in vain
 	}
 	routine.Fail(routine.Refused, "the %s does not get tame", e.Name)
 }
@@ -381,21 +435,33 @@ func lead(j *bot.Job, e *bot.Entity) {
 		worked: func(o *EntityOutcome) bool { return o.Is.Holder == j.Bot.ID }}.do(j)
 }
 
-// letGo of it, and take the lead back. From a knot on a fence the lead comes into the hand first.
+// letGo of it, and take the lead back. From a fence the bot takes it into its hand first.
 func letGo(j *bot.Job, e *bot.Entity) {
+	b := j.Bot
 	if !e.IsOnLead {
 		routine.Fail(routine.NotFound, "the %s is on no lead", e.Name)
 	}
-	var out *EntityOutcome
-	for range 2 {
-		out = onEntity{item: noItem, entity: e, is: func(e *bot.Entity) bool { return e.IsOnLead },
-			worked: func(o *EntityOutcome) bool { return o.Is.Holder != o.Was.Holder }}.do(j)
-		if !e.IsOnLead {
-			out.pickUpWhatCame(j)
-			return
+	if e.Holder != b.ID {
+		untie(j, e)
+	}
+	onEntity{item: noItem, entity: e, lead: true, is: func(e *bot.Entity) bool { return e.Holder == b.ID },
+		worked: func(*EntityOutcome) bool { return !e.IsOnLead }}.do(j).pickUpWhatCame(j)
+}
+
+// untie it from a fence, by a click on the knot: one on the animal does nothing for its lead. All that are tied there
+// come into the hand, and if the bot leads one already, that is tied there too. Both are not for somebody who wants only
+// this one. [LeashFenceKnotEntity.interact]
+func untie(j *bot.Job, e *bot.Entity) {
+	b, knot := j.Bot, j.Bot.Entities.Get(e.Holder)
+	if knot == nil || knot.Name != "leash_knot" {
+		routine.Fail(routine.Refused, "somebody else has the %s on a lead", e.Name)
+	}
+	for _, other := range b.Entities.All() {
+		if other != e && other.IsOnLead && (other.Holder == knot.ID || other.Holder == b.ID) {
+			routine.Fail(routine.Refused, "I cannot untie the %s alone, there is a %s too", e.Name, other.Name)
 		}
 	}
-	routine.Fail(routine.Refused, "the %s is still on its lead", e.Name)
+	onEntity{item: noItem, entity: knot, lead: true, worked: func(*EntityOutcome) bool { return e.Holder == b.ID }}.do(j)
 }
 
 // name it with a tag that has this name, whatever its letters are like, or with any when that is empty.
@@ -416,7 +482,7 @@ func name(j *bot.Job, e *bot.Entity, called string) {
 func dye(j *bot.Job, e *bot.Entity, colour string) {
 	wanted := "mob:sheep{color=" + colour + "}"
 	onEntity{item: itemNamed(colour + "_dye"), entity: e, is: func(e *bot.Entity) bool { return canDye(e, wanted) },
-		worked: func(*EntityOutcome) bool { return isMob(e, wanted) }}.do(j)
+		worked: func(o *EntityOutcome) bool { return o.isUsed() && isMob(e, wanted) }}.do(j)
 }
 
 // canDye: a sheared one takes none. [DyeItem.interactLivingEntity]
@@ -453,7 +519,7 @@ func barter(j *bot.Job, e *bot.Entity) {
 	isFree := func(e *bot.Entity) bool { return e.Equipment["offhand"].IsEmpty() && e.Data["baby"] != true }
 	onEntity{item: itemNamed("gold_ingot"), entity: e, is: isFree, worked: func(o *EntityOutcome) bool {
 		stack := o.Is.Equipment["offhand"]
-		return stack.Name() == "gold_ingot"
+		return o.isUsed() && stack.Name() == "gold_ingot"
 	}}.do(j)
 	known := map[int]bool{}
 	for _, other := range b.Entities.All() {
@@ -473,7 +539,16 @@ func barter(j *bot.Job, e *bot.Entity) {
 func BarterFor(item string, count int) bot.Order {
 	return bot.Order{Skill: "barter for", Args: map[string]any{"item_name": item, "count": count}, Title: fmt.Sprintf("barter for %d of %s", count, item),
 		Run: func(j *bot.Job) {
-			for had := j.Bot.Inventory.Counts()[item]; j.Bot.Inventory.Counts()[item]-had < count; {
+			has := func() (count int) {
+				v := j.Bot.Inventory
+				for _, slot := range v.Occupied() {
+					if isItem(j.Bot, v.Slots[slot], item) {
+						count += v.Slots[slot].Count
+					}
+				}
+				return count
+			}
+			for had := has(); has()-had < count; {
 				piglins := seenMobs(j.Bot, func(e *bot.Entity) bool { return e.Name == "piglin" && e.Data["baby"] != true })
 				if len(piglins) == 0 {
 					routine.Fail(routine.NotFound, "I see no piglin")
@@ -538,20 +613,40 @@ func (f fromMob) isRight(e *bot.Entity) bool {
 }
 
 func (f fromMob) hand() inHand {
-	if f.item == "shears" || f.item == "brush" {
+	if f.isLasting() {
 		return itemNamed(f.item).lastsLongest()
 	}
 	return itemNamed(f.item)
 }
 
-// use it on this one, and pick up what falls.
+// isLasting is whether the item only wears. What the mob gives for it falls on the ground.
+func (f fromMob) isLasting() bool { return f.item == "shears" || f.item == "brush" }
+
+// spoils is whether the mob is not what it was after that: it is in the bucket, has another colour, or is shorn for good.
+// Only wool grows again.
+func (f fromMob) spoils(e *bot.Entity) bool {
+	return f.takes || strings.HasPrefix(f.gives, "mob:") || f.item == "shears" && e.Name != "sheep"
+}
+
+// use it on this one, and pick up what falls. Something that falls beside it is no sign that it has worked, when the
+// shears are as they were: somebody else can have been faster. Only good ones do not wear each time.
 func (f fromMob) use(j *bot.Job, e *bot.Entity) {
-	hand, item := f.hand(), strings.TrimPrefix(f.gives, "item:")
-	if f.item != "shears" && f.item != "brush" && item != f.gives { // it comes into the hand or the bag
-		hand.orNoRoom(j.Bot.Inventory, item, 1)
+	b, hand, item, wear := j.Bot, f.hand(), strings.TrimPrefix(f.gives, "item:"), 1
+	if f.isLasting() {
+		wear = 0
+	}
+	if item != "" && item != f.gives { // it comes into the hand or the bag
+		hand.orNoRoom(b.Inventory, item, wear)
 	}
 	out := onEntity{item: hand, entity: e, is: f.isRight, worked: func(o *EntityOutcome) bool {
-		return o.Got[item] > 0 || len(o.Came) > 0 || isMob(e, f.gives)
+		if f.isLasting() {
+			maySpare := o.Before.IsUnbreakable() || b.Enchantments(o.Before.Item)["unbreaking"] > 0
+			return o.isUsed() || maySpare && slices.ContainsFunc(o.Came, func(e *bot.Entity) bool {
+				stack, isItem := e.Item()
+				return isItem && (item == "" || stack.Name() == item)
+			})
+		}
+		return o.isUsed() && (o.Got[item] > 0 || isMob(e, f.gives))
 	}}.do(j)
 	out.pickUpWhatCame(j)
 }
@@ -574,7 +669,7 @@ func (f fromMob) get(j *bot.Job, count int) {
 		if max(has-had, made) >= count {
 			return
 		}
-		near := seenMobs(b, func(e *bot.Entity) bool { return !useless[e] && f.isRight(e) })
+		near := seenMobs(b, func(e *bot.Entity) bool { return !useless[e] && f.isRight(e) && !(f.spoils(e) && isKept(e)) })
 		if len(near) == 0 {
 			break
 		}

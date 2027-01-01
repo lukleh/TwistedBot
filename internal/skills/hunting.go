@@ -69,11 +69,13 @@ func isCaught(item string) bool {
 	return item == meat || animalsWith[item] != nil || isWool && slices.Contains(woolColours[:], colour)
 }
 
-// isWild is whether nobody keeps the animal: it has no name, no lead and is not tame. The young are left alone too.
-func isWild(animal *bot.Entity) bool {
-	return animal.Data["baby"] != true && animal.Data["custom_name"] == nil && !isTame(animal) &&
-		!animal.IsOnLead && animal.Vehicle == nil
+// isKept is whether the animal is somebody's: it has a name, a lead or a vehicle, or is tame.
+func isKept(animal *bot.Entity) bool {
+	return animal.Data["custom_name"] != nil || isTame(animal) || animal.IsOnLead || animal.Vehicle != nil
 }
+
+// isWild is whether nobody keeps the animal. The young are left alone too.
+func isWild(animal *bot.Entity) bool { return animal.Data["baby"] != true && !isKept(animal) }
 
 // woolOf is the name of the wool that a sheep has now. Not ok for a sheared one, a lamb, or another animal.
 func woolOf(animal *bot.Entity) (name string, ok bool) {
@@ -163,9 +165,10 @@ func (h *herd) isSpared(animal *bot.Entity) bool {
 	})) <= leftToBreed
 }
 
-// mayHunt is the rule for the choice and for every blow. What it drops has to have room beside what lies there.
+// mayHunt is the rule for the choice and for every blow: another one can die while the bot is on its way. What it drops
+// has to have room beside what lies there.
 func (h *herd) mayHunt(animal *bot.Entity) bool {
-	return isWild(animal) && slices.ContainsFunc(h.itemsFrom(animal), h.hasRoom)
+	return isWild(animal) && !h.isSpared(animal) && slices.ContainsFunc(h.itemsFrom(animal), h.hasRoom)
 }
 
 // hasRoom for one more of the item, when the bot still has to pick up those lying. Of a new stack only the first one:
@@ -210,7 +213,7 @@ func (h *herd) isWorthIt(animal *bot.Entity) bool {
 // next is the animal to hunt now, or nil.
 func (h *herd) next() *bot.Entity {
 	for _, animal := range h.wild() {
-		if h.mayHunt(animal) && !h.isUnreachable(animal) && h.isWorthIt(animal) && !h.isSpared(animal) {
+		if h.mayHunt(animal) && !h.isUnreachable(animal) && h.isWorthIt(animal) {
 			return animal
 		}
 	}

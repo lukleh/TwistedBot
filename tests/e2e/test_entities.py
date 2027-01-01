@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from conftest import BOT, FLOOR, MIDDLE, wait_until
+from conftest import BOT, COMMANDER, FLOOR, MIDDLE, wait_until
 from test_using import ask, has
 
 NEAR = f"x={MIDDLE},y={FLOOR},z=0,distance=..30,sort=nearest"
@@ -192,6 +192,89 @@ def test_leads_and_lets_go(bot, arena, commander):
     wait_until(lambda: has(arena, "lead"), 5)
     assert "leash" not in arena(f"data get entity {one('cow')}")
     ask(commander, "debug animal let go cow", "on no lead")
+
+
+@pytest.mark.parametrize("what", ["feed cow", "milk cow", "use wheat on cow", "dye sheep blue", "shear sheep"])
+def test_leaves_one_on_its_lead(bot, arena, commander, what):
+    """The server would take each of these clicks for the lead. Only a name goes before it."""
+    kind = what.split()[-1] if "sheep" not in what else "sheep"
+    summon(arena, kind, 4.5, 2.5)
+    things = ["wheat", "bucket", "blue_dye", "shears", "name_tag[custom_name=Berta]"]
+    arena(f"give {BOT} lead", *[f"give {BOT} {thing}" for thing in things])
+    ask(commander, f"debug animal lead {kind}")
+    ask(commander, f"debug animal {what}", "is on a lead")
+    assert "leash" in arena(f"data get entity {one(kind)}")
+    assert all(has(arena, thing) for thing in ["wheat", "bucket", "blue_dye"]) and has(arena, "shears", 1, "[damage=0]")
+    ask(commander, f"debug animal name {kind} Berta")
+    assert "leash" in arena(f"data get entity {one(kind)}") and has(arena, "name_tag", 0)
+
+
+@pytest.mark.parametrize("kind", ["cow", "horse", "wolf"])
+def test_lets_go_from_a_fence(bot, arena, commander, kind):
+    """By the knot. A click on the animal would make the wolf sit, and the bot ride the horse."""
+    arena(f"setblock ~6 {FLOOR} 3 oak_fence")
+    more = {"wolf": {"Owner": owner(arena)}, "horse": {"Tame": "1b"}}.get(kind, {})
+    summon(arena, kind, 5.5, 1.5, leash=f"[I;{MIDDLE + 6},{FLOOR},3]", **more)
+    wait_until(lambda: count(arena, "leash_knot") == 1, 5)
+    ask(commander, f"debug animal let go {kind}")
+    wait_until(lambda: has(arena, "lead"), 5)
+    assert "leash" not in arena(f"data get entity {one(kind)}") and count(arena, "leash_knot") == 0
+    assert count(arena, kind, nbt("Sitting:1b")) == 0
+
+
+def test_lets_go_of_no_other(bot, arena, commander):
+    """Two on one knot would both come along."""
+    arena(f"setblock ~6 {FLOOR} 3 oak_fence")
+    for x in (4.5, 7.5):
+        summon(arena, "cow", x, 1.5, leash=f"[I;{MIDDLE + 6},{FLOOR},3]")
+    ask(commander, "debug animal let go cow", "cannot untie")
+    assert count(arena, "leash_knot") == 1 and has(arena, "lead", 0)
+
+
+def test_refused_food_leaves_the_wolf_standing(bot, arena, commander):
+    """Both have had a pup not long ago. An own wolf sits down for what it does not take. The bot gets it up."""
+    for z in (1.5, 3.5):
+        summon(arena, "wolf", 4.5, z, Owner=owner(arena), Age=6000)
+    arena(f"give {BOT} beef 5")
+    ask(commander, "debug animal breed wolf", "did not take|I see no two", timeout=60)
+    wait_until(lambda: count(arena, "wolf", nbt("Sitting:1b")) == 0, 3)
+    assert has(arena, "beef", 5)
+
+
+def test_breeds_no_wolves_that_sit(bot, arena, commander):
+    for z in (0.5, 6.5):
+        summon(arena, "wolf", 4.5, z, Owner=owner(arena), Sitting="1b")
+    arena(f"give {BOT} beef 5")
+    ask(commander, "debug animal breed wolf", "I see no two")
+    assert has(arena, "beef", 5) and count(arena, "wolf", nbt("Sitting:1b")) == 2
+
+
+def test_breeds_two_that_can_meet(bot, arena, commander):
+    """A fence is between the nearest ones. They get no wheat."""
+    arena(f"fill ~6 {FLOOR} -20 ~6 {FLOOR} 20 oak_fence", f"fill ~3 {FLOOR} -2 ~3 {FLOOR} 2 oak_fence",
+          f"fill ~3 {FLOOR} -2 ~6 {FLOOR} -2 oak_fence", f"fill ~3 {FLOOR} 2 ~6 {FLOOR} 2 oak_fence")
+    for x in (4.5, 8.5, -7.5, -9.5):
+        summon(arena, "cow", x, 0.5)
+    arena(f"give {BOT} wheat 8")
+    ask(commander, "debug animal breed cow", "breed 1 of .* finished", timeout=90)
+    assert count(arena, "cow") == 5 and has(arena, "wheat", 6)
+
+
+def test_tames_no_wolf_of_somebody_else(bot, arena, commander):
+    other = re.search(r"\[I;[^\]]*\]", arena(f"data get entity {COMMANDER} UUID"))[0]
+    summon(arena, "wolf", 4.5, 2.5, Owner=other)
+    arena(f"give {BOT} bone 5")
+    ask(commander, "debug animal tame wolf", "belongs to somebody else")
+    assert has(arena, "bone", 5)
+
+
+def test_spoils_none_with_a_name(bot, arena, commander):
+    """A shorn mooshroom is a cow for good. The one without a name is farther away."""
+    summon(arena, "mooshroom", 3.5, 0.5, CustomName='"Rosie"')
+    summon(arena, "mooshroom", 8.5, 4.5)
+    arena(f"give {BOT} shears")
+    ask(commander, "debug make 1 red mushroom")
+    assert count(arena, "mooshroom", nbt('CustomName:"Rosie"')) == 1 and count(arena, "cow") == 1
 
 
 def test_names_and_dyes(bot, arena, commander):

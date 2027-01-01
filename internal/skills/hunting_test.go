@@ -56,6 +56,24 @@ func TestSparesTheLastTwo(t *testing.T) {
 	}
 }
 
+// Another one dies while the bot is on its way: the rule holds for each blow.
+func TestSparesTheLastTwoOnItsWay(t *testing.T) {
+	f := newField(t)
+	cow := f.mob(20, "cow", 5.5, 0.5)
+	f.mob(21, "cow", 6.5, 0.5)
+	f.mob(22, "cow", 7.5, 0.5)
+	_, from := newHunt(f.Bot, "beef")
+	h := from.(*herd)
+	h.spares = true
+	if !h.mayHunt(cow) {
+		t.Error("there are three")
+	}
+	f.Apply(protocol.RemoveEntities{Entities: []int{22}})
+	if h.mayHunt(cow) {
+		t.Error("only two are left")
+	}
+}
+
 func TestWhatIsCaught(t *testing.T) {
 	for item, is := range map[string]bool{"meat": true, "beef": true, "feather": true, "white_wool": true, "black_wool": true,
 		"cooked_beef": false, "oak_log": false, "steel_wool": false, "wool": false} {

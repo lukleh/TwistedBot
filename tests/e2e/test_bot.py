@@ -2571,8 +2571,8 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
 
 @pytest.mark.alone
 def test_eats_and_gets_well_in_cover(healthy, arena, commander, night):
-    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry, and
-    the flight never ended."""
+    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry,
+    and the flight never ended."""
     y = FLOOR
     healthy.teleports += 1
     arena("time set noon", f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",

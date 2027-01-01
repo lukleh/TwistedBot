@@ -25,6 +25,7 @@ const (
 	touchFrom      = 2.3 // to where the bot goes for it: the animal walks on meanwhile
 	mostApproaches = 12
 	mostHeard      = 50
+	ticksToSit     = 6
 	hearts         = 18 // entity event: the animal wants to mate, and a second time when a young one has come
 )
 
@@ -49,9 +50,10 @@ func lookOver(e *bot.Entity) seenOn {
 }
 
 // isAnything is whether something has come of it at all. Only what it says of itself does not count: a villager that
-// shakes its head says so too.
+// shakes its head says so too. Nor does what came beside it: that can be from somebody else, and nothing falls for a
+// click that does not use up or wear the item.
 func (o *EntityOutcome) isAnything() bool {
-	return o.isUsed() || len(o.Came) > 0 || o.Window != nil || len(o.Events) > 0 || o.IsGone || o.Rides ||
+	return o.isUsed() || o.Window != nil || o.IsGone || o.Rides ||
 		o.Was.Holder != o.Is.Holder || !reflect.DeepEqual(o.Was.Equipment, o.Is.Equipment)
 }
 
@@ -66,6 +68,7 @@ type onEntity struct {
 	entity *bot.Entity
 	point  *geom.Vec // from its feet; nil for its chest. Only an armor stand asks where it is
 	sneaks bool
+	lead   bool                      // the click is for the lead that it is on
 	is     func(*bot.Entity) bool    // what it still has to be right before the click, nil for anything
 	worked func(*EntityOutcome) bool // nil when everything that comes of it is right
 }
@@ -181,20 +184,53 @@ func (u onEntity) try(j *bot.Job) (out *EntityOutcome) {
 		out = u.once(j)
 	})
 	if u.worked == nil {
-		out.Worked = out.isAnything()
+		out.Worked = out.isAnything() || u.hasSatOrStood(j, out)
 	} else {
 		out.Worked = u.worked(out)
 	}
 	return out
 }
 
-// do it once, and fail also when the server refuses it. What was used up in vain is no failure: that is in the outcome.
+// do it once, and fail also when not that has come of it what was wanted.
 func (u onEntity) do(j *bot.Job) *EntityOutcome {
 	out := u.try(j)
-	if !out.Worked && !out.isUsed() && len(out.Came) == 0 && out.Window == nil {
-		routine.Fail(routine.Refused, "the %s did not take %s", u.entity.Name, u.item.name)
+	switch {
+	case out.Worked:
+		return out
+	case out.isUsed():
+		routine.Fail(routine.Refused, "the %s has not done what I wanted, I had %v and have %v", u.entity.Name, out.Before, out.After)
+	case u.worked != nil && u.hasSatOrStood(j, out): // the same again undoes it
+		if failed := routine.Try(func() { u.once(j) }); failed != nil {
+			usingLog.Msg("%s", failed.Detail)
+		}
 	}
-	return out
+	routine.Fail(routine.Refused, "the %s did not take %s", u.entity.Name, u.item.name)
+	return nil
+}
+
+// hasSatOrStood is whether its own animal has sat down or got up from the click. It does so for all that it does not
+// take, and says it a few ticks later.
+func (u onEntity) hasSatOrStood(j *bot.Job, out *EntityOutcome) bool {
+	if !isMine(j.Bot, u.entity) {
+		return false
+	}
+	before, _ := out.Was.Data["flags"].(int)
+	for range ticksToSit {
+		if now, _ := u.entity.Data["flags"].(int); (now^before)&sitsBit != 0 {
+			return true
+		}
+		j.Tick()
+	}
+	return false
+}
+
+// orOnLead fails when the click would only take the animal off its lead. The server looks at that before it asks the
+// animal itself, and only a name goes before. [Entity.interact, Mob.interact]
+func (u onEntity) orOnLead(b *bot.Bot) {
+	item, e := b.Inventory.Held().Name(), u.entity
+	if !u.lead && e.IsOnLead && (e.Holder == b.ID && item != "name_tag" || item == "shears") {
+		routine.Fail(routine.Refused, "the %s is on a lead, and the click would only take it off", e.Name)
+	}
 }
 
 func (u onEntity) once(j *bot.Job) *EntityOutcome {
@@ -218,6 +254,7 @@ func (u onEntity) once(j *bot.Job) *EntityOutcome {
 	if u.is != nil && !u.is(e) {
 		routine.Fail(routine.NotFound, "the %s is not what I wanted any more", e.Name)
 	}
+	u.orOnLead(b)
 	hold()
 	known, window, vehicle := map[int]bool{}, b.Inventory.Window, b.Vehicle
 	for _, other := range b.Entities.All() {

@@ -115,6 +115,9 @@ func TestOutcomeOfAUseOnAnEntity(t *testing.T) {
 			return []protocol.Event{inHandNow(some(1, "gold_ingot")), protocol.SetEquipment{Entity: e.ID,
 				Equipment: []protocol.Equipment{{Slot: "offhand", Stack: some(1, "gold_ingot")}}}}
 		}, true, true, map[string]int{"gold_ingot": -1}, func(o *EntityOutcome) bool { return !o.Is.Equipment["offhand"].IsEmpty() }},
+		"a stick, a cow, and a feather falls": {"cow", some(1, "stick"), func(f *farm, e *bot.Entity) []protocol.Event {
+			return append(f.falls(some(1, "feather"), besideBot), event(e, 10))
+		}, false, false, nil, func(o *EntityOutcome) bool { return len(o.Came) == 1 && len(o.Events) == 1 }},
 		"a stick, a villager shakes its head": {"villager", some(1, "stick"), func(f *farm, e *bot.Entity) []protocol.Event {
 			return []protocol.Event{now(e, "unhappy_counter", 39)}
 		}, false, false, nil, nil},
@@ -133,7 +136,7 @@ func TestOutcomeOfAUseOnAnEntity(t *testing.T) {
 			f.answers[30] = func(int) []protocol.Event { return c.answers(f, e) }
 		}
 		var out *EntityOutcome
-		if end := f.run(func(j *bot.Job) { out = onEntity{item: itemNamed(c.hold.Name()), entity: e}.try(j) }); end.Reason != "" {
+		if end := f.run(func(j *bot.Job) { out = onEntity{item: itemNamed(c.hold.Name()), entity: e, lead: true}.try(j) }); end.Reason != "" {
 			t.Errorf("%s: %s", what, end.Detail)
 			continue
 		}
@@ -235,5 +238,53 @@ func TestLooksAgainBeforeTheClick(t *testing.T) {
 	end := f.run(func(j *bot.Job) { onEntity{item: itemNamed("bucket"), entity: calf, is: isGrown}.do(j) })
 	if end.Reason != routine.NotFound || len(f.clicks) > 0 {
 		t.Error(end.Detail, f.clicks)
+	}
+}
+
+// On a lead the server takes every click as one for the lead, and only a name goes before. Shears cut each lead, also
+// that of somebody else. Without a click the animal stays where it is.
+func TestClicksOnNobodyOnALead(t *testing.T) {
+	for _, c := range []struct {
+		item     string
+		holder   int // the bot is 1
+		isForOne bool
+		clicks   int
+	}{{"wheat", 1, false, 0}, {"wheat", 77, false, 1}, {"shears", 77, false, 0}, {"shears", 0, false, 1}, {"name_tag", 1, false, 1}, {"wheat", 1, true, 1}} {
+		f := onFarm(t, some(1, c.item))
+		e := f.animal(30, "sheep", 2.5, 0.5)
+		f.Apply(protocol.SetEntityLink{Entity: 30, Holder: c.holder})
+		end := f.run(func(j *bot.Job) { onEntity{item: itemNamed(c.item), entity: e, lead: c.isForOne}.do(j) })
+		if end.Reason != routine.Refused || len(f.clicks) != c.clicks {
+			t.Errorf("%+v: %s %v", c, end.Detail, f.clicks)
+		}
+	}
+}
+
+// Its own wolf sits down for what it does not take, and says so some ticks later. The bot gets it up again, but not when
+// it only wanted to click on it, and not the wolf of somebody else.
+func TestOwnAnimalDoesNotStaySitting(t *testing.T) {
+	for what, c := range map[string]struct {
+		isOwn  bool
+		worked func(*EntityOutcome) bool
+		clicks int
+		sits   int
+		reason routine.Reason
+	}{"its own": {true, func(*EntityOutcome) bool { return false }, 2, 0, routine.Refused},
+		"just a click": {true, nil, 1, 1, ""},
+		"of another":   {false, func(*EntityOutcome) bool { return false }, 1, 1, routine.Refused}} {
+		f := onFarm(t, some(5, "beef"))
+		wolf := f.animal(30, "wolf", 2.5, 0.5, "flags", tameBit, "owneruuid", wire.UUID{7})
+		if c.isOwn {
+			wolf.Data["owneruuid"] = f.UUID()
+		}
+		f.answers[30] = func(n int) []protocol.Event { // that of another just then hears its owner
+			f.later[f.Ticks+3] = func() { f.Apply(now(wolf, "flags", tameBit|n%2)) }
+			return nil
+		}
+		end := f.run(func(j *bot.Job) { onEntity{item: itemNamed("beef"), entity: wolf, worked: c.worked}.do(j) })
+		f.run(func(j *bot.Job) { j.Wait(9) })
+		if flags, _ := wolf.Data["flags"].(int); end.Reason != c.reason || len(f.clicks) != c.clicks || flags&sitsBit != c.sits {
+			t.Errorf("%s: %s %v, flags %d", what, end.Detail, f.clicks, flags)
+		}
 	}
 }

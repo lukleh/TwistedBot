@@ -271,6 +271,21 @@ wait 10
 interact leash_knot
 mark
 
+== lead, a click on the one that is tied to a fence
+run summon sheep ~2 ~ ~ {NoAI:1b}
+run setblock ~2 ~ ~2 oak_fence
+run item replace entity @s weapon.mainhand with lead
+look 2.5 0.8 0.5
+interact sheep
+mark
+wait 10
+look 2.5 0.5 2.5
+click 2 0 2 north
+wait 10
+look 2.5 0.8 0.5
+interact sheep
+mark
+
 == lead, shears cut it
 run summon sheep ~2 ~ ~ {NoAI:1b}
 run item replace entity @s weapon.mainhand with lead

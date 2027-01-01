@@ -5,8 +5,11 @@ import (
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
+	"github.com/lukleh/TwistedBot/internal/testworld"
+	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
 // What the animals eat and what tames them, from the wiki and not from the code.
@@ -127,18 +130,67 @@ func TestBreedsTwoThatCan(t *testing.T) {
 	}
 }
 
+// The nearest two are on two sides of a wall, and another two sit. They get no food.
+func TestBreedsTwoThatCanMeet(t *testing.T) {
+	f := onFarm(t, some(5, "wheat"))
+	testworld.Fill(f.Grid, geom.Cell{X: 4, Y: 1, Z: -16}, geom.Cell{X: 4, Y: 2, Z: 15}, "stone")
+	for id, at := range map[int][2]float64{30: {2.5, 0.5}, 31: {5.5, 0.5}, 32: {-7.5, 0.5}, 33: {-9.5, 2.5}} {
+		f.feeds(f.animal(id, "cow", at[0], at[1]), "wheat", false)
+	}
+	one, other := f.Entities.Get(32), f.Entities.Get(33)
+	for i := range 300 {
+		f.later[f.Ticks+i] = func() {
+			if StageOf(f.Bot, one).IsInLove && StageOf(f.Bot, other).IsInLove {
+				f.Apply(event(one, hearts))
+			}
+		}
+	}
+	if end := f.run(func(j *bot.Job) { breedNear(j, "cow") }); end.Reason != "" || !slices.Equal(f.clicks, []int{32, 33}) {
+		t.Error(end.Detail, f.clicks)
+	}
+
+	f = onFarm(t, some(5, "beef"))
+	for id := range 2 {
+		f.feeds(f.animal(30+id, "wolf", 2.5, 0.5+2*float64(id), "flags", tameBit|sitsBit), "beef", false)
+	}
+	if end := f.run(func(j *bot.Job) { breedNear(j, "wolf") }); end.Reason != routine.NotFound || len(f.clicks) > 0 {
+		t.Error("they sit", end.Detail, f.clicks)
+	}
+}
+
+// The first two have no young one, though nothing is between them. There are two others.
+func TestTriesAnotherPair(t *testing.T) {
+	f := onFarm(t, some(5, "wheat"))
+	for id, x := range map[int]float64{30: 2.5, 31: 3.5, 32: 8.5, 33: 9.5} {
+		f.feeds(f.animal(id, "cow", x, 0.5), "wheat", false)
+	}
+	for i := range 2000 {
+		f.later[f.Ticks+i] = func() {
+			if one := f.Entities.Get(32); StageOf(f.Bot, one).IsInLove && StageOf(f.Bot, f.Entities.Get(33)).IsInLove {
+				f.Apply(event(one, hearts))
+			}
+		}
+	}
+	if end := f.run(func(j *bot.Job) { breedNear(j, "cow") }); end.Reason != "" || !slices.Equal(f.clicks, []int{30, 31, 32, 33}) {
+		t.Error(end.Detail, f.clicks)
+	}
+}
+
 func TestBreedsNone(t *testing.T) {
 	for what, c := range map[string]struct {
 		hold   protocol.Stack
 		far    float64
 		reason routine.Reason
-	}{"no food": {some(5, "carrot"), 3.5, routine.Missing}, "one is far from the other": {some(5, "wheat"), 15.5, routine.NotFound},
+	}{"no food": {some(5, "carrot"), 3.5, routine.Missing}, "food for one": {some(1, "wheat"), 3.5, routine.Missing}, "one is far from the other": {some(5, "wheat"), 15.5, routine.NotFound},
 		"no calf comes": {some(5, "wheat"), 3.5, routine.Refused}} {
 		f := onFarm(t, c.hold)
 		f.feeds(f.animal(30, "cow", 2.5, 0.5), "wheat", false)
 		f.feeds(f.animal(31, "cow", c.far, 0.5), "wheat", false)
 		if end := f.run(func(j *bot.Job) { breedNear(j, "cow") }); end.Reason != c.reason {
 			t.Errorf("%s: %s", what, end.Detail)
+		}
+		if c.reason != routine.Refused && len(f.clicks) > 0 {
+			t.Errorf("%s: %v", what, f.clicks)
 		}
 	}
 }
@@ -159,6 +211,10 @@ func TestTamesUntilItIsTame(t *testing.T) {
 		if end := f.run(func(j *bot.Job) { tame(j, wolf) }); end.Reason != "" || len(f.clicks) != 3 {
 			t.Error(end.Detail, f.clicks)
 		}
+	}
+	foreign := f.animal(32, "wolf", 3.5, -2.5, "flags", 4, "owneruuid", wire.UUID{7})
+	if end := f.run(func(j *bot.Job) { tame(j, foreign) }); end.Reason != routine.Refused || len(f.clicks) != 3 {
+		t.Error("it belongs to another", end.Detail, f.clicks)
 	}
 	angry := f.animal(31, "wolf", 3.5, 2.5)
 	if end := f.run(func(j *bot.Job) { tame(j, angry) }); end.Reason != routine.Refused {
@@ -235,28 +291,133 @@ func TestMilksWithRoom(t *testing.T) {
 	}
 }
 
-// From the knot on a fence the lead comes into the hand first, and with the second click it falls.
+// As the real server answers, see cmd/record/entities.txt: a click on an animal that is tied to a fence does nothing for
+// its lead. One on the knot gives all that are tied there to the bot, and the next one on the animal takes the lead off.
 func TestLetsGo(t *testing.T) {
-	f := onFarm(t, some(1, "lead"))
-	cow := f.animal(30, "cow", 2.5, 0.5)
-	f.Apply(protocol.SetEntityLink{Entity: 30, Holder: 77})
-	f.answers[30] = func(n int) []protocol.Event {
-		if !f.Inventory.Held().IsEmpty() {
-			t.Error("with", f.Inventory.Held())
+	for what, c := range map[string]struct {
+		holder, other int // who holds it, and another cow
+		clicks        []int
+		reason        routine.Reason
+	}{"the bot leads it": {1, 0, []int{30}, ""}, "the bot leads two": {1, 1, []int{30}, ""}, "tied to a fence": {77, 0, []int{77, 30}, ""},
+		"two on one knot": {77, 77, nil, routine.Refused}, "tied, and the bot leads another": {77, 1, nil, routine.Refused},
+		"somebody else holds it": {78, 0, nil, routine.Refused}, "on no lead": {0, 0, nil, routine.NotFound}} {
+		f := onFarm(t, some(1, "stone"))
+		cow, other := f.animal(30, "cow", 2.5, 0.5), f.animal(31, "cow", 4.5, 2.5)
+		f.animal(77, "leash_knot", 2.5, 2.5)
+		f.animal(78, "player", 3.5, -3.5)
+		f.Apply(protocol.SetEntityLink{Entity: 30, Holder: c.holder}, protocol.SetEntityLink{Entity: 31, Holder: c.other})
+		f.answers[30] = func(int) []protocol.Event {
+			if cow.Holder != 1 {
+				return nil
+			}
+			return append(f.falls(some(1, "lead"), besideBot), protocol.SetEntityLink{Entity: 30})
 		}
-		if n == 1 {
-			return []protocol.Event{protocol.SetEntityLink{Entity: 30, Holder: 1}}
+		f.answers[77] = func(int) []protocol.Event {
+			return []protocol.Event{protocol.SetEntityLink{Entity: 30, Holder: 1}, protocol.RemoveEntities{Entities: []int{77}}}
 		}
-		return []protocol.Event{protocol.SetEntityLink{Entity: 30}}
+		end := f.run(func(j *bot.Job) { letGo(j, cow) })
+		if end.Reason != c.reason || !slices.Equal(f.clicks, c.clicks) || end.Reason == "" && cow.IsOnLead || other.Holder != c.other {
+			t.Errorf("%s: %s %v", what, end.Detail, f.clicks)
+		}
+		if c.holder != 0 {
+			f.clicks = nil
+			f.Apply(protocol.SetEntityLink{Entity: 30, Holder: c.holder})
+			f.Inventory.Slots[bot.FirstRowSlot+2] = some(1, "lead")
+			if end := f.run(func(j *bot.Job) { lead(j, cow) }); end.Reason != routine.Refused || len(f.clicks) > 0 {
+				t.Errorf("%s: it is on one already: %s", what, end.Detail)
+			}
+		}
 	}
-	if end := f.run(func(j *bot.Job) { lead(j, cow) }); end.Reason != routine.Refused || len(f.clicks) > 0 {
-		t.Error("it is on one already", end.Detail)
+}
+
+// Refused, while something falls beside the animal: the wool that somebody else has shorn, or a feather. Good shears do
+// not wear each time, and then the wool is the sign.
+func TestWhatFallsBesideItIsNoSign(t *testing.T) {
+	good := protocol.Stack{Item: protocol.ItemNamed("shears").With("enchantments", []byte{1, 0, 3}), Count: 1}
+	for what, c := range map[string]struct {
+		hold  protocol.Stack
+		falls string
+		act   func(*bot.Job, *bot.Entity)
+		kind  string
+		ok    bool
+	}{"milk and a feather": {some(1, "bucket"), "feather", milk, "cow", false}, "the wool of another": {worn("shears", 0), "white_wool", shear, "sheep", false},
+		"good shears":        {good, "white_wool", shear, "sheep", true},
+		"feed and a feather": {some(1, "wheat"), "feather", func(j *bot.Job, e *bot.Entity) { feed(j, e) }, "cow", false}} {
+		f := onFarm(t, c.hold)
+		f.Registries = protocol.Registries{"enchantment": {{Name: "unbreaking"}}}
+		e := f.animal(30, c.kind, 2.5, 0.5)
+		f.answers[30] = func(int) []protocol.Event { return f.falls(some(1, c.falls), besideBot) }
+		if end := f.run(func(j *bot.Job) { c.act(j, e) }); (end.Reason == "") != c.ok || end.Reason != "" && end.Reason != routine.Refused {
+			t.Errorf("%s: %s", what, end.Detail)
+		}
 	}
-	if end := f.run(func(j *bot.Job) { letGo(j, cow) }); end.Reason != "" || cow.IsOnLead || len(f.clicks) != 2 {
+}
+
+// The wool has to have room too, and the shears do not make any.
+func TestShearsWithRoom(t *testing.T) {
+	f := onFarm(t, worn("shears", 0))
+	for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
+		if f.Inventory.Slots[slot].IsEmpty() {
+			f.Inventory.Slots[slot] = some(64, "stone")
+		}
+	}
+	f.animal(30, "sheep", 2.5, 0.5)
+	from := fromMob{item: "shears", mobs: []string{"mob:sheep"}, gives: "item:white_wool"}
+	if end := f.run(func(j *bot.Job) { from.get(j, 1) }); end.Reason != routine.Refused || len(f.clicks) > 0 {
 		t.Error(end.Detail, f.clicks)
 	}
-	if end := f.run(func(j *bot.Job) { letGo(j, cow) }); end.Reason != routine.NotFound {
-		t.Error(end.Detail)
+}
+
+// An order for a thing leaves those that somebody keeps as they are. Milk and wool they can give.
+func TestSpoilsNobodyThatIsKept(t *testing.T) {
+	for _, c := range []struct {
+		item, kind, gives string
+		isClicked         bool
+	}{{"shears", "mooshroom", "item:red_mushroom", false}, {"water_bucket", "axolotl", "item:axolotl_bucket", false},
+		{"red_dye", "sheep", "mob:sheep{color=red}", false}, {"shears", "sheep", "item:white_wool", true}, {"bucket", "cow", "item:milk_bucket", true}} {
+		for _, called := range []any{"Rosie", nil} {
+			f := onFarm(t, some(1, c.item))
+			f.animal(30, c.kind, 2.5, 0.5, "custom_name", called)
+			from := fromMob{item: c.item, mobs: []string{"mob:" + c.kind}, gives: c.gives, takes: c.item == "water_bucket"}
+			end := f.run(func(j *bot.Job) { from.get(j, 1) })
+			if isClicked := len(f.clicks) > 0; isClicked != (c.isClicked || called == nil) {
+				t.Errorf("%+v, %v: %s", c, called, end.Detail)
+			}
+		}
+	}
+}
+
+// A piglin throws a potion for each ingot. All potions have one name, so the bot has to look what is inside.
+func TestBartersForWhatIsInside(t *testing.T) {
+	inside := func(kind byte) protocol.Stack {
+		return protocol.Stack{Item: protocol.ItemNamed("potion").With("potion_contents", []byte{1, kind, 0, 0, 0}), Count: 1}
+	}
+	water, other := inside(0), inside(24)
+	book := protocol.Stack{Item: protocol.ItemNamed("enchanted_book").With("stored_enchantments", []byte{1, 0, 3}), Count: 1}
+	for _, c := range []struct {
+		item   string
+		gifts  []protocol.Stack
+		clicks int
+	}{{"potion{water}", []protocol.Stack{other, water}, 2}, {"enchanted_book{soul_speed}", []protocol.Stack{water, other, book}, 3},
+		{"gravel", []protocol.Stack{water, some(9, "gravel")}, 2}} {
+		f := onFarm(t, some(8, "gold_ingot"))
+		f.Registries = protocol.Registries{"enchantment": {{Name: "soul_speed"}}}
+		piglin := f.animal(30, "piglin", 2.5, 0.5)
+		offhand := func(stack protocol.Stack) protocol.Event {
+			return protocol.SetEquipment{Entity: 30, Equipment: []protocol.Equipment{{Slot: "offhand", Stack: stack}}}
+		}
+		f.answers[30] = func(n int) []protocol.Event {
+			f.later[f.Ticks+20] = func() {
+				f.Apply(offhand(protocol.Stack{}))
+				if n <= len(c.gifts) {
+					f.Apply(protocol.ContainerSetSlot{Slot: bot.FirstRowSlot + n, Stack: c.gifts[n-1]})
+				}
+			}
+			return []protocol.Event{inHandNow(some(8-n, "gold_ingot")), offhand(some(1, "gold_ingot"))}
+		}
+		if end := f.run(BarterFor(c.item, 1).Run); end.Reason != "" || len(f.clicks) != c.clicks {
+			t.Errorf("%s: %s, %d clicks for %s", c.item, end.Detail, len(f.clicks), piglin.Name)
+		}
 	}
 }
 
