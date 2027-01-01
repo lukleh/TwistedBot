@@ -44,7 +44,7 @@ func respawnAtHome(b *bot.Bot) func(*bot.Job) {
 		return nil
 	}
 	return func(j *bot.Job) {
-		failed := routine.Try(func() { goHome(j, mine); sleepIn(j, mine.bed()) })
+		failed := routine.Try(func() { goHome(j, mine); sleepIn(j, mine.bed(), nil) })
 		if comesBackHome(b, mine) {
 			homeLog.Msg("after a death I come back to my home at %v", mine.Entrance)
 			return

@@ -10,6 +10,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -519,6 +520,103 @@ func TestLeavesWhatItFindsInTheGround(t *testing.T) {
 			if b.name == block || b.cell.Y <= -6 {
 				t.Error(block, b)
 			}
+		}
+	}
+}
+
+// ---- more than it has to get
+
+// vein of coal in a wall beside the bot, and one more farther away.
+func vein() *grid.Grid {
+	world := meadow()
+	fill(world, 3, 1, -3, 5, 3, 3, "stone")
+	fill(world, 3, 1, -1, 3, 2, 1, "coal_ore")
+	testworld.Put(world, cellAt(-20, 1, 0), "coal_ore")
+	return world
+}
+
+// The number is the least for a bot that gets something for itself, and exact for somebody who has asked for it.
+func TestTakesOreAlongThatIsRightBeside(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		order bot.Order
+		held  int
+		want  int
+	}{{getMore("coal", 2), 0, 6}, {Get("coal", 2), 0, 2}, {getMore("coal", 2), 60, 64}} {
+		q := openQuarry(t, vein(), cellAt(0, 1, 0), "wooden_pickaxe")
+		if c.held > 0 { // of more than 64 the bot has no use
+			q.Inventory.Slots[20] = protocol.Stack{Item: protocol.ItemNamed("coal"), Count: c.held}
+		}
+		if c.order.Skill == "get more" {
+			c.order.Skill = liveAlone
+		}
+		q.wants(q.ends(c.order, 5000), "")
+		if q.held("coal") != c.want || q.Body.Position.X < -5 {
+			t.Errorf("%s with %d: it has %d, at %v", c.order.Title, c.held, q.held("coal"), q.Body.Position)
+		}
+	}
+}
+
+// What waits for the ore does not wait for all of a long vein.
+func TestTakesNotAllOfALongVein(t *testing.T) {
+	t.Parallel()
+	world := meadow()
+	fill(world, 3, 1, -20, 7, 3, 20, "stone")
+	fill(world, 3, 1, -20, 4, 2, 20, "coal_ore")
+	q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+	order := getMore("coal", 2)
+	order.Skill = liveAlone
+	q.wants(q.ends(order, 5000), "")
+	if got := q.held("coal"); got <= 2 || q.Ticks > 2*mostTicksAlong {
+		t.Errorf("%d in %d ticks", got, q.Ticks)
+	}
+}
+
+// Of what there is enough everywhere it takes no more than it needs.
+func TestTakesNoStoneAlong(t *testing.T) {
+	t.Parallel()
+	q := openQuarry(t, vein(), cellAt(0, 1, 0), "wooden_pickaxe")
+	order := getMore("cobblestone", 2)
+	order.Skill = liveAlone
+	q.wants(q.ends(order, 5000), "")
+	if q.held("cobblestone") != 2 {
+		t.Error(q.held("cobblestone"))
+	}
+}
+
+// It is near, but a wall is before it and the way round is long; or there is no room for it.
+func TestLeavesOreThatIsNotCheap(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		change  func(*grid.Grid)
+		isFull  bool
+		hasMore bool
+	}{{"beside", func(*grid.Grid) {}, false, true}, {"no room", func(*grid.Grid) {}, true, false},
+		{"the way round is long", func(w *grid.Grid) { fill(w, 1, 1, -20, 1, 4, 20, "stone_bricks") }, false, false},
+		{"no way", func(w *grid.Grid) {
+			fill(w, -2, 0, -2, 1, 4, 2, "stone_bricks")
+			fill(w, -1, 1, -1, 0, 3, 1, "air")
+		}, false, false}} {
+		world := vein()
+		c.change(world)
+		q := openQuarry(t, world, cellAt(0, 1, 0), "wooden_pickaxe")
+		if c.isFull {
+			q.Inventory.Slots[20] = protocol.Stack{Item: protocol.ItemNamed("coal"), Count: 64}
+			for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
+				if q.Inventory.Slots[slot].IsEmpty() {
+					q.Inventory.Slots[slot] = protocol.Stack{Item: protocol.ItemNamed("dirt"), Count: 64}
+				}
+			}
+		}
+		_, from := newGround(q.Bot, "coal")
+		q.wants(q.ends(bot.Order{Skill: "look", Title: "look", Run: func(j *bot.Job) {
+			if has := from.(deposit).hasMoreHere(j); has != c.hasMore {
+				t.Errorf("%s: %v", c.name, has)
+			}
+		}}, 500), "")
+		if len(refusalsOf(q.Bot)) > 0 {
+			t.Errorf("%s: it has refused ore after a short look", c.name)
 		}
 	}
 }

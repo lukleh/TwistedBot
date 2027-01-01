@@ -55,11 +55,32 @@ A goal gets only what the goals before it do not need.
 
 ## Still beside the planner
 
-- [ ] the night, as a goal that is due at dusk
+- [x] what to do at night: what is under the open sky costs the time until the morning too and is left for the day. The rest
+      goes on, under the ground, at home or in a hut, and the bot sleeps when nothing of it is left. In bed it asks again
+      now and then. Who comes in from outside and has not slept for two days lies down first, because of the
+      phantoms. Who is in its mine all the time needs no sleep: they come only under the open sky
+- [ ] the way under a roof before the night, as a goal that is due at dusk
 - [x] a torch beside the player in the evening, where there is no light
 - [ ] protecting the player and itself: alarms, which stay faster than a plan; to plan is what comes before, such as
       light, armor and a safe place
 - [ ] orders, such as "bring 10 logs", as goals
+
+## All that there is in the game
+
+`internal/know` has every item, block, mob, effect, enchantment and place, and the ways to them, see KNOWLEDGE.md. It finds a
+plan over all of that, for whoever decides.
+
+- [x] nothing is missing: for everything there is a chain from empty hands, or a reason why there is none in survival
+- [x] what the bot has code for, and which action would open the most items next (`internal/skills/abilities.go`)
+- [x] in tests it is asked beside the methods here, and gets to the same goals with steps that the bot can do
+- [x] which pickaxe a block needs, what a furnace makes and what burns come from `know` and not from tables of the bot
+- [ ] the methods for stone, coal, iron, wood, earth, wool and food go away, and `know` says how
+- [ ] what the bot has seen goes into the question, so that iron in view beats iron to look for
+- [x] how deep something lies, in which land, in which light a mob comes and what waits at a place is told with the way.
+      Whoever decides has to look at it: only the danger is in the price
+- [ ] times from the logbook in place of guesses
+- [ ] danger on the way to a far land. Only that of the place, of a fight and of looking under the ground is counted
+- [ ] some of one wood and some of another count together for one need
 
 ## How it chooses
 
@@ -141,7 +162,8 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] fetching it is a step of its own, worth it when the bot needs it or comes near anyway. Time to wait has a price like all other time, so it waits only when nothing else is worth doing, or for a few seconds
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
-- [ ] a night without a bed is such a wait too: closed in, it can dig for stone and ore from its room, craft and smelt, instead of standing for seven minutes
+- [~] a night without a bed is such a wait too: closed in, it crafts by hand. It does not dig from its room or its house yet,
+      only in a mine
 - [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches

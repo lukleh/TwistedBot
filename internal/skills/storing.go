@@ -92,7 +92,7 @@ func surplus(b *bot.Bot) map[string]int {
 		}
 	}
 	slices.SortStableFunc(stacks, func(a, b protocol.Stack) int { return a.Count - b.Count })
-	freed, left, fits := 0, maps.Clone(more), 0
+	freed, left, fits := 0, maps.Clone(more), singleChest // it can make one
 	if c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 }); ok {
 		fits = c.store.room(b)
 	}
@@ -115,8 +115,12 @@ func surplus(b *bot.Bot) map[string]int {
 	return nil
 }
 
-// placeChest at home. The bot has one.
+// placeChest at home, or the other half to the one that is there. The bot has one.
 func placeChest(j *bot.Job) {
+	if c, ok := chestAtHome(j.Bot); ok {
+		placeHalf(j, c)
+		return
+	}
 	mine, ok := homeOf(j.Bot)
 	if !ok {
 		routine.Fail(routine.NotFound, "I have no home")
@@ -129,17 +133,27 @@ func placeChest(j *bot.Job) {
 	placesOf(j.Bot).hasPlaced(j.Bot, mine.chest())
 }
 
+// chestToFill is the nearest one with room, or that at home when none has any.
+func chestToFill(b *bot.Bot) (*landmark, bool) {
+	if c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 }); ok {
+		return c, true
+	}
+	return chestAtHome(b)
+}
+
 // putAway the surplus into the nearest chest with room, or at home when none has any.
 // In a full chest the rubble makes room for it: what is too much of that ends outside.
 func putAway(j *bot.Job) {
-	b, moved := j.Bot, map[string]int{}
-	c, ok := ownChest(b, func(t *landmark) bool { return t.store.room(b) > 0 })
-	if !ok {
-		c, ok = chestAtHome(b)
-	}
+	c, ok := chestToFill(j.Bot)
 	if !ok {
 		routine.Fail(routine.NotFound, "I have no chest")
 	}
+	putInto(j, c)
+}
+
+// putInto the chest what the bot does not need to carry, and throw away the rubble that is too much.
+func putInto(j *bot.Job, c *landmark) {
+	moved := map[string]int{}
 	openChest(j, c, func(w *window) {
 		put := func() {
 			more := notNeeded(j.Bot)
@@ -171,7 +185,13 @@ func putAway(j *bot.Job) {
 	if len(moved) > 0 {
 		storingLog.Msg("put away {%s} in the chest at %v", listOf(moved), c.Cell)
 	}
-	thrown := throwAway(j)
+	thrown := map[string]int{}
+	if home, ok := chestAtHome(j.Bot); ok && home == c {
+		thrown = throwAway(j)
+	} else if slots := needlessRubble(j.Bot); len(slots) > 0 {
+		throwAwayHere(j)
+		return
+	}
 	if len(moved) == 0 && len(thrown) == 0 {
 		routine.Fail(routine.Refused, "my chest is full")
 	}
@@ -232,23 +252,25 @@ func rubbleLast(items map[string]int) []string {
 	return names
 }
 
+// needlessRubble are the slots with whole stacks of it.
+func needlessRubble(b *bot.Bot) (slots []int) {
+	more := notNeeded(b)
+	for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
+		stack := b.Inventory.Slots[slot]
+		if !stack.IsEmpty() && isRubble(stack.Name()) && more[stack.Name()] >= stack.Count {
+			more[stack.Name()] -= stack.Count
+			slots = append(slots, slot)
+		}
+	}
+	return slots
+}
+
 // throwAway whole stacks of the rubble that the bot does not need and that the chest did not take, before the house and
 // to the side, where the bot does not walk over it at once.
 func throwAway(j *bot.Job) map[string]int {
 	b, thrown := j.Bot, map[string]int{}
-	stacks := func() (slots []int) {
-		more := notNeeded(b)
-		for slot := bot.MainSlot; slot < bot.OffhandSlot; slot++ {
-			stack := b.Inventory.Slots[slot]
-			if !stack.IsEmpty() && isRubble(stack.Name()) && more[stack.Name()] >= stack.Count {
-				more[stack.Name()] -= stack.Count
-				slots = append(slots, slot)
-			}
-		}
-		return slots
-	}
 	mine, ok := homeOf(b)
-	if !ok || len(stacks()) == 0 {
+	if !ok || len(needlessRubble(b)) == 0 {
 		return thrown
 	}
 	var places []geom.Cell // there may be a hole or a tree at one of them
@@ -261,7 +283,7 @@ func throwAway(j *bot.Job) map[string]int {
 	}
 	(&Trip{Goals: places, Return: path.ByAnyWay, StopsAtDanger: true}).Go(j)
 	standStill(j)
-	throwTo(j, []geom.Cell{mine.at(-1, 0).Sub(mine.Entrance), mine.at(1, 0).Sub(mine.Entrance)}, stacks(), thrown)
+	throwTo(j, []geom.Cell{mine.at(-1, 0).Sub(mine.Entrance), mine.at(1, 0).Sub(mine.Entrance)}, needlessRubble(b), thrown)
 	storingLog.Msg("thrown away {%s}", listOf(thrown))
 	return thrown
 }

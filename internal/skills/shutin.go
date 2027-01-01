@@ -29,12 +29,17 @@ type shutInWatch struct{ lookedAt int }
 // airAround the cell, everything that somebody small gets to without breaking a block, also through doors. Not ok when it
 // is more than the limit.
 func airAround(view *grid.View, cell geom.Cell, limit int) (air map[geom.Cell]bool, isAll bool) {
+	return airWithin(view, cell, limit, func(s *blocks.State) bool { return s.IsFull })
+}
+
+// airWithin is the same with other walls.
+func airWithin(view *grid.View, cell geom.Cell, limit int, isWall func(*blocks.State) bool) (air map[geom.Cell]bool, isAll bool) {
 	air = map[geom.Cell]bool{cell: true}
 	waiting := []geom.Cell{cell}
 	for i := 0; i < len(waiting); i++ {
 		for _, way := range normals {
 			next := waiting[i].Add(way)
-			if !air[next] && !view.At(next).IsFull {
+			if !air[next] && !isWall(view.At(next)) {
 				if len(air) == limit {
 					return air, false
 				}

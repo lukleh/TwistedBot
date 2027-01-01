@@ -246,7 +246,7 @@ func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
 func smeltAtFurnace(result string, count int) bot.Order {
 	title := fmt.Sprintf("make %d %s in my furnace", count, result)
 	return bot.Order{Skill: "smelt at my furnace", Title: title, Run: func(j *bot.Job) {
-		item, fuel, burns, count := toSmelt(j.Bot.Inventory, smelted[result], count)
+		item, fuel, burns, count := toSmelt(j.Bot.Inventory, smelted()[result], count)
 		if count == 0 {
 			routine.Fail(routine.Missing, "I have nothing to make %s of, or no fuel", result)
 		}
@@ -282,7 +282,7 @@ func toSmelt(inventory *bot.Inventory, from []string, count int) (item, fuel str
 	}
 	item = slices.MaxFunc(from, func(a, b string) int { return counts[a] - counts[b] })
 	count = min(count, counts[item], stackSize)
-	for _, kind := range fuels {
+	for _, kind := range fuels() {
 		for _, name := range kind.names {
 			if n := min(count, counts[name]*kind.ticks/smeltingTicks); n > most {
 				fuel, burns, most = name, kind.ticks, n

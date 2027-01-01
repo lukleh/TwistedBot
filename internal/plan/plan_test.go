@@ -177,3 +177,30 @@ func TestLeavesWhatIsUnderWayOnlyWhenItIsUrgent(t *testing.T) {
 		}
 	}
 }
+
+// At night what is under the open sky waits for the morning. The rest goes on, also when it takes longer or is for a goal
+// that is less important.
+func TestDoesAtNightWhatIsInside(t *testing.T) {
+	step := func(key string, ticks int, isInside bool) Step { return Step{Key: key, Ticks: ticks, Inside: isInside} }
+	unseen := Step{Key: "sheep", Ticks: 5, Inside: true, Unseen: true, Elsewhere: 50}
+	smelting := Step{Key: "fetch", Ticks: 5, Inside: true, Wait: 500, Do: func(int) bot.Order { return bot.Order{} }}
+	for _, test := range []struct {
+		name       string
+		goals      [][]Way
+		day, night string
+	}{
+		{"the next goal", [][]Way{{{step("cut", 9, false)}}, {{step("dig", 90, true)}}}, "cut", "dig"},
+		{"another way", [][]Way{{{step("cut", 9, false)}, {step("take out", 90, true)}}}, "cut", "take out"},
+		{"what needs it", [][]Way{{{step("cut", 9, false), step("saw", 9, true)}}}, "cut", ""},
+		{"a search", [][]Way{{{unseen}}}, "look", ""},
+		{"only to wait", [][]Way{{{smelting}}}, "fetch", ""},
+	} {
+		p := toy(nil, test.goals...)
+		p.LooksWith(Step{Key: "look", Leaves: true})
+		for dark, want := range map[int]string{0: test.day, 5000: test.night} {
+			if next, _ := p.Make(context.Background(), nil, Question{Dark: dark}).Next(); next.Key != want {
+				t.Errorf("%s: %q instead of %q", test.name, next.Key, want)
+			}
+		}
+	}
+}

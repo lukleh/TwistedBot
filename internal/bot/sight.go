@@ -237,7 +237,7 @@ func (b *Bot) lookAtEntities() {
 	es := b.Entities
 	for _, e := range es.all {
 		if b.Grid != b.known || (b.Ticks+e.ID)%mobLookPeriod == 0 && b.sees(e) {
-			e.seenAt = b.Ticks
+			e.isSeen(b.Ticks)
 		}
 	}
 	es.refresh(b.Ticks)
@@ -246,7 +246,7 @@ func (b *Bot) lookAtEntities() {
 // noticed: it has just appeared, or it has hit the bot.
 func (b *Bot) noticed(e *Entity, isCertain bool) {
 	if isCertain || b.Grid != b.known || b.sees(e) {
-		e.seenAt = b.Ticks
+		e.isSeen(b.Ticks)
 		b.Entities.refresh(b.Ticks)
 	}
 }
