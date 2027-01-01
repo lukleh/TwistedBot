@@ -54,6 +54,7 @@ func (c *combat) describe(keys physics.Keys) {
 	c.listMobs(r)
 	r.Bool("can_win", n.chance.wins).Known("chance", n.chance.why).Num("loses", n.chance.loss).Num("reserve", n.chance.reserve)
 	r.Num("direction_x", keys.Direction.X).Num("direction_z", keys.Direction.Z).Bool("sprint", keys.Sprint).Bool("jump", keys.Jump)
+	r.Bool("has_shield", canBlock(b)).Bool("shield_up", c.raisedAt > 0)
 	r.Num("harm", n.harm).Num("unease", n.unease)
 	if n.hasWay {
 		r.Num("way_harm", n.wayHarm).Num("way_unease", n.wayUnease).Known("aside", n.aside)

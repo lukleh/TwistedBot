@@ -35,7 +35,9 @@ const (
 	mostFlights      = 3 // from one archer; after that the bot goes on under its arrows, as long as it is well
 	boldHealth       = 14
 	boldDistance     = 6
-	creeperFlights   = 2 // from one creeper; after that the bot fights it, when it is strong enough
+	keepsOff         = 7.5  // blocks: an archer that sees somebody so near goes back from them [RangedBowAttackGoal]
+	goesBack         = 0.06 // blocks in a tick, as in the logs of a night
+	creeperFlights   = 2    // from one creeper; after that the bot fights it, when it is strong enough
 )
 
 // mobKind says how dangerous a mob is. From notice on it is a danger, and safe is how far the bot goes away from it.
@@ -51,6 +53,7 @@ type mobKind struct {
 	isNeutral     bool // until somebody hits it, or in the light
 	shoots        bool
 	explodes      bool // the bot fights it only for the commander, or when it is in the way, and steps back after each blow
+	passesShield  bool // what it throws is magic
 	followsFar    bool // the bot has to go on when it is further away than it would notice it
 }
 
@@ -85,7 +88,7 @@ var (
 		"creeper": {damage: 43, health: 20, height: 1.7, width: 0.6, notice: 7, safe: 18, speed: 0.25, fromAfar: 5,
 			explodes: true},
 		"witch": {damage: 6, health: 26, height: 1.95, width: 0.6, notice: 11, safe: 16, speed: 0.25, fromAfar: 11,
-			shoots: true},
+			shoots: true, passesShield: true},
 		"vindicator": {damage: 13, health: 24, height: 1.95, width: 0.6, notice: 14, safe: 20, speed: 0.35, fromAfar: 2},
 		"wither_skeleton": {damage: 8, health: 20, height: 2.4, width: 0.7, notice: 10, safe: 16, speed: 0.25,
 			fromAfar: 2},

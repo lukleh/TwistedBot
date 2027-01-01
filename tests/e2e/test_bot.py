@@ -774,6 +774,23 @@ def test_kills_a_mob_with_a_sword(bot, arena, commander, night, name):
 
 
 @pytest.mark.alone
+@pytest.mark.parametrize("name", ["skeleton", "creeper"])
+def test_blocks_with_its_shield_in_a_tunnel(bot, arena, commander, night, name):
+    """There is no way aside. It takes the shield into the other hand, and the blows wear that out instead of the bot."""
+    arena(*[f"fill ~-4 {FLOOR} {z} ~18 {FLOOR + 3} {z} stone" for z in (-1, 1)],
+          f"fill ~-4 {FLOOR + 2} 0 ~18 {FLOOR + 3} 0 stone", f"fill ~-4 {FLOOR} 0 ~-3 {FLOOR + 1} 0 stone",
+          f"fill ~17 {FLOOR} 0 ~18 {FLOOR + 1} 0 stone", f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
+    wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
+    for _ in range(3):  # the first arrow may be late, and the archer is dead by then
+        # without these data it would have no bow
+        arena(f"summon {name} ~11.5 {FLOOR} 0.5 {{PersistenceRequired:1b,Tags:[mob]"
+              + (',equipment:{mainhand:{id:"bow",count:1}}}' if name == "skeleton" else "}"))
+        wait_until(lambda: mobs_of(arena) == 0, 25, "the mob is dead")
+    assert "damage" in arena.data(BOT, "equipment.offhand")
+    assert arena.health() >= 10
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("name,count", [("zombie", 3), ("skeleton", 2), ("creeper", 1), ("creeper", 2)])
 def test_kills_them_before_they_hurt_the_commander(bot, arena, commander, night, name, count):
     """They come for the commander, who does nothing. It draws them away with a blow for each."""
