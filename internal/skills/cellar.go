@@ -55,20 +55,20 @@ func canWorkBelow(j *bot.Job) bool {
 	return len(sites) > 0 && what.whyBad(&b.Grid.View, sites[0]).isAllowed()
 }
 
-// goesUnderGround when it is not there yet, from its closed hut. It returns whether the bot is there.
+// goesUnderGround when it is not there yet, from its closed hut. It returns whether the bot is there. Its hut is a roof only
+// as long as it stands, so that counts only when it stays as the lid.
 func goesUnderGround(j *bot.Job) bool {
 	b, h := j.Bot, housingOf(j.Bot)
-	isThere := func() bool { return isUnderGround(&b.Grid.View, feetOf(b)) }
 	isBad := h.badGround != nil && h.badGround.Distance(feetOf(b)) <= besideHatch
-	if !h.isClosedIn(b) || isBad {
-		return isThere()
+	if isThere := isUnderGround(h.withoutHut(b), feetOf(b)); isThere || !h.isClosedIn(b) || isBad {
+		return isThere
 	}
 	defer j.Doing("dig down from my hut")()
 	top, hasDug := h.hut.plan.inside[0], false
 	failed := routine.Try(func() {
 		for range mostDown {
 			here, ground := lands(j), soilOf(b, &b.Grid.View, "")
-			if ground.isDeepEnough(here) {
+			if hasDug && ground.isDeepEnough(here) {
 				return
 			}
 			no := ground.whyNotDeeper(here)
@@ -95,7 +95,8 @@ func goesUnderGround(j *bot.Job) bool {
 	if failed != nil {
 		shelterLog.Msg("I do not get down from my hut: %s", failed.Detail)
 	}
-	if hasDug && isThere() {
+	isThere := hasDug && isUnderGround(&b.Grid.View, feetOf(b))
+	if isThere {
 		shelterLog.Msg("under the ground at %v, my hut is the lid", feetOf(b))
 		if h.lid == nil {
 			h.lid, h.hut = h.hut, nil
@@ -103,7 +104,18 @@ func goesUnderGround(j *bot.Job) bool {
 			h.forgetHut()
 		}
 	}
-	return isThere()
+	return isThere
+}
+
+// withoutHut is the world as it is when the bot has taken its hut away.
+func (h *housing) withoutHut(b *bot.Bot) *grid.View {
+	gone := map[geom.Cell]*blocks.State{}
+	if h.hut != nil {
+		for _, own := range h.hut.blocks {
+			gone[own.cell] = blocks.Air
+		}
+	}
+	return b.Grid.With(gone)
 }
 
 // digsFloor away on which the bot stands. It does not see what is below that. Only the first two blocks go like this: as long
