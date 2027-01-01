@@ -24,6 +24,9 @@ const (
 	enoughFood     = 24 // what it fills, of the 20 that a player has
 	meatAtOnce     = 3
 	wantedTorches  = 16
+	stringInBow    = 3
+	arrowsAtOnce   = 4
+	wantedArrows   = 16 // when fewer than half of them are left
 	stockOfLogs    = 32
 	stockOfStone   = 64
 	stockOfFood    = 60
@@ -33,6 +36,7 @@ const (
 	ticksAtFurnace = 60
 	ticksForLog    = 80
 	ticksForAnimal = 200
+	ticksForFlint  = 400 // one of ten blocks of gravel has one
 	ticksToExplore = 600
 	ticksToFind    = 3600 // a search, until there are animals, trees or ore
 	ticksToFindNow = 60   // the same when it cannot wait: only what takes a moment comes first
@@ -79,6 +83,7 @@ type facts struct {
 	toBed     int            // ticks
 	sheep     map[string]int // that it sees, by the wool
 	seesMeat  bool
+	seesFowl  bool           // that has feathers
 	has       map[string]int // all that it carries, also what is damaged
 	forRoom   []string       // what a room or a hut can be made of
 	forHome   []string
@@ -340,6 +345,12 @@ func addGoals(p *plan.Planner[facts]) {
 		}
 		return []plan.Way{{plan.Tool(aShield)}}
 	})
+	p.Goal("bow", func(f facts) []plan.Way { // as soon as there is string for it. That comes from spiders, and it does not go for them
+		if f.has[aBow]+f.chest[aBow] == 0 && f.has["string"]+f.chest["string"] < stringInBow {
+			return isReached
+		}
+		return []plan.Way{{plan.Tool(aBow)}}
+	})
 	// Before the next ways to the mine, for iron. It lays them when it comes along there, so there is no step for that. Only
 	// with stone that it has anyway, so that it does not go for more.
 	p.Goal("stairs", func(f facts) []plan.Way {
@@ -354,6 +365,18 @@ func addGoals(p *plan.Planner[facts]) {
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
 	p.Goal("bucket", bucketGoal)
+	p.Goal("arrows", func(f facts) []plan.Way {
+		there, isKnown := f.below["diamond"]
+		isThere := isKnown && f.digsForDiamonds() && there.start < farDown // and the chickens are far above
+		if f.has[aBow] == 0 || f.carries(shotFromBow) >= wantedArrows/2 || isThere {
+			return isReached
+		}
+		count := wantedArrows
+		if begun := max(f.has["flint"], f.has["feather"]); begun > 0 { // once it looked for a fourth flint and made none of three
+			count = min(count, f.carries(shotFromBow)+arrowsAtOnce*begun)
+		}
+		return []plan.Way{{plan.Have{Items: shotFromBow, Count: count}}}
+	})
 	p.Goal("iron to take along", func(f facts) []plan.Way {
 		// The way down and the first diamonds wear out more than one iron pickaxe, and down there is little iron. There it
 		// smelts what it has for the next one, while the old one still digs. It does not go up again for it.
@@ -561,6 +584,19 @@ func addSources(p *plan.Planner[facts]) {
 		}
 		return ways
 	})
+	p.Source([]string{"flint", "feather"}, func(f facts, _ *plan.Draft, item string, count int) []plan.Way {
+		switch item {
+		case "flint":
+			step := gettingStep(item, item, count, ticksForFlint)
+			step.Inside = f.canDig()
+			return []plan.Way{{step}}
+		case "feather":
+			step := gettingStep(item, item, count, ticksForAnimal)
+			step.Unseen = !f.seesFowl
+			return []plan.Way{{step}}
+		}
+		return nil
+	})
 	p.Source(smeltedForGoals, smelting)
 	p.Source(itemsEnding("_wool"), wool)
 	p.Source(nil, bedAgain)
@@ -745,6 +781,7 @@ func factsOf(b *bot.Bot) facts {
 	}
 	for _, animal := range animalsNear(b) { // the same that it hunts
 		f.seesMeat = true // all of them have some
+		f.seesFowl = f.seesFowl || animal.Name == "chicken"
 		if name, ok := woolOf(animal); ok {
 			f.sheep[name]++
 		}

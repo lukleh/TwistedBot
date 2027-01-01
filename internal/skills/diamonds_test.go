@@ -387,3 +387,14 @@ func TestTriesAgainInABedOfGravel(t *testing.T) {
 		t.Error(done, last, q.Body.Position, q.broken)
 	}
 }
+
+// Chickens are 120 blocks above it. On the way down it still gets its arrows first.
+func TestDoesNotGoUpForArrowsFromTheDiamonds(t *testing.T) {
+	for start, wants := range map[int]bool{0: false, 5000: true} {
+		l := inMineWithIron(t, itemCounts{aBow: 1})
+		l.below["diamond"] = lookingBelow{start: start, each: 1500, blocks: 600, uses: 250}
+		if got := len(textsOf(l.plan("arrows"))) > 0; got != wants {
+			t.Errorf("%d ticks above them: %v", start, got)
+		}
+	}
+}

@@ -466,7 +466,7 @@ func dangersBehind(b *bot.Bot, door geom.Cell) (found []foe) {
 	var open *grid.View
 	for _, e := range b.Entities.All() {
 		kind, at := mobKinds[e.Type], e.Position()
-		if kind == nil || isDying(e) || kind.isNeutral && dangersOf(b).about(e).hasHitUntil <= b.Ticks ||
+		if kind == nil || isDying(e) || isCalm(b, e, kind) && dangersOf(b).about(e).hasHitUntil <= b.Ticks ||
 			distanceToBlock(at, door) > kind.notice {
 			continue
 		}

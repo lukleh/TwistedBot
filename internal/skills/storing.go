@@ -44,12 +44,14 @@ var kept = func() []keptItems {
 	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {stones, 64}, {[]string{"dirt"}, 32},
 		{[]string{"torch"}, 32}, {[]string{"coal", "charcoal"}, 32}, {[]string{"stick"}, 8}, {[]string{"raw_iron"}, 32},
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1},
+		{shotFromBow, 64}, {[]string{"string"}, stringInBow}, {[]string{"flint"}, wantedArrows / 4}, {[]string{"feather"}, wantedArrows / 4},
 		{itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}, {[]string{aChest}, 1}, {[]string{stairBlock}, stairsAtOnce},
 		{itemsNamed(isSapling), mostSaplings}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
 		"_chestplate", "_leggings", "_boots", aShield)) {
 		out = append(out, keptItems{[]string{name}, 1})
 	}
+	out = append(out, keptItems{[]string{aBow}, 1})
 	return out
 }()
 
