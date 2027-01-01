@@ -2635,8 +2635,7 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
-            arena(f"tp {BOT} ~-9 {FLOOR} ~-9")
-        time.sleep(6)
+        time.sleep(15)  # it needs about 6 to get there
         assert "I have been at" not in bot.log and held(arena, "diamond") == 0
         arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         bot.wait_for("I have been at", 60)
