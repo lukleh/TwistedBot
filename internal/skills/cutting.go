@@ -249,6 +249,7 @@ func (t *trees) get(j *bot.Job) (falls int, ok bool) {
 
 // goToLogs, the easiest to get to of the nearest ones. False when there is no way to any of them.
 func (t *trees) goToLogs(j *bot.Job) bool {
+	takeSaplings(j)
 	left := t.left()
 	if len(left) == 0 {
 		return false

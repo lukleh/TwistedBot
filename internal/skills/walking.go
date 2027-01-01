@@ -173,6 +173,13 @@ func standsOn(b *bot.Bot) spot {
 	return spot{cell, ok}
 }
 
+// isMostlyIn is whether the bot stands with its middle in the cell, also when a higher block beside it carries it, such as the
+// lower half of a stair: it is in the cell all the same, and reaches the same blocks from there.
+func isMostlyIn(b *bot.Bot, cell geom.Cell) bool {
+	here := standsOn(b)
+	return here.found && (here.cell == cell || feetOf(b) == cell)
+}
+
 // lands is the cell that carries the bot, if need be after a jump or a fall.
 func lands(j *bot.Job) geom.Cell {
 	var here spot
@@ -379,15 +386,21 @@ func isIn(view *grid.View, body *physics.Body, place *path.Place) bool {
 	return ok && cell == place.Cell && place.IsUnderAllOf(body.Box())
 }
 
-// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it.
+// comesTo is whether the body gets to the place in a straight line, and touches nothing on the way that harms it. What it touches
+// already does not count: from the tip of a dripstone it would never get down.
 func comesTo(view *grid.View, body physics.Body, place *path.Place) bool {
+	touched := func() []grid.Block { return view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) } // also under it
+	before := map[geom.Cell]bool{}
+	for _, block := range touched() {
+		before[block.Cell] = true
+	}
 	for range mostSqueezeTicks {
 		if isIn(view, &body, place) {
 			return true
 		}
 		body.Tick(view, physics.Keys{Direction: body.SteerTo(view, place.Middle().X, place.Middle().Z, false)})
-		for _, block := range view.BlocksIn(body.Box().ExtendTo(0, -0.01, 0)) { // also under it
-			if block.State.IsHarmful {
+		for _, block := range touched() {
+			if block.State.IsHarmful && !before[block.Cell] {
 				return false
 			}
 		}

@@ -56,7 +56,28 @@ func TestWhatIsATree(t *testing.T) {
 				box(g, at[0]-1, 6, at[1]-1, at[0]+2, 7, at[1]+2, grown("dark_oak"))
 				box(g, at[0], 1, at[1], at[0]+1, 5, at[1]+1, "dark_oak_log[axis=y]")
 			}
-			box(g, 7, 5, 6, 7, 5, 6, "dark_oak_log[axis=x]")
+			box(g, 7, 4, 6, 7, 5, 6, "dark_oak_log[axis=y]") // a branch
+		}, []int{42}},
+		"trees that touch each other": {func(g *grid.Grid) {
+			growTree(g, 5, 5, 5, "oak")
+			growTree(g, 6, 6, 4, "oak")
+			box(g, 5, 1, 5, 5, 5, 5, "oak_log[axis=y]")
+		}, []int{9}},
+		"a floor of logs between two trees": {func(g *grid.Grid) {
+			growTree(g, 5, 5, 6, "birch")
+			growTree(g, 11, 5, 6, "birch")
+			box(g, 6, 5, 4, 10, 5, 6, "birch_log[axis=x]")
+		}, nil},
+		"a bridge between two trees": {func(g *grid.Grid) {
+			growTree(g, 5, 5, 5, "oak")
+			growTree(g, 11, 5, 5, "oak")
+			box(g, 6, 4, 5, 10, 4, 5, "oak_log[axis=x]")
+		}, nil},
+		"trees that touch a post": {func(g *grid.Grid) {
+			growTree(g, 5, 5, 5, "oak")
+			growTree(g, 6, 6, 4, "oak")
+			box(g, 7, 1, 7, 7, 3, 7, "oak_log[axis=y]")
+			box(g, 7, 4, 7, 7, 4, 7, "oak_planks")
 		}, nil},
 		"rafters of another wood on a tree": {func(g *grid.Grid) {
 			growTree(g, 4, 5, 6, "birch")
@@ -163,6 +184,38 @@ func TestWhatIsHeld(t *testing.T) {
 		testworld.Put(world, cell.Offset(c.x, c.y, 0), c.block)
 		if got := holdsSomething(newYard(t, world, home0, boss0).Bot, cell); got != c.isHeld {
 			t.Errorf("%s at %d %d: %v %s", c.block, c.x, c.y, got, c.comment)
+		}
+	}
+}
+
+// What somebody has built of logs at trees stays, also at one that has grown of a sapling of the bot. It had cut the wall on
+// the higher ground and the floor below the leaves, and the one between two trees.
+func TestLeavesWhatIsBuiltAtTrees(t *testing.T) {
+	for name, c := range map[string]struct {
+		build func(*grid.Grid)
+		built int
+	}{
+		"a wall on ground that is one higher": {func(g *grid.Grid) {
+			box(g, 6, 1, 2, 6, 1, 8, "dirt")
+			box(g, 6, 2, 2, 6, 4, 8, "oak_log[axis=y]")
+		}, 21},
+		"a floor below the leaves": {func(g *grid.Grid) { box(g, 6, 3, 4, 10, 3, 6, "oak_log[axis=x]") }, 15},
+		"a floor from tree to tree": {func(g *grid.Grid) {
+			growTree(g, 11, 5, 6, "oak")
+			box(g, 6, 5, 4, 10, 5, 6, "oak_log[axis=x]")
+		}, 15 + 6},
+	} {
+		world := testworld.Flat()
+		growTree(world, 5, -9, 5, "birch") // another one, for the logs
+		y := newYard(t, world, home0, boss0)
+		own := geom.Cell{X: 5, Y: 1, Z: 5}
+		testworld.Put(world, own, "oak_sapling")
+		placesOf(y.Bot).hasMade(y.Bot, own)
+		growTree(world, 5, 5, 6, "oak")
+		c.build(world)
+		y.orders("bring 20 logs", 20000)
+		if got := count(world, "oak_log"); got != c.built+6 || count(world, "birch_log") != 0 {
+			t.Errorf("%s: %d logs are left of %d, and %d of the birch", name, got, c.built+6, count(world, "birch_log"))
 		}
 	}
 }
