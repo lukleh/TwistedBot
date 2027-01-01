@@ -11,6 +11,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
+	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/plan"
 )
 
@@ -35,7 +36,10 @@ func newLife(t *testing.T, has itemCounts) *life {
 func (l *life) look() facts {
 	f := l.facts
 	f.has = maps.Clone(l.has)
-	f.food = 3*l.has["beef"] + l.food
+	f.food = l.food
+	for item, count := range l.has {
+		f.food += count * know.FactsOf(named("item:"+item)).Food
+	}
 	f.refused = l.refused
 	return f
 }

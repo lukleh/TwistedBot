@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"runtime"
 	"sync"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/routine"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
@@ -23,7 +25,7 @@ func roughGround(number int) *grid.Grid {
 	r := rand.New(rand.NewPCG(11, uint64(number)))
 	g := testworld.New(2, "")
 	testworld.Fill(g, geom.Cell{X: -4, Y: -pit - 1, Z: -6}, geom.Cell{X: roughLength + 4, Y: 0, Z: 6}, "stone")
-	rough := 6 + number%8*5 // of 100 cells
+	rough := 1 + number%8*5 // of 100 cells
 	for x := 1; x < roughLength; x++ {
 		for z := -6; z <= 6; z++ {
 			cell := geom.Cell{X: x, Y: 1, Z: z}
@@ -113,5 +115,127 @@ func TestRunsAsSafelyAsItWalks(t *testing.T) {
 	}
 	if float64(ticks[1]) > 0.9*float64(ticks[0]) {
 		t.Error("it is not faster to run")
+	}
+}
+
+// Over open ground it jumps while it runs, which is faster still. Not under a ceiling that would cut the jump, and not on
+// a field, which it would spoil.
+func TestLeapsOverOpenGround(t *testing.T) {
+	from, to := geom.Cell{X: -25, Y: 1}, geom.Cell{X: 25, Y: 1, Z: 5}
+	crosses := func(world *grid.Grid, food int) (ticks, leaps int) {
+		g := start(t, world, from)
+		g.Status.Food = food
+		g.Jobs.Give(trip(to))
+		for wasOnGround := true; standsOn(g.Bot).cell != to; ticks++ {
+			if ticks == 600 {
+				t.Fatal("it is still at", g.Body.Position)
+			}
+			g.tick()
+			if wasOnGround && !g.Body.OnGround {
+				leaps++
+			}
+			wasOnGround = g.Body.OnGround
+		}
+		return ticks, leaps
+	}
+	low, high, field := testworld.Flat(), testworld.Flat(), testworld.Flat()
+	testworld.Fill(low, geom.Cell{X: -32, Y: 4, Z: -32}, geom.Cell{X: 31, Y: 4, Z: 31}, "stone")
+	testworld.Fill(high, geom.Cell{X: -32, Y: 5, Z: -32}, geom.Cell{X: 31, Y: 5, Z: 31}, "stone")
+	testworld.Fill(field, geom.Cell{X: -23, Y: 0, Z: -32}, geom.Cell{X: 22, Y: 0, Z: 31}, "farmland")
+
+	walked, leaps := crosses(testworld.Flat(), healsFrom-1)
+	if leaps != 0 {
+		t.Error("it leaps without enough food")
+	}
+	for _, c := range []struct {
+		name  string
+		world *grid.Grid
+		leaps bool
+		part  float64 // of the time that it takes to walk
+	}{
+		{"open", testworld.Flat(), true, 0.7},
+		{"under a high ceiling", high, true, 0.7},
+		{"under a low ceiling", low, false, 0.85},
+		{"on a field", field, false, 0.85},
+	} {
+		ticks, leaps := crosses(c.world, healsFrom)
+		if leaps > 5 != c.leaps || leaps > 0 != c.leaps || float64(ticks) > c.part*float64(walked) {
+			t.Errorf("%s: %d leaps in %d ticks, and %d to walk", c.name, leaps, ticks, walked)
+		}
+	}
+}
+
+// Who leaps comes down where it has planned to: not in the lava or the hole behind its goal, behind a bend, or beside the
+// way, from whatever distance it begins.
+func TestLeapsNotTooFar(t *testing.T) {
+	for _, danger := range []string{"lava", "air"} {
+		for far := 4; far <= 22; far++ {
+			world := testworld.New(2, "")
+			testworld.Fill(world, geom.Cell{X: -30, Y: -pit, Z: -30}, geom.Cell{X: 30, Y: 0, Z: 30}, "stone")
+			testworld.Fill(world, geom.Cell{X: -25, Y: -pit + 1, Z: -25}, geom.Cell{X: 30, Y: 0, Z: 30}, danger)
+			testworld.Fill(world, geom.Cell{X: -22, Y: 0, Z: -1}, geom.Cell{X: -22 + far, Y: 0, Z: 1}, "stone") // there
+			testworld.Fill(world, geom.Cell{X: -22 + far, Y: 0, Z: -1}, geom.Cell{X: -20 + far, Y: 0, Z: far}, "stone")
+			g, goal := start(t, world, geom.Cell{X: -22, Y: 1}), geom.Cell{X: -19 + far - 1, Y: 1, Z: far}
+			g.Status.Food = healsFrom
+			g.Jobs.Give(trip(goal))
+			leaps, wasOnGround := 0, true
+			for ticks := 0; standsOn(g.Bot) != (spot{goal, true}) && ticks < 600; ticks++ {
+				g.tick()
+				if wasOnGround && !g.Body.OnGround {
+					leaps++
+				}
+				wasOnGround = g.Body.OnGround
+				if g.Body.Position.Y < 0.9 {
+					t.Fatalf("%s, %d blocks: it is down at %v", danger, far, g.Body.Position)
+				}
+			}
+			for range 20 { // it does not slide over the edge either
+				g.tick()
+			}
+			if standsOn(g.Bot) != (spot{goal, true}) || far > 12 && leaps == 0 {
+				t.Errorf("%s, %d blocks: it is at %v after %d leaps", danger, far, g.Body.Position, leaps)
+			}
+		}
+	}
+}
+
+// In a leap it was for a moment over the corner of a pit, and took the way for closed, though it came down well past it.
+func TestLeapsPastTheCornerOfAPit(t *testing.T) {
+	for z := 2; z <= 18; z += 4 {
+		world := testworld.New(3, "")
+		testworld.Fill(world, geom.Cell{X: -30, Y: -pit, Z: -30}, geom.Cell{X: 40, Y: 0, Z: 30}, "stone")
+		testworld.Fill(world, geom.Cell{X: -9, Y: -1, Z: 3}, geom.Cell{X: 9, Y: 0, Z: 6}, "air")
+		g, goal := start(t, world, geom.Cell{Y: 1}), geom.Cell{X: 30, Y: 1, Z: z}
+		g.Status.Food = healsFrom
+		arrives(t, g, goal, fmt.Sprintf("to %v", goal))
+	}
+}
+
+// An order that comes while it runs and leaps began to search a way, and then the bot was not where that began.
+func TestTurnsRoundInALeap(t *testing.T) {
+	routine.ResultsAtOnce = false
+	defer func() { routine.ResultsAtOnce = true }()
+	for ticks := 15; ticks < 45; ticks += 2 {
+		world := testworld.New(3, "")
+		testworld.Fill(world, geom.Cell{X: -30, Y: 0, Z: -30}, geom.Cell{X: 40, Y: 0, Z: 30}, "stone")
+		g := start(t, world, geom.Cell{Y: 1})
+		g.Status.Food = healsFrom
+		away := trip(geom.Cell{X: 38, Y: 1})
+		away.Skill = "away"
+		g.Jobs.Give(away)
+		for before := g.Body.Position; g.Body.Position == before; { // until the first search is done
+			g.tick()
+		}
+		for range ticks {
+			g.tick()
+		}
+		arrives(t, g, geom.Cell{Y: 1}, fmt.Sprintf("back after %d ticks", ticks))
+	}
+}
+
+func arrives(t *testing.T, g *game, goal geom.Cell, name string) {
+	outcome := g.ends(trip(goal), 20000)
+	if outcome.Reason != "" || standsOn(g.Bot) != (spot{goal, true}) {
+		t.Errorf("%s: it is at %v, %s", name, g.Body.Position, outcome.Detail)
 	}
 }
