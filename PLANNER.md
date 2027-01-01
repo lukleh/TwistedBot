@@ -57,7 +57,8 @@ A goal gets only what the goals before it do not need.
 
 - [x] what to do at night: what is under the open sky costs the time until the morning too and is left for the day. The rest
       goes on, under the ground, at home or in a hut, and the bot sleeps when nothing of it is left. In bed it asks again
-      now and then. Who has not slept for two days lies down first, because of the phantoms
+      now and then. Who comes in from outside and has not slept for two days lies down first, because of the
+      phantoms. Who is in its mine all the time needs no sleep: they come only under the open sky
 - [ ] the way under a roof before the night, as a goal that is due at dusk
 - [x] a torch beside the player in the evening, where there is no light
 - [ ] protecting the player and itself: alarms, which stay faster than a plan; to plan is what comes before, such as

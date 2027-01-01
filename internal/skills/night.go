@@ -76,29 +76,41 @@ func nightAlone(b *bot.Bot) func(*bot.Job) {
 	return spendNight
 }
 
+// leavesTheGroundAtNight is whether the way begins under the ground and comes under the open sky. At night no work is worth
+// that, only a need such as the way to its bed.
+func leavesTheGroundAtNight(b *bot.Bot, way []geom.Cell) bool {
+	view := &b.Grid.View
+	return isAlone(b) && isTimeToGoIn(b) && isUnderGround(view, feetOf(b)) &&
+		slices.ContainsFunc(way, func(cell geom.Cell) bool { return !isUnderGround(view, cell) })
+}
+
 func canBuildRoom(b *bot.Bot) bool {
 	return itemFor(b, bedStuff) != "" && amountOf(b, hutStuff) >= blocksForRoom
 }
 
-// workInMine as long as it is night and there is something to do.
+// workInMine as long as it is night and there is something to do. It gets well there as at any other time.
 func workInMine(j *bot.Job) {
 	b := j.Bot
-	for isTimeToGoIn(b) && (isUnderGround(&b.Grid.View, feetOf(b)) || goesToMine(j)) {
-		if heals := healAlone(b); heals != nil { // as a need, but this can be one itself
-			heals(j)
-		}
-		if !liveOn(j) {
-			return
-		}
+	work := func() bool {
+		defer j.AtWork()() // but not on the way there
+		j.LookAfterItself()
+		return liveOn(j)
+	}
+	for isTimeToGoIn(b) && (isUnderGround(&b.Grid.View, feetOf(b)) || goesToMine(j)) && work() {
 		j.Tick()
 	}
 }
 
-// goesToMine for the night when one is near and there is something to do. In the dark only from its entrance.
+// goesToMine for the night when one is near and there is something to do. In the dark only from its entrance, and
+// not out of its home. Who has not slept for two days and has a bed goes to that first.
 func goesToMine(j *bot.Job) bool {
 	b, most := j.Bot, float64(walkInTheDark)
 	if isDark(b) {
 		most = atItsMine
+	}
+	_, hasHome := homeOf(b)
+	if isDark(b) && isInHome(b) || isLongAwake(b) && (hasHome || canBuildRoom(b)) {
+		return false
 	}
 	mine, ok := placesOf(b).mineNear(b, most)
 	hasPickaxe := slices.ContainsFunc(itemsEnding("_pickaxe"), func(name string) bool { return b.Inventory.Counts()[name] > 0 })
@@ -174,7 +186,7 @@ func sleepUntilMorning(j *bot.Job, foot geom.Cell, goIn func()) {
 			passTime(j, dayTicks, "the dark, to sleep", func() bool { return isDark(b) || !isEvening(b) })
 			continue
 		}
-		if b.Ticks-h.restedAt < mostAwake && h.doesSomething(j) {
+		if !isLongAwake(b) && h.doesSomething(j) {
 			continue
 		}
 		wakes := func() bool { return hasWork(j, func(*facts) {}) }
@@ -189,6 +201,8 @@ func sleepUntilMorning(j *bot.Job, foot geom.Cell, goIn func()) {
 		}
 	}
 }
+
+func isLongAwake(b *bot.Bot) bool { return b.Ticks-housingOf(b).restedAt >= mostAwake }
 
 func hasBedNear(b *bot.Bot) bool {
 	cell, ok := placedBed(b)

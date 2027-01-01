@@ -129,17 +129,14 @@ func Live() bot.Order {
 func live(j *bot.Job) {
 	for {
 		j.LookAfterItself()
-		if _, lies := placesOf(j.Bot).find(j.Bot, whereDied); lies && !isDark(j.Bot) {
+		if _, lies := placesOf(j.Bot).find(j.Bot, whereDied); lies && !isTimeToGoIn(j.Bot) {
 			if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
 				livingLog.Msg("I do not get my things: %s", failed.Detail)
 			}
 		}
 		if !liveOn(j) {
 			if isTimeToGoIn(j.Bot) {
-				func() {
-					defer j.OnlyStaying()()
-					spendNight(j)
-				}()
+				restAtNight(j)
 			} else {
 				rest(j)
 			}
@@ -151,6 +148,18 @@ func live(j *bot.Job) {
 func rest(j *bot.Job) {
 	defer j.Doing("rest, there is nothing that I could do now")()
 	j.Wait(restTicks)
+}
+
+// restAtNight in a bed or in a hut. Without any of that it waits where it is, and tries it again.
+func restAtNight(j *bot.Job) {
+	failed := routine.Try(func() {
+		defer j.OnlyStaying()()
+		spendNight(j)
+	})
+	if failed != nil {
+		livingLog.Msg("no rest at night: %s", failed.Detail)
+		j.WaitAfter(retryTicks, "%s", failed.Detail)
+	}
 }
 
 // workInside is one step while it is closed in.

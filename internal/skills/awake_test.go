@@ -2,6 +2,7 @@ package skills
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -287,4 +288,103 @@ func TestDigsAtNightOnlyUnderTheGround(t *testing.T) {
 		y.wants("open to the sky", s.mayMine(cellAt(9, -3, 8)), isAllowed)
 		y.wants("deep", s.mayMine(cellAt(9, -11, 8)), true)
 	}
+}
+
+// Without anything for a hut it waits in its cave until the morning. It is the same order all the time.
+func TestLivesOnWhenItCannotShutItselfIn(t *testing.T) {
+	a := startAwake(t, func() *awake {
+		y := onLot(t, rock(), origin, map[string]int{"torch": 3})
+		addGroundTags(y)
+		return &awake{lot: y}
+	})
+	a.goesTo(a.hasMine(12, 9))
+	a.Jobs.Give(Live())
+	a.until(13000, 14000)
+	order, _ := a.Jobs.Command()
+	a.wants("order", order.Skill, liveAlone)
+	for _, ended := range a.Jobs.History() {
+		if ended.Skill == liveAlone {
+			t.Fatal("it does not live any more:", ended.Detail)
+		}
+	}
+}
+
+// Ore in another tunnel, to which the way leads over the open ground, is left for the day. The step ends, and it does
+// something else where it is.
+func TestDoesNotCrossTheGroundForOreAtNight(t *testing.T) {
+	for now, isFetched := range map[int]bool{1000: true, 12100: false, 12600: false} {
+		a := livesAtHome(t)
+		other := a.hasMine(12, -20)
+		testworld.Put(a.Grid, other.Offset(1, 0, 0), "iron_ore")
+		a.goesTo(a.hasMine(12, 9))
+		a.planner.Source([]string{"raw_iron"}, func(f facts, _ *plan.Draft, item string, count int) []plan.Way {
+			return []plan.Way{diggingWay(f, item, count)}
+		})
+		a.planner.Goal("iron", func(f facts) []plan.Way { return []plan.Way{diggingWay(f, "raw_iron", 1)} })
+		a.work("dig", 100, facts.canDig, func() bool { return true })
+		a.Jobs.Give(Live())
+		a.until(now, now+1200)
+		a.wants("ore is gone", a.Grid.At(other.Offset(1, 0, 0)).Name != "iron_ore", isFetched)
+		a.wants("ticks outside in the dark", a.outside, 0)
+		if !isFetched {
+			a.wants("knows the other mine", slices.Contains(placesOf(a.Bot).mines["overworld"], other), true)
+			if a.done["dig"] < 4 {
+				t.Error("it does nothing else", a.done["dig"])
+			}
+		}
+	}
+}
+
+// It hides in the middle of a long step too, also when the evening has sent it to its mine.
+func TestGetsWellInTheMineToWhichItWentForTheNight(t *testing.T) {
+	a := livesAtHome(t)
+	a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed("dirt"), Count: 14}
+	a.hasMine(12, 9)
+	a.goesTo(cellAt(-2, 1, 9))
+	a.planner.Goal("dig", func(f facts) []plan.Way {
+		step := simpleStep("dig", 3000, func(j *bot.Job) {
+			for range 3000 {
+				j.LookAfterItself()
+				j.Tick()
+			}
+		})
+		step.Inside = f.canDig()
+		return []plan.Way{{step}}
+	})
+	a.Jobs.Give(Live())
+	a.until(12100, 13000)
+	a.wants("under the ground", isUnderGround(&a.Grid.View, feetOf(a.Bot)), true)
+	a.Status.GameMode, a.Status.IsKnown, a.Status.Health, a.Status.Food = bot.Survival, true, 5, 20
+	a.until(13000, 13400)
+	a.wants("in a hut", housingOf(a.Bot).isClosedIn(a.Bot), true)
+	a.wants("under the ground", isUnderGround(&a.Grid.View, feetOf(a.Bot)), true)
+}
+
+// Its bed is near in the evening, so who has been awake for two days goes there first.
+func TestGoesToBedInsteadOfItsMineAfterTwoDaysAwake(t *testing.T) {
+	a := livesAtHome(t)
+	a.hasMine(12, 9)
+	a.goesTo(cellAt(-2, 1, 9))
+	a.work("dig", 100, facts.canDig, func() bool { return true })
+	a.Jobs.Give(Live())
+	housingOf(a.Bot).restedAt = a.Ticks - mostAwake
+	a.until(12100, 13500)
+	a.wants("times in bed", a.beds, 1)
+}
+
+// In the dark it does not leave its house for its mine, however near that is.
+func TestStaysInItsHomeInTheDark(t *testing.T) {
+	a := livesAtHome(t)
+	mine := a.hasMine(-2, 5)
+	home, _ := homeOf(a.Bot)
+	a.goesTo(homePlan(home).inside[0])
+	a.wants("in its home", isInHome(a.Bot), true)
+	if away := middle(mine).Distance(a.Body.Position); away > atItsMine {
+		t.Fatal("the mine is not near", away)
+	}
+	a.work("dig", 100, facts.canDig, func() bool { return true })
+	a.Jobs.Give(Live())
+	a.until(16000, 16600)
+	a.wants("in its home", isInHome(a.Bot), true)
+	a.wants("ticks outside", a.outside, 0)
 }

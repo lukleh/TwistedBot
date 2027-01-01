@@ -307,8 +307,8 @@ func moreMeat(f facts) plan.Step {
 	return step
 }
 
-// canDig without going under the open sky. The ore may be where a way leads over the ground, then the night stops the bot
-// there, see nightAlone.
+// canDig without going under the open sky. When the ore is where the way leads over the ground, the bot does not go there,
+// see leavesTheGroundAtNight.
 func (f facts) canDig() bool { return f.isInMine && !f.isShutIn }
 
 // hasWorkshop is whether it can use a table and a furnace where it is. When its home is near it goes to those there.
