@@ -88,7 +88,9 @@ func canBuildRoom(b *bot.Bot) bool {
 	return itemFor(b, bedStuff) != "" && amountOf(b, hutStuff) >= blocksForRoom
 }
 
-// workInMine as long as it is night and there is something to do. It gets well there as at any other time.
+// workInMine as long as it is night and there is something to do. It gets well there as at any other time. In the morning
+// it goes on with the step that the evening has interrupted, which can lead far away, so first it takes what is ready: it
+// left 4 ingots in a furnace 26 blocks above it, and later went 600 blocks for them.
 func workInMine(j *bot.Job) {
 	b := j.Bot
 	work := func() bool {
@@ -96,8 +98,18 @@ func workInMine(j *bot.Job) {
 		j.LookAfterItself()
 		return liveOn(j)
 	}
+	worked := false
 	for isTimeToGoIn(b) && (isUnderGround(&b.Grid.View, feetOf(b)) || goesToMine(j)) && work() {
+		worked = true
 		j.Tick()
+	}
+	if !worked || isTimeToGoIn(b) {
+		return
+	}
+	for _, a := range readyNear(arrivals(b)) {
+		if failed := routine.Try(func() { a.fetch(1).Run(j) }); failed != nil {
+			livingLog.Msg("%s: %s", a.key, failed.Detail)
+		}
 	}
 }
 
