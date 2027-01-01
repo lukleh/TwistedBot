@@ -14,9 +14,46 @@ import (
 	"github.com/lukleh/TwistedBot/internal/wire"
 )
 
+// herd of which the bot spares none: most of these tests have only one animal. See TestSparesTheLastTwo.
 func (f *field) herd(item string) *herd {
 	_, from := newHunt(f.Bot, item)
-	return from.(*herd)
+	h := from.(*herd)
+	h.spares = false
+	return h
+}
+
+// What can have young ones later is left. A young one is none of them, and another kind neither.
+func TestSparesTheLastTwo(t *testing.T) {
+	for what, c := range map[string]struct {
+		cows, calves, pigs int
+		isAlone, isHunted  bool
+	}{"three cows": {3, 0, 0, false, true}, "two": {2, 0, 0, false, false}, "two, a calf and pigs": {2, 1, 3, false, false},
+		"one": {1, 0, 0, false, false}, "one, and the bot lives alone": {1, 0, 0, true, true}} {
+		f := newField(t)
+		for i := range c.cows + c.calves {
+			cow := f.mob(20+i, "cow", 5.5+float64(i), 0.5)
+			if i >= c.cows {
+				cow.Data["baby"] = true
+			}
+		}
+		for i := range c.pigs {
+			f.mob(40+i, "pig", 5.5+float64(i), 5.5)
+		}
+		skill := "get"
+		if c.isAlone {
+			skill = liveAlone
+		}
+		f.Jobs.Give(bot.Order{Skill: skill, Title: skill, Run: func(j *bot.Job) { j.Wait(99) }})
+		f.tick()
+		_, from := newHunt(f.Bot, "beef")
+		h := from.(*herd)
+		if _, ok := h.nearest(nil, nil); ok != c.isHunted {
+			t.Errorf("%s: %v", what, ok)
+		}
+		if reason, why := h.whyNoMore(); !c.isHunted && (reason != routine.Refused || !strings.Contains(why, "last two")) {
+			t.Errorf("%s: %s", what, why)
+		}
+	}
 }
 
 func TestWhatIsCaught(t *testing.T) {

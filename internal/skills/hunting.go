@@ -40,6 +40,7 @@ const (
 	sweepAside, sweepUp = 1.5, 0.75
 
 	shearedWool, colourOfWool = 16, 15 // bits
+	leftToBreed               = 2      // grown ones of a kind, so that there can be more
 )
 
 var (
@@ -68,9 +69,9 @@ func isCaught(item string) bool {
 	return item == meat || animalsWith[item] != nil || isWool && slices.Contains(woolColours[:], colour)
 }
 
-// isWild is whether nobody keeps the animal: it has no name, no lead and no owner. The young are left alone too.
+// isWild is whether nobody keeps the animal: it has no name, no lead and is not tame. The young are left alone too.
 func isWild(animal *bot.Entity) bool {
-	return animal.Data["baby"] != true && animal.Data["custom_name"] == nil && animal.Data["owneruuid"] == nil &&
+	return animal.Data["baby"] != true && animal.Data["custom_name"] == nil && !isTame(animal) &&
 		!animal.IsOnLead && animal.Vehicle == nil
 }
 
@@ -89,12 +90,13 @@ type herd struct {
 	item        string
 	unreachable map[int]*bot.Entity // by the number, which another one can get later
 	lying       map[string]int
+	spares      bool // the last two grown ones of a kind
 }
 
 func newHunt(b *bot.Bot, item string) (wanted, source) {
 	return wanted{name: item, where: "animals", isItem: func(s protocol.Stack) bool {
 		return !s.IsEmpty() && (s.Name() == item || item == meat && slices.Contains(kindsOfMeat, s.Name()))
-	}}, &herd{bot: b, item: item, unreachable: map[int]*bot.Entity{}}
+	}}, &herd{bot: b, item: item, unreachable: map[int]*bot.Entity{}, spares: !isAlone(b)}
 }
 
 // itemsFrom the animal that the bot wants.
@@ -153,6 +155,14 @@ func (h *herd) isOutOfSight(animal *bot.Entity) bool {
 	return h.bot.Ticks-tick > outOfSightTicks
 }
 
+// isSpared is whether it is one of the last two grown ones of its kind that the bot sees. Whoever orders meat wants more of it
+// later. When it lives alone, its plans still reckon with all of them, such as three sheep for a bed.
+func (h *herd) isSpared(animal *bot.Entity) bool {
+	return h.spares && len(seenMobs(h.bot, func(e *bot.Entity) bool {
+		return e.Type == animal.Type && e.Data["baby"] != true
+	})) <= leftToBreed
+}
+
 // mayHunt is the rule for the choice and for every blow. What it drops has to have room beside what lies there.
 func (h *herd) mayHunt(animal *bot.Entity) bool {
 	return isWild(animal) && slices.ContainsFunc(h.itemsFrom(animal), h.hasRoom)
@@ -200,7 +210,7 @@ func (h *herd) isWorthIt(animal *bot.Entity) bool {
 // next is the animal to hunt now, or nil.
 func (h *herd) next() *bot.Entity {
 	for _, animal := range h.wild() {
-		if h.mayHunt(animal) && !h.isUnreachable(animal) && h.isWorthIt(animal) {
+		if h.mayHunt(animal) && !h.isUnreachable(animal) && h.isWorthIt(animal) && !h.isSpared(animal) {
 			return animal
 		}
 	}
@@ -231,6 +241,8 @@ func (h *herd) whyNoMore() (routine.Reason, string) {
 	wild := h.wild()
 	name := strings.ReplaceAll(h.item, "_", " ")
 	switch {
+	case len(wild) > 0 && !slices.ContainsFunc(wild, func(e *bot.Entity) bool { return !h.isSpared(e) }):
+		return routine.Refused, "I leave the last two with " + name + ", so that there can be more"
 	case slices.ContainsFunc(wild, func(e *bot.Entity) bool { return h.mayHunt(e) }):
 		return routine.NoPath, "cannot get to the other " + name
 	case len(wild) > 0:

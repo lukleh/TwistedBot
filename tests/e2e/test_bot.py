@@ -2811,6 +2811,12 @@ def animal(arena, name, x, z, data=""):
     arena(f"summon {name} ~{x} {FLOOR} {z} {{Tags:[\"mob\"]{data}}}")
 
 
+def two_more(arena, name, x=0.5, z=-6.5):
+    """Somebody keeps them. The bot leaves the last two of a kind, so it only hunts when there are others."""
+    for i in range(2):
+        arena(f"summon {name} ~{x + 2 * i} {FLOOR} {z} {{NoAI:1b,CustomName:\"Berta\"}}")
+
+
 @pytest.mark.alone
 @pytest.mark.parametrize("name,item,sword", [
     ("cow", "beef", True), ("cow", "beef", False), ("pig", "porkchop", False), ("sheep", "mutton", True),
@@ -2821,11 +2827,26 @@ def test_hunts(bot, arena, commander, name, item, sword):
         arena(f"give {BOT} stone_sword")
     for x, z in ((6.5, 6.5), (-7.5, 7.5)):
         animal(arena, name, x, z)
+    two_more(arena, name)
     arena(f"clear {COMMANDER}")
     before = commander.say(f"bring 2 {item}")
     answer(commander, before, f"bring 2 {item} finished", 120)
     count = int(re.search(r"Found (\d+)", arena(f"clear {COMMANDER} {item} 0"))[1])
     assert count == 2
+
+
+@pytest.mark.alone
+def test_leaves_the_last_two(bot, arena, commander):
+    """So that there can be more. The calf is none of them, and the pig neither."""
+    for x, z in ((4.5, 4.5), (-5.5, 6.5), (6.5, -5.5)):
+        animal(arena, "cow", x, z)
+    animal(arena, "cow", 3.5, 6.5, ",Age:-20000")
+    animal(arena, "pig", 7.5, 2.5)
+    time.sleep(1)
+    before = commander.say("debug get 30 beef")
+    answer(commander, before, "I leave the last two with beef", 90)
+    time.sleep(1.5)  # who was killed stays there for a second
+    assert len(healths(arena)) == 4 and held(arena, "beef") > 0
 
 
 @pytest.mark.alone
@@ -2836,6 +2857,7 @@ def test_goes_on_after_an_animal_behind_a_wall(bot, arena, commander):
     arena(f"fill ~-20 {y} 4 ~14 {y + 4} 4 stone", f"tp {BOT} ~-17.5 {y} 0.5")
     bot.teleports += 1
     animal(arena, "cow", 17.5, 2.5, ",NoAI:1b")
+    two_more(arena, "cow", x=-17.5)
     time.sleep(1)
     before = commander.say("debug get 1 beef")
     wait_until(lambda: arena.position()[0] > -15, 10, "it goes to the cow")
@@ -2867,6 +2889,7 @@ def test_opens_no_barn_to_hunt(arena, commander):
           f"setblock ~14 {y} 4 oak_door[facing=south,half=lower]",
           f"setblock ~14 {y + 1} 4 oak_door[facing=south,half=upper]")
     animal(arena, "cow", 12.5, -1.8, ",NoAI:1b")
+    two_more(arena, "cow", x=-7.5)
     bot = join(arena, x=-7)  # now: it would remember an open field there
     try:
         before = commander.say("debug get 1 beef")
@@ -2897,6 +2920,7 @@ def test_does_not_hit_who_stands_beside(bot, arena, commander, has_name):
         arena(f"fill ~2 {y} 6 ~9 {y} 9 oak_fence", f"fill ~3 {y} 7 ~8 {y} 8 air")
         animal(arena, "cow", 5.5, 7.15, ",NoAI:1b")
     animal(arena, "cow", 5.5, 5.5 if has_name else 5.85, ",NoAI:1b")
+    two_more(arena, "cow")
     time.sleep(1)
     before = commander.say("debug get 1 beef")
     answer(commander, before, "get 1 beef finished", 60)
@@ -2914,6 +2938,7 @@ def test_leaves_animals_whose_meat_has_no_room(bot, arena, commander):
     answer(commander, before, "no room for the other meat", 60)
     assert healths(arena) == ["10.0"] * 3
     animal(arena, "cow", -7.5, 7.5)
+    two_more(arena, "cow")
     time.sleep(1)
     before = commander.say("debug get 2 meat")
     answer(commander, before, "get 2 meat finished", 60)
