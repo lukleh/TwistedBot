@@ -1,0 +1,202 @@
+package skills
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/plan"
+	"github.com/lukleh/TwistedBot/internal/protocol"
+)
+
+// What the bot does once it has all of iron: it goes for diamonds, in its mine also at night.
+
+const (
+	lookForDiamonds = lookBelowFor + "diamond"
+	deepest         = -57 // where its feet can be, over the bedrock
+)
+
+var allOfIron = itemCounts{"iron_pickaxe": 1, "iron_sword": 1, "iron_axe": 1, "iron_chestplate": 1, "iron_leggings": 1, "iron_helmet": 1,
+	"iron_boots": 1}
+
+// inMineWithIron is as on a player's server at 14:28 on 1 January: in its mine at night with all of iron, and there it waited.
+func inMineWithIron(t *testing.T, more itemCounts) *life {
+	l := inMineAtNight(t, 700)
+	l.has = withItems(l.has, allOfIron, itemCounts{"iron_ingot": ironForPickaxe, "stick": 8}, more)
+	l.below["diamond"] = lookingBelow{start: 5000, each: 1500, blocks: 600, uses: 250}
+	return l
+}
+
+func (l *life) atNight() *plan.Plan {
+	return l.ask(plan.Question{Together: len(basicGoals), Dark: 9000, Table: l.hasWorkshop()})
+}
+
+func TestGoesForDiamondsWhenItHasAllOfIron(t *testing.T) {
+	l := inMineWithIron(t, nil)
+	l.wants(nextOf(l.atNight()), lookForDiamonds+" 3")
+	l.wants(nextOf(l.nextGoals()), lookForDiamonds+" 3") // and by day
+	for name := range allOfIron {
+		l := inMineWithIron(t, nil)
+		delete(l.has, name)
+		for _, key := range []string{"get more raw_iron", lookBelowFor + "raw_iron", "craft at my table " + name} { // nor then
+			if got := nextOf(l.atNight()); strings.Contains(got, "diamond") {
+				t.Errorf("without %s: %q", name, got)
+			}
+			l.refused[key] = true
+		}
+	}
+}
+
+// With diamonds in its bag and no way to its leggings it does not make other things of them.
+func TestMakesNothingOfDiamondsBeforeItHasAllOfIron(t *testing.T) {
+	l := inMineWithIron(t, itemCounts{"diamond": 3, "iron_leggings": 0})
+	l.refused[lookBelowFor+"raw_iron"] = true
+	if got := nextOf(l.atNight()); strings.Contains(got, "diamond") {
+		t.Error(got)
+	}
+}
+
+// The pickaxe first, as players do, then by what a diamond does in a fight. Never more diamonds than for the next thing.
+func TestWhatItMakesOfDiamonds(t *testing.T) {
+	l := inMineWithIron(t, nil)
+	var made []string
+	for range 20 {
+		step, ok := l.atNight().Next()
+		if !ok || !strings.Contains(step.Key, "diamond") {
+			break
+		}
+		if step.Key == lookForDiamonds {
+			l.has["diamond"] += step.Count
+		} else {
+			l.do(step)
+			name, _ := strings.CutPrefix(step.Key, "craft at my table ")
+			made = append(made, name)
+		}
+		if l.has["diamond"] > 8 {
+			t.Error("too many in its bag", l.has["diamond"])
+		}
+	}
+	want := []string{"diamond_pickaxe", "diamond_sword", "diamond_boots", "diamond_chestplate", "diamond_helmet", "diamond_leggings"}
+	if !slices.Equal(made, want) {
+		t.Errorf("%q", made)
+	}
+	if step, _ := l.atNight().Next(); strings.Contains(step.Key, "diamond") {
+		t.Error("it has enough", step)
+	}
+}
+
+// Two of three diamonds are no sword before the pickaxe.
+func TestKeepsTheFirstDiamondsForThePickaxe(t *testing.T) {
+	l := inMineWithIron(t, itemCounts{"diamond": 2})
+	l.wants(nextOf(l.atNight()), lookForDiamonds+" 1")
+}
+
+// Down there is little iron, and one pickaxe of iron does not last for the stairs and the first diamonds.
+func TestTakesIronForAnotherPickaxe(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*life, *lookingBelow)
+		want   string
+	}{
+		{"none with it", func(*life, *lookingBelow) {}, lookBelowFor + "raw_iron 3"},
+		{"in its bag, not smelted", func(l *life, _ *lookingBelow) { l.has["raw_iron"] = 3 }, "smelt at my furnace iron_ingot 3"},
+		{"it has some", func(l *life, _ *lookingBelow) { l.has["iron_ingot"] = 3 }, lookForDiamonds + " 3"},
+		{"its pickaxes last", func(_ *life, d *lookingBelow) { d.uses = 750 }, lookForDiamonds + " 3"},
+		{"it is down there", func(_ *life, d *lookingBelow) { d.start = 0 }, lookForDiamonds + " 3"}, // not up and down again
+	} {
+		l := inMineWithIron(t, nil)
+		delete(l.has, "iron_ingot")
+		there := l.below["diamond"]
+		test.change(l, &there)
+		l.below["diamond"] = there
+		if got := nextOf(l.atNight()); got != test.want {
+			t.Errorf("%s: %q instead of %q", test.name, got, test.want)
+		}
+	}
+}
+
+// It makes the next pickaxe where it is, and does not begin without one that lasts, nor when it is short of food.
+func TestEndsTheWorkInTime(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		uses int
+		more itemCounts
+		food int
+		want string
+	}{
+		{"its pickaxe lasts", 90, itemCounts{"iron_ingot": 0}, 30, lookForDiamonds + " 3"},
+		{"it makes another one", 20, itemCounts{"iron_ingot": 3}, 30, "craft at my table iron_pickaxe 1"},
+		{"it smelts for it", 20, itemCounts{"iron_ingot": 0, "raw_iron": 3}, 30, "smelt at my furnace iron_ingot 3"},
+		{"there is no iron", 20, itemCounts{"iron_ingot": 0}, 30, ""},
+		{"it gets hungry", 90, nil, 0, ""},
+	} {
+		l := inMineWithIron(t, test.more)
+		delete(l.has, "beef")
+		l.food, l.stomach = test.food, 12
+		l.refused[lookBelowFor+"raw_iron"] = true
+		l.below["diamond"] = lookingBelow{each: 1500, blocks: 400, uses: test.uses, needsNew: test.uses < leastUses}
+		q := plan.Question{Goals: []string{"iron tools", "iron to take along", "diamond pickaxe"}, Dark: 9000, Table: true, Has: maps.Clone(l.has),
+			Special: itemCounts{"iron_pickaxe": 1}, Refused: l.refused, Searches: l.searches}
+		delete(q.Has, "iron_pickaxe") // it is worn: a tool, but no material
+		l.wants(nextOf(newPlanner().Make(context.Background(), l.look(), q)), test.want)
+	}
+}
+
+// ---- how deep
+
+// Lava lakes begin at y -55. Two more diamonds in a hundred steps are not worth the tunnels that end there.
+func TestDigsForDiamondsJustAboveTheLavaLakes(t *testing.T) {
+	const aboveTheLakes = -53 // the floor under its feet is at -54
+	diamondTools := rockWork{soft: 16, hard: 23}
+	inVain := level{item: "diamond", from: cellAt(0, aboveTheLakes, 0), to: cellAt(64, aboveTheLakes, 0), steps: 64}
+	for name, test := range map[string]struct {
+		work rockWork
+		old  []level
+	}{"iron": {work: ironTools}, "diamond": {work: diamondTools}, "after tunnels in vain": {ironTools, slices.Repeat([]level{inVain}, 9)}} {
+		// On the whole way down, and when it is there or too deep, it has the same aim: it does not go up and down.
+		for y := 30; y >= aboveTheLakes-1; y-- {
+			if _, got, ok := lookBelow("diamond", cellAt(0, y, 0), deepest, underTheSea, test.work, test.old); !ok || got != aboveTheLakes {
+				t.Errorf("%s: from %d to %d", name, y, got)
+			}
+		}
+	}
+	if oreInStep("diamond", deepest) <= oreInStep("diamond", aboveTheLakes) {
+		t.Error("there is more below, only the lava is in the way")
+	}
+}
+
+// What a tunnel met in natural rock of the official server: 49476 steps at each height.
+func TestHowOftenATunnelComesToLava(t *testing.T) {
+	for y, want := range map[int]float64{-58: 0.0041, -57: 0.0047, -56: 0.0049, -55: 0.0046, -54: 0.0037, -53: 0, -40: 0, 14: 0} {
+		if got := lavaAt(y); got < want/1.3 || got > want*1.3 {
+			t.Error(y, got, want)
+		}
+	}
+}
+
+// The price of another ore stays as it was where the bot gets its iron and coal.
+func TestLavaChangesNothingHigherUp(t *testing.T) {
+	for _, item := range []string{"raw_iron", "coal"} {
+		for y := lavaLakes + 1; y < 60; y++ {
+			if got, want := ironTools.ticksForOre(item, y), ironTools.level(y)/oreInStep(item, y); got != want {
+				t.Error(item, y, got, want)
+			}
+		}
+	}
+}
+
+// The facts have what the planner asks for.
+func TestKnowsWhetherItsPickaxesLast(t *testing.T) {
+	q := inRock(t, asItIs, "iron_pickaxe")
+	one := factsOf(q.Bot).below["diamond"]
+	if one.uses != 250 || one.blocks <= one.uses || one.start < farDown || one.needsNew {
+		t.Error("one of iron is not enough for the way down and 8 diamonds", one)
+	}
+	q.Inventory.Slots[bot.FirstRowSlot+1] = protocol.Stack{Item: protocol.ItemNamed("diamond_pickaxe"), Count: 1}
+	if all := factsOf(q.Bot).below["diamond"]; all.uses != 250+1561 || all.blocks > all.uses {
+		t.Error(all)
+	}
+}

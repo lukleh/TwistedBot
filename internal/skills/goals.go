@@ -40,6 +40,8 @@ const (
 	ticksForBlock  = 5    // on the way
 	waitingCosts   = 4    // it is a fourth of the same time at work
 	ticksWayHome   = 7    // for a block of the way home, which is not straight
+	ironForPickaxe = 3
+	farDown        = 1000 // ticks of digging
 )
 
 // facts are what the bot knows when it begins to plan.
@@ -100,12 +102,15 @@ type miningTime struct {
 	ticks int
 }
 
-var (
-	stoneOrBetter = []string{"stone", "copper", "iron", "diamond", "netherite"}
-	ironOrBetter  = []string{"iron", "diamond", "netherite"}
-	anyMaterial   = append([]string{"wooden", "golden"}, stoneOrBetter...)
+const onlyBelow = 0 // it is hardly ever in sight, so the bot digs for it where it is, see levels.go
 
-	miningTimes = []miningTime{{"cobblestone", 60}, {"coal", 200}, {"raw_iron", 200}}
+var (
+	stoneOrBetter   = []string{"stone", "copper", "iron", "diamond", "netherite"}
+	ironOrBetter    = []string{"iron", "diamond", "netherite"}
+	diamondOrBetter = []string{"diamond", "netherite"}
+	anyMaterial     = append([]string{"wooden", "golden"}, stoneOrBetter...)
+
+	miningTimes = []miningTime{{"cobblestone", 60}, {"coal", 200}, {"raw_iron", 200}, {"diamond", onlyBelow}}
 
 	// What the bot gets more of when all is done: a part of a stock, the smallest one that is worth the way.
 	stocks = []struct {
@@ -117,7 +122,15 @@ var (
 
 	// Planned together, so that it gets the wood for all of them at once.
 	basicGoals = []string{"hunger", "hut", "tools", "food", "bed"}
+	toolKinds  = []string{"pickaxe", "sword", "axe"}
 	armors     = []string{"chestplate", "leggings", "helmet", "boots"}
+
+	// What the bot makes of diamonds, one after another, so that it has few of them in its bag. The pickaxe of 3 comes first: it
+	// lasts for 1561 blocks and not for 250, and is quicker. Then what makes a fight cheaper, by what each diamond does. The sword
+	// of 2 kills a zombie, a skeleton or a creeper with 3 blows and not with 4, so it takes a quarter less. Of a blow of 5 in full
+	// iron the boots take away 12 % for 4 diamonds, the chestplate 20 % for 8, the helmet 12 % for 5, the leggings 12 % for 7.
+	// An axe of diamonds hits no harder than one of iron, and is hardly quicker.
+	ofDiamonds = []string{"pickaxe", "sword", "boots", "chestplate", "helmet", "leggings"}
 )
 
 // itemsEnding are the items with one of these endings.
@@ -140,13 +153,12 @@ func toolOf(kind string, materials []string) plan.Have {
 // addTools: the pickaxe first, it gets the stone for the others. What they need is planned for all at once; when there is
 // no way to that, the bot makes those that it can.
 func addTools(p *plan.Planner[facts], name string, materials []string) {
-	kinds := []string{"pickaxe", "sword", "axe"}
 	var all plan.Way
-	for _, kind := range kinds {
+	for _, kind := range toolKinds {
 		all = append(all, toolOf(kind, materials))
 	}
 	p.Goal(name+" tools", func(facts) []plan.Way { return []plan.Way{all} })
-	for _, kind := range kinds {
+	for _, kind := range toolKinds {
 		p.Goal(name+" "+kind, func(facts) []plan.Way { return []plan.Way{{toolOf(kind, materials)}} })
 	}
 }
@@ -296,6 +308,22 @@ func addGoals(p *plan.Planner[facts]) {
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
 		wants(piece, toolOf(piece, ironOrBetter))
 	}
+	p.Goal("iron to take along", func(f facts) []plan.Way {
+		// The way down and the first diamonds wear out more than one iron pickaxe, and down there is little iron. Who is there
+		// goes on with what it has.
+		if there := f.below["diamond"]; !f.hasAllOfIron() || there.uses >= there.blocks || there.start < farDown {
+			return isReached
+		}
+		return []plan.Way{{plan.Have{Items: []string{"iron_ingot"}, Count: ironForPickaxe, Stays: true}}}
+	})
+	for _, kind := range ofDiamonds {
+		p.Goal("diamond "+kind, func(f facts) []plan.Way {
+			if !f.hasAllOfIron() { // at night there can be no way to those, but to diamonds
+				return isReached
+			}
+			return []plan.Way{{toolOf(kind, diamondOrBetter)}}
+		})
+	}
 	p.EndlessGoal("more stock", moreStock) // it is never idle, and more of this is always of use
 	p.EndlessGoal("what comes", func(f facts) []plan.Way {
 		way := plan.Way{}
@@ -307,6 +335,13 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
+}
+
+// hasAllOfIron is whether it has all tools and armor of iron or better.
+func (f facts) hasAllOfIron() bool {
+	return !slices.ContainsFunc(append(slices.Clip(armors), toolKinds...), func(kind string) bool {
+		return f.carries(toolOf(kind, ironOrBetter).Items) == 0
+	})
 }
 
 func (f facts) carries(items []string) (count int) {
@@ -404,7 +439,7 @@ func (a arriving) step(f facts) plan.Step {
 
 func diggingWay(f facts, item string, count int) plan.Way {
 	for _, m := range miningTimes {
-		if m.item == item {
+		if m.item == item && m.ticks != onlyBelow {
 			step := gettingStep(item, item, count, m.ticks)
 			step.Inside = f.canDig()
 			return plan.Way{toolOf("pickaxe", pickaxesFor(item)), step}
@@ -418,8 +453,8 @@ const lookBelowFor = "look under the ground for "
 // belowWay is to dig where the bot sees none, nil when that makes no sense now.
 func belowWay(f facts, item string, count int) plan.Way {
 	found, ok := f.below[item]
-	if !ok || f.isShortOfFood() {
-		return nil
+	if !ok || f.isShortOfFood() || !slices.Contains(pickaxesFor(item), "stone") && !f.hasAllOfIron() {
+		return nil // what only iron gets lies deep, so it goes there in iron
 	}
 	pickaxe := toolOf("pickaxe", pickaxesFor(item))
 	pickaxe.Stays = !found.needsNew

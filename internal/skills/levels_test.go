@@ -444,7 +444,7 @@ func TestMakesAPickaxeThatLasts(t *testing.T) {
 	if got := nextOf(l.ask(q)); !strings.HasPrefix(got, "look under") {
 		t.Error(got)
 	}
-	l.below["raw_iron"] = lookingBelow{400, 700, true}
+	l.below["raw_iron"] = lookingBelow{start: 400, each: 700, needsNew: true}
 	if got := nextOf(l.ask(q)); got != "craft at my table stone_pickaxe 1" {
 		t.Error(got)
 	}

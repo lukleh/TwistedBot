@@ -31,11 +31,12 @@ const (
 	worthTheWay    = 8   // for so many of the ore it goes to another height
 	sameRock       = 48  // blocks to the side, in which an old tunnel says how much ore there is
 	triedStarts    = 40
-	mostToLevel    = 120 // steps of stairs, one after another
-	sureOf         = 20. // blocks of ore, as if it had found so many already as often as the numbers say
-	ticksWithBlock = 8   // for each block: to turn, to look what is there, and until the server has answered
-	ticksForWear   = 3   // for each block: a pickaxe of stone or iron costs 300 to 800 ticks and digs 131 or 250 blocks
-	stoneSpeed     = 4   // of a stone pickaxe
+	mostToLevel    = 120  // steps of stairs, one after another
+	sureOf         = 20.  // blocks of ore, as if it had found so many already as often as the numbers say
+	ticksWithBlock = 8    // for each block: to turn, to look what is there, and until the server has answered
+	ticksForWear   = 3    // for each block: a pickaxe of stone or iron costs 300 to 800 ticks and digs 131 or 250 blocks
+	ticksForLava   = 2000 // guess: the tunnel ends there and another one begins, and some of it kills
+	stoneSpeed     = 4    // of a stone pickaxe
 	leastUses      = 48
 	leastTorches   = 8
 	deepRock       = 4  // below it is mostly deepslate
@@ -107,7 +108,9 @@ func (w rockWork) level(y int) float64 { return 2*w.block(y) + ticksForBlock }
 func (w rockWork) stair(y int) float64 { return 3*w.block(y) + ticksForBlock }
 
 // ticksForOre is how long it digs for one block of ore at this height. Infinite where there is none.
-func (w rockWork) ticksForOre(item string, y int) float64 { return w.level(y) / oreInStep(item, y) }
+func (w rockWork) ticksForOre(item string, y int) float64 {
+	return (w.level(y) + lavaAt(y)*ticksForLava) / oreInStep(item, y)
+}
 
 // poorer is how many times less ore there is around than the numbers say, by what the tunnels there have given. It takes
 // many of them in vain to say so: between two veins of iron there are 70 steps at the best height.
@@ -127,6 +130,8 @@ func poorer(item string, at geom.Cell, old []level) float64 {
 type lookingBelow struct {
 	start, each int
 	needsNew    bool // pickaxe: those that the bot has do not last
+	blocks      int  // to dig on the way there, and for as much of the ore as is worth it
+	uses        int  // of all its pickaxes that get the ore
 }
 
 // lookBelow chooses the height, between the lowest and the highest one. Not ok where there is none of the ore.
@@ -164,7 +169,8 @@ func looksBelow(b *bot.Bot) map[string]lookingBelow {
 		}
 		if found, _, ok := lookBelow(m.item, from, b.Dimension.MinY+aboveTheBottom+1, highestLevel(b), work, old); ok {
 			uses, has := usesLeftFor(b, m.item)
-			found.needsNew = has && uses < leastUses
+			found.needsNew, found.uses = has && uses < leastUses, uses
+			found.blocks = int(float64(found.start+worthTheWay*found.each) / work.hard)
 			out[m.item] = found
 		}
 	}
