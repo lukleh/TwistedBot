@@ -206,6 +206,21 @@ def test_go_beside_lava_at_the_head(bot, arena, commander):
     assert arena.health() == 20
 
 
+def test_keeps_away_from_lava_beside_a_step_up(bot, arena, commander):
+    """It jumped up right beside some, drifted to the side in the air, and burned to death. There is room elsewhere."""
+    y = FLOOR
+    arena(f"fill ~-9 {y} 4 ~9 {y} 6 stone", f"setblock ~1 {y + 1} 4 lava strict", f"setblock ~-1 {y + 1} 4 lava strict")
+    arena.sign(0, y, 10, "waypoint", BASE, block="crimson_sign")
+    show(arena, bot, 0, y, 10)
+    commander.say(f"go {BASE}")
+    nearest, end = 9, time.monotonic() + 30
+    while arena.cell() != (0, y, 10):
+        x, _, z = arena.position()
+        nearest = min(nearest, max(min(abs(x - 1.5), abs(x + 0.5)), abs(z - 4.5)))  # from the middle of the lava
+        assert time.monotonic() < end, arena.position()
+    assert nearest > 1.5 and arena.health() == 20, nearest
+
+
 def test_go_down_from_ice(bot, arena, commander):
     """The lower block is the last one before the lava."""
     y = FLOOR
