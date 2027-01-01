@@ -458,7 +458,7 @@ func TestPicksUpItsArrows(t *testing.T) {
 	}
 }
 
-// The bow lies in the bag: then it comes into the row, and not into the place of the sword.
+// The bow lies in the bag: then it comes into the row, and not into the place of the sword or of a tool.
 func TestTakesItsBowIntoTheRow(t *testing.T) {
 	f := archer(t)
 	f.Inventory.Slots[bot.FirstRowSlot+1] = protocol.Stack{}
@@ -468,6 +468,16 @@ func TestTakesItsBowIntoTheRow(t *testing.T) {
 	}
 	if slot, row, ok := bowToRow(f.Bot); !ok || slot != 15 || row != 1 {
 		t.Error("from", slot, "to", row, ok)
+	}
+	f.has(bot.FirstRowSlot+1, "iron_pickaxe") // it came back for the next block, and the bow went out again
+	if _, row, ok := bowToRow(f.Bot); !ok || row != 2 {
+		t.Error("instead of the pickaxe, or to", row, ok)
+	}
+	for row := bot.FirstRowSlot + 2; row < bot.OffhandSlot; row++ {
+		f.has(row, "stone_axe")
+	}
+	if _, row, ok := bowToRow(f.Bot); !ok || row != 1 {
+		t.Error("with tools only to", row, ok)
 	}
 	f.has(bot.FirstRowSlot+3, aBow)
 	if bowAtHand(f.Bot) != nil {

@@ -328,8 +328,9 @@ func describeShot(b *bot.Bot, f foe) {
 
 // ---- to have it at hand
 
-// bowToRow is where the bow is when it is not in the bottom row, and the slot there for it: an empty one, or one without the
-// best weapon. In a fight it would wait for the answer of the server.
+// bowToRow is where the bow is when it is not in the bottom row, and the slot there for it: an empty one, or one without a
+// tool, which the bot would take back into the row for the next block. At least not that of the best weapon. In a fight it would
+// wait for the answer of the server.
 func bowToRow(b *bot.Bot) (slot, row int, ok bool) {
 	v := b.Inventory
 	slot, ok = v.Find(aBow)
@@ -338,6 +339,9 @@ func bowToRow(b *bot.Bot) (slot, row int, ok bool) {
 	}
 	stacks := v.Slots[bot.FirstRowSlot:bot.OffhandSlot]
 	if row = slices.IndexFunc(stacks, protocol.Stack.IsEmpty); row < 0 {
+		row = slices.IndexFunc(stacks, func(stack protocol.Stack) bool { return stack.MaxDamage() == 0 })
+	}
+	if row < 0 {
 		arm := bestWeapon(itemsCarried(b)).name
 		row = slices.IndexFunc(stacks, func(stack protocol.Stack) bool { return stack.Name() != arm })
 	}
