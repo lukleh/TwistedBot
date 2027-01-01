@@ -354,10 +354,9 @@ Hours of the bot on a player's server went into one mountain with little iron.
 - [x] diamonds are an ore like the others, only that the bot does not count on seeing one by chance. The most are at the bottom,
       but there the caves are full of lava: a level tunnel comes to it once in 220 steps up to y -54, and once in 2000 above.
       The 4 % more diamonds are not worth that, so the price of lava keeps the tunnels at y -53
-- [ ] found while it dug for diamonds: when it gets out of a hole it digs straight up below blocks that it does not see. Gravel
-      came down on its head, and it did not dig that away and suffocated, with a pickaxe in its bag.
-      The same on new stairs: the room to run over a step opened the roof, gravel fell into its head, and no alarm digs
-      out the block in which its head is
+- [ ] found while it dug for diamonds: when it gets out of a hole, or makes room over new stairs, it digs below blocks that it
+      does not see. Gravel came down on its head and killed it twice. Now it gets out of that, see `hazards.go`, but the
+      hole is full of gravel
 - [ ] with the bag full deep down it throws rubble away in its tunnel, takes it up again on its way back, and then has to stop
       looking for ore for some seconds
 - [ ] on long stairs there is no place near to throw rubble away, because all of it would fall back to its feet. When its work
@@ -391,7 +390,7 @@ The bot knows only what a player would have seen, so what it has seen is worth r
       it is worth, or why it does not get it. The debug log has it as "finds"
 - [~] it goes for such a find when that is quicker now, there and back, than it usually is later. The more it has of it the less
       that counts. For that it leaves its step at a safe place, but not for what the step gets anyway. Hunger that is due, the
-      night and every order go before it
+      night, every order, and what it makes in a moment go before it
 - [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
       chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
 - [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes

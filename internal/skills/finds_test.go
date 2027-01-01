@@ -240,6 +240,25 @@ func TestTakesAFindAfterAStepWithSomethingOpen(t *testing.T) {
 	}
 }
 
+// With diamonds in sight all around it did not make its pickaxe, for which it had enough, and dug them all with that of iron.
+func TestMakesWhatItCanBeforeTheNextFind(t *testing.T) {
+	t.Parallel()
+	world := meadow()
+	diamonds(world)
+	m, dugBefore := startMiner(t, world, "iron_pickaxe"), -1
+	m.isOff = true
+	livingOf(m.Bot).planner.Goal("pickaxe", func(facts) []plan.Way {
+		if dugBefore >= 0 {
+			return isReached
+		}
+		return []plan.Way{{simpleStep("craft at my table diamond_pickaxe", ticksToFindNow, func(*bot.Job) { dugBefore = len(m.broken) })}}
+	})
+	m.lives(1000, func() bool { return m.held("diamond") == 3 })
+	if dugBefore != 0 || m.held("diamond") != 3 {
+		t.Errorf("it has dug %d before, and has %d diamonds", dugBefore, m.held("diamond"))
+	}
+}
+
 // An order goes before every find.
 func TestLeavesNoOrderForAFind(t *testing.T) {
 	t.Parallel()
