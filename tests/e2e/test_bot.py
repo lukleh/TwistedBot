@@ -2417,7 +2417,7 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
     try:
         arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
         bot.wait_for("start: live on my own")
-        for item, x in (("iron_sword", 13), ("diamond", -13)):
+        for item, x in (("iron_sword", 18), ("diamond", -18)):
             arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
             time.sleep(1)
             lives = bot.count("start: live on my own")
@@ -2435,7 +2435,7 @@ def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
         bot.wait_for("start: live on my own")
-        for item, x in (("iron_sword", 13), ("string", -13)):
+        for item, x in (("iron_sword", 18), ("string", -18)):
             arena(f"give {BOT} {item}", f"tp {BOT} ~{x} {FLOOR} ~9")
             time.sleep(1)
             lives = bot.count("start: live on my own")
