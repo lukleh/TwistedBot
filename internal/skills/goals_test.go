@@ -777,3 +777,44 @@ func TestPluginAddsToThePlanner(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// ---- at night
+
+func (l *life) nightGoals() string {
+	return nextOf(l.ask(plan.Question{Together: len(basicGoals), Dark: 9000, Table: l.hasWorkshop()}))
+}
+
+// What can be done depends on where it is: in its mine, at home, in its hut, or in none of them.
+func TestWhatItDoesAtNight(t *testing.T) {
+	has := withItems(settled, itemCounts{"stone_pickaxe": 1, "stone_sword": 1, "stone_axe": 1, "raw_iron": 3, "coal": 20, "stick": 9})
+	for _, test := range []struct {
+		name  string
+		has   itemCounts
+		place func(*life)
+		want  string
+	}{
+		{"in the open", itemCounts{}, func(*life) {}, "craft torch 16"},
+		{"no table there", itemCounts{"torch": 16, "stone_sword": 0, "cobblestone": 60}, func(*life) {}, ""},
+		{"a table in its mine", itemCounts{"torch": 16, "stone_sword": 0, "cobblestone": 60},
+			func(l *life) { l.isInMine = true }, "craft at my table stone_sword"},
+		{"in its mine", itemCounts{"torch": 16, "cobblestone": 60}, func(l *life) { l.isInMine = true }, "get more cobblestone 4"},
+		{"far from home it has a furnace with it", itemCounts{"torch": 16, "cobblestone": 90, "oak_log": 40, "furnace": 1},
+			func(l *life) { l.isInMine = true }, "smelt at my furnace iron_ingot"},
+		{"near home that waits", itemCounts{"torch": 16, "cobblestone": 90, "oak_log": 40, "furnace": 1},
+			func(l *life) { l.isInMine = true; l.livesAt(200); l.hasInChest(nil) }, "get more raw_iron"},
+		{"at home", itemCounts{"torch": 16, "cobblestone": 90, "oak_log": 40},
+			func(l *life) { l.isInHome = true; l.livesAt(0); l.hasInChest(nil) }, "smelt at my furnace iron_ingot"},
+		{"to the chest", itemCounts{"torch": 16}, func(l *life) { l.isInHome, l.isTooFull = true, true; l.livesAt(0); l.hasInChest(nil) }, "put away"},
+		{"not to throw the rest away", itemCounts{"torch": 16}, func(l *life) {
+			l.isInHome, l.isTooFull, l.throws = true, true, true
+			l.livesAt(0)
+			l.hasInChest(nil)
+		}, "smelt at my furnace iron_ingot"},
+		{"in its hut", itemCounts{"torch": 16, "dirt": 0, "oak_planks": 0, "oak_log": 5}, func(l *life) { l.isInMine, l.isShutIn = true, true }, ""},
+	} {
+		l := newLife(t, withItems(has, test.has))
+		if test.place(l); !strings.HasPrefix(l.nightGoals(), test.want) || test.want == "" && l.nightGoals() != "" {
+			t.Errorf("%s: %q instead of %q", test.name, l.nightGoals(), test.want)
+		}
+	}
+}

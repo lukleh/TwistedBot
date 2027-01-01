@@ -66,6 +66,7 @@ type Step struct {
 	Search    int                       // the price of looking for it now, in Ticks too; the planner sets it, 0 when it is here
 	Urgent    bool                      // the bot looks for it also when it would have to stay for what is under way
 	LooksFor  []string                  // when it is the way to look for something: the keys of the steps that need it
+	Inside    bool                      // the bot can do it without going under the open sky
 	Adds      bool                      // later steps of the same kind can be done at once with it
 	Do        func(count int) bot.Order // what to run; nil for what will come of a step that has not begun yet
 }
@@ -156,7 +157,9 @@ type Question struct {
 	Goals    []string // all of the planner when it is nil
 	Together int      // the first ones that are planned at once
 	Stays    bool     // the bot does not go far away now
-	Late     bool     // it goes to look for something only when nothing else can be done, such as at night
+	Late     bool     // it goes to look for something only when nothing else can be done, such as in the evening
+	Dark     int      // ticks until the morning when it is night, otherwise 0. What is under the open sky waits so long
+	Table    bool     // it can make something at a table without going under the open sky
 }
 
 // Search is what the bot knows of looking for a step, by the key.
@@ -166,11 +169,17 @@ type Search struct {
 	Rested  int  // ticks since then, or since the bot has wanted it for the first time
 }
 
-// priced is the step with the price of looking for it, when it is not here: so long the bot does other things first. The
+// priced is the step with what it costs now. At night that is also the time until the morning for all that is under the open
+// sky, so another way to the same is better when it is under a roof or under the ground.
+//
+// What is not here has the price of looking for it: so long the bot does other things first. The
 // price falls with the time, or many short ones would put the search off for ever. A search is some legs one after another,
 // and only what takes a moment comes between them. After each whole search in vain the price is twice as high, so that the
 // rest gets its turn.
 func (q *Question) priced(step Step) Step {
+	if q.Dark > 0 && !step.Inside {
+		step.Ticks += q.Dark
+	}
 	about := q.Searches[step.Key]
 	if step.Elsewhere == 0 || !step.Unseen && !about.Missing {
 		return step
@@ -193,6 +202,7 @@ type Plan struct {
 	Tried  []Tried
 	steps  []planned
 	stays  bool
+	isDark bool
 	looks  Step
 }
 
@@ -258,13 +268,13 @@ func (p *Plan) String() string {
 
 // Next is the first step that can be done here and does not have to wait for something, with what later steps get of the
 // same. When there is none, the bot looks for the one that is the cheapest to look for, or takes the one with the shortest
-// time to wait. Not ok when there is nothing to do.
+// time to wait. Not ok when there is nothing to do. At night it neither looks for anything nor waits: it can sleep.
 func (p *Plan) Next() (next Step, ok bool) {
 	at, looks := p.ready()
 	if at < 0 && looks >= 0 {
 		return p.looking(), true
 	}
-	if at < 0 {
+	if at < 0 && !p.isDark {
 		for i, s := range p.steps {
 			if s.Do != nil && s.Wait > ShortWait && (at < 0 || s.Wait < p.steps[at].Wait) {
 				at = i
@@ -293,14 +303,14 @@ func (p *Plan) ready() (first, looks int) {
 	looks = -1
 	waits := make([]bool, len(p.steps))
 	for i, s := range p.steps {
-		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || s.needsOneOf(waits[:i])
+		waits[i] = s.Wait > ShortWait || s.Leaves && p.stays || p.isDark && !s.Inside || s.needsOneOf(waits[:i])
 		if waits[i] {
 			continue
 		}
 		if s.Search == 0 {
 			return i, looks
 		}
-		if waits[i] = true; (s.Urgent || !p.stays) && (looks < 0 || s.Search < p.steps[looks].Search) {
+		if waits[i] = true; !p.isDark && (s.Urgent || !p.stays) && (looks < 0 || s.Search < p.steps[looks].Search) {
 			looks = i
 		}
 	}
@@ -325,9 +335,11 @@ func (p *Plan) looking() Step {
 // It does the same while something for this one has to be looked for, as long as the next goal takes less time than the
 // price of the search. So the bot first does what it can do from here, and what it sees comes in its order again. A long
 // goal does not put the search off for ever, nor does an endless one.
+//
+// At night it goes on in the same way while this one needs something from under the open sky.
 func (p *Planner[W]) Make(ctx context.Context, w W, q Question) *Plan {
 	s := newSearch(ctx, p, w, q)
-	plan := &Plan{stays: q.Stays, looks: p.looks}
+	plan := &Plan{stays: q.Stays, isDark: q.Dark > 0, looks: p.looks}
 	draft := newDraft(q)
 	names := q.Goals
 	if names == nil {

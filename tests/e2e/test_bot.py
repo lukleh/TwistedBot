@@ -1674,6 +1674,23 @@ def test_lives_alone(bot, arena, commander, morning):
     assert is_closed_in(arena)
 
 
+@pytest.mark.alone
+def test_works_under_the_ground_at_night(bot, arena, commander, hill):
+    """It has all for a night in bed. But the night changes nothing in its mine, so it digs on there, day and night."""
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in (
+        "white_bed", "cooked_beef 20", "oak_planks 32", "dirt 24", "stone_pickaxe 2", "stone_sword", "stone_axe",
+        "torch 32")))
+    arena(f"fill ~-1 {FLOOR + 1} -1 ~1 {FLOOR + 2} 1 air", f"tp {COMMANDER} ~0.5 {hill} -4.5 0 0",
+          f"tp {BOT} ~0.5 {FLOOR + 1} 0.5", "time set midnight")
+    bot.teleports += 1
+    commander.say("live")
+    for count in (8, 30):  # more than an answer to the first look
+        wait_until(lambda count=count: held(arena, "cobblestone") >= count, 90, f"it has {count} cobblestone")
+        assert not is_closed_in(arena) and not bot.count("sleep in the bed")
+        assert arena.cell()[1] < hill - 2, "it is still under the ground"
+    assert arena.health() == 20 and "Traceback" not in bot.log
+
+
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, options=options)

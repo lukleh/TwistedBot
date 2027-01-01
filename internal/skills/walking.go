@@ -263,6 +263,9 @@ func (t *Trip) stuck(j *bot.Job, from, to geom.Cell, format string, args ...any)
 }
 
 func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
+	if j.IsAtWork() && leavesTheGroundAtNight(j.Bot, way) {
+		routine.Fail(routine.Refused, "the way to %v leads over the open ground, and it is night", way[len(way)-1])
+	}
 	walked := j.Walked()
 	if len(walked) > mostWalked {
 		clear(walked)
