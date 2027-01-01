@@ -107,6 +107,13 @@ func (h home) standsOn(cell geom.Cell) bool {
 	return way.Y < 0 && way.Y >= -deep && right >= -aside && right <= aside && far <= behind && far >= -before
 }
 
+// isPartOf the house, or of the ground that belongs to it.
+func (h home) isPartOf(cell geom.Cell) bool {
+	const high = 5
+	way := cell.Sub(h.Entrance)
+	return h.standsOn(cell) || way.Y >= 0 && way.Y <= high && h.standsOn(cell.Offset(0, -way.Y-1, 0))
+}
+
 func (h home) door() geom.Cell    { return h.at(0, -1) }
 func (h home) bed() geom.Cell     { return h.at(-1, 2) } // its foot
 func (h home) table() geom.Cell   { return h.at(1, 3) }
