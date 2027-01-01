@@ -569,7 +569,8 @@ func (f fromMob) get(j *bot.Job, count int) {
 	had, made, useless := b.Inventory.Counts()[item], 0, map[*bot.Entity]bool{}
 	var last *routine.Failed
 	for len(useless) < mostAnimals {
-		if got := b.Inventory.Counts()[item] - had; max(got, made) >= count {
+		has := b.Inventory.Counts()[item]
+		if max(has-had, made) >= count {
 			return
 		}
 		near := seenMobs(b, func(e *bot.Entity) bool { return !useless[e] && f.isRight(e) })
@@ -579,6 +580,8 @@ func (f fromMob) get(j *bot.Job, count int) {
 		if last = routine.Try(func() { f.use(j, near[0]) }); last == nil {
 			if item == f.gives { // a sheep of another colour
 				made++
+			} else if b.Inventory.Counts()[item] <= has { // it has fallen where the bot does not get to it, and so would the next one
+				useless[near[0]] = true
 			}
 			continue
 		}

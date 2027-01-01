@@ -296,3 +296,18 @@ func TestNamesIt(t *testing.T) {
 		t.Error(end.Detail, f.clicks)
 	}
 }
+
+// What falls stays there, and the bot cannot pick it up. It does not go on until the brush breaks.
+func TestStopsWhenItGetsNothing(t *testing.T) {
+	f := onFarm(t, worn("brush", 0))
+	e := f.animal(30, "armadillo", 3.5, 0.5)
+	f.answers[30] = func(n int) []protocol.Event {
+		out := append(f.falls(some(1, "armadillo_scute"), e.Position().Cell()), inHandNow(worn("brush", byte(16*n))))
+		clear(f.later)
+		return out
+	}
+	from := fromMob{item: "brush", mobs: []string{"mob:armadillo"}, gives: "item:armadillo_scute"}
+	if end := f.run(func(j *bot.Job) { from.get(j, 2) }); end.Reason != routine.NotFound || len(f.clicks) != 1 {
+		t.Error(end.Detail, f.clicks)
+	}
+}
