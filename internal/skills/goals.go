@@ -261,13 +261,19 @@ func addGoals(p *plan.Planner[facts]) {
 		here.Inside = f.canDig() // in its mine also at night
 		return append(ways, append(way, here))
 	})
-	p.Goal("stock", func(f facts) []plan.Way { // something to do and something to build with
+	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
+	// night, through caves with monsters, for one log that it had made into planks.
+	p.Goal("stock", func(f facts) []plan.Way {
 		way := plan.Way{}
 		if f.food < stockOfFood {
 			way = append(way, moreMeat(f))
 		}
-		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
-			plan.Have{Items: stones, Count: stockOfStone, Stays: true})}
+		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
+			if f.carries(kept.Items) < kept.Count/2 {
+				way = append(way, kept)
+			}
+		}
+		return []plan.Way{way}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -284,6 +290,13 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
+}
+
+func (f facts) carries(items []string) (count int) {
+	for _, item := range items {
+		count += f.has[item]
+	}
+	return count
 }
 
 // moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in

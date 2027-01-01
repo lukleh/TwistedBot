@@ -19,7 +19,7 @@ A goal gets only what the goals before it do not need.
 - [x] shelter: 20 blocks for a closed room around the bed, which it builds at dusk; without a bed it has a hut
 - [~] stone tools: pickaxe, sword, axe
 - [~] torches: 16
-- [~] stock: food that fills 60, 32 logs, 64 cobblestone
+- [~] stock: food that fills 60, 32 logs, 64 cobblestone. It fills up logs or stone when half of them are gone
 - [~] iron tools: pickaxe, sword, axe
 - [~] armor: of iron, or better, and it wears the best that it has
 - [ ] shield, bucket, shears, bow and arrows
