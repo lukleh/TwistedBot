@@ -206,6 +206,17 @@ def test_go_beside_lava_at_the_head(bot, arena, commander):
     assert arena.health() == 20
 
 
+def test_gets_down_from_the_tip_of_a_dripstone(bot, arena, commander):
+    """It stood there until somebody attacked it, for no search found a way from a block that hurts."""
+    y = FLOOR
+    arena(f"setblock ~0 {y} 0 pointed_dripstone[thickness=tip,vertical_direction=up]", f"tp {BOT} ~0.5 {y + 0.7} 0.5")
+    bot.teleports += 1
+    arena.sign(0, y, 6, "waypoint", BASE)
+    time.sleep(1)
+    assert y + 0.6 < arena.position()[1] < y + 0.8
+    go(arena, commander, 0, y, 6)
+
+
 def test_keeps_away_from_lava_beside_a_step_up(bot, arena, commander):
     """It jumped up right beside some, drifted to the side in the air, and burned to death. There is room elsewhere."""
     y = FLOOR
