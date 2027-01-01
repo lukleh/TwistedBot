@@ -5,8 +5,9 @@
 // finds the best way there is; a hundred thousand cells take about half a second, and most ways a few milliseconds. So
 // there is no coarser map of the world beside it, which would have to follow each change.
 //
-// All steps come from Space.appendNext, their prices from search.price. A movement of another kind, or a step for which
-// the bot has to dig or place blocks, belongs there. Then a way has to say how each step is done, not only its cells.
+// All steps come from Space.appendNext, their prices from search.price. A movement of another kind belongs there. A step
+// for which the bot has to dig first is one too: change.go tries it in the world as it is after that, with the same
+// CanGo. The way then has some Work besides its cells.
 package path
 
 import (
@@ -109,9 +110,12 @@ func (p *Place) Carries(feetY float64) bool {
 }
 
 // Space has the places of a view and the steps between them. It remembers what it has worked out, so it is of use only
-// as long as the blocks stay as they are, and only for one goroutine.
+// as long as the blocks stay as they are, and only for one goroutine. One without pages remembers nothing, for a world
+// that changes all the time.
 type Space struct {
 	view   *grid.View
+	unseen *blocks.State // what a block counts as that the bot has not seen
+	depth  int           // blocks that a step may go down
 	start  *Place
 	pages  map[geom.Cell]*page
 	recent [64]*page
@@ -140,12 +144,13 @@ const (
 )
 
 func NewSpace(view *grid.View) *Space {
-	return &Space{view: view, pages: map[geom.Cell]*page{}}
+	return &Space{view: view, unseen: blocks.Unseen, depth: MaxFall, pages: map[geom.Cell]*page{}}
 }
 
 // NewSpaceFrom is for somebody who is in the cell already, whatever it stands on, even in the air.
-func NewSpaceFrom(view *grid.View, start geom.Cell) *Space {
-	s := NewSpace(view)
+func NewSpaceFrom(view *grid.View, start geom.Cell) *Space { return NewSpace(view).from(start) }
+
+func (s *Space) from(start geom.Cell) *Space {
 	place := s.look(start, true)
 	s.start = s.keep(place)
 	if place.IsReachable() {
@@ -174,10 +179,21 @@ func inPage(x, y, z int) int { return y&15<<8 | z&15<<4 | x&15 }
 
 func (s *Space) slot(c geom.Cell) *int32 { return &s.page(c.X, c.Y, c.Z).ids[inPage(c.X, c.Y, c.Z)] }
 
+func (s *Space) state(x, y, z int) *blocks.State {
+	state := s.view.State(x, y, z)
+	if state == blocks.Unseen {
+		return s.unseen
+	}
+	return state
+}
+
 func (s *Space) kind(x, y, z int) kind {
+	if s.pages == nil {
+		return kindOf(s.state(x, y, z))
+	}
 	k := &s.page(x, y, z).kinds[inPage(x, y, z)]
 	if *k == 0 {
-		*k = kindOf(s.view.State(x, y, z))
+		*k = kindOf(s.state(x, y, z))
 	}
 	return *k
 }
@@ -233,6 +249,12 @@ func (s *Space) byID(id int32) *Place { return &s.places[(id-1)/partSize][(id-1)
 
 // reachable is the place at the cell, nil when no way leads there.
 func (s *Space) reachable(c geom.Cell) *Place {
+	if s.pages == nil {
+		if p := s.look(c, false); p.IsReachable() {
+			return &p
+		}
+		return nil
+	}
 	slot := s.slot(c)
 	switch {
 	case *slot > 0:
@@ -262,7 +284,7 @@ func (s *Space) At(c geom.Cell) *Place {
 }
 
 func (s *Space) look(c geom.Cell, isStart bool) Place {
-	below, here := s.view.State(c.X, c.Y-1, c.Z), s.view.State(c.X, c.Y, c.Z)
+	below, here := s.state(c.X, c.Y-1, c.Z), s.state(c.X, c.Y, c.Z)
 	p := Place{Cell: c, Block: here, FloorY: float64(c.Y), CanHold: here.IsWater || here.IsClimbable, maxRise: StepHeight,
 		IsSlippery: max(below.Friction, here.Friction) > slippery}
 	jump := here.JumpFactor
@@ -272,10 +294,10 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 	if jump == 1 { // honey holds the bot
 		p.maxRise = JumpHeight
 	}
-	hasFloor, isFilled := false, false
+	hasFloor, isFilled, isLow := false, false, false
 	if top := heightOf(here, isStart); !math.IsNaN(top) { // a slab, a carpet, soul sand...
 		if isFilled = top >= 1; !isFilled {
-			p.FloorY, hasFloor = p.FloorY+top, true
+			p.FloorY, hasFloor, isLow = p.FloorY+top, true, true
 		}
 	} else if top := heightOf(below, isStart); top >= 1 && !math.IsInf(top, 1) { // more than 1 for fences and walls
 		p.FloorY, hasFloor = p.FloorY+top-1, true
@@ -286,7 +308,8 @@ func (s *Space) look(c geom.Cell, isStart bool) Place {
 			return p
 		}
 	}
-	if here.IsHarmful || hasFloor && below.IsHarmful || s.isHarmful(c.X, c.Y+1, c.Z) {
+	// Whoever stands on something low, such as mud, need not have seen what is under that. Nobody sees it.
+	if here.IsHarmful || hasFloor && below.IsHarmful && !(isLow && below == blocks.Unseen) || s.isHarmful(c.X, c.Y+1, c.Z) {
 		p.Why = Harmful
 		if here.ID < 0 || s.view.State(c.X, c.Y+1, c.Z).ID < 0 {
 			p.Why = Unseen
@@ -332,7 +355,7 @@ func (s *Space) Next(from *Place) []*Place { return s.appendNext(nil, from) }
 func (s *Space) appendNext(out []*Place, from *Place) []*Place {
 	c := from.Cell
 	for _, side := range sides {
-		for y := highestStep; y >= -MaxFall; y-- {
+		for y := highestStep; y >= -s.depth; y-- {
 			if to := s.reachable(c.Offset(side[0], y, side[1])); to != nil && s.CanGo(from, to) {
 				out = append(out, to)
 			}
@@ -360,7 +383,7 @@ func (s *Space) appendBefore(out []*Place, to *Place) []*Place {
 		}
 	}
 	for _, side := range sides {
-		for y := -highestStep; y <= MaxFall; y++ {
+		for y := -highestStep; y <= s.depth; y++ {
 			add(to.Cell.Offset(side[0], y, side[1]))
 		}
 	}
@@ -394,7 +417,7 @@ func (s *Space) WhyNot(from, to *Place) Refusal {
 	} else if geom.Gt(rise, from.maxRise) {
 		return TooHigh
 	}
-	if -rise > MaxFall {
+	if -rise > float64(s.depth) {
 		return TooDeep
 	}
 	if isDiagonal && !s.isCornerHarmless(from, to) {
@@ -425,8 +448,8 @@ func (s *Space) WhyNot(from, to *Place) Refusal {
 }
 
 func (s *Space) whyNotVertically(from, to *Place) Refusal {
-	switch to.Cell.Y - from.Cell.Y {
-	case 1:
+	switch down := from.Cell.Y - to.Cell.Y; {
+	case down == -1:
 		if from.CanHold {
 			if from.CanBe {
 				return Allowed
@@ -442,7 +465,7 @@ func (s *Space) whyNotVertically(from, to *Place) Refusal {
 			return HarmfulAbove
 		}
 		return Allowed
-	case -1:
+	case down > 0 && down <= s.depth: // more than one only when the block below has just gone
 		switch {
 		case !s.isHarmless(to, from.FloorY+geom.PlayerHeight):
 			return HarmfulAbove

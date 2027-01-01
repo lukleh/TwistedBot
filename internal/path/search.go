@@ -55,6 +55,12 @@ type Query struct {
 	MaxCells int                          // to look at, 0 for the usual limit
 	NeedsAll bool                         // Reached has all cells that the bot can get to when there is no way; otherwise it can end sooner
 	For      string                       // what the way is for, for the debug log
+	// Hands let the bot dig on its way; nil when it only walks. Then ByAnyWay is as strict as ByEachStep, and there is
+	// never NoWay but GaveUp, because the search has not tried everything. See change.go.
+	Hands *Hands
+	// Out makes a goal also of every place from which the bot can walk to at least so many cells. When the start is one,
+	// it is not caught, and the way has only the start.
+	Out int
 }
 
 type Outcome int
@@ -74,6 +80,7 @@ type Result struct {
 	Outcome Outcome
 	Way     []geom.Cell // from the start to the goal, with both
 	Back    []geom.Cell // the way back, when the query asks for one
+	Work    []Work      // on the way there, in order; nil when the bot only has to walk
 	Cost    float64     // of the way there
 	Reached *Reach
 }
@@ -132,6 +139,9 @@ func Find(ctx context.Context, view *grid.View, q Query) Result {
 	result := Result{Outcome: outcome, Reached: &Reach{s.isWhole, s}}
 	if outcome == Found {
 		result.Way, result.Back, result.Cost = s.wayTo(s.goal), s.back, s.records[s.goal].cost
+		if s.digging != nil {
+			result.Work = s.workOn(s.goal)
+		}
 	}
 	if logbook.IsDebugging() {
 		s.write(result, asked, began)
@@ -141,7 +151,7 @@ func Find(ctx context.Context, view *grid.View, q Query) Result {
 
 // Flood looks at all that the bot can get to, the cheapest first, until the limit. The goals do not matter.
 func Flood(ctx context.Context, view *grid.View, q Query) *Reach {
-	q.Goals, q.NeedsAll = nil, true
+	q.Goals, q.Out, q.NeedsAll = nil, 0, true
 	return Find(ctx, view, q).Reached
 }
 
@@ -191,8 +201,10 @@ type search struct {
 	records []record // by the number of the place
 	closed  []int32
 	waiting queue
+	pushed  int32 // entries so far
 	boxes   []box
-	goals   int // that are left
+	groups  map[[2]int]int // of the boxes, by the 8 x 8 blocks
+	goals   int            // that are left
 	goal    int32
 	back    []geom.Cell
 
@@ -203,14 +215,29 @@ type search struct {
 	steps      []*Place
 	stepsBack  []*Place
 	usedByBack int
+
+	digging *digging // nil without hands
+	outside *outside // nil when it does not have to get out
 }
 
 type box struct{ minX, maxX, minZ, maxZ int }
 
 func newSearch(ctx context.Context, view *grid.View, q Query) *search {
-	s := &search{ctx: ctx, space: NewSpaceFrom(view, q.Start), query: q, limit: q.MaxCells}
+	s := &search{ctx: ctx, space: NewSpace(view), query: q, limit: q.MaxCells}
 	if s.limit <= 0 {
 		s.limit = UsualCells
+	}
+	if q.Hands != nil {
+		s.space.unseen, s.space.depth = stone, MaxFall+q.Hands.Hurt
+		if q.MaxCells <= 0 {
+			s.limit = usualDug
+		}
+		if q.Return == ByAnyWay {
+			s.query.Return = ByEachStep
+		}
+	}
+	if s.space.from(q.Start); q.Hands != nil {
+		s.digging = newDigging(view, q.Hands, s.space.start)
 	}
 	if len(q.Avoid) > 0 {
 		s.avoid = map[Step]bool{}
@@ -223,26 +250,36 @@ func newSearch(ctx context.Context, view *grid.View, q Query) *search {
 			s.at(id).isAmong = true
 		}
 	}
-	groups := map[[2]int]int{}
+	s.groups = map[[2]int]int{}
 	for _, c := range q.Goals {
 		id := s.idOf(c)
+		if id == 0 && s.digging != nil { // in rock. It gets its number when the bot can come there
+			s.goals++
+			s.addBox(c)
+			continue
+		}
 		if id == 0 || s.at(id).isGoal || q.Among != nil && !s.at(id).isAmong && c != q.Start {
 			continue
 		}
 		s.at(id).isGoal, s.at(id).leads = true, true
 		s.goals++
 		s.leading = append(s.leading, id)
-		key := [2]int{c.X >> boxBits, c.Z >> boxBits}
-		n, ok := groups[key]
-		if !ok {
-			n = len(s.boxes)
-			groups[key], s.boxes = n, append(s.boxes, box{c.X, c.X, c.Z, c.Z})
-		}
-		b := &s.boxes[n]
-		*b = box{min(b.minX, c.X), max(b.maxX, c.X), min(b.minZ, c.Z), max(b.maxZ, c.Z)}
+		s.addBox(c)
 	}
-	s.isLeading = s.goals > 0
+	s.isLeading = s.goals > 0 && s.digging == nil // the look from the goals knows only the world as it is
 	return s
+}
+
+// addBox for a goal, or make that bigger in which it is.
+func (s *search) addBox(c geom.Cell) {
+	key := [2]int{c.X >> boxBits, c.Z >> boxBits}
+	n, ok := s.groups[key]
+	if !ok {
+		n = len(s.boxes)
+		s.groups[key], s.boxes = n, append(s.boxes, box{c.X, c.X, c.Z, c.Z})
+	}
+	b := &s.boxes[n]
+	*b = box{min(b.minX, c.X), max(b.maxX, c.X), min(b.minZ, c.Z), max(b.maxZ, c.Z)}
 }
 
 // idOf is the number of the place, 0 when no way leads there.
@@ -252,6 +289,9 @@ func (s *search) idOf(c geom.Cell) int32 {
 	}
 	if p := s.space.reachable(c); p != nil {
 		return p.id
+	}
+	if s.digging != nil {
+		return s.digging.inRock[c]
 	}
 	return 0
 }
@@ -266,12 +306,31 @@ func (s *search) at(id int32) *record {
 func (s *search) run() Outcome {
 	start := s.space.start
 	*s.at(start.id) = record{isKnown: true, isGoal: s.at(start.id).isGoal, leads: s.at(start.id).leads}
-	if s.goals == 0 && !s.query.NeedsAll {
-		return NoWay
+	if s.query.Out > 0 {
+		pocket := Flood(s.ctx, s.space.view, Query{Start: start.Cell, MaxCells: s.query.Out, For: "whether the bot is caught"})
+		if pocket.Len() >= s.query.Out {
+			return s.arrive(start.id)
+		}
+		if s.ctx.Err() != nil {
+			return Cancelled
+		}
+		if s.digging != nil {
+			s.outside = newOutside(s.ctx, s.space.view, &s.query, pocket)
+			if s.query.MaxCells <= 0 { // the way out can begin at every side of it
+				s.limit += pocket.Len()
+			}
+		}
 	}
 	s.waiting.push(entry{s.estimate(start.Cell), 0, start.id})
-	pushed := int32(1)
+	s.pushed = 1
 	for len(s.waiting) > 0 {
+		if s.outside != nil && !s.outside.hasLooked && len(s.closed) >= cellsWithoutGuess {
+			s.outside.lookAround()
+			s.estimateAnew()
+		}
+		if !s.hasGoals() && !s.query.NeedsAll {
+			return s.end()
+		}
 		id := s.waiting.pop().id
 		if s.at(id).isClosed {
 			continue
@@ -280,11 +339,20 @@ func (s *search) run() Outcome {
 			return Cancelled
 		}
 		if s.at(id).isGoal {
-			switch outcome := s.arrive(id); {
-			case outcome == Found || outcome == Cancelled:
+			if outcome := s.arrive(id); outcome == Found || outcome == Cancelled {
 				return outcome
-			case s.goals == 0 && !s.query.NeedsAll:
+			}
+			if !s.hasGoals() && !s.query.NeedsAll {
 				return s.end()
+			}
+		}
+		if s.outside != nil {
+			isOut, isAnother := s.outside.has(s.space.byID(id).Cell)
+			if isOut {
+				return s.arrive(id)
+			}
+			if isAnother && s.outside.hasLooked {
+				s.estimateAnew()
 			}
 		}
 		if len(s.closed)+s.usedByBack >= s.limit {
@@ -292,40 +360,72 @@ func (s *search) run() Outcome {
 		}
 		s.at(id).isClosed = true
 		s.closed = append(s.closed, id)
-		here, cost := s.space.byID(id), s.at(id).cost
-		s.steps = s.space.appendNext(s.steps[:0], here)
-		for _, to := range s.steps {
-			known := s.at(to.id)
-			if known.isClosed {
-				continue
-			}
-			price := s.price(here, to)
-			if total := cost + price; !math.IsInf(price, 1) && (!known.isKnown || total < known.cost) {
-				known.cost, known.from, known.isKnown = total, id, true
-				s.waiting.push(entry{total + s.estimate(to.Cell), pushed, to.id})
-				pushed++
-			}
-		}
+		s.goOnFrom(id)
 		if s.isLeading && !s.query.NeedsAll && len(s.closed) > cellsNearGoal && !s.lookFromGoals() {
 			return s.end()
 		}
 	}
-	s.isWhole = true
+	s.isWhole = s.digging == nil
 	return s.end()
 }
 
+// hasGoals is whether there is still something to look for, as far as the search knows.
+func (s *search) hasGoals() bool { return s.goals > 0 || s.outside != nil && !s.outside.isGone() }
+
+// goOnFrom the place, by all steps that the bot can take there.
+func (s *search) goOnFrom(id int32) {
+	if s.digging != nil {
+		s.goOnWithHands(id)
+		return
+	}
+	here := s.space.byID(id)
+	s.steps = s.space.appendNext(s.steps[:0], here)
+	for _, to := range s.steps {
+		if !s.at(to.id).isClosed {
+			s.comeTo(to, id, s.price(s.space, here, to))
+		}
+	}
+}
+
+// comeTo a place that is not closed. It returns whether this is the best way there so far.
+func (s *search) comeTo(to *Place, from int32, price float64) bool {
+	known, total := s.at(to.id), s.records[from].cost+price
+	if math.IsInf(price, 1) || known.isKnown && total >= known.cost {
+		return false
+	}
+	known.cost, known.from, known.isKnown = total, from, true
+	s.waiting.push(entry{total + s.estimate(to.Cell), s.pushed, to.id})
+	s.pushed++
+	return true
+}
+
+// estimateAnew what is waiting, when some of the places outside are none any more.
+func (s *search) estimateAnew() {
+	waiting := s.waiting
+	s.waiting = make(queue, 0, len(waiting))
+	for _, e := range waiting {
+		if !s.at(e.id).isClosed {
+			e.least = s.at(e.id).cost + s.estimate(s.space.byID(e.id).Cell)
+			s.waiting.push(e)
+		}
+	}
+}
+
 func (s *search) end() Outcome {
-	if s.isUnsure {
+	if s.outside != nil && s.ctx.Err() != nil { // then it has left out what it could not look at
+		return Cancelled
+	}
+	if s.isUnsure || s.digging != nil {
 		return GaveUp
 	}
 	return NoWay
 }
 
-// price of a step, infinite when the bot must not take it.
-func (s *search) price(from, to *Place) float64 {
+// price of a step in that space, infinite when the bot must not take it.
+func (s *search) price(space *Space, from, to *Place) float64 {
 	q := &s.query
 	if q.Among != nil && !s.at(to.id).isAmong || s.avoid[Step{from.Cell, to.Cell}] ||
-		q.Return == ByEachStep && !s.space.CanGo(to, from) {
+		q.Return == ByEachStep && !space.CanGo(to, from) {
 		return math.Inf(1)
 	}
 	price := 0.0
@@ -354,6 +454,9 @@ func (s *search) price(from, to *Place) float64 {
 // estimate is what the way from the cell to a goal costs at least: that to the nearest box with goals in it. There can
 // be a hundred goals, but most of them are close together.
 func (s *search) estimate(c geom.Cell) float64 {
+	if s.outside != nil && s.goals == 0 {
+		return s.outside.estimate(c)
+	}
 	if len(s.boxes) == 0 {
 		return 0
 	}
@@ -377,7 +480,7 @@ func (s *search) lookFromGoals() bool {
 	s.stepsBack = s.space.appendBefore(s.stepsBack[:0], to)
 	for _, from := range s.stepsBack {
 		known := s.at(from.id)
-		if known.leads || math.IsInf(s.price(from, to), 1) {
+		if known.leads || math.IsInf(s.price(s.space, from, to), 1) {
 			continue
 		}
 		known.leads = true
