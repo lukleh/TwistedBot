@@ -32,7 +32,7 @@ const (
 	farthestTarget    = 48  // blocks
 	mostUsesInVain    = 30  // one after the other. The smallest chance, for a plant in a composter, is 3 of 10
 	cookingTicks      = 600 // on a campfire
-	sooner            = 40  // ticks, that it can be by the clock of the bot
+	sooner            = 100 // ticks, that it can be by the clock of the bot
 	placesOnFire      = 4
 	lateForFood       = 100
 	waterFlows        = 8 // blocks
@@ -213,7 +213,8 @@ func onCampfire(raw inHand, cell geom.Cell) use {
 }
 
 // cookOnFire what has place on it and what the bot has of it, and pick it up when it falls off. It returns how many. What
-// somebody else has put there falls off sooner, and is not for the bot.
+// somebody else has put there falls off sooner, and is not for the bot. Only when its own does not come, that has got into one
+// stack with the other.
 func cookOnFire(j *bot.Job, raw inHand, result string, count int, cell geom.Cell) (placed int) {
 	defer j.Doing("cook %s on the campfire at %v", result, cell)()
 	b, ready := j.Bot, 0
@@ -233,7 +234,7 @@ func cookOnFire(j *bot.Job, raw inHand, result string, count int, cell geom.Cell
 				continue
 			} else if b.Ticks < ready-sooner {
 				others[e.ID] = true
-			} else if !others[e.ID] {
+			} else if !others[e.ID] || b.Ticks > ends-lateForFood/2 {
 				pickUp(j, e, nil)
 			}
 		}

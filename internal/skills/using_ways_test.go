@@ -405,6 +405,36 @@ func TestLeavesTheFoodOfOthers(t *testing.T) {
 	}
 }
 
+// The piece of the bot falls beside that of somebody else, and both become one stack.
+func TestTakesItsFoodOutOfTheStackOfOthers(t *testing.T) {
+	s := using(t, "campfire[lit=true]", some(1, "beef"))
+	kind := entityNumber("item")
+	becomes := func(count int) protocol.SetEntityData {
+		return protocol.SetEntityData{Entity: 700, Fields: []protocol.Field{{Index: slices.Index(gamedata.EntityFields[kind], "item"), Value: some(count, "cooked_beef")}}}
+	}
+	s.later[s.Ticks+200] = func() {
+		s.Apply(protocol.AddEntity{Entity: 700, Type: kind, Position: besideBot.Vec().Offset(0.5, 1, 0.8)}, becomes(1))
+	}
+	s.answers = func(u used) []protocol.Event {
+		s.later[s.Ticks+600] = func() { s.Apply(becomes(2)) }
+		var take func()
+		take = func() { // when it comes there
+			if s.Body.Position.Distance(besideBot.Vec().Offset(0.5, 0, 0.8)) > 1.6 {
+				s.later[s.Ticks+1] = take
+				return
+			}
+			s.Apply(protocol.RemoveEntities{Entities: []int{700}})
+			s.gets("cooked_beef")
+			s.gets("cooked_beef")
+		}
+		s.later[s.Ticks+601] = take
+		return []protocol.Event{s.is(u.cell), s.is(u.side()), inHandNow(protocol.Stack{})}
+	}
+	if end := s.run(CookOnFire("cooked_beef", 1).Run); end.Reason != "" || s.held("cooked_beef") != 2 {
+		t.Errorf("%s, %v", end.Detail, s.Inventory.Counts())
+	}
+}
+
 // The ground around it is covered, and there is some farther away that is not.
 func TestUsesABlockThatItReaches(t *testing.T) {
 	for _, cover := range []string{"white_carpet", "short_grass"} { // over grass it sees the ground
