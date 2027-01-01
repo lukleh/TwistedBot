@@ -253,6 +253,7 @@ func somePlaces() *places {
 	burning.dimension = "overworld"
 	p.underWay = underWay{all: []*started{burning}, last: 8000}
 	p.losses = []*loss{{knownPlace{"overworld", cellAt(343, -42, -744)}, 1200, 1, 2}}
+	p.deaths = []death{{knownPlace{"overworld", cellAt(343, -42, -744)}, 7500}}
 	return p
 }
 
@@ -278,6 +279,9 @@ func TestMemoryKeepsEverything(t *testing.T) {
 	}
 	if len(after.losses) != 1 || *after.losses[0] != *before.losses[0] {
 		t.Error("its things are forgotten", after.losses)
+	}
+	if !slices.Equal(after.deaths, before.deaths) {
+		t.Error("where it has died is forgotten", after.deaths)
 	}
 	route := after.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})
 	if len(route) < 3 || !slices.Equal(route, before.trails["overworld"].route(cellAt(1, 64, 1), cellAt(46, 64, 11), closedEnds{})) {

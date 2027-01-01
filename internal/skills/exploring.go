@@ -142,7 +142,7 @@ type leg struct {
 
 // newLeg is the question, with copies of all that another thread needs.
 func newLeg(b *bot.Bot, start geom.Cell, places []geom.Cell, seen map[grid.Column]bool) *legSearch {
-	q := &legSearch{view: b.Grid.Freeze(), start: start, places: slices.Clone(places), seen: maps.Clone(seen)}
+	q := &legSearch{view: b.Grid.Freeze(), start: start, places: slices.Clone(places), seen: maps.Clone(seen), perils: perilsOf(b)}
 	if q.seen == nil {
 		q.seen = map[grid.Column]bool{}
 	}
@@ -156,12 +156,26 @@ type legSearch struct {
 	around    []grid.Column // what it would see from where it starts, if nothing was in the way
 	seen      map[grid.Column]bool
 	mayGetOut bool
+	perils    perils
 
 	news map[grid.Column][2]float64
 	edge []grid.Column // of what it has seen
 }
 
+// find a leg that does not lead to where the bot has died. When there is none, any: it has to get away from there too.
 func (q *legSearch) find(ctx context.Context) leg {
+	if len(q.perils.deaths) > 0 {
+		careful := *q
+		careful.places, careful.seen, careful.mayGetOut = slices.Clone(q.places), maps.Clone(q.seen), false
+		if out := careful.leg(ctx); out.way != nil {
+			return out
+		}
+		q.perils = perils{}
+	}
+	return q.leg(ctx)
+}
+
+func (q *legSearch) leg(ctx context.Context) leg {
 	loaded := q.view.Columns()
 	q.around = columnsAround(q.view, q.start)
 	look := func() {
@@ -173,7 +187,7 @@ func (q *legSearch) find(ctx context.Context) leg {
 	look()
 	flood := func(how path.Return) *path.Reach {
 		return path.Flood(ctx, q.view, path.Query{Start: q.start, Return: how, Price: q.priceOfDepth,
-			Forbids: because("there is nothing to see under water"), MaxCells: cellsOfLeg, For: "where to explore"})
+			Forbids: because("there is nothing to see under water, and it does not explore where it has died"), MaxCells: cellsOfLeg, For: "where to explore"})
 	}
 	andBack := flood(path.ByEachStep)
 	var anyhow *path.Reach
@@ -233,9 +247,9 @@ func (q *legSearch) isDeep(p *path.Place) bool {
 	return p.Block.IsWater && q.view.At(p.Cell.Offset(0, 1, 0)).IsWater
 }
 
-// priceOfDepth: there is nothing to see under water, and the sea has thousands of cells.
+// priceOfDepth: there is nothing to see under water, and the sea has thousands of cells. Nor where the bot has died.
 func (q *legSearch) priceOfDepth(from, to *path.Place) float64 {
-	if q.isDeep(to) && !q.isDeep(from) {
+	if q.isDeep(to) && !q.isDeep(from) || q.perils.leadsIn(from.Cell, to.Cell) {
 		return math.Inf(1)
 	}
 	return 0
@@ -254,7 +268,7 @@ func (q *legSearch) farthest(reach *path.Reach, swims bool) []geom.Cell {
 	var most [4]float64
 	for place := range reach.All() {
 		onLand := isLand(place)
-		if !onLand && !(swims && place.Block.IsWater) {
+		if !onLand && !(swims && place.Block.IsWater) || q.perils.has(place.Cell) {
 			continue
 		}
 		gain := math.Inf(1)

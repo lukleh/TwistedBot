@@ -130,6 +130,9 @@ func (t *teller) tell(r *record) {
 	case "refuge":
 		t.line(r, "safest place from %v is %v in %d steps, fear %.2f instead of %.2f", r.cell("from"), r.cell("to"), r.int("length"),
 			r.num("fear"), r.num("fear_there"))
+	case "left_out":
+		t.line(r, "leaves out %s at %v, %d deaths around there, for %d ticks more", r.text("what"), r.cell("cell"), r.int("deaths"),
+			r.int("for_ticks"))
 	case "ground":
 		t.tellGround(r)
 	case "dig_plan":

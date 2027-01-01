@@ -50,7 +50,9 @@ type places struct {
 	watched *grid.Grid
 	unwatch func()
 
-	losses      []*loss // the last one is the newest
+	losses      []*loss         // the last one is the newest
+	deaths      []death         // under the ground, see perils.go
+	leftOut     map[string]bool // what it has said about them
 	hadThings   bool
 	hadThingsAt int // tick
 }
@@ -83,6 +85,7 @@ func (p *places) trailsOf(b *bot.Bot) *trails {
 		t = &trails{}
 		p.trails[b.Dimension.Name] = t
 	}
+	t.perils = perilsOf(b)
 	return t
 }
 
@@ -104,10 +107,12 @@ func (p *places) forgetMine(b *bot.Bot, mine geom.Cell) {
 	}
 }
 
-// mineNear is the nearest one up to so many blocks away.
+// mineNear is the nearest one up to so many blocks away, of those to which the bot goes.
 func (p *places) mineNear(b *bot.Bot, most float64) (mine geom.Cell, ok bool) {
 	distance := func(c geom.Cell) float64 { return middle(c).Distance(b.Body.Position) }
-	mines := p.mines[b.Dimension.Name]
+	mines := slices.DeleteFunc(slices.Clone(p.mines[b.Dimension.Name]), func(c geom.Cell) bool {
+		return distance(c) <= most && leavesOut(b, "my mine at "+c.String(), c)
+	})
 	if len(mines) == 0 {
 		return mine, false
 	}
@@ -142,6 +147,7 @@ func (p *places) look(b *bot.Bot) {
 func (p *places) died(b *bot.Bot) {
 	here := b.Body.Position.Cell()
 	deaths := p.diesAgainAt(b, here)
+	p.diedAt(b, here)
 	if p.hadThings && b.Ticks-p.hadThingsAt <= justNow {
 		p.remember(b, whereDied, here)
 		p.lose(b, here, deaths)

@@ -92,7 +92,9 @@ func (t *trees) look(j *bot.Job) {
 		rememberTrees(t.b, found)
 		t.logs = nil
 		for _, tree := range found {
-			t.logs = append(t.logs, tree.logs...)
+			if !leavesOut(t.b, "the trees there", tree.logs[0]) {
+				t.logs = append(t.logs, tree.logs...)
+			}
 		}
 		if len(found) == count {
 			break

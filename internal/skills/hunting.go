@@ -120,7 +120,8 @@ func (h *herd) itemsFrom(animal *bot.Entity) (items []string) {
 // wild are those that nobody keeps, the cheapest first.
 func (h *herd) wild() (animals []*bot.Entity) {
 	for _, e := range h.bot.Entities.All() {
-		if animalKinds[e.Type] != nil && h.distanceTo(e) <= seenFrom && !isDying(e) && isWild(e) && len(h.itemsFrom(e)) > 0 {
+		if animalKinds[e.Type] != nil && h.distanceTo(e) <= seenFrom && !isDying(e) && isWild(e) && len(h.itemsFrom(e)) > 0 &&
+			!leavesOut(h.bot, "the "+e.Name, wasSeenAt(e)) {
 			animals = append(animals, e)
 		}
 	}
