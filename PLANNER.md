@@ -208,8 +208,8 @@ How a search digs and places (`internal/path/change.go`):
   works its way to where it can walk to more than now (`Trip.Go`, `getOutOf`).
 - Placing is allowed only while the bot lives alone, with stone and earth, and never beside something that is not there by nature
   (`skills/laying.go`). What it has placed itself it knows, and may use and dig.
-- It digs neither beside what somebody has built: without blocks it goes one deeper under the wall of a yard. A wall of plain stone
-  or earth looks like nature, so it goes through that.
+- It does not dig beside what somebody has built either: without blocks it goes one deeper under the wall of a yard. A wall of
+  plain stone or earth looks like nature, so it goes through that.
 - A step that is not possible in the real world is not tried a second time on the same trip.
 - At night it does not begin a way out over the open ground for its work, only for a need.
 - The result says which blocks go before which step. The walker (`Trip.walkAndWork`) goes over the whole rest of the way with
