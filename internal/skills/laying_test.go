@@ -216,6 +216,31 @@ func TestDigsToItsGoalAndNotToTheLargestPlace(t *testing.T) {
 	}
 }
 
+// The bot has fallen out of its tunnel into a large cave. Its goal is at the other end of the tunnel, too far away for a
+// search with digging, but the tunnel itself is only a few blocks above it.
+func TestDigsToItsKnownWayWhenTheGoalIsFar(t *testing.T) {
+	for _, isKnown := range []bool{true, false} {
+		world := testworld.New(3, "obsidian")
+		box(world, -48, 1, -48, 47, 12, 47, "obsidian")
+		box(world, -44, 1, -44, 44, 2, 44, "air") // the cave
+		box(world, -40, 6, 0, 40, 7, 0, "air")    // the tunnel
+		box(world, -38, 3, 0, -34, 5, 0, "dirt")
+		start, goal := geom.Cell{X: -38, Y: 1, Z: 4}, geom.Cell{X: 40, Y: 6}
+		d := inDen(t, world, start, map[string]int{"dirt": 10})
+		if isKnown {
+			trails := placesOf(d.Bot).trailsOf(d.Bot)
+			trails.leave()
+			for x := 40; x >= -40; x -= 8 {
+				trails.step(geom.Cell{X: x, Y: 6})
+			}
+			trails.step(start) // the fall
+		}
+		if took, isThere := d.goesTo(goal, 900); isThere != isKnown {
+			t.Error("knows the tunnel ", isKnown, ": it is at ", d.Body.Position, " after ", took, " ticks")
+		}
+	}
+}
+
 // The goal is so far away that the server has not sent it. Then no search for a way with digging begins: that would look
 // at thousands of cells for nothing.
 func TestDigsToNoGoalThatTheServerHasNotSent(t *testing.T) {
