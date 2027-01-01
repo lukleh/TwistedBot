@@ -310,7 +310,8 @@ func (w *window) wantsEmpty() {
 }
 
 // loadFurnace puts in at most a stack with all the fuel that it needs, and leaves it to burn. BurnTicks is how long one
-// piece of the fuel burns. It returns after how many ticks all is done.
+// piece of the fuel burns. It returns after how many ticks all is done. What is still in there from before, and does not
+// burn, it takes out first.
 func loadFurnace(j *bot.Job, item string, count int, fuel string, burnTicks int, cell geom.Cell) (ticks int) {
 	count = min(count, stackSize)
 	checkFurnace(j, item, count, cell)
@@ -328,6 +329,9 @@ func loadFurnace(j *bot.Job, item string, count int, fuel string, burnTicks int,
 		routine.Fail(routine.Missing, "I need %d %s to burn and have %d", pieces, fuel, max(0, spare))
 	}
 	withWindow(j, cell, func(w *window) {
+		if !w.isBusy() {
+			w.takeBack(resultSlot, inputSlot, fuelSlot)
+		}
 		w.wantsEmpty()
 		failed := routine.Try(func() {
 			if put := w.move(fuel, pieces, w.shared(), []int{fuelSlot}); put < pieces {
@@ -353,13 +357,17 @@ func emptyFurnace(j *bot.Job, cell geom.Cell) (results int, isBusy bool) {
 				routine.Fail(routine.Refused, "I have no room for %s", result.Name())
 			}
 		}
-		content := w.content()
-		isBusy = !content[inputSlot].IsEmpty() && (w.opened.Data[burning] > 0 || !content[fuelSlot].IsEmpty())
-		if !isBusy {
+		if isBusy = w.isBusy(); !isBusy {
 			w.takeBack(inputSlot, fuelSlot)
 		}
 	})
 	return results, isBusy
+}
+
+// isBusy is whether something is being smelted there.
+func (w *window) isBusy() bool {
+	content := w.content()
+	return !content[inputSlot].IsEmpty() && (w.opened.Data[burning] > 0 || !content[fuelSlot].IsEmpty())
 }
 
 // smelt puts it in with some fuel, waits and takes what comes out. The furnace has to be empty.

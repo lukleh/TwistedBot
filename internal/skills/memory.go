@@ -379,7 +379,6 @@ type furnaceInFile struct {
 	Dimension string     `json:"dimension"`
 	Cell      cellInFile `json:"cell"`
 	Ready     int        `json:"ready"`
-	IsOwn     bool       `json:"own"`
 }
 
 func (p *places) toJSON() ([]byte, error) {
@@ -444,7 +443,7 @@ func (p *places) toJSON() ([]byte, error) {
 			out.Burning = &burningInFile{Last: p.underWay.last}
 		}
 		out.Burning.Furnaces = append(out.Burning.Furnaces,
-			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready, s.isOwn})
+			furnaceInFile{s.what, s.gives[0].Count, s.dimension, cellInFile(s.cell), s.ready})
 	}
 	for _, l := range p.losses {
 		out.Losses = append(out.Losses, lossInFile{placeInFile(l.at), l.loaded, l.tries, l.deaths})
@@ -570,7 +569,7 @@ func (p *places) fromJSON(text []byte) error {
 		if f.What == "" || f.Count < 1 {
 			return fmt.Errorf("nothing is in the furnace at %v", f.Cell)
 		}
-		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready, f.IsOwn)
+		s := inFurnace(f.What, f.Count, geom.Cell(f.Cell), f.Ready)
 		s.dimension = f.Dimension
 		burning.all = append(burning.all, s)
 	}

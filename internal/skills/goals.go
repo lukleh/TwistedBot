@@ -73,6 +73,7 @@ type facts struct {
 	forRoom   []string       // what a room or a hut can be made of
 	forHome   []string
 	underWay  []arriving
+	stands    map[string]bool // a table or a furnace of its own that it can use here, not at home
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
 	repair    plan.Way // of the home that it has had, empty for none
@@ -85,7 +86,7 @@ type facts struct {
 	below       map[string]lookingBelow // how long it would dig for an ore that it does not see
 }
 
-// arriving is something under way as the planner sees it.
+// arriving is something under way as the planner sees it. Fetch gets so many of it, 0 for all.
 type arriving struct {
 	key    string
 	gives  []plan.Amount
@@ -307,7 +308,7 @@ func addGoals(p *plan.Planner[facts]) {
 	p.Goal("stairs", func(f facts) []plan.Way {
 		count := min(stairsAtOnce, f.stairs-f.stairs%fewestStairs)
 		missing := max(0, count-f.has[stairBlock])
-		if count == 0 || missing > 0 && (f.has[plan.Table] == 0 || f.has["cobblestone"] < stockOfStone/2+missing*6/4) {
+		if count == 0 || missing > 0 && (f.has[plan.Table] == 0 && !f.stands[aTable] || f.has["cobblestone"] < stockOfStone/2+missing*6/4) {
 			return isReached
 		}
 		step := simpleStep("lay stairs", f.toStairs+count*ticksForStair, layStairs)
@@ -543,14 +544,35 @@ func fromChest(f facts, d *plan.Draft, item string, count int) []plan.Way {
 	return []plan.Way{{step}}
 }
 
-func fetching(f facts, d *plan.Draft, item string, _ int) (ways []plan.Way) {
+// fetching from where it is the soonest: of some furnaces that are alike the order does not matter.
+func fetching(f facts, d *plan.Draft, item string, count int) []plan.Way {
+	var best plan.Way
+	least := 0
 	for _, a := range f.underWay {
-		gives := slices.ContainsFunc(a.gives, func(g plan.Amount) bool { return g.Item == item && g.Count > 0 })
-		if again, _ := d.Planned(a.key); gives && again == 0 {
-			ways = append(ways, plan.Way{a.step(f)})
+		at := slices.IndexFunc(a.gives, func(g plan.Amount) bool { return g.Item == item && g.Count > 0 })
+		if again, _ := d.Planned(a.key); at < 0 || again > 0 {
+			continue
+		}
+		if step := a.part(at, count).step(f); best == nil || step.Ticks < least {
+			best, least = plan.Way{step}, step.Ticks
 		}
 	}
-	return ways
+	if best == nil {
+		return nil
+	}
+	return []plan.Way{best}
+}
+
+// part of it is ready sooner than all: three ingots for a pickaxe do not wait for the other ones in the furnace. On those
+// the plan still counts for later.
+func (a arriving) part(at, count int) arriving {
+	there, fetch := a.gives[at], a.fetch
+	if a.wait == 0 || count >= there.Count {
+		return a
+	}
+	a.wait = max(0, a.wait-(there.Count-count)*smeltingTicks)
+	a.fetch = func(int) bot.Order { return fetch(count) }
+	return a
 }
 
 // ---- the furnace
@@ -585,14 +607,17 @@ func smelting(f facts, _ *plan.Draft, item string, count int) []plan.Way {
 func smeltingWays(f facts, item string, count int) (ways []plan.Way) {
 	from := smelted()[item]
 	for _, fuel := range fuels() {
-		furnace := plan.Have{Items: []string{"furnace"}, Count: 1}
 		load := plan.Step{Key: "smelt at my furnace " + item, Count: count, Ticks: ticksAtFurnace, Adds: true,
 			Elsewhere: ticksToExplore, Inside: f.hasWorkshop(), Do: func(count int) bot.Order { return smeltAtFurnace(item, count) }}
 		later := arriving{key: "fetch " + item, isIn: f.hasWorkshop(), wait: count * smeltingTicks,
 			gives: []plan.Amount{{Item: item, Count: count}, {Item: "furnace", Count: 1}}}.step(f)
 		later.Ticks = ticksAtFurnace + later.Wait // nothing is won yet, other ways can be quicker
-		ways = append(ways, plan.Way{furnace, plan.Have{Items: from, Count: count},
-			plan.Have{Items: fuel.names, Count: (count*smeltingTicks + fuel.ticks - 1) / fuel.ticks}, load, later})
+		way := plan.Way{plan.Have{Items: []string{aFurnace}, Count: 1}}
+		if f.stands[aFurnace] {
+			way, later.Gives = nil, later.Gives[:1]
+		}
+		ways = append(ways, append(way, plan.Have{Items: from, Count: count},
+			plan.Have{Items: fuel.names, Count: (count*smeltingTicks + fuel.ticks - 1) / fuel.ticks}, load, later))
 	}
 	return ways
 }
@@ -661,7 +686,7 @@ func factsOf(b *bot.Bot) facts {
 		f.inTime = isInTimeToRepair(b, f.repair)
 		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
-	f.underWay = arrivals(b)
+	f.underWay, f.stands = arrivals(b), standingHere(b)
 	f.below = looksBelow(b)
 	if steps := stepsForStairs(b); len(steps) > 0 {
 		f.stairs, f.toStairs = len(steps), ticksToWalk(b, steps[0].Low)

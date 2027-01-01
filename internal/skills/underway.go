@@ -29,8 +29,7 @@ type started struct {
 	cell      geom.Cell
 	isThere   func(name string) bool // whether the block there is still the one
 	gives     []plan.Amount
-	ready     int  // tick of the game time
-	isOwn     bool // it stands there only for this, and the bot takes it with it afterwards
+	ready     int // tick of the game time
 	fetch     func(*bot.Job, *started)
 	failed    int
 }
@@ -97,10 +96,22 @@ func (s *started) isInside(b *bot.Bot) bool {
 	return isUnderGround(&b.Grid.View, feetOf(b)) && isUnderGround(&b.Grid.View, s.cell) && s.cell.Vec().Distance(b.Body.Position) <= wayToMine
 }
 
-func isInUse(b *bot.Bot, cell geom.Cell) bool {
-	return slices.ContainsFunc(underWayOf(b).all, func(s *started) bool {
-		return s.cell == cell && s.dimension == b.Dimension.Name
-	})
+// startedAt is what is under way in the furnace there, or nil.
+func startedAt(b *bot.Bot, cell geom.Cell) *started {
+	for _, s := range underWayOf(b).all {
+		if s.cell == cell && s.dimension == b.Dimension.Name {
+			return s
+		}
+	}
+	return nil
+}
+
+func isInUse(b *bot.Bot, cell geom.Cell) bool { return startedAt(b, cell) != nil }
+
+// isBusyAt is whether something there is not ready yet.
+func isBusyAt(b *bot.Bot, cell geom.Cell) bool {
+	s := startedAt(b, cell)
+	return s != nil && s.ready > b.GameTime
 }
 
 // hasToStay is whether something goes on only as long as the bot is near.
@@ -116,11 +127,14 @@ func arrivals(b *bot.Bot) (out []arriving) {
 		if s.dimension != b.Dimension.Name {
 			continue
 		}
-		way := ticksToWalk(b, s.cell)
+		way, gives := ticksToWalk(b, s.cell), slices.Clone(s.gives)
+		if float64(way) <= ticksForNew+worthOf(b, aFurnace) { // then it is free again, and sooner there than a new one
+			gives = append(gives, plan.Amount{Item: aFurnace, Count: 1})
+		}
 		_, isHere := onBlock(s.cell)(&b.Grid.View, b.Body.Eyes())
-		out = append(out, arriving{key: "fetch " + s.String(), gives: slices.Clone(s.gives), way: way, isIn: s.isInside(b),
-			isHere: isHere, wait: max(0, s.ready-b.GameTime-way), fetch: func(int) bot.Order {
-				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: s.get}
+		out = append(out, arriving{key: "fetch " + s.String(), gives: gives, way: way, isIn: s.isInside(b),
+			isHere: isHere, wait: max(0, s.ready-b.GameTime-way), fetch: func(count int) bot.Order {
+				return bot.Order{Skill: "fetch", Title: "fetch " + s.String(), Run: func(j *bot.Job) { s.get(j, count) }}
 			}})
 	}
 	return out
@@ -136,8 +150,17 @@ func readyNear(all []arriving) (near []arriving) {
 	return near
 }
 
-// get goes there and takes it. When it is not ready the bot waits a little, but not until then: the planner is asked again.
-func (s *started) get(j *bot.Job) {
+// readyFor so many of it, 0 for all: one piece is done after the other.
+func (s *started) readyFor(count int) int {
+	if all := s.gives[0].Count; 0 < count && count < all {
+		return s.ready - (all-count)*smeltingTicks
+	}
+	return s.ready
+}
+
+// get goes there and takes so many, 0 for all, and what else is ready. When they are not ready the bot waits a little, but
+// not until then: the planner is asked again.
+func (s *started) get(j *bot.Job, count int) {
 	defer j.Doing("fetch %v", s)()
 	b := j.Bot
 	isThere := false
@@ -148,8 +171,8 @@ func (s *started) get(j *bot.Job) {
 		isThere = true
 		until := b.Ticks + mostWaiting
 		func() {
-			defer j.WaitingFor(mostWaiting, "%v, ready in %d ticks", s, s.ready-b.GameTime)()
-			for s.ready > b.GameTime && b.Ticks < until && slices.Contains(underWayOf(b).all, s) {
+			defer j.WaitingFor(mostWaiting, "%v, ready in %d ticks", s, s.readyFor(count)-b.GameTime)()
+			for s.readyFor(count) > b.GameTime && b.Ticks < until && slices.Contains(underWayOf(b).all, s) {
 				j.LookAfterItself()
 				j.Tick()
 			}
@@ -157,7 +180,7 @@ func (s *started) get(j *bot.Job) {
 		if !slices.Contains(underWayOf(b).all, s) {
 			routine.Fail(routine.NotFound, "%v is gone", s)
 		}
-		if s.ready > b.GameTime {
+		if s.readyFor(count) > b.GameTime {
 			livingLog.Msg("%v is not ready yet", s)
 			return
 		}

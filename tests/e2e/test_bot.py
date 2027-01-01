@@ -1254,6 +1254,13 @@ def held(server, name):
     return int(found[1]) if found else 0
 
 
+def takes_away(arena, block):
+    """How many of them the bot has placed near the middle. They are gone then, with what is in them."""
+    low, high = (f"~{x} {y} {x}" for x, y in ((-15, FLOOR - 4), (15, FLOOR + 12)))
+    found = re.search(r"filled (\d+)", arena(f"fill {low} {high} air replace {block}"))
+    return int(found[1]) if found else 0
+
+
 def test_puts_to_a_chest_and_takes(bot, arena, commander):
     """The exact number, from more stacks, and what is there already stays."""
     y = FLOOR
@@ -1865,7 +1872,7 @@ def test_lives_alone(bot, arena, commander, morning):
     commander.say("live")
     wait_until(lambda: held(arena, "wooden_sword") and held(arena, "wooden_axe"), 150, "the bot has its tools")
     wait_until(lambda: held(arena, "birch_planks") + 4 * held(arena, "birch_log") >= 10, 90, "and wood for a hut")
-    wait_until(lambda: held(arena, "crafting_table") == 1, 20, "it has taken its table with it")
+    assert bot.count("next: craft crafting_table") == 1, "it has used the same one again"
     arena("time set 13500")
     wait_until(lambda: "closed in at" in bot.log, 90, "it is in its hut")  # in a treetop leaves can be the walls
     assert is_closed_in(arena)
@@ -2593,9 +2600,29 @@ def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
             "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
             "torch 16", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "raw_iron 3", "coal 3")))
         wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has made it")
-        if not bot.count("my home is at"):  # there they stay
-            wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20, "it takes them again")
         assert held(arena, "raw_iron") == 0 and "Traceback" not in bot.log
+        if not bot.count("my home is at"):  # which it has built with them
+            assert takes_away(arena, "furnace") == takes_away(arena, "crafting_table") == 1, "they stay where they are"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_fills_its_furnaces_and_leaves_them(arena, commander, morning):
+    """It put 3 of its 40 pieces of iron into one furnace, went away, and came back for three ingots and the furnace."""
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 30", "dirt 24", "stone_sword", "stone_axe", "stick 8",
+            "torch 16", "oak_log 32", "cobblestone 64", "raw_iron 40", "coal 12")), "time set 10000")  # too late for a house
+        commander.say("live")
+        wait_until(lambda: held(arena, "iron_pickaxe") == 1, 120, "it has its pickaxe")
+        begun = bot.count("is under way for")
+        assert begun >= 2, "it uses more than one furnace"
+        assert held(arena, "raw_iron") == 0 and bot.count("next: craft crafting_table") == 1
+        if not bot.count("my home is at"):
+            assert (takes_away(arena, "crafting_table"), takes_away(arena, "furnace")) == (1, begun)
     finally:
         print(bot.log)
         bot.stop()
@@ -2625,8 +2652,8 @@ def test_takes_all_the_ore_that_is_right_beside(arena, commander, morning):
 
 @pytest.mark.alone
 def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
-    """At the bottom of the stairs that it digs to ore no cell is free, and its pickaxe gets no iron any more. One hole
-    is enough for the table and the furnace."""
+    """At the bottom of the stairs that it digs to ore no cell is free, and its pickaxe gets no iron any more. The
+    table and the furnace go into the walls, where they can stay."""
     steps = [(0, 0), (1, 0), (1, 1), (0, 1)] * 2
     arena(f"fill ~-4 {FLOOR} -4 ~5 {FLOOR + len(steps) - 1} 5 stone")
     for up, (x, z) in enumerate(steps):
@@ -2636,15 +2663,14 @@ def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
         arena(*(f"give {BOT} {item}" for item in (
             "cooked_beef 20", "white_bed", "dirt 24", "stone_sword", "stone_axe", "wooden_pickaxe",
             "cobblestone 64", "oak_planks 60", "oak_log 32", "torch 16", "crafting_table", "furnace", "raw_iron 3",
-            "coal 3")))
+            "coal 3")), "time set 10000")  # too late for a house, for which it would make another table
         commander.say("live")
         wait_until(lambda: held(arena, "stone_pickaxe") == 1, 30, "it has made a pickaxe")
-        wait_until(lambda: held(arena, "crafting_table") == 1, 10, "it has taken its table with it")
         assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) < 2, "it has made it down there"
         wait_until(lambda: held(arena, "iron_pickaxe") == 1, 90, "it has smelted the iron")
-        lying = 'execute as @e[type=item,nbt={Item:{id:"minecraft:furnace"}}] run data get entity @s Pos'
-        wait_until(lambda: held(arena, "furnace") == held(arena, "crafting_table") == 1, 20,
-                   lambda: "it takes them again, it lies at " + arena.rcon(lying))
+        for up, (x, z) in enumerate(steps):
+            for y in range(3):
+                assert "passed" in arena(f"execute if block ~{x} {FLOOR + up + y} {z} air"), "the stairs are free"
         assert "there is no room for my" not in bot.log
         for new in "craft crafting_table", "craft at my table furnace":
             assert new not in bot.log, "it has lost its own"
@@ -2668,7 +2694,6 @@ def test_makes_a_pickaxe_down_there_without_one(arena, commander, morning):
             "oak_log 32", "torch 16", "crafting_table", "furnace")))
         commander.say("live")
         wait_until(lambda: held(arena, "stone_pickaxe") == 1, 40, "it has made a pickaxe")
-        wait_until(lambda: held(arena, "crafting_table") == 1, 10, "it has taken its table with it")
         assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) < 2, "it has made it down there"
         assert "there is no room for my" not in bot.log
         assert held(arena, "andesite") == 0, "what it digs by hand is lost"
@@ -2828,8 +2853,9 @@ def test_cooks_its_meat_beside_other_work(arena, commander, morning):
         wait_until(lambda: held(arena, "cooked_beef") >= 4, 120, "it has its meat")
         meanwhile = bot.log.partition("is under way for")[2].partition("next: fetch cooked_beef")[0]
         assert re.search(r"done: (?!smelt)", meanwhile), "it has done something else before it goes there"
-        wait_until(lambda: held(arena, "furnace") == 1, 20, "and its furnace")
         assert held(arena, "beef") <= 2
+        if not bot.count("my home is at"):
+            assert takes_away(arena, "furnace") == 1, "its furnace stays"
     finally:
         print(bot.log)
         bot.stop()
