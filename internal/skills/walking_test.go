@@ -413,6 +413,40 @@ func TestTheWayOverTheRoofLeadsThroughAClosedDoor(t *testing.T) {
 	}
 }
 
+// Before the gate hangs a vine, and the bot holds on to it a little above the ground, as it does by sneaking. The server
+// opens no gate and no door for who sneaks with something in the hand.
+func TestOpensAGateFromAVine(t *testing.T) {
+	world, doorway, vine := testworld.Flat(), geom.Cell{Y: 1, Z: -1}, geom.Cell{Y: 1}
+	testworld.Put(world, doorway, "oak_fence_gate[facing=south,open=false]")
+	testworld.Fill(world, vine.Offset(1, 0, 0), vine.Offset(1, 2, 0), "stone")
+	testworld.Fill(world, vine, vine.Offset(0, 2, 0), "vine[east=true,north=false,south=false,up=false,west=false]")
+	g, sneaks := start(t, world, vine), false
+	g.Game = protocol.NewGame(func(name string, body []byte) {
+		switch name {
+		case "player_input":
+			sneaks = body[0]&0x20 != 0
+		case "use_item_on":
+			r := wire.NewReader(body)
+			r.VarInt()
+			if cell := r.Position(); !sneaks {
+				g.click(cell)
+			}
+			g.Acknowledged++
+		}
+	}, func(event protocol.Event, err error) { t.Errorf("%T: %v", event, err) })
+	g.Apply(protocol.PlayerPosition{Position: middle(vine).Offset(0, 0.87, 0)})
+	for range 5 {
+		g.Tick()
+	}
+	if !sneaks {
+		t.Fatal("this shows nothing: it does not hold on to the vine at", g.Body.Position)
+	}
+	g.ends(bot.Order{Skill: "open", Title: "open", Run: func(j *bot.Job) { setOpen(j, doorway, true) }}, 200)
+	if g.Grid.At(doorway).Property("open") != "true" {
+		t.Error("the gate is shut, the bot is at", g.Body.Position)
+	}
+}
+
 // A step for which it does not see the floor it does not take, and it does not try the same one again.
 func TestAvoidsAStepThatItCannotTake(t *testing.T) {
 	world := testworld.Flat()
