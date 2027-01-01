@@ -2462,7 +2462,7 @@ def test_uses_another_chest_when_that_at_home_is_full(arena, commander, morning,
     assert len(chests) == 2 and {27, 54} == {chest["slots"] for chest in chests}, chests
 
 
-def start_with_stocks(arena, tmp_path, options):
+def start_with_stocks(arena, tmp_path, options, **more):
     """A bot of iron at home, and 8 times each stock in its chest. A tree, coal and iron are near. It starts again."""
     bot = join(arena, options=options)
     try:
@@ -2478,7 +2478,7 @@ def start_with_stocks(arena, tmp_path, options):
         print(bot.log)
         bot.stop()
     chest, file = f"~{x - MIDDLE} {y} {z}", next(tmp_path.glob("*.json"))
-    there = {"oak_log": 128, "cobblestone": 256, "coal": 64, "raw_iron": 64, "iron_ingot": 32}
+    there = {"oak_log": 128, "cobblestone": 256, "coal": 64, "raw_iron": 64, "iron_ingot": 32} | more
     stacks = [(name, min(64, count - n)) for name, count in there.items() for n in range(0, count, 64)]
     arena(f"data merge block {chest} {{Items:[]}}",
           *(f"item replace block {chest} container.{slot} with {name} {n}" for slot, (name, n) in enumerate(stacks)))
@@ -2489,17 +2489,18 @@ def start_with_stocks(arena, tmp_path, options):
     side = -1 if x > MIDDLE else 1
     grow(arena, (side * 12, side * 15), (-9, -5))
     arena(f"fill ~{side * 12} {FLOOR} 4 ~{side * 15} {FLOOR + 2} 9 stone",
-          f"fill ~{side * 12} {FLOOR} 5 ~{side * 12} {FLOOR + 1} 6 coal_ore",
-          f"fill ~{side * 12} {FLOOR} 7 ~{side * 12} {FLOOR + 1} 8 iron_ore")
+          f"fill ~{side * 12} {FLOOR} 5 ~{side * 14} {FLOOR + 1} 6 coal_ore",
+          f"fill ~{side * 12} {FLOOR} 7 ~{side * 14} {FLOOR + 1} 8 iron_ore")
     return Bot(options=options)
 
 
 @pytest.mark.alone
 def test_never_has_enough(arena, commander, morning, tmp_path):
     """It has all of iron, and 8 times each stock in its chest: with that it once had nothing to do, day and night. It
-    makes spare tools, gets more, and puts it away. At night it goes on with that in its house."""
+    makes spare tools, gets more, and puts it away. At night it goes on with that in its house. Meat is there too, or it
+    would go to look for some while its furnace burns."""
     options = "--memory", str(tmp_path)
-    bot = start_with_stocks(arena, tmp_path, options)
+    bot = start_with_stocks(arena, tmp_path, options, cooked_beef=64)
     try:
         wait_until(lambda: BOT in arena.players(), 20, "it is there again")
         spares = "iron_pickaxe", "iron_sword", "iron_axe"
@@ -2528,7 +2529,8 @@ def test_gets_the_rest_without_animals(arena, commander, morning, tmp_path):
         wait_until(lambda: all(bot.count(f"done: get more {what}") for what in ("logs", "coal", "raw_iron")), 300,
                    "it gets the rest")
         wait_until(lambda: bot.count("I look for"), 200, "it looks for what is not here")
-        wait_until(lambda: bot.count("done: go home"), 200, "it comes back from far away")
+        wait_until(lambda: arena.distance(0, 0) > 100, 200, "it is far away")
+        wait_until(lambda: arena.distance(0, 0) < 40, 300, "it comes back")
         assert not bot.count("I am dead") and not bot.count("next: build my home") and "Traceback" not in bot.log
         assert not bot.count("rest, there is nothing")
     finally:
