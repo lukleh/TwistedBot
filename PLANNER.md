@@ -72,7 +72,10 @@ plan over all of that, for whoever decides.
 - [x] which pickaxe a block needs, what a furnace makes and what burns come from `know` and not from tables of the bot
 - [ ] the methods for stone, coal, iron, wood, earth, wool and food go away, and `know` says how
 - [ ] what the bot has seen goes into the question, so that iron in view beats iron to look for
-- [ ] times from the logbook in place of guesses. How deep something lies is not in the price either
+- [x] how deep something lies, in which land, in which light a mob comes and what waits at a place is told with the way.
+      Whoever decides has to look at it: only the danger is in the price
+- [ ] times from the logbook in place of guesses
+- [ ] danger on the way to a far land. Only that of the place, of a fight and of looking under the ground is counted
 - [ ] some of one wood and some of another count together for one need
 
 ## How it chooses

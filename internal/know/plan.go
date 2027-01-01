@@ -28,9 +28,10 @@ type Store struct {
 
 // Plan is how to get what was wished for: first take things from the stores, then the steps one after the other.
 type Plan struct {
-	Takes []Take
-	Steps []Step
-	Ticks float64 // what it costs: all work, a quarter of the waiting, and the danger as if it were time
+	Takes  []Take
+	Steps  []Step
+	Ticks  float64 // what it costs: all work, a quarter of the waiting, and the danger as if it were time
+	Danger float64 // health that it is expected to cost, without armour. What the bot finds on its way is not in it
 }
 
 // Take is something from a store, by its index in Now.
@@ -47,6 +48,7 @@ type Step struct {
 	Count, Runs float64 // so many of it, in so many runs. Both are expected numbers
 	Ticks, Wait float64 // for all runs
 	Picks       []Pick  // which things it takes, one for each need of the way
+	Danger      float64 // for all runs
 	After       []int   // the steps before it that give something that it takes
 }
 
@@ -132,11 +134,14 @@ func lasting(tool Thing, uses float64, now *Now) float64 {
 	return max(1, math.Ceil(uses/each-1e-9))
 }
 
-// follow says for each step which ones have to be done before it.
+// follow says for each step which ones have to be done before it, and how dangerous it all is.
 func (p *Plan) follow() {
 	by := map[Thing][]int{}
+	p.Danger = 0
 	for i := range p.Steps {
 		s := &p.Steps[i]
+		s.Danger = s.Runs * s.Way.Danger
+		p.Danger += s.Danger
 		for _, pick := range s.Picks {
 			s.After = append(s.After, by[pick.Thing]...)
 		}
@@ -179,6 +184,12 @@ func (s *Step) String() string {
 	}
 	if s.Wait >= 0.5 {
 		fmt.Fprintf(&out, "; wait %.0f", s.Wait)
+	}
+	if s.Danger >= 0.5 {
+		fmt.Fprintf(&out, "; danger %.0f", s.Danger)
+	}
+	for _, c := range s.Way.When {
+		out.WriteString("; " + c.String())
 	}
 	return out.String()
 }

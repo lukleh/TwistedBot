@@ -5,11 +5,12 @@ import collections
 from . import costs
 from .book import item, items, there, used
 from .game import strip
+from .places import maps
 
 # These change what is put in and give no other item: colours, copies of a pattern, repairs, bigger maps.
 CHANGES_ONLY = {"crafting_dye", "crafting_special_bannerduplicate", "crafting_special_firework_star_fade",
                 "crafting_special_mapextending", "crafting_special_repairitem", "crafting_special_shielddecoration",
-                "smithing_trim"}
+                "smithing_trim"}  # what of this is a way for somebody stands under "Left out" in KNOWLEDGE.md
 # Where the recipe names its ingredients, one place for each.
 PARTS = {"crafting_transmute": ("input", "material"), "crafting_special_firework_rocket": ("shell", "fuel"),
          "crafting_special_firework_star": ("fuel", "dye"),
@@ -32,6 +33,8 @@ def add_recipe(book, game, source, kind, recipe):
         return cook(book, game, source, kind, recipe)
     if recipe.get("add_material_count_to_result"):  # copies of what is put in, which stays
         for name in game.any_of(recipe["input"]):
+            if name in maps(game):  # the copy shows the same place, so it is no way to another one
+                continue
             craft(book, game, source, name, 2, [name, recipe["material"]], True)
         return
     result = strip(recipe["result"]["id"])

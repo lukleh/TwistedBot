@@ -11,7 +11,21 @@ import gzip
 import json
 from pathlib import Path
 
-from knowledge import enchanting, facts, ground, guard, items, loot, nothing, places, placing, potions, rules, trades
+from knowledge import (
+    enchanting,
+    facts,
+    ground,
+    guard,
+    items,
+    loot,
+    nothing,
+    places,
+    placing,
+    potions,
+    rules,
+    trades,
+    world,
+)
 from knowledge.book import Book
 from knowledge.game import Game
 
@@ -20,7 +34,7 @@ OUTPUT = Path(__file__).resolve().parent.parent.parent / "twistedbot" / "data" /
 
 def make(work):
     game = Game(work)
-    guard.guard(game, rules.load(game))
+    guard.guard(game, rules.read_in(game))
     book = Book(game.version)
     items.add(book, game)
     loot.add(book, game)
@@ -28,10 +42,11 @@ def make(work):
     potions.add(book, game)
     enchanting.add(book, game)
     trades.add(book, game)
-    rules.add(book, game)
-    where = places.Places(game)
+    made = world.World(game)
+    where = places.Places(game, made)
+    rules.add(book, game, where)
     places.add(book, where)
-    ground.add(book, game, where)
+    ground.add(book, game, where, made)
     facts.special_ones(book)
     facts.add(book, game)
     nothing.add(book, game)
@@ -51,7 +66,7 @@ def main():
     args = parser.parse_args()
     if args.read:
         game = Game(args.work)
-        guard.accept(game, rules.load(game))
+        guard.accept(game, rules.read_in(game))
     write(args.work)
 
 

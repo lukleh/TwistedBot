@@ -2,22 +2,20 @@
 
 import collections
 
-from . import costs
+from . import costs, rules
 from .book import item, part, there, used
 from .game import END, NETHER, OVERWORLD, strip
 from .hands import Hands
-from .places import any_structure, finding_biome
-from .world import SKIPPED, World, layers, times
+from .places import any_structure, spawns_of
+from .world import SKIPPED, heights, times
 
 NOBODY = {"air", "cave_air", "void_air", "barrier", "jigsaw", "structure_block", "structure_void"}
-DARK = there("other:dark")
 
 
-def add(book, game, places):
-    world = World(game)
+def add(book, game, places, world):
     features = by_biome(game, places, world)
-    structures = {name: world.structure(name) for name in places.structures}
-    ground(book, game, places, world)
+    structures = places.contents
+    ground(book, game, places, world, features)
     if new := set(world.mentions) - world.used_classes - SKIPPED:
         raise SystemExit(f"nobody has looked at what these classes place: {sorted(new)}")
     asked = asked_states(book)
@@ -31,11 +29,9 @@ def add(book, game, places):
 def by_biome(game, places, world):
     """biome -> thing -> how many places in a chunk have it"""
     out, known = {}, {}
-    for biome, content in game.files("worldgen/biome"):
-        if biome not in places.biomes:
-            continue
+    for biome in places.biomes:
         out[biome] = collections.Counter()
-        for step in content["features"]:
+        for step in game.biomes[biome]["features"]:
             for name in [step] if isinstance(step, str) else step:
                 if name not in known:
                     known[name] = world.feature(name)
@@ -65,60 +61,94 @@ def names_of(thing, asked):
 
 # ---- the ground: counted in worlds
 
-def ore_tries(world, places):
-    """ore -> where -> (blocks in 16 layers of a chunk where there are most, the biomes with it)"""
-    out = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, set()]))
-    for biome, content in world.game.files("worldgen/biome"):
-        if biome not in places.biomes:
-            continue
+class Ore:
+    """One kind of ore in one dimension, by the files."""
+
+    def __init__(self):
+        self.best = 0  # blocks in the 16 layers of a chunk where there are most
+        self.biomes = set()
+        self.low, self.high, self.most = 320, -64, None
+
+
+def ores_of(world, places):
+    """ore -> where -> Ore"""
+    out = collections.defaultdict(lambda: collections.defaultdict(Ore))
+    for biome in places.biomes:
+        content = world.game.biomes[biome]
         for name in (n for step in content["features"] for n in ([step] if isinstance(step, str) else step)):
             placed = world.placed.get(strip(name), {})
             feature = placed.get("feature")
             feature = world.features.get(strip(feature)) if isinstance(feature, str) else feature
             if not feature or strip(feature["type"]) not in ("ore", "scattered_ore"):
                 continue
-            here = times(placed["placement"]) * feature["size"] * 0.6 * min(1, 16 / layers(placed["placement"]))
+            low, high, spread, most = heights(placed["placement"]) or (-64, 320, 128, None)
+            here = times(placed["placement"]) * feature["size"] * 0.6 * min(1, 16 / spread)
             for target in feature["targets"]:
-                block = world.game.any_of(target["state"], "block")[0].partition("[")[0]
-                found = out[block][places.biomes[biome][0]]
-                found[0] = max(found[0], here)
-                found[1].add(biome)
+                ore = out[world.game.any_of(target["state"], "block")[0].partition("[")[0]][places.biomes[biome][0]]
+                if here > ore.best:
+                    ore.best, ore.most = here, most
+                ore.biomes.add(biome)
+                ore.low, ore.high = min(ore.low, low), max(ore.high, high)
     return out
 
 
-def ground(book, game, places, world):
+def ground(book, game, places, world, features):
     """Rock, earth, ore and liquids. What was not counted anywhere is taken from the files."""
-    ores, made_of = ore_tries(world, places), world.ground()
-    pickaxe = there([item(n) for n in game.tag("pickaxes")])
+    ores, made_of = ores_of(world, places), world.ground()
+    hands, pickaxe = Hands(game), there([item(n) for n in game.tag("pickaxes")])
     for block in sorted({*ores, *(b for blocks in made_of.values() for b in blocks)} - NOBODY):
         for where in (OVERWORLD, NETHER, END):
-            if block not in made_of.get(where, ()) and where not in ores.get(block, ()):
+            ore = ores.get(block, {}).get(where)
+            if block not in made_of[where] and ore is None:
                 continue
-            place = there(f"place:{where}")
+            place, biomes = there(f"place:{where}"), biomes_with(block, where, places, made_of, ore, features)
+            once = 0 if biomes is None else places.finding_biome(biomes)
+            only = () if biomes is None else (("biome", 0, 0, sorted(biomes)),)
+
+            def danger(ticks, where=where, biomes=biomes):
+                return places.danger_of_looking(where, hands, ticks, biomes)
+
             if block in world.counted[where]["blocks"]:
-                _, in_view, best = world.counted[where]["blocks"][block]
+                _, in_view, best, layer, low, high, chunks = world.counted[where]["blocks"][block]
                 source = f"counted in worlds, {block}"
                 if in_view:
-                    book.way("find", f"block:{block}", place, ticks=min(costs.FAR, max(5, costs.IN_VIEW / in_view)),
-                             source=source)
-                book.way("mine", f"block:{block}", place, pickaxe, once=costs.DIG_DOWN,
-                         ticks=min(costs.FAR, max(30, costs.TUNNEL / best)), source=source)
-            elif where in ores.get(block, ()):
-                n, biomes = ores[block][where]
-                book.way("mine", f"block:{block}", place, pickaxe,
-                         once=costs.DIG_DOWN + finding_biome(places.land(biomes)[where]),
-                         ticks=min(costs.FAR, max(30, costs.TUNNEL / n)), when=in_biomes(places, biomes, where),
+                    near = chunks if only else 1  # where it is at all, there are so many more of it
+                    ticks = min(costs.FAR, max(5, costs.IN_VIEW * near / in_view))
+                    under = where != OVERWORLD or high <= costs.SURFACE
+                    book.way("find", f"block:{block}", place, once=once, ticks=ticks, source=source,
+                             danger=danger(ticks) if under else 0, when=[*only, ("height", low, high, [])])
+                ticks = min(costs.FAR, max(30, costs.TUNNEL / best))
+                book.way("mine", f"block:{block}", place, pickaxe, once=costs.DIG_DOWN + once, ticks=ticks,
+                         danger=danger(ticks), when=[*only, ("height", layer, layer + 16, [])], source=source)
+            elif ore:
+                ticks = min(costs.FAR, max(30, costs.TUNNEL / ore.best))
+                low, high = (ore.low, ore.high) if ore.most is None else (ore.most - 8, ore.most + 8)
+                book.way("mine", f"block:{block}", place, pickaxe, once=costs.DIG_DOWN + once, ticks=ticks,
+                         danger=danger(ticks), when=[*only, ("height", low, high, [])],
                          source=f"worldgen/feature, ore {block}")
             else:
-                book.way("find", f"block:{block}", place, once=costs.RARE_GROUND, ticks=costs.IN_STRUCTURE,
-                         source=f"worldgen/material_rule, {block}")
+                book.way("find", f"block:{block}", place, once=once or costs.RARE_GROUND, ticks=costs.IN_STRUCTURE,
+                         when=only, source=f"worldgen/material_rule, {block}")
+
+
+def biomes_with(block, where, places, made_of, ore, features):
+    """The biomes that have it in their ground, as ore or by another feature, or None when it is almost everywhere."""
+    found = made_of[where].get(block, set())
+    if found is None:
+        return None
+    found = {b for b in found if b in places.biomes} | (ore.biomes if ore else set())
+    found |= {b for b, things in features.items() if places.biomes[b][0] == where
+              and any(thing[:2] == ("block", block) for thing in things)}
+    return None if everywhere(places, found, where) else found
+
+
+def everywhere(places, biomes, where):
+    return places.land(biomes)[where] > costs.EVERYWHERE
 
 
 def in_biomes(places, biomes, where):
     """The condition that says where, when it is not everywhere."""
-    if places.land(biomes)[where] > 0.8:
-        return ()
-    return (("biome", 0, 0, sorted(biomes)),)
+    return () if everywhere(places, biomes, where) else (("biome", 0, 0, sorted(biomes)),)
 
 
 # ---- plants, trees and what else features put there
@@ -151,7 +181,7 @@ def best_biomes(places, rate):
         chosen.append(biome)
         land, total = land + share, total + share * rate[biome]
         mean = total / land
-        once = min(costs.FAR, finding_biome(min(1, land)) + 8 / mean)
+        once = min(costs.FAR, places.finding_biome(chosen) + 8 / mean)
         ticks = min(costs.FAR, costs.NEXT_PLANT / mean ** 0.5)
         if best is None or once + ticks < best[1] + best[2]:
             best = list(chosen), once, ticks
@@ -195,7 +225,7 @@ def in_structures(book, game, places, structures):
                      ticks=costs.IN_STRUCTURE, source=f"a vault in {names[0]}")
         elif kind == "reward":  # when all that the spawner calls is dead
             share, ominous = thing[2:]
-            omen = [there("effect:trial_omen")] if ominous else []
+            omen = [part("effect:trial_omen", costs.CHESTS)] if ominous else []
             book.way("kill", {f"loot:{what}": share}, part(nearby, costs.CHESTS), Hands(game).fighting("zombie"), *omen,
                      ticks=costs.TRIAL, danger=costs.TRIAL_DANGER * (2 if ominous else 1),
                      source=f"trial_spawner, {what}")
@@ -256,36 +286,57 @@ def kinds_of(game, mob, biomes):
 
 
 def living(book, game, places):
+    """What biomes and structures call. Each mob has a method that says whether it may come at a place, and "spawns" in
+    rules.json says what stands in it:
+
+        with    what has to be there
+        when    as in book.py
+        on      a tag of blocks: it comes only on these
+        in      a tag of biomes: it is so only there. "out": it is so everywhere else
+        share   of the places that fit, in how many it may come
+    """
     shares = collections.defaultdict(dict)  # mob -> biome -> its share of those of its kind
-    dark = set()
-    for biome, content in game.files("worldgen/biome"):
-        if biome not in places.biomes:
-            continue
-        spawns = content["attributes"]["minecraft:gameplay/natural_mob_spawns"]
-        for category, entries in spawns.get("argument", {}).get("spawns_by_category", {}).items():
+    for biome in places.biomes:
+        for entries in spawns_of(game, biome).values():
             total = sum(e["weight"] for e in entries)
             for e in entries:
                 mob = strip(e["type"])
                 shares[mob][biome] = shares[mob].get(biome, 0) + e["weight"] / total
-                if category == "monster":
-                    dark.add(mob)
     for mob in OF_KINDS:
         kinds = kinds_of(game, mob, list(shares[mob]))
         for biome, share in shares[mob].items():
             shares[f"{mob}{{variant={kinds[biome]}}}"][biome] = share
+    allowed, hands = collections.defaultdict(list), Hands(game)
+    for rule in rules.load(game, "spawns"):
+        allowed[rule["class"].partition(", ")[0]].append(rule)
     for mob, found in sorted(shares.items()):
+        method = game.allowed[mob.partition("{")[0]]
+        if method not in allowed:
+            raise SystemExit(f"{mob}: nobody has read {method}, which says where it comes")
         for where in sorted({places.biomes[b][0] for b in found}):
-            here = {b: n for b, n in found.items() if places.biomes[b][0] == where}
-            biomes, once, _ = best_biomes(places, here)
-            share = max(here[b] for b in biomes)
-            on_land = game.spawn_place.get(mob.partition("{")[0]) != "in_water"
-            need = [DARK] if mob in dark and where == OVERWORLD and on_land else []
-            book.way("find", f"mob:{mob}", there(f"place:{where}"), *need, once=once,
-                     ticks=min(costs.FAR, costs.NEXT_MOB / share ** 0.5), when=in_biomes(places, biomes, where),
-                     source=f"worldgen/biome, spawns of {mob}")
+            for rule in allowed[method]:
+                here = {b: n for b, n in found.items() if places.biomes[b][0] == where and fits(game, rule, b)}
+                if not here:
+                    continue
+                biomes, once, _ = best_biomes(places, here)
+                share = max(here[b] for b in biomes) * rule.get("share", 1)
+                ticks = min(costs.FAR, costs.NEXT_MOB / share ** 0.5)
+                # the End is dark and the light of the Nether is no matter for them, so these are about the overworld
+                need = [there(n) for n in rule.get("with", ()) if where == OVERWORLD]
+                when = [tuple(c) for c in rule.get("when", ()) if where == OVERWORLD]
+                if "on" in rule:
+                    when.append(("on", 0, 0, sorted(game.tag(rule["on"], "block"))))
+                book.way("find", f"mob:{mob}", there(f"place:{where}"), *need, once=once, ticks=ticks,
+                         danger=places.danger_of_looking(where, hands, ticks, biomes) if where != OVERWORLD else 0,
+                         when=[*in_biomes(places, biomes, where), *when], source=f"worldgen/biome, {method}")
     for name, content in places.structures.items():
         for entries in content.get("spawn_overrides", {}).values():
             for mob in sorted({strip(e["type"]) for e in entries["spawns"]}):
                 book.way("find", f"mob:{mob}", there(f"place:{name}"), ticks=costs.AT_SPAWNER,
                          source=f"worldgen/structure/{name}, spawns")
 
+
+def fits(game, rule, biome):
+    if "in" in rule:
+        return biome in game.tag(rule["in"], "worldgen/biome")
+    return "out" not in rule or biome not in game.tag(rule["out"], "worldgen/biome")

@@ -3,6 +3,7 @@ package know
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -86,7 +87,11 @@ func (c Condition) String() string {
 		}
 	}
 	if len(c.Names) > 0 {
-		out += " " + strings.Join(c.Names, " or ")
+		names := c.Names
+		if len(names) > mostNames+1 {
+			names = append(slices.Clone(names[:mostNames]), fmt.Sprintf("%d others", len(c.Names)-mostNames))
+		}
+		out += " " + strings.Join(names, " or ")
 	}
 	return out
 }

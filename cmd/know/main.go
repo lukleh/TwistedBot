@@ -20,9 +20,11 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/lukleh/TwistedBot/internal/know"
 )
@@ -137,24 +139,47 @@ func printPlan(out io.Writer, asJSON bool, now *know.Now, text string) error {
 func printAll(out io.Writer, asJSON bool, now *know.Now) error {
 	names := slices.Sorted(slices.Values(know.Things()))
 	can := know.Obtainable(now)
-	all := map[string]any{}
-	for _, name := range names {
+	plans := plansFor(now, names)
+	found := map[string]any{}
+	for i, name := range names {
 		t, _ := know.Named(name)
 		if !can(t) {
-			if all[name] = map[string]string{"why": why(t, can)}; !asJSON {
+			if found[name] = map[string]string{"why": why(t, can)}; !asJSON {
 				fmt.Fprintf(out, "%s: %s\n\n", name, why(t, can))
 			}
 			continue
 		}
-		plan := know.Quick(now, []know.Need{{Of: []know.Thing{t}, Count: 1}})
-		if all[name] = plan; !asJSON {
-			fmt.Fprintf(out, "%s: %.0f ticks\n%s\n", name, plan.Ticks, plan)
+		if found[name] = plans[i]; !asJSON {
+			fmt.Fprintf(out, "%s: %.0f ticks\n%s\n", name, plans[i].Ticks, plans[i])
 		}
 	}
 	if asJSON {
-		return printJSON(out, all)
+		return printJSON(out, found)
 	}
 	return nil
+}
+
+// plansFor each of these alone, nil where there is none. They are the same as those of "plan".
+func plansFor(now *know.Now, names []string) []*know.Plan {
+	plans := make([]*know.Plan, len(names))
+	can := know.Obtainable(now)
+	var all sync.WaitGroup
+	next := make(chan int)
+	for range runtime.GOMAXPROCS(0) {
+		all.Go(func() {
+			for i := range next {
+				if t, _ := know.Named(names[i]); can(t) {
+					plans[i], _ = know.Find(context.Background(), now, []know.Need{{Of: []know.Thing{t}, Count: 1}})
+				}
+			}
+		})
+	}
+	for i := range names {
+		next <- i
+	}
+	close(next)
+	all.Wait()
+	return plans
 }
 
 // named is the thing, or an error with some that have a name like it.

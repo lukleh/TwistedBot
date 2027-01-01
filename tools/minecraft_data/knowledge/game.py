@@ -34,6 +34,8 @@ class Game:
         registries = json.loads((self.reports / "registries.json").read_text())
         self.registries = {strip(k): [strip(n) for n in v["entries"]] for k, v in registries.items()}
         self.items, self.blocks = self.registries["item"], self.registries["block"]
+        # of Biomes.java: dimension, biome, top or under, share, blocks until it is seen, the lowest and highest place
+        self.walks = [line.split(" ")[1:] for line in (work / "biomes.txt").read_text().splitlines()]
         self.tables = collections.defaultdict(list)  # what Know.java prints: kind -> [[name, value...], ...]
         for line in (work / "know.txt").read_text().splitlines():
             kind, *values = line.split(" ")
@@ -55,7 +57,7 @@ class Game:
         self.attributes = collections.defaultdict(dict)  # mob -> attribute -> value
         for mob, name, value in self.tables["attribute"]:
             self.attributes[mob][name] = float(value)
-        self.spawn_place = dict(self.tables["spawns"])  # mob -> on_ground, in_water, in_lava...
+        self.allowed = dict(self.tables["allowed"])  # mob -> the method that says where it comes by itself
         self.item_of = dict(self.tables["item"])  # block -> what places it, air for nothing
 
     def files(self, kind):
@@ -67,6 +69,10 @@ class Game:
     @functools.cached_property
     def loot(self):
         return dict(self.files("loot_table"))
+
+    @functools.cached_property
+    def biomes(self):
+        return dict(self.files("worldgen/biome"))
 
     @functools.cached_property
     def structures(self):

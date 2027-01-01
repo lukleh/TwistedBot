@@ -2,16 +2,17 @@
 
 import collections
 
-from . import costs, drops
+from . import costs, drops, rules
 from .book import item, there, used
 from .game import strip
 from .hands import Hands
 
 FIRE = "other:fire"  # something to set a mob on fire
+PIGLINS_LIKE = there([item(f"golden_{piece}") for piece in ("helmet", "chestplate", "leggings", "boots")])
 # Tables of the folder gameplay that a class asks for: what the bot does, what has to be there, ticks at work, waiting.
 GAMEPLAY = {
     "fishing": ("fish", [there("item:fishing_rod"), there("block:water")], costs.FISH, 0, "FishingHook.retrieve"),
-    "piglin_bartering": ("barter", [used("item:gold_ingot"), there("mob:piglin")], costs.BARTER, 0,
+    "piglin_bartering": ("barter", [used("item:gold_ingot"), there("mob:piglin"), PIGLINS_LIKE], costs.BARTER, 0,
                          "PiglinAi.stopHoldingOffHandItem"),
     "cat_morning_gift": ("sleep", [there("mob:cat{tame}"), there("other:bed"), there("other:dark")], 200, 0,
                          "Cat$CatRelaxOnOwnerGoal.giveMorningGift"),
@@ -26,7 +27,7 @@ CONTAINERS = ("chests", "barrels", "dispensers", "pots", "spawners")
 
 
 def add(book, game):
-    hands = Hands(game)
+    hands, wears = Hands(game), worn(game)
     book.way("none", "other:hand", source="the body")
     inner = {part for table in game.loot.values() for part in parts_of(table)}
     for name, table in game.loot.items():
@@ -46,7 +47,7 @@ def add(book, game):
                 digging(book, game, hands, source, found, blocks, "" if age == first else f"{{age={age}}}")
         elif folder == "entities":
             if "/" not in rest:  # the others are parts of these
-                killing(book, hands, source, found, rest)
+                killing(book, hands, source, found, rest, wears)
         elif folder == "shearing":
             if "/" not in rest:
                 shearing(book, source, found, rest)
@@ -134,18 +135,71 @@ def state_exists(game, block, state):
     return all(part.partition("=")[0] in game.first_state[block] for part in state.split(","))
 
 
-def killing(book, hands, source, found, mob):
-    for needs, gives in by_needs(found):
+def worn(game):
+    """mob -> item -> how many it leaves, from "wears" in rules.json:
+
+        mobs     who wears it
+        holds    item -> in how many of them. It drops only now and then, and is worn out
+        armour   whether they wear armour like a zombie
+        always   item or block -> in how many of them. It drops each time
+    """
+    out = collections.defaultdict(collections.Counter)
+    for rule in rules.load(game, "wears"):
+        for mob in [m for text in rule["mobs"] for m in rules.names(game, text, {})]:
+            for key, share in (("holds", costs.WEARS), ("always", 1)):
+                for text, n in rule.get(key, {}).items():
+                    for name in rules.names(game, text, {}):
+                        if name.startswith("block:"):
+                            name = item(game.item_of[name[6:]])
+                        out[mob][name] += n * share
+            if rule.get("armour"):
+                for name, n in armour():
+                    out[mob][item(name)] += n * costs.WEARS
+    return out
+
+
+def armour():
+    """(piece, in how many), from Mob.populateDefaultEquipmentSlots. The kind is 0 to 2, and up to three more."""
+    kinds = collections.Counter()
+    for more, chance in drops.binomial(3, 0.1087).items():
+        for first in range(3):
+            kinds[("leather", "copper", "golden", "chainmail", "iron", "diamond")[first + more]] += chance / 3
+    for i, piece in enumerate(("helmet", "chestplate", "leggings", "boots")):
+        for kind, chance in kinds.items():  # after each piece it stops in one of four cases
+            yield f"{kind}_{piece}", costs.ARMOUR * 0.75 ** i * chance
+
+
+def killing(book, hands, source, found, mob, wears):
+    found = list(by_needs(found))
+    for name in sorted(n for n in wears if n[4:].partition("{")[0] == mob):
+        if name == f"mob:{mob}" and any(not needs for needs, _ in found):
+            continue  # both come together
+        book.way("kill", dict(wears[name]), used(name), hands.fighting(mob), danger=hands.danger(mob),
+                 source=f"{source}, and what it wears")
+    for needs, gives in found:
+        if not needs:
+            gives = with_worn(gives, wears[f"mob:{mob}"])
         kinds = dict(needs)
         name = f"mob:{mob}{{{kinds.pop('is')}}}" if "is" in kinds else f"mob:{mob}"
         if killer := kinds.pop("killer", None):
             book.way("lure", gives, used(name), there(killers(hands.game, killer)), *extra(kinds.items()),
                      ticks=costs.LURE, danger=hands.danger(mob), source=source)
             continue
+        if ball := kinds.pop("sent back", None):
+            book.way("kill", gives, used(name), used(f"other:{ball}_sent_back"), source=source)
+            continue
         if points := experience(hands.game, mob):
             gives = gives | {"other:experience": points}
         book.way("kill", gives, used(name), hands.fighting(mob), *extra(kinds.items()), danger=hands.danger(mob),
                  source=source)
+
+
+def with_worn(gives, more):
+    out = dict(gives)
+    for name, n in more.items():
+        mean, chance = out.get(name, (0, 0))
+        out[name] = mean + n, 1 - (1 - chance) * (1 - min(1, n))
+    return out
 
 
 # Points for who kills it, from the constructors of the classes. Those of Monster give 5 and animals 1 to 3.
@@ -190,6 +244,7 @@ def gameplay(book, source, found, name):
         mine = needs
         if "is" in kinds:  # a chicken of one kind
             mine = [there(f"mob:{name.partition('_')[0]}{{{kinds.pop('is')}}}")]
-        book.way(action, gives, *mine, *extra(kinds.items()), ticks=ticks, wait=wait, source=f"{source}, {method}")
+        book.way(action, gives, *mine, *extra(kinds.items()), ticks=ticks, wait=wait, source=f"{source}, {method}",
+                 danger=costs.BARTER_DANGER if action == "barter" else 0)
 
 

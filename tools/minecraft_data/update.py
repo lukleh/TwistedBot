@@ -49,17 +49,18 @@ def run_generators(server_jar, java_version, out_dir):
         "set -e; java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports; "
         "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Extract.java "
         "blocks.txt components.txt entities.txt; "
-        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Know.java know.txt"
+        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Know.java know.txt; "
+        "java -cp \"$(find versions libraries -name '*.jar' | tr '\\n' ':')\" Biomes.java biomes.txt"
     )
     image = f"eclipse-temurin:{java_version}-jdk"
     container = docker("create", "-w", "/w", image, "sh", "-c", script)
     try:
         docker("cp", "-q", str(server_jar), f"{container}:/w/server.jar")
-        for name in ("Extract.java", "Know.java"):
+        for name in ("Extract.java", "Know.java", "Biomes.java"):
             docker("cp", "-q", str(HERE / name), f"{container}:/w/{name}")
         docker("start", "-a", container)
         docker("cp", "-q", f"{container}:/w/generated/reports", str(out_dir / "reports"))
-        for name in ("blocks.txt", "components.txt", "entities.txt", "know.txt"):
+        for name in ("blocks.txt", "components.txt", "entities.txt", "know.txt", "biomes.txt"):
             docker("cp", "-q", f"{container}:/w/{name}", str(out_dir / name))
         docker("cp", "-q", f"{container}:/w/versions", str(out_dir / "versions"))
     finally:

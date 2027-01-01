@@ -35,6 +35,10 @@ const leftOut = `
 These are no things of their own, only looks or content, so the table above does not count them: patterns of banners,
 trims of armour, what is on a map that somebody draws, which sound a goat horn has, stars and flight of fireworks,
 pictures of paintings, colours of leather, and the kinds of cats, cows, pigs, wolves and villagers that give nothing else.
+
+These are ways to the same thing in another state, and the plans do not know them: two worn tools that are put together in
+the window or in a grindstone, a map that is made wider with paper, a compass that is bound to a lodestone, and how many
+layers of snow lie on each other.
 `
 
 type count struct{ can, none, missing int }

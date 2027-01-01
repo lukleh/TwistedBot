@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/lukleh/TwistedBot/internal/know"
 )
 
 func output(t *testing.T, args ...string) string {
@@ -77,5 +79,25 @@ func TestTableIsNew(t *testing.T) {
 	written, err := os.ReadFile("../../KNOWLEDGE.md")
 	if err != nil || string(written) != table() {
 		t.Errorf("KNOWLEDGE.md is old, make it with: go run ./cmd/know -write (%v)", err)
+	}
+}
+
+// The table of all plans shows the same as somebody gets who asks for one of them. The quick plan for flint and steel is dearer.
+func TestAllArePlansAsAsked(t *testing.T) {
+	names := []string{"item:flint_and_steel", "item:bedrock", "item:stick"}
+	plans := plansFor(&know.Now{}, names)
+	if plans[1] != nil {
+		t.Errorf("there is no bedrock: %v", plans[1])
+	}
+	for _, i := range []int{0, 2} {
+		thing, _ := know.Named(names[i])
+		wish := []know.Need{{Of: []know.Thing{thing}, Count: 1}}
+		asked, _ := know.Find(t.Context(), &know.Now{}, wish)
+		if plans[i].Ticks != asked.Ticks {
+			t.Errorf("%s: %v ticks here and %v when it is asked", names[i], plans[i].Ticks, asked.Ticks)
+		}
+		if quick := know.Quick(nil, wish); i == 0 && quick.Ticks <= asked.Ticks {
+			t.Errorf("this test needs another thing: the quick plan for %s is as good", names[i])
+		}
 	}
 }

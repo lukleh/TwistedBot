@@ -59,7 +59,10 @@ SKIPPED = {
 MIXED = {  # one class for two structures, but they differ in this
     "ocean_ruin_warm": ("cold", "gravel"), "ocean_ruin_cold": ("warm", "suspicious_sand"),
 }
-
+# Rules of the ground that put blocks down, and where their names are. The bands of the badlands are made by code.
+GROUND = {"block": ["result_state"], "ore_vein": ["filler_block", "ore_block", "raw_ore_block"], "bandlands": []}
+COLOURS = ("white", "orange", "yellow", "brown", "red", "light_gray")
+BANDS = ["terracotta", *(f"{colour}_terracotta" for colour in COLOURS)]
 
 TRIES_THAT_GROW = 0.1  # a guess: most tries of a patch are on a slope, on another plant or in the air
 
@@ -112,22 +115,24 @@ def times(placement):
     return out
 
 
-def layers(placement):
-    """The height over which it is spread, in blocks."""
+def heights(placement):
+    """(from, to, over how many blocks it is spread, where the most are) for what is under the ground, or None."""
     for p in placement:
         if strip(p["type"]) == "height_range":
             height = p["height"]
             if "min_inclusive" not in height:
-                return 128
+                return None
             low, high = level(height["min_inclusive"]), level(height["max_inclusive"])
-            return max(16, (high - low) * (0.5 if strip(height["type"]) == "trapezoid" else 1))
-    return 16
+            middle = strip(height["type"]) == "trapezoid"
+            return low, high, max(16, (high - low) * (0.5 if middle else 1)), (low + high) / 2 if middle else None
+    return None
 
 
 def level(anchor):
     if "above_bottom" in anchor:
         return anchor["above_bottom"] - 64
     return anchor["absolute"] if "absolute" in anchor else 320 - anchor["below_top"]
+
 
 # What a trial spawner gives when its file does not say it, from TrialSpawnerConfig$Builder.
 REWARDS = [{"data": "spawners/trial_chamber/consumables"}, {"data": "spawners/trial_chamber/key"}]
@@ -369,22 +374,39 @@ class World:
         return json.loads((self.game.here / "counted.json").read_text())
 
     def ground(self):
-        """dimension -> the blocks that it is made of"""
-        out = collections.defaultdict(set)
-        for kind in ("material_rule", "noise_settings"):
-            for name, content in self.game.files(f"worldgen/{kind}"):
-                where = "the_nether" if "nether" in name else "the_end" if name == "end" else "overworld"
-                if name.partition("/")[0] in ("caves", "floating_islands", "amplified", "large_biomes"):
-                    continue  # worlds of another kind
-                found = self.states(content.get("material_rule", {}) if kind == "noise_settings" else content)
-                out[where] |= {thing[1] for thing in found if thing[0] == "block"}
-                for key in ("default_block", "default_fluid"):
-                    if key in content:
-                        out[where].add(state(content[key])[0])
-        out["overworld"] |= {t[6:] for t in self.mentions["OreVeinRule$VeinType"] if t.startswith("block:")}
+        """dimension -> block -> the biomes of whose ground it is, or None when that does not matter"""
+        rules, out = dict(self.game.files("worldgen/material_rule")), {}
+        for where, name in (("overworld", "overworld"), ("the_nether", "nether"), ("the_end", "end")):
+            settings = dict(self.game.files("worldgen/noise_settings"))[name]
+            found = out[where] = {state(settings["default_fluid"])[0]: None}
+            self.by_rule(found, settings["material_rule"], rules, None)
+        for thing in self.mentions["OreVeinRule$VeinType"]:
+            out["overworld"].setdefault(thing.removeprefix("block:"), None)
         self.used_classes |= {"OreVeinRule$VeinType"}
-        out["overworld"] |= {"water", "lava"}
-        return {where: blocks - {"air"} for where, blocks in out.items()}
+        out["overworld"] |= dict.fromkeys(("water", "lava"))
+        return {where: {b: biomes for b, biomes in blocks.items() if b != "air"} for where, blocks in out.items()}
+
+    def by_rule(self, found, rule, rules, biomes):
+        """Follow one rule of the ground. What it puts down inside a question for a biome is only in that biome."""
+        if isinstance(rule, str):
+            return self.by_rule(found, rules[strip(rule)], rules, biomes)
+        kind = strip(rule["type"])
+        if kind == "sequence":
+            for one in rule["sequence"]:
+                self.by_rule(found, one, rules, biomes)
+        elif kind == "condition":
+            asked = rule["if_true"]
+            if isinstance(asked, dict) and strip(asked["type"]) == "biome":
+                here = set(self.game.any_of(asked["biome_is"], "worldgen/biome"))
+                biomes = here if biomes is None else biomes & here
+            self.by_rule(found, rule["then_run"], rules, biomes)
+        elif kind in GROUND:
+            blocks = [state(rule[key])[0] for key in GROUND[kind]] or BANDS
+            for block in blocks:
+                everywhere = biomes is None or found.get(block, biomes) is None
+                found[block] = None if everywhere else biomes | found.get(block, set())
+        else:
+            raise SystemExit(f"nobody knows rules of the ground of the type {kind}")
 
 
 def item_name(data):

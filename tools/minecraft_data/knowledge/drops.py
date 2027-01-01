@@ -11,6 +11,7 @@ A need is one of these, see `needs_of`:
     ("killer", "frog{...}")  another mob has to kill it
     ("victim", "zombie")     whom a charged creeper kills
     ("fire", "")             the mob burns
+    ("sent back", "fireball")  what it shoots kills it
     ("lightning", "")
     ("biome", names)
     ("not", need)            the need may not be there. Nobody has to do that, so it is left out in the end
@@ -200,7 +201,9 @@ def need_of(game, kind, c):
             return ("killer", mob_with(predicate["source_entity"]))
         if any(t["id"] == "#minecraft:is_lightning" for t in predicate["tags"]):
             return ("lightning", "")
-        return None  # a ghast by its own ball, as every player does it
+        if "direct_entity" in predicate:
+            return ("sent back", strip(predicate["direct_entity"]["minecraft:entity_type"]))
+        raise SystemExit(f"nobody knows what kills like this: {predicate}")
     if kind == "entity_properties":
         if c["entity"] == "attacker":
             return ("killer", strip(predicate["minecraft:entity_type"].lstrip("#")))

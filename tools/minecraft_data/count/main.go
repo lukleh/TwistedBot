@@ -4,7 +4,8 @@
 //
 // Each directory is a world with its own seed: the one with level.dat in it. Worlds that are flat, or in which somebody
 // plays, do not belong here. For each dimension there is for each block: how many are in a chunk, how many of them touch
-// air, and how many are in the best 16 layers. These are numbers of the game, and say nothing about a single world.
+// air, how many are in the best 16 layers, where these begin, from where to where nine of ten are, and in which part of
+// the chunks there is one that touches air. These are numbers of the game, and say nothing about a single world.
 package main
 
 import (
@@ -35,13 +36,14 @@ var lowest = map[string]int{"overworld": -64, "the_nether": 0, "the_end": 0}
 
 type total struct {
 	all, open int
+	chunks    int // with an open one
 	layers    [height / 16]int
 }
 
 type dimension struct {
 	Chunks int                   `json:"chunks"`
 	Worlds int                   `json:"worlds"`
-	Blocks map[string][3]float64 `json:"blocks"` // in a chunk, touching air, in the best 16 layers
+	Blocks map[string][7]float64 `json:"blocks"` // in the order of the comment above
 }
 
 func main() {
@@ -57,7 +59,7 @@ func run(out io.Writer, worlds []string) error {
 	}
 	result := map[string]dimension{}
 	for name, low := range lowest {
-		found, d := map[string]*total{}, dimension{Blocks: map[string][3]float64{}}
+		found, d := map[string]*total{}, dimension{Blocks: map[string][7]float64{}}
 		for _, world := range worlds {
 			chunks, err := chunksIn(filepath.Join(world, "dimensions/minecraft", name, "region"))
 			if err != nil {
@@ -85,11 +87,26 @@ func run(out io.Writer, worlds []string) error {
 		}
 		for block, t := range found {
 			share := func(n int) float64 { return round(float64(n) / float64(d.Chunks)) }
-			d.Blocks[block] = [3]float64{share(t.all), share(t.open), share(slices.Max(t.layers[:]))}
+			best := slices.Index(t.layers[:], slices.Max(t.layers[:]))
+			bottom, top := t.most()
+			d.Blocks[block] = [7]float64{share(t.all), share(t.open), share(t.layers[best]), float64(low + 16*best),
+				float64(low + 16*bottom), float64(low + 16*top), share(t.chunks)}
 		}
 		result[name] = d
 	}
 	return write(out, result)
+}
+
+// most says between which layers nine of ten are, without one of twenty at each end.
+func (t *total) most() (bottom, top int) {
+	top = len(t.layers)
+	for below := t.layers[0]; below*20 < t.all; below += t.layers[bottom] {
+		bottom++
+	}
+	for above := t.layers[top-1]; above*20 < t.all; above += t.layers[top-1] {
+		top--
+	}
+	return bottom, top
 }
 
 // write it with one block in each line, so that a change can be read.
@@ -226,6 +243,7 @@ func add(found map[string]*total, data map[string]any, low int) error {
 			grid[bottom+i>>8+1][i>>4&15+1][i&15+1] = palette[which]
 		}
 	}
+	seen := map[string]bool{}
 	for y := 1; y <= height; y++ {
 		for x := 1; x <= 16; x++ {
 			for z := 1; z <= 16; z++ {
@@ -243,6 +261,10 @@ func add(found map[string]*total, data map[string]any, low int) error {
 				if grid[y+1][x][z] == air || grid[y-1][x][z] == air || grid[y][x+1][z] == air || grid[y][x-1][z] == air ||
 					grid[y][x][z+1] == air || grid[y][x][z-1] == air {
 					t.open++
+					if name := names[id]; !seen[name] {
+						seen[name] = true
+						t.chunks++
+					}
 				}
 			}
 		}

@@ -111,7 +111,7 @@ func TestTrades(t *testing.T) {
 		{"item:emerald", "mob:villager{farmer}", "item:carrot"},
 		{"item:emerald", "mob:villager{fletcher}", "item:stick"},
 		{"item:enchanted_book{mending}", "mob:villager{librarian}", "item:book"},
-		{"item:ender_pearl", "mob:villager{cleric}", "item:emerald"},
+		{"item:ender_pearl", "mob:villager{cleric,level=4}", "item:emerald"},
 		{"item:nautilus_shell", "mob:wandering_trader", "item:emerald"},
 	} {
 		if !slices.ContainsFunc(waysBy(t, c.name, "trade"), func(w *Way) bool {

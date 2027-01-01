@@ -68,6 +68,9 @@ func stepOf(s *know.Step) (step plan.Step, ok bool) {
 	return a.step(s.Way, nameOf(wanted), int(math.Ceil(s.Count))), true
 }
 
+// Prepare reads what is known about the game. It takes a while, and nobody should wait for it in the middle of a fight.
+func Prepare() { smelted() }
+
 // smelted things and what each is made of, by the recipes of the furnace.
 var smelted = sync.OnceValue(func() map[string][]string {
 	all := map[string][]string{}

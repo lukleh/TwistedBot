@@ -61,7 +61,11 @@ type Way struct {
 
 // Condition is told, but the search does not use it. When the bot has to do something for it, it is a Need.
 type Condition struct {
-	Kind      string // height, light, level, weather, time, moon, biome, chance...
+	// height: of the feet; where most of it is. light: of the place where a mob comes. biome: in one of these. on: these
+	// blocks are under a mob that comes. moon: it has one of these phases. one chunk of: so many. mobs: these monsters
+	// wait there. villager of: only those of this land trade it. one of: it is one of these, nobody knows which.
+	// under water, under the sky: as it says.
+	Kind      string
 	Low, High float64
 	Names     []string
 }

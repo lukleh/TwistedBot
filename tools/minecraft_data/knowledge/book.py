@@ -13,8 +13,8 @@ KINDS = ("item", "block", "mob", "effect", "enchantment", "place", "loot", "othe
 ACTIONS = (
     "none", "find", "mine", "dig", "place", "craft", "cut stone", "smelt", "cook on fire", "brew", "smith", "anvil",
     "grind", "enchant", "kill", "shear", "use on block", "use on mob", "use item", "throw", "open", "brush", "fish",
-    "barter", "trade", "plant", "breed", "tame", "build mob", "enter portal", "follow eyes", "eat", "drink", "sleep",
-    "lure", "wait",
+    "barter", "trade", "hit back", "plant", "breed", "tame", "build mob", "enter portal", "follow eyes", "eat", "drink",
+    "sleep", "lure", "wait",
 )
 
 
@@ -78,6 +78,11 @@ class Book:
         for name in [g[0] for g in gifts] + [n for need in needs for n in need.of]:
             if name.partition(":")[0] not in KINDS:
                 raise SystemExit(f"{source}: {name} has no kind")
+        if itself and len(gifts) > 1:  # the others need it too, and not themselves
+            self.way(action, {name: (mean, chance) for name, mean, chance in gifts[1:]}, *needs,
+                     there(gifts[0][0], itself), source=source, once=once, ticks=ticks, wait=wait, grows=grows,
+                     danger=danger, when=when)
+            del gifts[1:]
         self.ways.append({"action": action, "gives": gifts, "needs": needs, "once": once, "ticks": ticks, "wait": wait,
                           "grows": grows, "danger": danger, "itself": itself, "when": tuple(when), "source": source})
 
