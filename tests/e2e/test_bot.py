@@ -1945,6 +1945,35 @@ def test_makes_armor_of_its_iron_before_it_goes_for_more(arena, commander, morni
 
 
 @pytest.mark.alone
+def test_leaves_its_way_to_the_ore_when_it_is_hurt(arena, commander, morning):
+    """Hungry and with nothing to eat it does not get well again. It went on and dug for minutes with 9 health."""
+    y = 16
+    arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~-2 {y} -2 ~2 {y + 2} 2 air",
+          f"fill ~3 {y} 0 ~18 {y + 1} 0 air", f"fill ~19 {y} 0 ~19 {y + 1} 1 iron_ore", "time set midnight")
+    bot = join(arena, y=y)
+    try:
+        arena("difficulty easy", f"effect give {BOT} instant_health 1 5", f"effect give {BOT} hunger 60 100 true")
+        wait_until(lambda: food_of(arena) < 17, 30, "it is hungry")
+        arena(f"effect clear {BOT}", *(f"give {BOT} {item}" for item in (
+            "oak_planks 32", "oak_log 32", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe", "torch 16",
+            "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        bot.wait_for("next: get more raw_iron 8", 30)
+        time.sleep(1)  # it is in the middle of its way
+        arena(f"damage {BOT} 11 generic")
+        bot.wait_for("left: get more raw_iron 8", 10)
+        time.sleep(5)
+        assert bot.count("next: get more raw_iron") == 1, "only food counts now"
+        assert held(arena, "raw_iron") == 0
+    finally:
+        print(bot.log)
+        arena("difficulty peaceful", f"effect clear {BOT}", f"effect give {BOT} saturation 1 20",
+              f"effect give {BOT} instant_health 1 5")  # the next test begins with that
+        bot.stop()
+        arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 air strict")
+
+
+@pytest.mark.alone
 def test_lays_a_floor_over_a_hole_in_its_tunnel(arena, commander, morning, tmp_path):
     """Like the one before, but on each side there is a deep gap of two blocks before the iron. A player lays a block
     and goes on."""
