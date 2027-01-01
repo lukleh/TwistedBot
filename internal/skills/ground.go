@@ -840,6 +840,12 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 		if soil.has(state, isWanted) {
 			falls += g.atOnce
 		}
+		if why := shutsOutWhatFlows(j, cell); why != "" {
+			routine.Fail(routine.Blocked, "%s", why)
+		}
+	}
+	if _, no := soil.toDig(step); !no.isAllowed() { // what was hidden under it is no floor. A trip there would look for a way out
+		routine.Fail(routine.Blocked, "I do not go on to %v, because of %s at %v: %v", step.to, soil.At(no.at).Name, no.at, no)
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)
 	return falls

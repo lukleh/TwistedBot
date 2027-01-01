@@ -289,7 +289,10 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
 
 Known limits of the level tunnels: only in the overworld; no emeralds, which are only in mountains; the numbers leave out the
-few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some.
+few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some. It
+digs no stairs up to above y 20, because over that can be the ground of the sea, so coal it looks for lower than where most of it
+is. Lava and water that a dug step opens it shuts out with a block, but not when it digs itself out of a pit. A tunnel goes on to
+its end also when the bot begins to starve.
 
 Cases from runs:
 

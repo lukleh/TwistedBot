@@ -39,8 +39,8 @@ const (
 	leastTorches   = 8
 	deepRock       = 4  // below it is mostly deepslate
 	torchEvery     = 20 // steps; its light goes 13 blocks far
-	seaLevel       = 63 // of the overworld
 	mostToCover    = 8  // blocks, from the open ground down to rock on all sides
+	underTheSea    = 20 // the bot digs up no higher: it does not see what is over it, and water or sand would come down
 )
 
 // level is a tunnel that the bot has dug.
@@ -170,12 +170,13 @@ func looksBelow(b *bot.Bot) map[string]lookingBelow {
 	return out
 }
 
-// highestLevel for a tunnel: there is rock on all sides, as far as the bot knows.
+// highestLevel to which the bot digs up for a tunnel: there is rock on all sides, as far as it knows. In the worlds of our
+// test servers the ground under the sea and its lakes is at 22 or lower in 3 of 1000 places, at 30 in 10, and at 40 in 150.
 func highestLevel(b *bot.Bot) int {
 	if open, ok := placesOf(b).open[b.Dimension.Name]; ok {
-		return open.Y - mostToCover
+		return min(open.Y-mostToCover, underTheSea)
 	}
-	return max(feetOf(b).Y, seaLevel-mostToCover)
+	return underTheSea
 }
 
 // usesLeft of all tools that get the ore. Has is whether there is one.

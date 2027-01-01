@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -241,6 +242,108 @@ func TestLevelTunnelBeforeLava(t *testing.T) {
 		if -12 <= b.cell.X && b.cell.X <= -10 && abs(b.cell.Z) <= 4 {
 			t.Error("it digs on beside the lava that it sees", b)
 		}
+	}
+}
+
+// leaks fails when lava or water has an open cell beside or below it for as long as lava needs to get there.
+func (q *quarry) leaks(name string, fluid ...geom.Cell) (shut *int) {
+	const lavaTicks = 30
+	open, shut := map[geom.Cell]int{}, new(int)
+	q.EachTick(func() {
+		for _, cell := range fluid {
+			for _, side := range touching {
+				beside := cell.Add(side)
+				if side.Y > 0 || q.Grid.At(beside) == blocks.Unseen || !isNothing(q.Grid.At(beside)) || q.Grid.At(beside).FluidAmount > 0 {
+					if open[beside] > 0 {
+						*shut++
+					}
+					delete(open, beside)
+				} else if open[beside]++; open[beside] == lavaTicks {
+					q.t.Errorf("%s: it flows to %v, the bot is at %v", name, beside, q.Body.Position)
+				}
+			}
+		}
+	})
+	return shut
+}
+
+// One block of lava that no wall has shown killed it each time: it went on past it, and the lava went after it through the
+// tunnel. Before it steps there it puts a block back.
+func TestShutsOutTheLavaBesideItsTunnel(t *testing.T) {
+	t.Parallel()
+	for name, at := range map[string]geom.Cell{"at the feet": {X: 12, Z: 1}, "on the other side": {X: 12, Z: -1}, "ahead": {X: 12},
+		"at the head": {X: 12, Y: 1, Z: 1}, "over it": {X: 12, Y: 2}} {
+		var lava []geom.Cell
+		for _, side := range stairDirections { // whichever way it goes
+			lava = append(lava, cellAt(side.X*at.X-side.Z*at.Z, minesAt+at.Y, side.Z*at.X+side.X*at.Z))
+		}
+		q := inRock(t, func(world *grid.Grid) {
+			for _, cell := range lava {
+				testworld.Put(world, cell, "lava")
+			}
+		}, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe", "cobblestone")
+		shut := q.leaks(name, lava...)
+		q.looksFor("raw_iron", 3, 20000)
+		if all := q.levels(); *shut == 0 || len(all) < 2 || !all[0].isEnded {
+			t.Error(name, *shut, all)
+		}
+		q.comesUp(cellAt(0, minesAt, 0))
+	}
+}
+
+// There was lava where it wanted to stand. It took itself for caught, dug straight up and opened other lava over its head.
+func TestTurnsAwayWhereTheFloorIsLava(t *testing.T) {
+	t.Parallel()
+	q := inRock(t, func(world *grid.Grid) {
+		for _, side := range stairDirections {
+			testworld.Put(world, cellAt(12*side.X, minesAt-1, 12*side.Z), "lava")
+		}
+	}, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe")
+	q.looksFor("raw_iron", 3, 20000)
+	for _, b := range q.broken {
+		if b.cell.Y > minesAt+1 {
+			t.Fatal("it digs up", b, q.levels())
+		}
+	}
+	if all := q.levels(); len(all) < 2 || !all[0].isEnded {
+		t.Error(all)
+	}
+	q.comesUp(cellAt(0, minesAt, 0))
+}
+
+// It dug stairs up into a lake, and was under the water then.
+func TestShutsOutTheWaterOverItsStairs(t *testing.T) {
+	t.Parallel()
+	const bottom = 4
+	var lake []geom.Cell
+	for x := -30; x <= 30; x++ {
+		for z := -30; z <= 30; z++ {
+			lake = append(lake, cellAt(x, bottom, z))
+		}
+	}
+	q := inRockAt(t, -8, func(world *grid.Grid) { fill(world, -30, bottom, -30, 30, bottom+2, 30, "water") },
+		"stone_pickaxe", "stone_pickaxe", "stone_pickaxe", "cobblestone")
+	q.hideFrom(cellAt(-40, -14, -40), cellAt(39, 40, 39))
+	shut := q.leaks("the lake", lake...)
+	q.looksFor("raw_iron", 3, 20000)
+	if *shut == 0 {
+		t.Error("it has not come to the lake", q.levels())
+	}
+	q.comesUp(cellAt(0, -8, 0))
+}
+
+// What is over it can be the sea, also where its last place under the open sky was a mountain.
+func TestDigsUpNoHigherThanTheGroundOfTheSea(t *testing.T) {
+	q := inRock(t, asItIs, "stone_pickaxe")
+	for top, want := range map[int]int{100: underTheSea, 64: underTheSea, 20: 20 - mostToCover} {
+		placesOf(q.Bot).open = map[string]geom.Cell{overworld: cellAt(0, top, 0)}
+		if got := highestLevel(q.Bot); got != want {
+			t.Error(top, got)
+		}
+	}
+	placesOf(q.Bot).open = nil
+	if got := highestLevel(q.Bot); got != underTheSea {
+		t.Error("it has never been under the open sky", got)
 	}
 }
 

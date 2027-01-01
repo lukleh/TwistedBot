@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -285,6 +286,30 @@ func shutsLavaOut(j *bot.Job) bool {
 		hazardsLog.Msg("I have shut the lava out at %v with %s", cell, item)
 	}
 	return true
+}
+
+// shutsOutWhatFlows from a place that the bot could not see before it has dug the block: lava in a tunnel goes the same way as
+// the bot, and quicker. A block goes back where the other one was. It says what it has found, nothing when all is dry.
+func shutsOutWhatFlows(j *bot.Job, dug geom.Cell) string {
+	b := j.Bot
+	name, at := "", dug
+	for _, side := range [...]geom.Cell{{}, {Y: 1}, {X: 1}, {X: -1}, {Z: 1}, {Z: -1}} { // from below nothing comes
+		if state := b.Grid.At(dug.Add(side)); state.FluidAmount > 0 {
+			name, at = state.Name, dug.Add(side)
+			break
+		}
+	}
+	if name == "" {
+		return ""
+	}
+	item := itemFor(b, lavaStuff)
+	if item == "" {
+		return fmt.Sprintf("%s flows in at %v and I have nothing to shut it out", name, at)
+	}
+	if failed := routine.Try(func() { place(j, item, dug) }); failed != nil {
+		return fmt.Sprintf("%s flows in at %v and I do not shut it out: %s", name, at, failed.Detail)
+	}
+	return fmt.Sprintf("there was %s at %v, I have shut it out with %s", name, at, item)
 }
 
 func hasNear(view *grid.View, cell geom.Cell, is func(*blocks.State) bool) bool {
