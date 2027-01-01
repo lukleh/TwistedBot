@@ -124,6 +124,7 @@ type combat struct {
 	isUnderWay bool         // whether the last step was one of the way, and not one aside
 	hands      stance       // for this tick
 	raisedAt   int          // tick, 0 when the shield is down
+	heldBack   int          // ticks since the last blow in which it could have hit, and held its shield
 
 	// for the debug log
 	what      string
@@ -245,12 +246,13 @@ func (c *combat) fight(target foe, foes []foe) bool {
 		c.dropWay("it is near enough to hit")
 		keys := c.footwork(foes, target.ID, 0, false)
 		if c.hands.waits {
+			c.heldBack++
 			c.noted.step = "first block what comes, and hit then"
 			b.LookTowards(chestOf(b, target.Entity, target.kind))
 			c.tick(keys)
 			return true
 		}
-		c.hands = stance{}                                 // down, for the blow
+		c.hands, c.heldBack = stance{}, 0                  // down, for the blow
 		if target.kind.explodes && c.isOpenWayTo(target) { // out of a sprint a blow throws it back twice as far
 			way := target.Position().Sub(b.Body.Position)
 			keys = physics.Keys{Direction: geom.Vec2{X: way.X, Z: way.Z}.Normalized(), Sprint: true}
@@ -392,7 +394,9 @@ func (c *combat) flee(foes []foe) {
 		target = foes[0].ID
 	}
 	keys := c.footwork(foes, target, 0, true)
-	if !c.hands.waits && c.hitsBack(foes[0], keys) {
+	if target >= 0 && c.hands.waits {
+		c.heldBack++
+	} else if c.hitsBack(foes[0], keys) {
 		return
 	}
 	if c.run != nil && !c.run.isAtEnd() {
@@ -462,7 +466,7 @@ func (c *combat) hitsBack(f foe, keys physics.Keys) bool {
 	b.LookAt(chestOf(b, f.Entity, f.kind))
 	c.noted.step, c.noted.target = "hit back, it does not get away from it", f.ID
 	if isReady {
-		c.hands = stance{}
+		c.hands, c.heldBack = stance{}, 0
 	}
 	c.tick(keys) // the server has to know where the bot looks
 	if isReady {
@@ -571,7 +575,7 @@ func (c *combat) openDoor() {
 func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.Keys {
 	b := c.j.Bot
 	o := outlook{view: &b.Grid.View, food: b.Status.Food, isHot: isHot(b), arrows: c.d.arrows, target: -1, readyIn: readyIn,
-		flees: flees, hasShield: canBlock(b), raised: c.shieldTicks()}
+		flees: flees, hasShield: canBlock(b), raised: c.shieldTicks(), heldBack: c.heldBack}
 	if commander := b.Commander.Entity(); commander != nil && !flees {
 		at := commander.Position()
 		o.commander = &at

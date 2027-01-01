@@ -44,7 +44,10 @@ const (
 	behindShield = 0.2  // of the speed, as the game slows down a player who holds one up
 	besideShield = 0.05 // of the cosine: it blocks up to 90 degrees to each side, and the bot does not count on the last of them
 	shieldIsUp   = 0.02 // for each tick: it is down when it is of no use
-	blowWaits    = 0.1  // for each tick in which the bot could hit, and only holds its shield
+
+	// For each tick in which the bot could hit, and only holds its shield. So much more with each tick that it has held back
+	// already, because a mob that is not hit never goes away.
+	blowWaits, blowWaitsMore = 0.1, 0.01
 
 	// For each block and tick that the bot is too far away to hit. Who has a shield takes the time to raise it on the way.
 	farFromTarget, farBehindShield = 0.3, 0.1
@@ -115,6 +118,7 @@ type outlook struct {
 	shields   bool      // it wants to stand between the commander and the target, to throw that back from there
 	hasShield bool      // in the other hand, and it can use it
 	raised    int       // ticks since it has raised the shield, 0 when that is down
+	heldBack  int       // ticks since its last blow in which it could have hit, and held its shield
 }
 
 // press is what the bot does in the next ticks, as a function of where it is then.
@@ -260,7 +264,7 @@ func (o *outlook) strike(f *ghost, body *physics.Body, waits bool) (unease float
 		return farFromTarget * (far + 0.1)
 	}
 	if waits {
-		return blowWaits
+		return blowWaits + blowWaitsMore*float64(o.heldBack)
 	}
 	if across := math.Hypot(way.X, way.Z); across > 0 {
 		f.isStruck = true
