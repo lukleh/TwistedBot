@@ -61,7 +61,7 @@ func TestWhichAnimals(t *testing.T) {
 	}
 }
 
-// The planner knows of those that the bot can go for: not of those too far away, nor of those that it could not get to.
+// The planner knows of those that the bot can go for: not of those too far away, nor of those that it could not get to or has lost.
 func TestPlansWithTheAnimalsInSight(t *testing.T) {
 	f := newField(t)
 	if now := factsOf(f.Bot); now.seesMeat || len(now.sheep) > 0 {
@@ -78,6 +78,11 @@ func TestPlansWithTheAnimalsInSight(t *testing.T) {
 	dangersOf(f.Bot).of(near).outOfReachUntil = f.Ticks + 9
 	if now := factsOf(f.Bot); now.seesMeat || len(now.sheep) > 0 {
 		t.Error("it cannot get there", now.sheep)
+	}
+	dangersOf(f.Bot).of(near).outOfReachUntil = 0
+	f.herd(meat).hasLost(near)
+	if now := factsOf(f.Bot); now.seesMeat || len(now.sheep) > 0 {
+		t.Error("it has lost that one and not seen it since", now.sheep)
 	}
 	f.Status.IsKnown, f.Status.GameMode, f.Status.Food = true, bot.Survival, 7
 	if now := factsOf(f.Bot); !now.isShortOfFood() {

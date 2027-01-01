@@ -183,7 +183,7 @@ func (h *herd) hasRoom(item string) bool {
 // animalsNear are those that the bot could go for now, with meat.
 func animalsNear(b *bot.Bot) []*bot.Entity {
 	h := &herd{bot: b, item: meat}
-	return slices.DeleteFunc(h.wild(), h.isUnreachable)
+	return slices.DeleteFunc(h.wild(), func(e *bot.Entity) bool { return h.isUnreachable(e) || !h.isWorthIt(e) })
 }
 
 func (h *herd) isUnreachable(animal *bot.Entity) bool {
