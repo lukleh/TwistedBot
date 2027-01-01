@@ -43,7 +43,8 @@ type eyesight struct {
 	stare    int              // ticks until the next look, when nothing happens
 	changed  bool
 	count    uint64
-	done     int // looks
+	done     int        // looks
+	breaks   *geom.Cell // the block that the bot breaks, or has broken last
 }
 
 func (b *Bot) newSight() {
@@ -241,6 +242,16 @@ func (b *Bot) lookAtEntities() {
 		}
 	}
 	es.refresh(b.Ticks)
+}
+
+// Breaks is for who breaks a block: the bot knows then that something falls out of it, also where it does not see that,
+// such as behind a trunk.
+func (b *Bot) Breaks(cell geom.Cell) { b.breaks = &cell }
+
+// fallsOutOfMine is whether it has come out of the block that the bot breaks. The server sends it before it says that the
+// block is gone, and the bot breaks no other one until then.
+func (b *Bot) fallsOutOfMine(e *Entity) bool {
+	return e.Name == "item" && b.breaks != nil && e.Position().Cell() == *b.breaks
 }
 
 // noticed: it has just appeared, or it has hit the bot.

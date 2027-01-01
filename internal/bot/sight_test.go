@@ -191,3 +191,32 @@ func TestRemembersWhatLiesThere(t *testing.T) {
 		t.Error("somebody has taken it")
 	}
 }
+
+// A log that falls behind the trunk: whoever has cut it knows that it lies there.
+func TestKnowsWhatFallsOutOfTheBlockThatItBreaks(t *testing.T) {
+	y := height()
+	s := withServer(t)
+	s.joins(geom.Vec{X: 8.5, Y: float64(y), Z: 8.5}, func(put func(x, y, z int, block string)) {
+		for x := range 16 {
+			for up := range 4 {
+				put(x, y+up, 11, "stone")
+			}
+		}
+	})
+	s.looksAround()
+	s.Breaks(geom.Cell{X: 8, Y: y + 2, Z: 13})
+	add := func(id int, name string, x float64) {
+		s.Apply(protocol.AddEntity{Entity: id, Type: entityType(name), Position: geom.Vec{X: x, Y: float64(y) + 2.4, Z: 13.4}})
+	}
+	add(70, "item", 8.6)
+	add(71, "item", 10.6) // that somebody else has thrown there
+	add(72, "zombie", 8.6)
+	lies := geom.Vec{X: 8.6, Y: float64(y), Z: 13.4}
+	s.Apply(protocol.EntityPositionSync{Entity: 70, Position: lies})
+	for range rememberMob + 10 {
+		s.Tick()
+	}
+	if it := s.Entities.Get(70); it == nil || it.Position() != lies || s.Entities.Get(71) != nil || s.Entities.Get(72) != nil {
+		t.Error(s.Entities.Get(70), s.Entities.Get(71), s.Entities.Get(72))
+	}
+}

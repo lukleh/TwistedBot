@@ -165,7 +165,7 @@ func (b *Bot) change(event protocol.Event) {
 	// ---- entities
 	case protocol.AddEntity:
 		entity := b.Entities.add(e, b.players)
-		b.noticed(entity, false)
+		b.noticed(entity, b.fallsOutOfMine(entity))
 		b.vehicleCame(entity)
 	case protocol.RemoveEntities:
 		b.Entities.remove(e.Entities)
