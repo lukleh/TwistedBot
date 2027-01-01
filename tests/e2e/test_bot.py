@@ -2345,6 +2345,20 @@ def test_gets_well_before_it_goes_on(bot, arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_leaves_a_hut_of_stone_without_a_pickaxe(bot, arena, commander, morning):
+    """A block takes 10 seconds by hand and gives nothing. It digs two, and leaves the others."""
+    arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with cobblestone 20", f"effect clear {BOT}",
+          "gamerule natural_health_regeneration true")
+    commander.say("live")
+    bot.wait_for("start: live on my own")
+    arena(f"damage {BOT} 14 minecraft:generic")
+    bot.wait_for("I go on, health", 90)
+    bot.wait_for("done: open my hut after", 130)
+    assert int(re.search(r"done: open my hut after (\d+) ticks", bot.log)[1]) < 600
+    assert not is_closed_in(arena)
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("armor", [None, "iron"])
 def test_hides_sooner_in_a_dark_cave(bot, arena, commander, morning, armor):
     """With 12 health it goes on by day or in iron, but not where monsters appear. Hungry it eats first."""
