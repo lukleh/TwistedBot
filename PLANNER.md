@@ -295,6 +295,10 @@ After the move to Go. Hours of the bot on a player's server went into one mounta
 - [x] diamonds are an ore like the others, only that the bot does not count on seeing one by chance. The most are at the bottom,
       but there the caves are full of lava: a level tunnel comes to it once in 220 steps up to y -54, and once in 2000 above.
       The 4 % more diamonds are not worth that, so the price of lava keeps the tunnels at y -53
+- [ ] found while it dug for diamonds: when it gets out of a hole it digs straight up below blocks that it does not see. Gravel
+      came down on its head, and it did not dig that away and suffocated, with a pickaxe in its bag
+- [ ] with the bag full deep down it throws rubble away in its tunnel, takes it up again on its way back, and then has to stop
+      looking for ore for some seconds
 
 Known limits of the level tunnels: only in the overworld; no emeralds, which are only in mountains; the numbers leave out the
 few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some. It
