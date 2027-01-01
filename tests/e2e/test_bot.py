@@ -1625,6 +1625,27 @@ def test_shuts_out_the_lava_that_comes(healthy, arena, name):
         healthy.wait_for("lava comes and I have nowhere to go")
 
 
+@pytest.mark.parametrize("place, blocks", [("in the open", 2), ("in a shaft", 2), ("in a shaft", 5)])
+def test_gets_out_of_sand_that_falls_on_it(healthy, arena, place, blocks):
+    """It takes 1 of health at once and then every 10 ticks. In the open it steps out, without digging."""
+    x, y, z = arena.cell()
+    if place == "in a shaft":
+        healthy.teleports += 1
+        arena(f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock", f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air",
+              f"tp {BOT} ~{x}.5 {y} {z}.5")
+        time.sleep(1)
+    arena(f"effect give {BOT} hunger 3 200")  # or it would get well as fast as it is hurt
+    time.sleep(3)
+    arena(f"fill ~{x} {y + 5} {z} ~{x} {y + 4 + blocks} {z} sand")
+    time.sleep(8)
+    health = arena.health()
+    time.sleep(2)
+    assert arena.health() == health > 10, "it still suffocates"
+    is_open = place == "in the open"
+    assert (arena.cell() != (x, y, z)) == is_open
+    assert ("Test passed" in arena(f"execute if block ~{x} {y + 1} {z} sand")) == is_open
+
+
 def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
     """There is no air above it, only at the end of a passage."""
     x, y, z = arena.cell()

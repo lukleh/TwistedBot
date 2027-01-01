@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -247,5 +248,80 @@ func TestLooksForAirWhenItKnowsOfNone(t *testing.T) {
 	space := path.NewSpace(&f.Grid.View)
 	if from := space.At(geom.Cell{Y: 1}); price(from, space.At(geom.Cell{X: 1, Y: 1})) != 0 {
 		t.Error("it must not move")
+	}
+}
+
+// As recorded on the official server: the sand is a block at once, in the feet and the head, and takes 1 of health at once
+// and every 10 ticks. What lies above comes 8 ticks after the head is free.
+func TestGetsOutOfSandThatFallsOnIt(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		more   int // blocks of sand above
+		around string
+		digs   bool
+		most   int // ticks; 200 of them kill it
+	}{
+		{"in the open", 1, "air", false, 20}, {"in a shaft", 1, "stone", true, 50}, {"in a shaft, much of it", 4, "stone", true, 170},
+		{"over an abyss", 0, "abyss", true, 50}, {"beside lava", 0, "lava", true, 50},
+	} {
+		world := testworld.New(2, "stone")
+		switch c.around {
+		case "abyss":
+			testworld.Fill(world, geom.Cell{X: -9, Z: -9}, geom.Cell{X: 9, Z: 9}, "air")
+			testworld.Put(world, geom.Cell{}, "stone")
+		default:
+			testworld.Fill(world, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 1, Y: 9, Z: 1}, c.around)
+			testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: 9}, "air")
+		}
+		y := onLot(t, world, geom.Cell{Y: 1}, nil)
+		Safety(y.Bot)
+		y.Status.GameMode = bot.Survival
+		y.ticks(5)
+		testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: 2}, "sand")
+		head, buried, empty := geom.Cell{Y: 2}, 0, 0
+		for range 300 {
+			if y.ticks(1); isBuried(y.Bot) {
+				buried++
+			}
+			if empty++; !world.At(head).IsAir {
+				empty = 0
+			}
+			if empty == 8 && c.more > 0 {
+				c.more--
+				testworld.Put(world, head, "sand")
+			}
+		}
+		if isBuried(y.Bot) || buried > c.most || (len(y.broken) > 0) != c.digs || slices.Contains(y.broken, "stone") ||
+			y.Body.Position.Y != 1 {
+			t.Errorf("%s: buried for %d ticks, has broken %v, is at %v", c.name, buried, y.broken, y.Body.Position)
+		}
+	}
+}
+
+func TestIsBuriedOnlyWhereItSuffocates(t *testing.T) {
+	for _, c := range []struct {
+		block, change, order string
+	}{
+		{"sand", "", "dig free"}, {"stone", "", "dig free"}, {"oak_leaves", "", ""}, {"glass", "", ""}, {"red_stained_glass", "", ""},
+		{"tinted_glass", "", ""}, {"weathered_copper_grate", "", ""}, {"muddy_mangrove_roots", "", "dig free"}, {"mangrove_roots", "", ""}, {"short_grass", "", ""},
+		{"oak_slab[type=bottom]", "", ""}, {"sand", "creative", ""}, {"sand", "at the feet", ""},
+	} {
+		f := newField(t)
+		cell := geom.Cell{Y: 2}
+		if c.change == "at the feet" {
+			cell.Y = 1
+		}
+		testworld.Put(f.Grid, cell, c.block)
+		if c.change == "creative" {
+			f.Status.GameMode = bot.Creative
+		}
+		if got := f.hazard(); got != c.order {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+	f := newField(t)
+	testworld.Fill(f.Grid, geom.Cell{X: -1, Y: 1, Z: -1}, geom.Cell{X: 1, Y: 3, Z: 1}, "bedrock")
+	if f.run(5); f.hazard() != "" {
+		t.Error("it cannot break that, and goes on trying in every tick")
 	}
 }
