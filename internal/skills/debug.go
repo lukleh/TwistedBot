@@ -151,6 +151,9 @@ func makeOrder(b *bot.Bot, what string, args []string) (order bot.Order, problem
 		if m, ok := makingBy(w); ok && m.gives == name && m.item.has(b.Inventory) {
 			return makeBy(w, count), ""
 		}
+		if w.Action.String() == "place" && canPlace(w) && b.Inventory.Counts()[nameOf(w.Needs[0].Of[0])] > 0 {
+			return PlaceNear(nameOf(w.Needs[0].Of[0])), ""
+		}
 	}
 	return order, "I do not know how to make " + name + " with what I have"
 }

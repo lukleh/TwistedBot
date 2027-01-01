@@ -43,6 +43,7 @@ type places struct {
 	trails map[string]*trails     // by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
 	laid   map[string][]geom.Cell // blocks that it has placed on its ways, the oldest first, by the dimension
+	made   map[string][]madeBlock // the same for other blocks that it has placed or changed, see sparing.go
 	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
 	underWay underWay

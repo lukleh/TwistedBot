@@ -277,6 +277,14 @@ func (p *placeInFile) UnmarshalJSON(text []byte) error {
 	return tuple(text, &p.Dimension, (*cellInFile)(&p.Cell))
 }
 
+func (m madeBlock) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]any{cellInFile(m.cell), m.name})
+}
+
+func (m *madeBlock) UnmarshalJSON(text []byte) error {
+	return tuple(text, (*cellInFile)(&m.cell), &m.name)
+}
+
 type homeInFile home
 
 func (h homeInFile) MarshalJSON() ([]byte, error) {
@@ -301,6 +309,7 @@ type remembered struct {
 	Named   map[string]placeInFile   `json:"named"`
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
+	Made    map[string][]madeBlock   `json:"made,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
@@ -383,12 +392,7 @@ func (p *places) toJSON() ([]byte, error) {
 	for dimension, mines := range p.mines {
 		out.Mines[dimension] = toFile(mines)
 	}
-	if len(p.laid) > 0 {
-		out.Laid = map[string][]cellInFile{}
-		for dimension, laid := range p.laid {
-			out.Laid[dimension] = toFile(laid)
-		}
-	}
+	out.Laid, out.Made = allToFile(p.laid), p.made
 	for dimension, cell := range p.open {
 		if out.Open == nil {
 			out.Open = map[string]cellInFile{}
@@ -406,6 +410,26 @@ func (p *places) toJSON() ([]byte, error) {
 		out.Losses = append(out.Losses, lossInFile{placeInFile(l.at), l.loaded, l.tries, l.deaths})
 	}
 	return json.Marshal(out)
+}
+
+// allToFile by the dimension, nil when there are none.
+func allToFile(cells map[string][]geom.Cell) (out map[string][]cellInFile) {
+	for dimension, some := range cells {
+		if out == nil {
+			out = map[string][]cellInFile{}
+		}
+		out[dimension] = toFile(some)
+	}
+	return out
+}
+
+func allFromFile(cells map[string][]cellInFile) (out map[string][]geom.Cell) {
+	for dimension, some := range cells {
+		for _, cell := range some {
+			out = withCell(out, dimension, geom.Cell(cell))
+		}
+	}
+	return out
 }
 
 func toFile(cells []geom.Cell) []cellInFile {
@@ -454,15 +478,6 @@ func (p *places) fromJSON(text []byte) error {
 			mines[dimension] = append(mines[dimension], geom.Cell(cell))
 		}
 	}
-	var laid map[string][]geom.Cell
-	for dimension, cells := range in.Laid {
-		if laid == nil {
-			laid = map[string][]geom.Cell{}
-		}
-		for _, cell := range cells {
-			laid[dimension] = append(laid[dimension], geom.Cell(cell))
-		}
-	}
 	open := map[string]geom.Cell{}
 	for dimension, cell := range in.Open {
 		open[dimension] = geom.Cell(cell)
@@ -505,7 +520,7 @@ func (p *places) fromJSON(text []byte) error {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
-	p.laid = laid
+	p.laid, p.made = allFromFile(in.Laid), in.Made
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
 	p.respawn, p.open = (*knownPlace)(in.Respawn), open
 	return nil
