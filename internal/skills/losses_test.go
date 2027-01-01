@@ -35,7 +35,10 @@ func TestFetchesWhatItHasLostInEachDeath(t *testing.T) {
 		diesWith(q, "diamond", cell)
 		q.drop("diamond", middle(cell.Offset(-4, 0, 5)))
 	}
-	diesWith(q, "cobblestone", cellAt(0, 1, 30)) // is everywhere
+	diesWith(q, "cobblestone", cellAt(0, 1, 30))             // is everywhere
+	for i, item := range []string{"stone_sword", "mutton"} { // it does not go with empty hands after it has died again
+		q.Inventory.Slots[21+i] = protocol.Stack{Item: protocol.ItemNamed(item), Count: 1}
+	}
 	for left := 2; left > 0; left-- {
 		if got := len(placesOf(q.Bot).losses); got != left {
 			t.Fatal(got, left)
@@ -83,7 +86,9 @@ func TestGoesBackWhereItDiedAgainOnlyWithAWeaponAndFood(t *testing.T) {
 		{"food that does harm", []geom.Cell{near}, "diamond", []string{"stone_sword", "rotten_flesh"}, false},
 		{"a weak sword", []geom.Cell{near}, "diamond", []string{"wooden_sword", "mutton"}, false},
 		{"both", []geom.Cell{near}, "diamond", []string{"stone_sword", "mutton"}, true},
-		{"somewhere else", []geom.Cell{far}, "diamond", nil, true},
+		{"somewhere else, for what it lost there", []geom.Cell{far}, "diamond", nil, true},
+		{"on the way with nothing", []geom.Cell{far}, "", nil, false},
+		{"on the way with nothing, now with both", []geom.Cell{far}, "", []string{"stone_sword", "mutton"}, true},
 	} {
 		q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
 		diesWith(q, "diamond", first)

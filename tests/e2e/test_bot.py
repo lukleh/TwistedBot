@@ -2497,7 +2497,8 @@ def test_fetches_its_things_after_it_has_died(arena, commander, morning):
 
 
 def test_fetches_the_things_of_two_deaths(arena, commander, morning):
-    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart."""
+    """It dies again before it has fetched what it lost first. Both places are worth the way. They are far apart.
+    For the first one it needs a weapon and food by then."""
     bot = join(arena, options=())
     try:
         arena(f"give {BOT} iron_sword", f"spawnpoint {BOT} ~ {FLOOR} ~")
@@ -2508,6 +2509,7 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 10, "it is back")
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         wait_until(lambda: held(arena, "diamond") == 1 and held(arena, "iron_sword") == 2, 90, "it has its things")
     finally:
         print(bot.log)
@@ -2515,7 +2517,8 @@ def test_fetches_the_things_of_two_deaths(arena, commander, morning):
 
 
 def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
-    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword."""
+    """It dies once more far from there, with nothing that it needs. That does not make it forget the sword. With empty
+    hands it does not go again."""
     bot = join(arena, options=())
     try:
         arena(f"spawnpoint {BOT} ~ {FLOOR} ~")
@@ -2526,6 +2529,9 @@ def test_fetches_its_sword_and_not_a_string(arena, commander, morning):
             lives = bot.count("start: live on my own")
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
+        time.sleep(6)
+        assert "I have been at" not in bot.log and held(arena, "iron_sword") == 0
+        arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
         wait_until(lambda: held(arena, "iron_sword") == 1, 60, "it has its sword")
         assert held(arena, "string") == 0
     finally:
