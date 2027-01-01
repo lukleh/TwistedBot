@@ -67,13 +67,16 @@ func TestWhatItDoesWithStoneThatItCannotThrowAway(t *testing.T) {
 
 // At night it does not leave its mine for that, and in the house it throws nothing on the floor.
 func TestWhereItPutsThingsAwayAtNight(t *testing.T) {
+	near := chestWays{hasRoom: true, toRoom: 200}
 	for _, c := range []struct {
 		what  string
 		is    func(l *life)
 		wants string
 	}{
 		{"in the mine", func(l *life) { l.isInMine = true }, "throw away earth and stone"},
+		{"in the mine, with a chest near", func(l *life) { l.isInMine, l.chests = true, near }, "throw away earth and stone"},
 		{"closed in", func(l *life) { l.isInMine, l.isShutIn = true, true }, ""},
+		{"closed in, with a chest near", func(l *life) { l.isInMine, l.isShutIn, l.chests = true, true, near }, ""},
 		{"outside", func(*life) {}, ""},
 		{"at home", func(l *life) { l.isInHome, l.isAtHome = true, true }, "put away"},
 		{"at home, for outside", func(l *life) { l.isInHome, l.isAtHome, l.throws = true, true, true }, ""},
@@ -82,10 +85,39 @@ func TestWhereItPutsThingsAwayAtNight(t *testing.T) {
 		l.livesAt(2000)
 		l.isAtHome = false
 		l.hasInChest(nil)
-		l.isTooFull, l.hasRubble, l.chests = true, true, chestWays{}
+		l.isTooFull, l.hasRubble, l.chests, l.isLate = true, true, chestWays{}, true
 		c.is(l)
 		if got := nextOf(l.ask(plan.Question{Goals: []string{"order"}, Together: 1, Dark: 9000})); got != c.wants {
 			t.Errorf("%s: %q instead of %q", c.what, got, c.wants)
+		}
+	}
+}
+
+// It stood closed in for nearly 4 minutes with 7 stacks of stone, 37 blocks from its chest, until the morning came.
+func TestMakesRoomInItsMineAtNight(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		now   int
+		wants string
+	}{{"by day", noon, "put away"}, {"at night", midnight, "throw away earth and stone"}} {
+		y, mine := withChest(t, map[string]int{}, 20, nil)
+		y.setTime(c.now)
+		y.Inventory.Slots[bot.MainSlot] = protocol.Stack{Item: protocol.ItemNamed("stone_pickaxe"), Count: 1}
+		for i := 1; i < 36; i++ {
+			y.Inventory.Slots[bot.MainSlot+i] = protocol.Stack{Item: protocol.ItemNamed("cobblestone"), Count: 64}
+		}
+		under := mine.at(0, -12)
+		testworld.Fill(y.Grid, under.Offset(-4, -1, -4), under.Offset(4, 9, 4), "stone")
+		testworld.Fill(y.Grid, under.Offset(-3, 0, 0), under.Offset(3, 1, 0), "air")
+		y.Body.Position = middle(under)
+		f := factsOf(y.Bot)
+		if !f.isTooFull || !f.isInMine || f.chests.isFar() {
+			t.Fatalf("%s: not the case that is meant: %+v", c.name, f)
+		}
+		made := plannerOf(y.Bot).Make(t.Context(), f, questionOf(y.Bot, []string{"order"}))
+		if step, ok := made.Next(); c.name == "at night" && (!ok || step.Key != c.wants) ||
+			c.name == "by day" && made.Steps()[0].Key != c.wants {
+			t.Errorf("%s: %v instead of %q", c.name, made, c.wants)
 		}
 	}
 }

@@ -36,12 +36,14 @@ type knownPlace struct {
 // places are what the bot remembers, also when it is started again.
 type places struct {
 	home    *home
+	broken  map[geom.Cell]bool       // the cells of the home where something is missing
 	things  map[knownPlace]*landmark // by each cell of them
 	respawn *knownPlace              // the bed where it comes back after a death
 
 	named  map[string]knownPlace
 	trails map[string]*trails     // by the dimension
 	mines  map[string][]geom.Cell // the ends of the stairs that it has dug, by the dimension
+	levels map[string][]*level    // the level tunnels that it has dug, by the dimension
 	laid   map[string][]geom.Cell // blocks that it has placed on its ways, the oldest first, by the dimension
 	open   map[string]geom.Cell   // where it was last under the open sky, by the dimension
 
