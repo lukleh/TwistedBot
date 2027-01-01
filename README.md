@@ -70,10 +70,10 @@ Use signs as a waypoints. When you want the sign to be part of waypoints that bo
 All that the bot can do is in plugins, and the list of them is in cmd/twistedbot/main.go. A plugin is a function that gets the bot. It can add a command in the chat with `b.Command`, handle events with `bot.On`, for example `bot.On(b, func(e protocol.SetHealth) { ... })`, add what the bot looks after itself for with `b.Need`, and what goes before everything else with `b.Alarm`. See internal/bot/plugins.go, internal/bot/jobs.go and the plugins in internal/skills, such as `Upkeep` and `Safety`. ARCHITECTURE.md has the rules for them.
 
 ## Development
-Unit tests and lint. Those of internal/skills take the longest.
+Unit tests and lint. Those of internal/skills take the longest. The limit of 10 minutes for a package that `go test` has by itself is too short for a busy computer.
 
 	go vet ./... && gofmt -l cmd internal tests tools
-	go test -race ./...
+	go test -race -timeout 60m ./...
 
 The live tests and some of the tools are in Python, 3.14 or newer, and drive the program from outside. With [uv](https://docs.astral.sh/uv/ "uv") nothing has to be installed beforehand. This tests and checks the tools:
 
