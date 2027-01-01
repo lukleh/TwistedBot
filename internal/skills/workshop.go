@@ -64,6 +64,15 @@ func craftAtTable(item string, count int) bot.Order {
 	}}
 }
 
+// PlaceNear is to put it on the ground near the bot, wherever there is room.
+func PlaceNear(item string) bot.Order {
+	return bot.Order{Skill: "place near", Args: map[string]any{"item_name": item}, Title: "place " + item + " near me",
+		Run: func(j *bot.Job) {
+			itemNamed(item).orMissing(j.Bot.Inventory)
+			placeOwn(j, item)
+		}}
+}
+
 // placeOwn on the ground near the bot, or in a hole that it digs for it. It returns where.
 func placeOwn(j *bot.Job, item string) geom.Cell {
 	cell, ok := roomForBlock(j.Bot)

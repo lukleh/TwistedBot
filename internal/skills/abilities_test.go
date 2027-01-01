@@ -34,7 +34,8 @@ func TestAbilitiesHaveOrders(t *testing.T) {
 				continue
 			}
 			for _, n := range w.Needs {
-				if n.Stays && strings.HasPrefix(n.Of[0].String(), "block:") && !needsAny(w, "block:crafting_table", "block:furnace") {
+				if n.Stays && strings.HasPrefix(n.Of[0].String(), "block:") && !needsAny(w, "block:crafting_table", "block:furnace") &&
+					!usedBlocks()[strings.Split(nameOf(n.Of[0]), "{")[0]] {
 					t.Errorf("%s by %s: the bot has no %v", name, w.Source, n.Of)
 				}
 			}
@@ -61,7 +62,7 @@ func TestAbilitiesHaveOrders(t *testing.T) {
 			}
 		}
 	}
-	for _, action := range []string{"dig", "kill", "craft", "smelt", "eat"} {
+	for _, action := range []string{"dig", "kill", "craft", "smelt", "eat", "place", "use on block", "cook on fire"} {
 		if kinds[action] == 0 {
 			t.Errorf("there is no way with %s that the bot can do", action)
 		}
@@ -79,7 +80,8 @@ func TestWhatTheBotCanDo(t *testing.T) {
 	for name, want := range map[string]bool{
 		"item:stone_pickaxe": true, "item:iron_pickaxe": true, "item:diamond": true, "item:white_bed": true, "item:shield": true,
 		"item:chest": true, "item:torch": true, "item:cobbled_deepslate": true, "item:beef": true, "item:leather": true,
-		"item:cooked_beef": true, "item:glass": true, "item:gold_ingot": true, "item:obsidian": false, "item:water_bucket": false, "item:bread": false,
+		"item:cooked_beef": true, "item:glass": true, "item:gold_ingot": true, "item:obsidian": false, "item:water_bucket": true,
+		"item:lava_bucket": true, "item:bone_meal": true, "item:white_dye": true, "item:campfire": true, "item:sweet_berries": true, "item:bread": false,
 		"item:string": false, "item:blaze_rod": false, "item:elytra": false, "item:diamond_ore": false,
 	} {
 		if got := can(wishFor(t, name, 1)[0].Of[0]); got != want {
@@ -100,7 +102,7 @@ func TestWhatTheBotIsMissing(t *testing.T) {
 		return out
 	}
 	for name, want := range map[string][]string{
-		"item:iron_pickaxe": nil, "item:water_bucket": {"find", "use on block"}, "item:bedrock": {"nobody can"},
+		"item:iron_pickaxe": nil, "item:water_bucket": nil, "item:obsidian": {"dig"}, "item:bedrock": {"nobody can"},
 	} {
 		if got := names(name); !slices.Equal(got, want) {
 			t.Errorf("for %s it is missing %v, not %v", name, got, want)
