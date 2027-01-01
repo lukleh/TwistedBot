@@ -1922,19 +1922,21 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
 
 @pytest.mark.alone
 def test_takes_the_ore_out_of_the_floor(arena, commander, morning, tmp_path):
-    """Iron goes three blocks down from the floor of a narrow tunnel, and lava is under it. A player digs it from the edge,
-    jumps in, and comes up with stones under his feet. Before, the bot left it there."""
+    """A vein of two by three blocks goes down from the floor of a narrow tunnel, and lava is under it. A player digs it
+    from the edge, jumps in, and comes up with stones under his feet. Before, the bot left it there."""
     y = 16
     arena(f"fill ~-20 {y - 8} -20 ~20 {y + 8} 20 stone", f"fill ~0 {y} -1 ~0 {y + 1} 6 air",
-          f"fill ~0 {y - 3} 2 ~0 {y - 1} 2 iron_ore", f"setblock ~0 {y - 5} 2 lava", "time set midnight")
+          f"fill ~0 {y - 3} 2 ~0 {y - 1} 3 iron_ore", f"setblock ~0 {y - 5} 2 lava", "time set midnight")
     bot = join(arena, y=y, options=("--idle", "--memory", str(tmp_path)))
     try:
         arena(*(f"give {BOT} {item}" for item in (
             "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
             "iron_axe", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
         commander.say("live")
-        wait_until(lambda: held(arena, "raw_iron") + held(arena, "iron_ingot") >= 3, 90, "it has the iron")
-        wait_until(lambda: "Test passed" in arena(f"execute unless block ~0 {y - 1} 2 air"), 15, "the floor is there again")
+        wait_until(lambda: held(arena, "raw_iron") + held(arena, "iron_ingot") >= 6, 90, "it has the iron")
+        def has_floor(z):  # one block lower is a step that it gets down and up
+            return any("Test passed" in arena(f"execute unless block ~0 {floor} {z} air") for floor in (y - 1, y - 2))
+        wait_until(lambda: has_floor(2) and has_floor(3), 15, "there is a floor again")
         assert arena.health() == 20 and "I am dead" not in bot.log
         assert bot.count("received location") == bot.teleports, "the server corrected the position"
     finally:

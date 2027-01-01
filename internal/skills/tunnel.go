@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"maps"
 	"math"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -212,8 +213,9 @@ type digSearch struct {
 	seeds     []digSeed
 	direction geom.Cell // to go on with
 	bad       map[digStep]bool
-	targets   map[geom.Cell]bool // blocks to get, one is enough; nil for stairs
-	isUp      bool               // stairs up, which stay under the ground
+	targets   map[geom.Cell]bool       // blocks to get, one is enough; nil for stairs
+	isWorth   func(way []digStep) bool // whether what such a way gets is worth it; the search goes on to other targets when not
+	isUp      bool                     // stairs up, which stay under the ground
 
 	notes *digNotes // nil when there is no debug log
 }
@@ -250,7 +252,14 @@ func (q digSearch) find(ctx context.Context, s *soil) (way []digStep, looked int
 			break
 		}
 		if here.isGoal || q.targets == nil && here.depth >= enoughDeeper {
-			return here.way(), looked
+			way := here.way()
+			if !here.isGoal || q.isWorth == nil || q.isWorth(way) {
+				return way, looked
+			}
+			maps.DeleteFunc(q.targets, func(c geom.Cell, _ bool) bool { return isNothing(here.soil.At(c)) })
+			if len(q.targets) == 0 {
+				break
+			}
 		}
 		if closed[here.step.to] {
 			continue

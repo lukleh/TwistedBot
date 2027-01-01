@@ -98,6 +98,7 @@ type groundPlan struct {
 
 	out    *geom.Cell // of the hole of the block, where the bot needs its own blocks for that, see hole.go
 	inHole float64    // what that costs
+	hole   *hole      // in which the bot is already
 }
 
 // cost of a block or a tunnel in blocks of a way. Stairs and level tunnels lead to nothing that the bot knows of.
@@ -396,19 +397,16 @@ func (l *look) look(ctx context.Context) (out found) {
 				For: "where to dig, farther away"}))
 			out.plan = l.block(ctx, wanted, reached)
 		}
-		steps := l.tunnel(ctx, wanted, reached)
-		if steps != nil {
-			tunnel := &groundPlan{steps: steps, way: reached.of[steps[0].from].cost}
-			if isCheaper(tunnel) && l.isWorth(tunnel.cost(), steps[len(steps)-1].to, wanted) {
-				out.plan = tunnel
-			}
+		tunnel, isDear := l.tunnel(ctx, wanted, reached)
+		if tunnel != nil && isCheaper(tunnel) {
+			out.plan = tunnel
 		}
 		if out.plan != nil {
 			return out
 		}
 		if ctx.Err() == nil && !l.onlyHere {
 			for _, cell := range wanted {
-				if steps != nil && cell.Distance(l.start) <= farTunnel {
+				if isDear && cell.Distance(l.start) <= farTunnel {
 					out.tooDear = append(out.tooDear, cell)
 				} else {
 					out.noWay = append(out.noWay, cell)
@@ -598,15 +596,20 @@ func (l *look) block(ctx context.Context, wanted []geom.Cell, reached stands) *g
 	})
 	var best *groundPlan
 	for _, c := range choices {
-		out := &groundPlan{block: c.block, way: c.stands[c.first].cost}
+		out := &groundPlan{block: c.block, way: c.stands[c.first].cost, hole: l.hole}
 		if best != nil && best.cost() <= out.cost() {
 			break
+		}
+		carries := closesAWay(l.hole.left(l.soil.View), []geom.Cell{c.block})
+		if l.hole != nil && carries {
+			l.notes.leavesOut(l.soil.View, c.block, noDig{why: wouldClose, at: c.block})
+			continue
 		}
 		why := ""
 		switch {
 		case !l.getsWhatFalls(c.block, reached):
 			why = "it would not get what falls from it"
-		case closesAWay(l.soil.View, []geom.Cell{c.block}):
+		case carries:
 			why = wouldClose
 		}
 		if why != "" || l.hole != nil {
@@ -679,17 +682,24 @@ func cellsToTakeFrom(space *path.Space, at geom.Vec) (out []geom.Cell) {
 	return out
 }
 
-// tunnel to the ore that is near, nil when there is none.
-func (l *look) tunnel(ctx context.Context, wanted []geom.Cell, reached stands) []digStep {
+// tunnel to the ore that is near and worth it, nil when there is none. IsDear says that one would lead to some that is not.
+func (l *look) tunnel(ctx context.Context, wanted []geom.Cell, reached stands) (out *groundPlan, isDear bool) {
 	near := slices.DeleteFunc(slices.Clone(wanted), func(c geom.Cell) bool { return c.Distance(l.start) > farTunnel })
 	slices.SortStableFunc(near, func(a, b geom.Cell) int {
 		return cmp.Compare(a.Distance(l.start), b.Distance(l.start))
 	})
 	near = near[:min(len(near), mostTargets)]
 	if len(near) == 0 {
-		return nil
+		return nil, false
 	}
-	q := digSearch{targets: map[geom.Cell]bool{}}
+	to := func(steps []digStep) *groundPlan {
+		return &groundPlan{steps: steps, way: reached.of[steps[0].from].cost}
+	}
+	q := digSearch{targets: map[geom.Cell]bool{}, isWorth: func(steps []digStep) bool {
+		isWorth := l.isWorth(to(steps).cost(), steps[len(steps)-1].to, wanted)
+		isDear = isDear || !isWorth
+		return isWorth
+	}}
 	if l.down != nil {
 		q.direction, q.bad = l.down.direction, l.down.bad
 	}
@@ -701,7 +711,10 @@ func (l *look) tunnel(ctx context.Context, wanted []geom.Cell, reached stands) [
 			q.seeds = append(q.seeds, digSeed{cell, reached.of[cell].cost})
 		}
 	}
-	return q.search(ctx, l.soil)
+	if steps := q.search(ctx, l.soil); steps != nil {
+		out = to(steps)
+	}
+	return out, isDear
 }
 
 // seedsOfStairs: new ones begin where it is the easiest, but once begun they go on from their end.
@@ -787,7 +800,7 @@ func (g *groundSource) reachAndDig(j *bot.Job, now *groundPlan) (falls int) {
 		if !ok || !mayDig(hit.Cell) {
 			break
 		}
-		if hit.Cell != now.block && closesAWay(&b.Grid.View, []geom.Cell{hit.Cell}) {
+		if hit.Cell != now.block && closesAWay(now.hole.left(&b.Grid.View), []geom.Cell{hit.Cell}) {
 			break
 		}
 		isWanted := soil.has(hit.State, isWanted)

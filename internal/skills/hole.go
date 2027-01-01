@@ -93,6 +93,9 @@ func (l *look) outOf(ctx context.Context, block, stand geom.Cell) (out geom.Cell
 		out = block.Offset(0, 1, 0)
 	}
 	s := l.soil.in(l.soil.opened(block))
+	if l.hole != nil {
+		s.blocks-- // down there it needs one against what may flow in
+	}
 	at, lands := whereItLands(s.View, block)
 	if !l.isOre() || !lands {
 		return out, 0, false
@@ -105,6 +108,15 @@ func (l *look) outOf(ctx context.Context, block, stand geom.Cell) (out geom.Cell
 type hole struct {
 	dug []geom.Cell
 	out geom.Cell
+}
+
+// left is the world once the bot has come out, with a floor under the cell out. A block that carries a way then is not for
+// this hole: it is for the next one, which gets a floor of its own.
+func (h *hole) left(view *grid.View) *grid.View {
+	if h == nil {
+		return view
+	}
+	return view.With(map[geom.Cell]*blocks.State{h.out.Offset(0, -1, 0): stone})
 }
 
 func (h *hole) touches(cell geom.Cell) bool {

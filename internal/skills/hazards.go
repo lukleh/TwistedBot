@@ -309,6 +309,7 @@ func shutsOutWhatFlows(j *bot.Job, dug geom.Cell) string {
 	if failed := routine.Try(func() { place(j, item, dug) }); failed != nil {
 		return fmt.Sprintf("%s flows in at %v and I do not shut it out: %s", name, at, failed.Detail)
 	}
+	placesOf(b).hasLaid(b, dug) // else it takes it for one of a player, and lays nothing beside it to come out
 	return fmt.Sprintf("there was %s at %v, I have shut it out with %s", name, at, item)
 }
 

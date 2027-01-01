@@ -1,12 +1,14 @@
 package skills
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
+	"github.com/lukleh/TwistedBot/internal/path"
 	"github.com/lukleh/TwistedBot/internal/testworld"
 )
 
@@ -201,5 +203,70 @@ func TestTakesWhatIsNearBeforeWhatIsFar(t *testing.T) {
 	q.wants(q.getsAlone("coal", 1, 3000), "")
 	if cells := q.cells(); len(cells) == 0 || cells[len(cells)-1] != near {
 		t.Error(cells)
+	}
+}
+
+// With its only block it shut out the water behind the second ore, and then it had none to come out again.
+func TestKeepsABlockForWhatFlowsIn(t *testing.T) {
+	t.Parallel()
+	ore := inItsHole.Offset(0, -1, 0)
+	for blocks, count := range map[int]int{1: 1, 2: 2} {
+		q := onOreInAHole(t, func(w *grid.Grid) {
+			testworld.Put(w, ore.Offset(0, 0, 1), "iron_ore")
+			testworld.Put(w, ore.Offset(0, 0, 2), "water")
+		}, "stone_pickaxe")
+		q.has("cobblestone", blocks)
+		outcome := q.getsAlone("raw_iron", 2, 1500)
+		if here := q.Body.Position.Cell(); q.held("raw_iron") != count || len(q.broken) != count || !q.leads(here, cellAt(0, minesAt, 0)) {
+			t.Error(blocks, "it has", q.held("raw_iron"), q.broken, q.laid(), "and is at", here, outcome)
+		}
+	}
+}
+
+// leads is whether a way goes there without a hand on any block.
+func (q *quarry) leads(from, to geom.Cell) bool {
+	return path.Find(context.Background(), q.Grid.Freeze(), path.Query{Start: from, Goals: []geom.Cell{to}}).Outcome == path.Found
+}
+
+// A vein in the floor of a narrow tunnel that is longer than one block. Only over the first one there was a floor again, and
+// the bot had cut its own way home.
+func TestLeavesAFloorOverAWholeVein(t *testing.T) {
+	t.Parallel()
+	home, end := cellAt(0, minesAt, -4), cellAt(0, minesAt, 8)
+	for _, c := range []struct{ long, deep, from, blocks int }{
+		{2, 2, 7, 64}, {2, 2, 0, 64}, {2, 3, 0, 64}, {3, 2, 7, 64}, {3, 1, 0, 64}, {2, 2, 7, 2},
+	} {
+		q := inRockAt(t, minesAt, func(world *grid.Grid) {
+			fill(world, -1, minesAt, -1, 1, minesAt+1, 1, "stone")
+			fill(world, 0, minesAt, home.Z, 0, minesAt+1, end.Z, "air")
+			fill(world, 0, minesAt-c.deep, 2, 0, minesAt-1, 1+c.long, "iron_ore")
+		}, "stone_pickaxe")
+		q.Body.Position = middle(cellAt(0, minesAt, c.from))
+		q.hideAll(cellAt(-20, minesAt-14, -20), cellAt(20, minesAt+8, 20))
+		q.has("cobblestone", c.blocks)
+		outcome := q.getsAlone("raw_iron", c.long*c.deep, 4000)
+		if c.blocks >= c.long*c.deep && (q.held("raw_iron") != c.long*c.deep || len(q.broken) != c.long*c.deep) {
+			t.Error(c, "it has", q.held("raw_iron"), q.broken, outcome)
+		}
+		if here := q.Body.Position.Cell(); !q.leads(home, end) || !q.leads(end, home) || !q.leads(here, home) {
+			t.Error(c, "the tunnel is cut, the bot is at", here, "and has laid", q.laid())
+		}
+		t.Log(c, q.Ticks, q.held("raw_iron"), q.laid(), outcome)
+	}
+}
+
+// One piece of coal that is nearer, and not worth the way, was the only one that it asked about.
+func TestTakesAVeinBehindASinglePiece(t *testing.T) {
+	t.Parallel()
+	single := cellAt(9, minesAt, 0)
+	q := inRockAt(t, minesAt, func(world *grid.Grid) {
+		fill(world, -12, minesAt, -1, -11, minesAt+1, 1, "coal_ore")
+		fill(world, -12, minesAt+2, -1, -11, minesAt+2, 1, "air") // it sees them, and no way leads there
+		testworld.Put(world, single, "coal_ore")
+		testworld.Put(world, single.Offset(0, 1, 0), "air")
+	}, "stone_pickaxe")
+	outcome := q.getsAlone("coal", 6, 4000)
+	if q.held("coal") < 6 || slices.Contains(q.cells(), single) {
+		t.Error(q.held("coal"), q.broken, outcome)
 	}
 }
