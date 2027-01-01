@@ -136,8 +136,12 @@ func live(j *bot.Job) {
 	for {
 		j.LookAfterItself()
 		if !isTimeToGoIn(j.Bot) { // then only from under the ground, and it does not go out there
+			known := len(placesOf(j.Bot).losses)
 			if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
 				livingLog.Msg("I do not get my things: %s", failed.Detail)
+			}
+			if len(placesOf(j.Bot).losses) < known { // the next ones are often near there, and do not lie for ever
+				continue
 			}
 		}
 		if !liveOn(j) {

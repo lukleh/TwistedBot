@@ -3902,10 +3902,10 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
         time.sleep(15)  # it needs about 6 to get there
-        assert "I have been at" not in bot.log and held(arena, "diamond") == 0
+        # It may explore past a diamond and pick it up, that is no way back.
+        assert "I have been at" not in bot.log and "my things are not there any more" not in bot.log
         arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
-        bot.wait_for("I have been at", 60)
-        wait_until(lambda: held(arena, "diamond") == 2, 10, "it has its things")
+        wait_until(lambda: held(arena, "diamond") == 2, 60, "it has its things")
     finally:
         print(bot.log)
         bot.stop()
@@ -3972,8 +3972,7 @@ def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, 
         bot.wait_for("I look for get more meat", 20)
         assert "I have been at" not in bot.log and held(arena, "diamond") == 0
         arena(f"give {BOT} cooked_beef 5")
-        bot.wait_for("I have been at", 120)
-        wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
+        wait_until(lambda: held(arena, "diamond") == 1, 120, "it has its things")  # or picks them up in passing
     finally:
         arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
 
