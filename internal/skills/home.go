@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
+	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/plan"
 	"github.com/lukleh/TwistedBot/internal/routine"
@@ -37,7 +38,32 @@ func homeOf(b *bot.Bot) (h home, ok bool) {
 	if mine == nil || mine.Dimension != b.Dimension.Name || ticksTo(b, *mine) > mostTicksHome {
 		return h, false
 	}
-	return *mine, homePlan(*mine).isWhole(&b.Grid.View)
+	return *mine, placesOf(b).brokenHome(b) == nil && homePlan(*mine).isWhole(&b.Grid.View)
+}
+
+// brokenHome is what is missing in its home, nil for nothing. From far away the bot does not see it, and then it knows it
+// from the last time.
+func (p *places) brokenHome(b *bot.Bot) map[geom.Cell]bool {
+	if p.home == nil || p.home.Dimension != b.Dimension.Name {
+		return nil
+	}
+	plan, view := homePlan(*p.home), &b.Grid.View
+	for _, part := range plan.parts {
+		switch {
+		case !view.At(part.cell).IsKnown():
+		case part.isExtra || part.isOutside || part.isThere(view) || plan.isCovered(view, part.cell):
+			delete(p.broken, part.cell)
+		default:
+			if p.broken == nil {
+				p.broken = map[geom.Cell]bool{}
+			}
+			p.broken[part.cell] = true
+		}
+	}
+	if len(p.broken) == 0 {
+		return nil
+	}
+	return p.broken
 }
 
 func ticksTo(b *bot.Bot, h home) float64 {
@@ -135,11 +161,11 @@ func toRepair(b *bot.Bot) (missing plan.Way) {
 	if old == nil || old.Dimension != b.Dimension.Name || ticksTo(b, *old) > mostWayToRepair {
 		return nil
 	}
-	parts, count := homePlan(*old).parts, 0
+	parts, broken, count := homePlan(*old).parts, placesOf(b).brokenHome(b), 0
 	for _, of := range []*stuff{homeStuff, doorStuff, tableStuff, furnaceStuff, bedStuff} {
 		gone := 0
 		for _, part := range parts {
-			if part.of == of && b.Grid.At(part.cell).IsKnown() && !part.isThere(&b.Grid.View) {
+			if part.of == of && broken[part.cell] {
 				gone++
 			}
 		}
@@ -194,7 +220,7 @@ func endHome(j *bot.Job, failed *routine.Failed) {
 	if !hasName || old != nil && named == old.Entrance { // not by a player
 		places.remember(b, homeName, built.Entrance)
 	}
-	places.home = &built
+	places.home, places.broken = &built, nil
 	for _, cell := range built.furniture() {
 		places.hasPlaced(b, cell)
 	}

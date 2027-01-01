@@ -382,6 +382,8 @@ func (l *look) describe(out found) {
 		decides = "go on with the steps to " + p.steps[len(p.steps)-1].to.String()
 	case p.isStairs:
 		decides = "dig stairs from " + p.steps[0].from.String()
+	case p.isLevel:
+		decides = "dig a level tunnel to look for it, from " + p.steps[0].from.String()
 	case p.steps != nil:
 		decides = "dig a tunnel from " + p.steps[0].from.String()
 	default:
