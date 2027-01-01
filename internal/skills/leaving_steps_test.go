@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -191,4 +192,37 @@ func TestDoesNotLeaveAStepInTheHoleOfTheOre(t *testing.T) {
 	}
 	q.comesUp(cellAt(0, minesAt, 4))
 	q.comesUp(cellAt(0, minesAt, -4))
+}
+
+// In a tunnel the table stands in the way, so it is taken along also when an alarm has come before the bot has used it.
+func TestDoesNotLeaveItsTableInTheWay(t *testing.T) {
+	world := testworld.New(2, "bedrock")
+	fill(world, -12, 1, -12, 12, 6, 12, "bedrock")
+	fill(world, 0, 1, -12, 0, 2, 12, "air")
+	s := atBench(t, world, map[string]int{aTable: 1, "cobblestone": 9, "stone_axe": 1})
+	fled := false
+	s.Alarm("danger", 1, func(*bot.Bot) *bot.Order {
+		if fled || s.placed(aTable) == 0 {
+			return nil
+		}
+		fled = true
+		return &bot.Order{Skill: "run", Title: "run", Run: func(j *bot.Job) {
+			away := cellAt(0, 1, 9)
+			if slices.ContainsFunc([]int{1, 2, 3, 4}, func(z int) bool { return s.Grid.At(cellAt(0, 1, z)).Name == aTable }) {
+				away.Z = -away.Z
+			}
+			s.Body.Position = middle(away)
+			j.Tick()
+		}}
+	})
+	hasLeft := false
+	outcome := s.ends(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) {
+		_, hasLeft = routine.Leaving(func() {
+			livingOf(s.Bot).step = newUnderway(j, j.Interruptions, factsOf(s.Bot))
+			craftAtTable(aFurnace, 1).Run(j)
+		})
+	}}, 1500)
+	if !fled || hasLeft || s.placed(aTable) != 0 || s.held(aTable) != 1 || s.held(aFurnace) != 1 {
+		t.Errorf("fled %v, left %v, %d tables stand there, it has %v: %v", fled, hasLeft, s.placed(aTable), s.Inventory.Counts(), outcome)
+	}
 }

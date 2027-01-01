@@ -212,6 +212,7 @@ func craftAtTable(item string, count int) bot.Order {
 			makePlanks(j, planksOfLog)
 			craft(j, plan.Table, 1, nil)
 		}
+		defer unfinished(j.Bot)() // it can stand in the way
 		cell := placeForWork(j, plan.Table)
 		failed := routine.Try(func() { craft(j, item, count, &cell) })
 		leaveOrTake(j, cell)
