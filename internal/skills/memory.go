@@ -304,6 +304,7 @@ type remembered struct {
 	Mines   map[string][]cellInFile  `json:"mines"`
 	Levels  map[string][]levelInFile `json:"levels,omitempty"`
 	Laid    map[string][]cellInFile  `json:"laid,omitempty"`
+	Worn    map[string][]wornInFile  `json:"worn,omitempty"`
 	Open    map[string]cellInFile    `json:"open,omitempty"`
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
@@ -312,6 +313,13 @@ type remembered struct {
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
+}
+
+// wornInFile is a step under the ground that the bot has gone over.
+type wornInFile struct {
+	Low   cellInFile `json:"low"`
+	High  cellInFile `json:"high"`
+	Walks int        `json:"walks"`
 }
 
 // levelInFile is a level tunnel that the bot has dug to look for ore.
@@ -413,6 +421,14 @@ func (p *places) toJSON() ([]byte, error) {
 			out.Laid[dimension] = toFile(laid)
 		}
 	}
+	for dimension, steps := range p.worn {
+		if out.Worn == nil {
+			out.Worn = map[string][]wornInFile{}
+		}
+		for _, w := range steps {
+			out.Worn[dimension] = append(out.Worn[dimension], wornInFile{cellInFile(w.Low), cellInFile(w.High), w.Walks})
+		}
+	}
 	for dimension, cell := range p.open {
 		if out.Open == nil {
 			out.Open = map[string]cellInFile{}
@@ -497,6 +513,15 @@ func (p *places) fromJSON(text []byte) error {
 			laid[dimension] = append(laid[dimension], geom.Cell(cell))
 		}
 	}
+	var worn map[string][]wornStep
+	for dimension, steps := range in.Worn {
+		if worn == nil {
+			worn = map[string][]wornStep{}
+		}
+		for _, w := range steps {
+			worn[dimension] = append(worn[dimension], wornStep{geom.Cell(w.Low), geom.Cell(w.High), w.Walks})
+		}
+	}
 	open := map[string]geom.Cell{}
 	for dimension, cell := range in.Open {
 		open[dimension] = geom.Cell(cell)
@@ -539,7 +564,7 @@ func (p *places) fromJSON(text []byte) error {
 		p.losses = append(p.losses, &loss{knownPlace(l.At), l.Loaded, l.Tries, l.Deaths})
 	}
 	p.underWay.all, p.underWay.last = burning.all, burning.last
-	p.laid, p.levels = laid, levels
+	p.laid, p.levels, p.worn = laid, levels, worn
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
 	p.respawn, p.open, p.broken = (*knownPlace)(in.Respawn), open, nil
 	for _, cell := range in.Broken {

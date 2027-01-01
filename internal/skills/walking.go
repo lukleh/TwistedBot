@@ -374,6 +374,7 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			}
 		}
 		i++
+		placesOf(j.Bot).wears(j.Bot, s.from, s.to)
 		if t.GoesAgain && s.from != s.to {
 			lightsTheWay(j, digStep{s.from, s.to}, true)
 		}

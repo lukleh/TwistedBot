@@ -85,7 +85,7 @@ func layerOf(b *bot.Bot, t *trade) *layer {
 
 // hasLaid is whether the block is one that the bot has placed on its ways.
 func (s *soil) hasLaid(view *grid.View, cell geom.Cell) bool {
-	return s.laid[cell] && isRubble(view.At(cell).Name)
+	return s.laid[cell] && (isRubble(view.At(cell).Name) || view.At(cell).Name == stairBlock)
 }
 
 // isBuilt is whether somebody else has placed the block. It can only tell that of one that is not there by nature.
