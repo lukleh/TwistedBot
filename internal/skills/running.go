@@ -58,6 +58,9 @@ func (t *Trip) runDown(j *bot.Job, way []geom.Cell, i int) int {
 	}
 	r, done, interruptions := downhill{way: way[:last+1], from: i - 1}, i-1, j.Interruptions
 	for ticks := 0; ticks < mostStepTicks; ticks++ {
+		if b.Body.OnGround && t.isOver() {
+			return len(way)
+		}
 		target := middle(way[last])
 		keys := physics.Keys{Direction: geom.Vec2{X: target.X - b.Body.Position.X, Z: target.Z - b.Body.Position.Z}.Normalized(),
 			Sprint: t.mayRun(b)}

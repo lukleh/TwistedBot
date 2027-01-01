@@ -57,6 +57,7 @@ type Trip struct {
 	CanLeave      bool        // the way to the work of a step, with nothing open behind the bot, see mayLeave
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
+	IsOver        func() bool // asked at each step: what it goes for is gone, so the trip ends where it is. Nil when it never is
 
 	avoid  []path.Step
 	looked []geom.Cell        // where it went to see more
@@ -188,6 +189,9 @@ func lands(j *bot.Job) geom.Cell {
 }
 
 func (t *Trip) once(j *bot.Job) {
+	if t.isOver() {
+		return
+	}
 	lands(j)
 	getFree(j)
 	start := lands(j)
@@ -438,6 +442,9 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 	}
 	chores := t.choresOn(j.Bot, way)
 	for i := 0; ; {
+		if len(t.opened) == 0 && t.isOver() { // first it shuts the door
+			return
+		}
 		for len(chores) > 0 && chores[0].at < i {
 			if c := chores[0]; c.at < i-1 || !t.does(j, way, c) { // or it is somewhere else
 				chores = nil
@@ -536,6 +543,9 @@ func (t *Trip) walkStraight(j *bot.Job, way []geom.Cell, i int) int {
 	for {
 		if b.Body.OnGround {
 			floorY, leaps = b.Body.Position.Y, false
+			if t.isOver() {
+				return len(way)
+			}
 		}
 		space, before := path.NewSpace(&b.Grid.View), goal
 		for goal+1 < len(way) && isOpen(space, goal+1, path.Around) &&
@@ -618,6 +628,8 @@ func leapTo(view *grid.View, body physics.Body, target geom.Vec) (landing geom.V
 	}
 	return landing, false
 }
+
+func (t *Trip) isOver() bool { return t.IsOver != nil && t.IsOver() }
 
 // step is false when the door there has closed before the bot.
 func (t *Trip) step(j *bot.Job, s stride) bool {

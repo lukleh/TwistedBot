@@ -4525,6 +4525,16 @@ def test_never_gives_more_than_was_asked_for(bot, arena, commander):
     assert logs_of(arena, BOT) == 13
 
 
+def test_ends_the_walk_for_a_log_that_is_gone(bot, arena, commander):
+    """Somebody else has it, or the bot has it already. It walked on to where the log had been."""
+    arena(f"summon item ~14.5 {FLOOR} 0.5 {{Item:{{id:oak_log}},PickupDelay:10}}")
+    commander.say("bring 1 logs")
+    wait_until(lambda: arena.position()[0] > 3, 20, "the bot goes for the log")
+    arena("kill @e[type=item]")
+    time.sleep(2)
+    assert arena.position()[0] < 10
+
+
 @pytest.mark.parametrize("speed", [0.3, 0.45])
 def test_picks_up_a_log_that_still_flies(bot, arena, commander, speed):
     """The server says where it is only when it appears and when it lands, up to four blocks away."""
