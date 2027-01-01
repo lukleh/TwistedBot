@@ -203,6 +203,20 @@ func TestRemembersItsTrailWhileItWalks(t *testing.T) {
 	}
 }
 
+// While it runs it jumps, and then it is on the ground in one of twelve ticks.
+func TestRemembersItsTrailWheneverItBeginsToRun(t *testing.T) {
+	for phase := range lookEvery {
+		q := startWithMemory(t, testworld.New(5, "stone"), cellAt(0, 1, 0))
+		q.Ticks += phase
+		q.Status.Food = healsFrom // or it does not run
+		q.wants(q.ends(bot.Order{Skill: "run", Title: "run", Run: func(j *bot.Job) { (&Trip{Goals: []geom.Cell{cellAt(70, 1, 0)}}).Go(j) }}, 3000), "")
+		trail, here := placesOf(q.Bot).trailsOf(q.Bot), standsOn(q.Bot).cell
+		if route := trail.route(here, cellAt(0, 1, 0), closedEnds{}); len(route) < 5 {
+			t.Error(phase, here, route, trail.points)
+		}
+	}
+}
+
 func TestRemembersWhereItDiedOnlyWithThings(t *testing.T) {
 	q := startWithMemory(t, testworld.Flat(), cellAt(0, 1, 0))
 	known := placesOf(q.Bot)
