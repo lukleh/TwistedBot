@@ -52,6 +52,7 @@ type Trip struct {
 	Goals         []geom.Cell // it goes to the one that is the easiest to get to
 	Near          *geom.Vec   // somebody to go to: the bot stops a little before the end, but close to them
 	Return        path.Return // for what the bot does on its own: not where it could not get back from
+	GoesAgain     bool        // it knows the way and will need it again: when it lives alone, it mends and lights it
 	StopsAtDanger bool        // fails when a danger has driven the bot off the way, otherwise it goes on from there
 	MustWalk      func() bool // asked at each step: not to run now. Nil when it always may
 
@@ -186,7 +187,7 @@ func (t *Trip) once(j *bot.Job) {
 			// Nobody gets there from here on foot, as far as it has seen. A few blocks can be all that is in the way, and
 			// that is nearer than to look at every corner of a cave.
 			t.worked++
-			if t.getToKnownWay(j, start, result.Reached) ||
+			if t.GoesAgain && mends(j, t.Goals) || t.getToKnownWay(j, start, result.Reached) ||
 				getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
 				t.avoid = nil
 				t.once(j)
@@ -432,6 +433,10 @@ func (t *Trip) walk(j *bot.Job, way []geom.Cell) {
 			}
 		}
 		i++
+		placesOf(j.Bot).wears(j.Bot, s.from, s.to)
+		if t.GoesAgain && s.from != s.to && isAlone(j.Bot) { // in an order it may be the way of a player
+			lightsTheWay(j, digStep{s.from, s.to}, true)
+		}
 	}
 }
 
