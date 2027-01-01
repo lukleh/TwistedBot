@@ -704,7 +704,7 @@ func TestPlacesAChestWhenItHasAHome(t *testing.T) {
 	}
 	l.hasInChest(nil)
 	l.wants(nextOf(l.plan("chest", "order")), "")
-	l.isTooFull = true
+	l.isTooFull, l.chests.hasRoom = true, true
 	l.wants(nextOf(l.plan("chest", "order")), "put away")
 	l.needsHalf = true // it is full
 	if got := textsOf(l.plan("chest")); len(got) == 0 || got[len(got)-1] != "place my chest" {

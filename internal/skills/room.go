@@ -44,9 +44,9 @@ func freeSlots(b *bot.Bot) (count int) {
 	return count
 }
 
-// canPutAway is whether it has a chest that has not refused it just now.
+// canPutAway is whether it has a chest with room that has not refused it just now.
 func canPutAway(b *bot.Bot) bool {
-	_, ok := chestAtHome(b)
+	_, _, ok := chestWithRoom(b)
 	return ok && !livingOf(b).refusedNow(b)["put away"]
 }
 
