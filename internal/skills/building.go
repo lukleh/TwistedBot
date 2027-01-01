@@ -144,10 +144,13 @@ func (h *building) build(j *bot.Job, rules buildingRules) {
 		left  *part
 	}
 	ahead := routine.Compute(j.Routine, func(ctx context.Context) outlook {
+		if rules.fromOutside { // a roof that is gone needs something again that holds its first block
+			plan.settle(ctx, view, rules)
+		}
 		_, needs, left := plan.finished(ctx, view, rules)
 		return outlook{needs, left}
 	}).Result()
-	if ahead.left != nil {
+	if ahead.left != nil && !rules.fromOutside { // of an old home it mends what it can
 		routine.Fail(routine.Blocked, "there is no way to place the %s of my %s at %v", ahead.left.of.name, plan.name, ahead.left.cell)
 	}
 	if have := amountOf(b, plan.parts[0].of); have < ahead.needs {

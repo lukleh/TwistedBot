@@ -8,6 +8,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/know"
 )
 
 const (
@@ -18,10 +19,12 @@ const (
 // Debug is the plugin with a command for each skill by itself.
 func Debug(b *bot.Bot) {
 	b.Command(bot.Command{Verb: "debug", Help: []string{
-		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', " +
+		"'debug inventoryselect item' takes the item in hand, such as 'debug inventoryselect iron pickaxe', 'best iron pickaxe' is the least worn one, " +
 			"'debug get 5 beef' or 'debug get 5 cobblestone', 'debug place item x y z', 'debug use x y z', also break, open and close, " +
 			"'debug put 5 item x y z', also take, 'debug smelt 5 item with fuel x y z', " +
 			"'debug shelter' builds a hut for the night around the bot, " +
+			"'debug useon item x y z' clicks with it on the block, 'debug fill bucket x y z', 'debug pour water bucket x y z', " +
+			"'debug set lit false x y z', 'debug make 1 block:farmland' with what I have, 'debug cook 1 cooked beef' on a campfire, " +
 			"'debug craft 5 item' or 'debug craft 5 item at x y z' with a crafting table, 'debug explore'"},
 		Do: func(args []string) {
 			if len(args) == 0 {
@@ -38,6 +41,10 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	if what == "inventoryselect" {
 		if len(args) == 0 {
 			return order, "specify item"
+		}
+		if args[0] == "best" && len(args) > 1 {
+			item, problem := itemOf(args[1:])
+			return HoldBest(item), problem
 		}
 		item, problem := itemOf(args)
 		return HoldItem(item), problem
@@ -65,7 +72,10 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	if what == "explore" {
 		return Explore(), ""
 	}
-	if !slices.Contains([]string{"place", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
+	if what == "make" || what == "cook" {
+		return makeOrder(b, what, args)
+	}
+	if !slices.Contains([]string{"place", "useon", "fill", "pour", "set", "use", "break", "open", "close", "put", "take", "smelt"}, what) {
 		return order, "unknown subject"
 	}
 	cell, ok := cellOf(args[max(0, len(args)-3):])
@@ -80,12 +90,18 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 		return Break(cell), ""
 	case "open", "close":
 		return SetOpen(cell, what == "open"), ""
-	case "place":
+	case "set":
+		if len(args) != 2 {
+			return order, "set what to what?"
+		}
+		return SetState(cell, args[0], args[1]), ""
+	case "place", "useon", "fill", "pour":
 		if len(args) == 0 {
-			return order, "place what?"
+			return order, what + " what?"
 		}
 		item, problem := itemOf(args)
-		return Place(item, cell), problem
+		order := map[string]func(string, geom.Cell) bot.Order{"place": Place, "useon": UseOn, "fill": Fill, "pour": Pour}[what]
+		return order(item, cell), problem
 	}
 	fuel := ""
 	if at := slices.Index(args, "with"); what == "smelt" && at >= 0 {
@@ -109,6 +125,34 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 		return Take(item, count, cell), problem
 	}
 	return Smelt(item, count, fuel, cell), problem
+}
+
+// makeOrder is for a way of package know that the bot can do with what it has.
+func makeOrder(b *bot.Bot, what string, args []string) (order bot.Order, problem string) {
+	count, ok := 0, false
+	if len(args) >= 2 {
+		count, ok = countOf(args[0])
+	}
+	if !ok {
+		return order, what + " how many of what?"
+	}
+	name := strings.Join(args[1:], "_")
+	if what == "cook" {
+		return CookOnFire(name, count), ""
+	}
+	if !strings.Contains(name, ":") {
+		name = "item:" + name
+	}
+	thing, ok := know.Named(name)
+	if !ok {
+		return order, "there is no " + name
+	}
+	for _, w := range know.To(thing) {
+		if m, ok := makingBy(w); ok && m.gives == name && m.item.has(b.Inventory) {
+			return makeBy(w, count), ""
+		}
+	}
+	return order, "I do not know how to make " + name + " with what I have"
 }
 
 func craftOrder(args []string) (order bot.Order, problem string) {

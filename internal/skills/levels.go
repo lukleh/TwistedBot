@@ -162,7 +162,7 @@ func looksBelow(b *bot.Bot) map[string]lookingBelow {
 			continue
 		}
 		if found, _, ok := lookBelow(m.item, from, b.Dimension.MinY+aboveTheBottom+1, highestLevel(b), work, old); ok {
-			uses, has := usesLeft(b, m.item)
+			uses, has := usesLeftFor(b, m.item)
 			found.needsNew = has && uses < leastUses
 			out[m.item] = found
 		}
@@ -179,8 +179,8 @@ func highestLevel(b *bot.Bot) int {
 	return underTheSea
 }
 
-// usesLeft of all tools that get the ore. Has is whether there is one.
-func usesLeft(b *bot.Bot, item string) (uses int, has bool) {
+// usesLeftFor the ore, of all tools that get it. Has is whether there is one.
+func usesLeftFor(b *bot.Bot, item string) (uses int, has bool) {
 	ores := minedOf(item).from
 	ore := firstState(ores[len(ores)-1])
 	for _, slot := range b.Inventory.Occupied() {
@@ -189,10 +189,10 @@ func usesLeft(b *bot.Bot, item string) (uses int, has bool) {
 			continue
 		}
 		has = true
-		if tool.MaxDamage() == 0 { // it does not wear out
+		if tool.MaxDamage() == 0 || tool.IsUnbreakable() {
 			return math.MaxInt, true
 		}
-		uses += tool.MaxDamage() - tool.Damage()
+		uses += usesLeft(tool)
 	}
 	return uses, has
 }

@@ -55,6 +55,7 @@ type facts struct {
 	isInHome  bool // in the house
 	isInMine  bool // so deep under the ground that the night changes nothing
 	isShutIn  bool // in its hut or room, where it has only its hands
+	hasLid    bool // it is under its hut, which it takes along in the morning
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
 	hasChest  bool
@@ -73,8 +74,12 @@ type facts struct {
 	underWay  []arriving
 	refused   map[string]bool // steps, by the key
 	searches  map[string]plan.Search
-	repair    plan.Way                // of the home that it has had, empty for none
-	below     map[string]lookingBelow // how long it would dig for an ore that it does not see
+	repair    plan.Way // of the home that it has had, empty for none
+	canRepair bool     // not when it has failed again and again
+	inTime    bool     // the repair, before the night
+	// hasBedThere is whether the bed stands in the home that it can repair. It went to look for wool instead, away from there.
+	hasBedThere bool
+	below       map[string]lookingBelow // how long it would dig for an ore that it does not see
 }
 
 // arriving is something under way as the planner sees it.
@@ -180,7 +185,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{step}}
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
-		if f.isShutIn { // it is made of them
+		if f.isShutIn || f.hasLid { // it is made of them
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: plankNames, Count: planksForHut}}}
@@ -194,22 +199,20 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{moreMeat(f)}}
 	})
 	p.Goal("bed", func(f facts) []plan.Way {
-		if f.hasHome {
+		if f.hasHome || f.hasBedThere {
 			return isReached
 		}
 		return []plan.Way{{plan.Tool(beds...)}}
 	})
 	p.Goal("fetch", func(f facts) []plan.Way { // what is ready and near, before the bot goes away from there
 		way := plan.Way{}
-		for _, a := range f.underWay {
-			if a.wait <= 0 && a.way <= nearHome*ticksForBlock {
-				way = append(way, a.step(f))
-			}
+		for _, a := range readyNear(f.underWay) {
+			way = append(way, a.step(f))
 		}
 		return []plan.Way{way}
 	})
 	p.Goal("shelter", func(f facts) []plan.Way {
-		if f.hasHome || f.isShutIn {
+		if f.hasHome || f.isShutIn || f.hasLid {
 			return isReached
 		}
 		// It keeps them from the goals that follow, otherwise it would get two or three new ones after each tool. Earth
@@ -225,11 +228,17 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{plan.Have{Items: []string{"torch"}, Count: wantedTorches, Stays: true}}}
 	})
 	p.Goal("home", func(f facts) []plan.Way { // with all that is in it, before it begins
-		if f.hasHome || !f.canBuild {
+		if f.hasHome {
 			return isReached
 		}
-		if len(f.repair) > 0 && !f.refused["repair my home"] {
+		if len(f.repair) > 0 && f.canRepair {
+			if f.refused[repairKey] || !f.inTime {
+				return isReached // later: it has a house with all that is in it, and would leave that for one block
+			}
 			return []plan.Way{f.repair}
+		}
+		if !f.canBuild {
+			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: f.forHome, Count: blocksForHome}, plan.Have{Items: doorStuff.items, Count: 1},
 			plan.Have{Items: []string{plan.Table}, Count: 1}, plan.Have{Items: []string{"furnace"}, Count: 1}, plan.Tool(beds...),
@@ -267,13 +276,19 @@ func addGoals(p *plan.Planner[facts]) {
 		here.Inside = f.canDig() // in its mine also at night
 		return append(ways, append(way, here))
 	})
-	p.Goal("stock", func(f facts) []plan.Way { // something to do and something to build with
+	// Something to do and something to build with. It fills up what is half gone: once it went out for more than 4 minutes at
+	// night, through caves with monsters, for one log that it had made into planks.
+	p.Goal("stock", func(f facts) []plan.Way {
 		way := plan.Way{}
 		if f.food < stockOfFood {
 			way = append(way, moreMeat(f))
 		}
-		return []plan.Way{append(way, plan.Have{Items: logNames, Count: stockOfLogs, Stays: true},
-			plan.Have{Items: stones, Count: stockOfStone, Stays: true})}
+		for _, kept := range []plan.Have{{Items: logNames, Count: stockOfLogs, Stays: true}, {Items: stones, Count: stockOfStone, Stays: true}} {
+			if f.carries(kept.Items) < kept.Count/2 {
+				way = append(way, kept)
+			}
+		}
+		return []plan.Way{way}
 	})
 	addTools(p, "iron", ironOrBetter)
 	for _, piece := range armors { // a goal for each: it wears one before it has iron for all
@@ -290,6 +305,13 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.EndlessGoal("new land", func(facts) []plan.Way { return []plan.Way{{exploringStep()}} })
+}
+
+func (f facts) carries(items []string) (count int) {
+	for _, item := range items {
+		count += f.has[item]
+	}
+	return count
 }
 
 // moreStock are the ways to get a part of what is missing to the stock, then to twice the stock, and so on. What is in
@@ -568,7 +590,8 @@ func factsOf(b *bot.Bot) facts {
 	f := facts{food: foodOf(b), stomach: fullFood, isWeak: needsFoodToHeal(b),
 		has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
 		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
-		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b)}
+		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b),
+		hasLid: housingOf(b).lid != nil}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {
 			f.freeSlots++
@@ -605,7 +628,9 @@ func factsOf(b *bot.Bot) facts {
 			}
 		}
 	} else {
-		f.repair = toRepair(b)
+		f.repair, f.canRepair = toRepair(b), livingOf(b).refused[repairKey].ticks < refusedTicks<<(mostRepairs-1)
+		f.inTime = isInTimeToRepair(b, f.repair)
+		f.hasBedThere = f.canRepair && len(f.repair) > 0 && !placesOf(b).brokenHome(b)[placesOf(b).home.bed()]
 	}
 	f.underWay = arrivals(b)
 	f.below = looksBelow(b)

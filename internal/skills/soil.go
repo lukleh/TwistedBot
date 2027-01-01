@@ -109,6 +109,7 @@ const (
 	isDiggable        // it may be dug away, and is not wasted
 	isPlant           // it can go away when nothing of it stops anybody
 	isFalling
+	isGround // it may be dug away with the right tool
 )
 
 // soil is what the bot knows about the ground, for any thread. The rest is not changed after it is made.
@@ -143,6 +144,9 @@ func soilOf(b *bot.Bot, view *grid.View, item string) *soil {
 		if ground[name] || slices.Contains(ofNature, name) || slices.Contains(fallingBlocks, name) ||
 			replaceable[number] || flowers[number] || isPlainLog(name) {
 			t |= isNatural
+		}
+		if ground[name] {
+			t |= isGround
 		}
 		if ground[name] && isDroppedWith(b, blocks.Of(gamedata.Blocks[number].FirstState)) {
 			t |= isDiggable

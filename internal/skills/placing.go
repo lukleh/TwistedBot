@@ -203,14 +203,11 @@ func UseBlock(cell geom.Cell) bot.Order {
 
 func useBlock(j *bot.Job, cell geom.Cell) {
 	defer j.Doing("use the block at %v", cell)()
-	find := onBlock(cell)
-	again(j, func() {
-		reach(j, cell, find)
-		if !hasWindow(j.Bot.Grid.At(cell).Name) {
-			freeHand(j, isHarmless)
-		}
-		click(j, find, false)
-	})
+	hand := noItem
+	if hasWindow(j.Bot.Grid.At(cell).Name) {
+		hand = whatever
+	}
+	use{item: hand, cell: cell, find: onBlock(cell)}.try(j)
 	j.Wait(pauseTicks)
 }
 

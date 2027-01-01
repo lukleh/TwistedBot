@@ -245,6 +245,38 @@ func TestNeeds(t *testing.T) {
 	h.wantsNoOutcome()
 }
 
+// A danger comes while it meets a need, and what it does there makes the need new. Before it went on without asking.
+func TestAsksAgainAfterADanger(t *testing.T) {
+	h := newHarness(t)
+	danger, hurt := false, true
+	h.Alarm("mobs", 1, func(*Bot) *Order {
+		if !danger {
+			return nil
+		}
+		danger = false
+		return &Order{Skill: "fight", Title: "fight", Run: func(*Job) { h.did = append(h.did, "fight"); hurt = true }}
+	})
+	comes := true
+	h.Need("well", false, func(*Bot) func(*Job) {
+		if !hurt {
+			return nil
+		}
+		return func(j *Job) {
+			h.did = append(h.did, "heal")
+			hurt = false
+			danger, comes = comes, false
+			j.Wait(3)
+		}
+	})
+	h.Jobs.Give(Order{Skill: "go", Title: "go", Run: func(j *Job) {
+		j.LookAfterItself()
+		h.did = append(h.did, "go")
+		j.Wait(50)
+	}})
+	h.steps(20)
+	h.wants("heal", "fight", "heal", "go")
+}
+
 func (h *harness) wantsNoOutcome() {
 	h.t.Helper()
 	if len(h.Jobs.History()) != 0 {

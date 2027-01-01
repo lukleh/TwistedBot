@@ -88,12 +88,13 @@ func (s *started) isNear(b *bot.Bot) bool {
 	return s.cell.Vec().Distance(b.Body.Position) <= keepsRunning
 }
 
-// isInside is whether the bot gets there now without going under the open sky.
+// isInside is whether the bot gets there now without going under the open sky. From one place under the ground to another it
+// tries. At night it turns round when the way leads over the open ground.
 func (s *started) isInside(b *bot.Bot) bool {
 	if mine, ok := homeOf(b); ok && mine.furnace() == s.cell {
 		return isInHome(b)
 	}
-	return isUnderGround(&b.Grid.View, feetOf(b)) && isUnderGround(&b.Grid.View, s.cell) && s.cell.Vec().Distance(b.Body.Position) <= nearWay
+	return isUnderGround(&b.Grid.View, feetOf(b)) && isUnderGround(&b.Grid.View, s.cell) && s.cell.Vec().Distance(b.Body.Position) <= wayToMine
 }
 
 func isInUse(b *bot.Bot, cell geom.Cell) bool {
@@ -125,14 +126,26 @@ func arrivals(b *bot.Bot) (out []arriving) {
 	return out
 }
 
+// readyNear is what the bot can take with it before it goes away.
+func readyNear(all []arriving) (near []arriving) {
+	for _, a := range all {
+		if a.wait <= 0 && a.way <= nearHome*ticksForBlock {
+			near = append(near, a)
+		}
+	}
+	return near
+}
+
 // get goes there and takes it. When it is not ready the bot waits a little, but not until then: the planner is asked again.
 func (s *started) get(j *bot.Job) {
 	defer j.Doing("fetch %v", s)()
 	b := j.Bot
+	isThere := false
 	failed := routine.Try(func() {
 		if s.cell.Vec().Distance(b.Body.Position) > nearWay {
 			goFar(j, s.cell)
 		}
+		isThere = true
 		until := b.Ticks + mostWaiting
 		func() {
 			defer j.WaitingFor(mostWaiting, "%v, ready in %d ticks", s, s.ready-b.GameTime)()
@@ -152,6 +165,9 @@ func (s *started) get(j *bot.Job) {
 	})
 	if failed == nil {
 		return
+	}
+	if !isThere && j.IsAtWork() && isTimeToGoIn(b) { // by day the way is open
+		panic(failed)
 	}
 	if s.failed++; s.failed >= mostFetches {
 		livingLog.Msg("I give up %v", s)

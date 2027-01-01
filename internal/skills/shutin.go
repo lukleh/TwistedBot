@@ -60,6 +60,9 @@ func shutIn(b *bot.Bot) func(*bot.Job) {
 		return nil
 	}
 	h.shutIn.lookedAt = b.Ticks
+	if h.lid != nil {
+		return comeOut
+	}
 	here := standsOn(b)
 	if !here.found {
 		return nil

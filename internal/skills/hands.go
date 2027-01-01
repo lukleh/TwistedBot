@@ -155,6 +155,16 @@ func click(j *bot.Job, find finder, sneaks bool) { clickThen(j, find, sneaks, fu
 // before the answer.
 func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	b := j.Bot
+	lookThen(j, find, sneaks, func(now touch, number int) {
+		b.Game.UseItemOn(now.cell, now.face, now.point.Sub(now.cell.Vec()), number)
+		b.Game.Punch()
+		onSent(number)
+	})
+}
+
+// lookThen sends the click, or the use along the look, and waits until the server says that it is done.
+func lookThen(j *bot.Job, find finder, sneaks bool, send func(now touch, number int)) {
+	b := j.Bot
 	chosen, ok := touch{}, false
 	if sneaks { // from as low as its eyes will be when it clicks
 		chosen, ok = whenSneaking(find)(&b.Grid.View, b.Body.Eyes())
@@ -167,7 +177,7 @@ func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	}
 	hold := func() {
 		keys := b.Body.Hold(&b.Grid.View)
-		keys.Sneak = keys.Sneak || sneaks
+		keys.Sneak = sneaks // also on a ladder: no door opens for who sneaks with something in the hand
 		b.Press(keys)
 	}
 	var now touch
@@ -187,9 +197,7 @@ func clickThen(j *bot.Job, find finder, sneaks bool, onSent func(number int)) {
 	hold()
 	number := b.NextSequence()
 	defer describeClick(j, now, sneaks, number)()
-	b.Game.UseItemOn(now.cell, now.face, now.point.Sub(now.cell.Vec()), number)
-	b.Game.Punch()
-	onSent(number)
+	send(now, number)
 	j.Until(func() bool { return b.Acknowledged >= number }, mostAnswerTicks, routine.Refused, "the server does not answer")
 }
 
@@ -222,36 +230,15 @@ func setOpen(j *bot.Job, cell geom.Cell, isOpen bool) {
 		verb, wanted = "open", "true"
 	}
 	defer j.Doing("%s the door at %v", verb, cell)()
-	b := j.Bot
-	isDone := func(view *grid.View) bool {
-		state := view.At(cell)
-		is := state.Property("open")
-		if is == "" || state.Name == "barrel" {
-			routine.Fail(routine.NotFound, "there is no door at %v, but %s", cell, state.Name)
-		}
-		return is == wanted
+	switch state := j.Bot.Grid.At(cell); {
+	case state.Property("open") == "" || state.Name == "barrel":
+		routine.Fail(routine.NotFound, "there is no door at %v, but %s", cell, state.Name)
+	case state.Property("open") != wanted && (state.Name == "iron_door" || state.Name == "iron_trapdoor"):
+		routine.Fail(routine.Refused, "the door at %v does not %s by hand", cell, verb)
 	}
-	find := onBlock(cell)
-	again(j, func() {
-		if isDone(&b.Grid.View) {
-			return
-		}
-		if name := b.Grid.At(cell).Name; name == "iron_door" || name == "iron_trapdoor" {
-			routine.Fail(routine.Refused, "the door at %v does not %s by hand", cell, verb)
-		}
-		reach(j, cell, find)
-		click(j, func(view *grid.View, eyes geom.Vec) (touch, bool) {
-			if isDone(view) { // by somebody else, a click would undo it
-				return touch{}, false
-			}
-			return find(view, eyes)
-		}, false)
-		if !isDone(&b.Grid.View) {
-			routine.Fail(routine.Refused, "the door at %v does not %s", cell, verb)
-		}
-	})
+	setState(j, cell, "open", wanted, whatever)
 	if isOpen {
-		addLatch(b, cell).isShut = false
+		addLatch(j.Bot, cell).isShut = false
 	}
 	j.Wait(pauseTicks)
 }

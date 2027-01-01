@@ -99,8 +99,6 @@ func TestDigsRoomInAHole(t *testing.T) {
 	if cell := inTheHole(t, shaft("stone"), "wooden_pickaxe").hasPlaced("stone", "stone"); cell.Y != 2 {
 		t.Error("not the nearest to its eyes:", cell)
 	}
-	inTheHole(t, shaft("stone")).findsNoRoom("stone without a pickaxe")
-
 	world := shaft("stone")
 	fill(world, -1, 1, 0, -1, 2, 0, "dirt")
 	inTheHole(t, world, "wooden_pickaxe").hasPlaced("dirt before stone", "dirt")
@@ -108,8 +106,32 @@ func TestDigsRoomInAHole(t *testing.T) {
 	inTheHole(t, world).hasPlaced("dirt without a pickaxe", "dirt")
 }
 
+// Its pickaxe broke at the bottom of its shaft. To make another one it needs its table, and for that a hole.
+func TestDigsRoomByHandWithoutATool(t *testing.T) {
+	for _, block := range []string{"andesite", "stone", "deepslate"} {
+		inTheHole(t, shaft(block), "stone_axe").hasPlaced(block, block)
+	}
+	for _, block := range []string{"obsidian", "iron_ore", "oak_planks", "gravel"} {
+		inTheHole(t, shaft(block)).findsNoRoom(block)
+	}
+
+	world := shaft("deepslate")
+	fill(world, -1, 1, 0, -1, 2, 0, "andesite")
+	inTheHole(t, world).hasPlaced("the quickest by hand", "andesite")
+	world = shaft("deepslate")
+	fill(world, -1, 1, 0, -1, 2, 0, "andesite")
+	inTheHole(t, world, "wooden_pickaxe").hasPlaced("the quickest with a pickaxe", "andesite")
+}
+
 // Around the walls of the hole there is something for which the bot must not open them. At the end not on one side.
 func TestDigsNoRoomWhereItMustNot(t *testing.T) {
+	for _, tool := range []string{"wooden_pickaxe", "stone_axe"} {
+		digsNoRoomWhereItMustNot(t, tool)
+	}
+}
+
+func digsNoRoomWhereItMustNot(t *testing.T, tool string) {
+	t.Helper()
 	for name, around := range map[string]string{"water": "water", "lava": "lava", "a player's wall": "oak_planks",
 		"sand beside it": "sand"} {
 		world := shaft("stone")
@@ -118,9 +140,9 @@ func TestDigsNoRoomWhereItMustNot(t *testing.T) {
 				testworld.Put(world, cellAt(2*side.X, y, 2*side.Z), around)
 			}
 		}
-		inTheHole(t, world, "wooden_pickaxe").findsNoRoom(name)
+		inTheHole(t, world, tool).findsNoRoom(name)
 		fill(world, 2, 1, 0, 2, 2, 0, "stone")
-		if cell := inTheHole(t, world, "wooden_pickaxe").hasPlaced(name, "stone"); cell.X != 1 {
+		if cell := inTheHole(t, world, tool).hasPlaced(name, "stone"); cell.X != 1 {
 			t.Error(name, cell)
 		}
 	}
@@ -156,7 +178,7 @@ func TestDigsRoomOnlyAboveFirmGround(t *testing.T) {
 }
 
 func TestTakesNoHoleWithWater(t *testing.T) {
-	world := shaft("stone")
+	world := shaft("obsidian") // of which it digs no other
 	testworld.Put(world, cellAt(1, 2, 0), "water")
 	y := inTheHole(t, world)
 	if cell, ok := holeBeside(y.Bot, standsOn(y.Bot)); ok {
@@ -167,7 +189,7 @@ func TestTakesNoHoleWithWater(t *testing.T) {
 // On the way there is a step up beside the bot. A table on it would close that.
 func TestTakesNoStepForAHole(t *testing.T) {
 	for _, block := range []string{"air", "short_grass"} {
-		world := shaft("stone")
+		world := shaft("obsidian")
 		fill(world, 1, 2, 0, 1, 3, 0, "air")
 		testworld.Put(world, cellAt(1, 2, 0), block)
 		y := inTheHole(t, world)

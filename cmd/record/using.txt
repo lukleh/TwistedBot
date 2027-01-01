@@ -1,0 +1,789 @@
+# What happens when the bot uses a thing on a block or along its look. Recorded on the official server 26.4.1.
+# The bot stands in the cell 0 0 0, with its eyes at 0.5 1.62 0.5. Most targets are at 2 -1 0, in the floor, so that
+# nothing flows away.
+
+# ---- clicks
+
+== click, a block is placed
+run item replace entity @s weapon.mainhand with stone 3
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== click, no room for the block, the bot stands there
+run item replace entity @s weapon.mainhand with stone 3
+look 0.5 0 0.5
+click 0 -1 0 up
+
+== click, too far
+run item replace entity @s weapon.mainhand with stone 3
+click 7 -1 0 up
+
+== click, free hand on stone
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== click, lever
+run setblock ~2 ~ ~ lever[face=floor]
+look 2.5 0.1 0.5
+click 2 0 0 up 0.5 0.3 0.5
+
+== click, chest
+run setblock ~2 ~ ~ chest
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== click, chest while it sneaks with a stone in the hand
+run setblock ~2 ~ ~ chest
+run item replace entity @s weapon.mainhand with stone 3
+sneak
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== click, a block that is not there any more, side of air
+run item replace entity @s weapon.mainhand with stone 3
+look 3 0.5 0.5
+click 2 0 0 west
+
+# ---- bucket
+
+== bucket, a source
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+use
+
+== bucket, a source, 16 in the hand
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket 16
+look 2.5 -0.2 0.5
+use
+
+== bucket, a source, 2 in the hand and no room
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket 2
+run give @s stone 2240
+look 2.5 -0.2 0.5
+use
+
+== bucket, a source, as the client does it: a click on the block behind and then use
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+click 2 -2 0 up
+use
+
+== bucket, a source, only a click
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== bucket, flowing water
+run setblock ~2 ~-1 ~ air
+run setblock ~3 ~-1 ~ air
+run setblock ~4 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket
+wait 40
+look 2.5 -0.2 0.5
+use
+
+== bucket, a source behind flowing water
+run setblock ~2 ~-1 ~ air
+run setblock ~3 ~-1 ~ air
+run setblock ~4 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket
+wait 40
+look 4.5 -0.2 0.5
+use
+
+== bucket, a waterlogged slab
+run setblock ~2 ~-1 ~ oak_slab[type=bottom,waterlogged=true]
+run item replace entity @s weapon.mainhand with bucket
+look 2.8 -0.5 0.5
+use
+
+== bucket, a waterlogged slab, its upper half
+run setblock ~2 ~ ~ oak_slab[type=top,waterlogged=true]
+run item replace entity @s weapon.mainhand with bucket
+look 2.1 0.3 0.5
+use
+
+== bucket, a dry slab
+run setblock ~2 ~-1 ~ oak_slab[type=bottom]
+run item replace entity @s weapon.mainhand with bucket
+look 2.8 -0.5 0.5
+use
+
+== bucket, lava
+run setblock ~2 ~-1 ~ lava
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+use
+
+== bucket, powder snow
+run setblock ~2 ~-1 ~ powder_snow
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+use
+
+== bucket, seagrass
+run setblock ~2 ~-1 ~ seagrass
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+use
+
+== bucket, looks into the air
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 1.6 0.5
+use
+
+== bucket, a source too far
+run setblock ~6 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bucket
+look 6.5 -0.1 0.5
+use
+
+== bucket, two uses in two ticks at two sources, one bucket
+run setblock ~2 ~-1 ~ water
+run setblock ~2 ~-1 ~1 water
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 -0.2 0.5
+use
+look 2.5 -0.2 1.5
+use
+
+# ---- pouring
+
+== pour water, on the floor
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 0 0.5
+use
+
+== pour water, beside a block, at its side
+run setblock ~3 ~ ~ stone
+run item replace entity @s weapon.mainhand with water_bucket
+look 3 0.5 0.5
+use
+
+== pour water, into a hole
+run setblock ~2 ~-1 ~ air
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.9 -0.6 0.5
+use
+
+== pour water, into a slab
+run setblock ~2 ~-1 ~ oak_slab[type=bottom]
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.8 -0.5 0.5
+use
+
+== pour water, into a slab, as the client does it
+run setblock ~2 ~-1 ~ oak_slab[type=bottom]
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.8 -0.5 0.5
+click 2 -1 0 up
+use
+
+== pour water, at a slab while it sneaks
+run setblock ~2 ~-1 ~ oak_slab[type=bottom]
+run item replace entity @s weapon.mainhand with water_bucket
+sneak
+look 2.8 -0.5 0.5
+use
+
+== pour water, into a full slab
+run setblock ~2 ~-1 ~ oak_slab[type=bottom,waterlogged=true]
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.8 -0.5 0.5
+use
+
+== pour water, into a source
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.9 -0.6 0.5
+use
+
+== pour water, into lava
+run setblock ~2 ~-1 ~ lava
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.9 -0.6 0.5
+use
+
+== pour water, beside lava
+run setblock ~3 ~-1 ~ lava
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 0 0.5
+use
+
+== pour water, on short grass
+run setblock ~2 ~-1 ~ grass_block
+run setblock ~2 ~ ~ short_grass
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 0.1 0.5
+use
+
+== pour water, looks into the air
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 1.6 0.5
+use
+
+== pour water, where a flower pot stands
+run setblock ~2 ~ ~ flower_pot
+run setblock ~3 ~ ~ stone
+run item replace entity @s weapon.mainhand with water_bucket
+look 3 0.7 0.5
+use
+
+== pour water, where a table stands, which water does not wash away
+run setblock ~2 ~ ~ enchanting_table
+run setblock ~3 ~ ~ stone
+run item replace entity @s weapon.mainhand with water_bucket
+look 3 0.85 0.5
+use
+
+== pour lava, into a hole
+run setblock ~2 ~-1 ~ air
+run item replace entity @s weapon.mainhand with lava_bucket
+look 2.9 -0.6 0.5
+use
+
+== pour powder snow, a click
+run item replace entity @s weapon.mainhand with powder_snow_bucket
+look 2.5 0 0.5
+click 2 -1 0 up
+
+== pour powder snow, only use
+run item replace entity @s weapon.mainhand with powder_snow_bucket
+look 2.5 0 0.5
+use
+
+== pour water, two uses in two ticks
+run setblock ~2 ~-1 ~ air
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.9 -0.6 0.5
+use
+wait 1
+use
+
+# ---- bottle
+
+== bottle, a source
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with glass_bottle
+look 2.5 -0.2 0.5
+use
+
+== bottle, a source, 3 in the hand
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with glass_bottle 3
+look 2.5 -0.2 0.5
+use
+
+== bottle, flowing water
+run setblock ~2 ~-1 ~ air
+run setblock ~3 ~-1 ~ air
+run setblock ~4 ~-1 ~ water
+run item replace entity @s weapon.mainhand with glass_bottle
+wait 40
+look 2.5 -0.2 0.5
+use
+
+== bottle, a waterlogged slab
+run setblock ~2 ~-1 ~ oak_slab[type=bottom,waterlogged=true]
+run item replace entity @s weapon.mainhand with glass_bottle
+look 2.8 -0.5 0.5
+use
+
+== bottle, stone
+run item replace entity @s weapon.mainhand with glass_bottle
+look 2.5 -0.2 0.5
+use
+
+== bottle, lava
+run setblock ~2 ~-1 ~ lava
+run item replace entity @s weapon.mainhand with glass_bottle
+look 2.5 -0.2 0.5
+use
+
+== bottle, honey
+run setblock ~2 ~ ~ beehive[honey_level=5]
+run setblock ~2 ~-1 ~ campfire
+run item replace entity @s weapon.mainhand with glass_bottle
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== bottle of water on dirt
+run setblock ~2 ~-1 ~ dirt
+run item replace entity @s weapon.mainhand with potion[potion_contents={potion:"water"}]
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+# ---- bone meal
+
+== bone meal, wheat
+run setblock ~2 ~-1 ~ farmland[moisture=7]
+run setblock ~2 ~ ~ wheat
+run item replace entity @s weapon.mainhand with bone_meal 5
+look 2.5 0.1 0.5
+click 2 0 0 up 0.5 0.1 0.5
+
+== bone meal, ripe wheat
+run setblock ~2 ~-1 ~ farmland[moisture=7]
+run setblock ~2 ~ ~ wheat[age=7]
+run item replace entity @s weapon.mainhand with bone_meal 5
+look 2.5 0.1 0.5
+click 2 0 0 up 0.5 0.1 0.5
+
+== bone meal, sapling
+run setblock ~2 ~-1 ~ dirt
+run setblock ~2 ~ ~ oak_sapling
+run item replace entity @s weapon.mainhand with bone_meal 5
+times 6
+look 2.5 0.1 0.5
+click 2 0 0 up 0.5 0.1 0.5
+
+== bone meal, sapling with no room to grow
+run setblock ~2 ~-1 ~ dirt
+run setblock ~2 ~ ~ oak_sapling[stage=1]
+run setblock ~2 ~2 ~ stone
+run item replace entity @s weapon.mainhand with bone_meal 5
+times 4
+look 2.5 0.1 0.5
+click 2 0 0 up 0.5 0.1 0.5
+
+== bone meal, grass
+run setblock ~2 ~-1 ~ grass_block
+run item replace entity @s weapon.mainhand with bone_meal 5
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== bone meal, grass under a block
+run setblock ~2 ~-1 ~ grass_block
+run setblock ~2 ~ ~ glass
+run item replace entity @s weapon.mainhand with bone_meal 5
+look 2.5 -0.2 0.5
+click 2 -1 0 west
+
+== bone meal, stone
+run item replace entity @s weapon.mainhand with bone_meal 5
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== bone meal, water on a floor
+run setblock ~2 ~-1 ~ water
+run item replace entity @s weapon.mainhand with bone_meal 5
+look 2.5 -1 0.5
+click 2 -2 0 up
+
+# ---- composter
+
+== composter, empty
+run setblock ~2 ~ ~ composter
+run item replace entity @s weapon.mainhand with wheat_seeds 5
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== composter, level 3, with and without luck
+run setblock ~2 ~ ~ composter[level=3]
+run item replace entity @s weapon.mainhand with wheat_seeds 5
+times 8
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== composter, level 6 to ready
+run setblock ~2 ~ ~ composter[level=6]
+run item replace entity @s weapon.mainhand with pumpkin_pie 5
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== composter, a click while it is full and not ready
+run setblock ~2 ~ ~ composter[level=6]
+run item replace entity @s weapon.mainhand with pumpkin_pie 5
+look 2.5 0.5 0.5
+click 2 0 0 west
+wait 5
+click 2 0 0 west
+
+== composter, ready, free hand
+run setblock ~2 ~ ~ composter[level=8]
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== composter, ready, with seeds
+run setblock ~2 ~ ~ composter[level=8]
+run item replace entity @s weapon.mainhand with wheat_seeds 5
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== composter, stone
+run setblock ~2 ~ ~ composter
+run item replace entity @s weapon.mainhand with stone 5
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== composter, empty, free hand
+run setblock ~2 ~ ~ composter
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+# ---- flint and steel
+
+== flint, on stone
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== flint, no room for fire
+run setblock ~2 ~ ~ stone
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 0.5 0.5
+click 2 -1 0 up
+
+== flint, a campfire that is out
+run setblock ~2 ~ ~ campfire[lit=false]
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+== flint, a campfire that burns
+run setblock ~2 ~ ~ campfire
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+== flint, a campfire under water
+run setblock ~2 ~ ~ campfire[lit=false,waterlogged=true]
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+== flint, obsidian
+run setblock ~2 ~-1 ~ obsidian
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== flint, a portal
+run item replace entity @s weapon.mainhand with flint_and_steel
+run fill ~2 ~-1 ~ ~2 ~3 ~3 obsidian
+run fill ~2 ~ ~1 ~2 ~2 ~2 air
+look 2.5 0 1.5
+click 2 -1 1 up
+
+== flint, netherrack
+run setblock ~2 ~-1 ~ netherrack
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== flint, TNT
+run setblock ~2 ~ ~ tnt
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 0.5 0.5
+click 2 0 0 west
+ticks 20
+
+== flint, a candle
+run setblock ~2 ~ ~ candle
+run item replace entity @s weapon.mainhand with flint_and_steel
+look 2.5 0.1 0.5
+click 2 0 0 up 0.5 0.3 0.5
+
+== flint, its last use
+run item replace entity @s weapon.mainhand with flint_and_steel[damage=63]
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== fire charge, a campfire that is out
+run setblock ~2 ~ ~ campfire[lit=false]
+run item replace entity @s weapon.mainhand with fire_charge 3
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+# ---- campfire with food
+
+== campfire, beef until it is done
+run setblock ~2 ~ ~ campfire
+run item replace entity @s weapon.mainhand with beef 3
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+ticks 660
+
+== campfire, five beef
+run setblock ~2 ~ ~ campfire
+run item replace entity @s weapon.mainhand with beef 6
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+wait 5
+click 2 0 0 up 0.5 0.4 0.5
+wait 5
+click 2 0 0 up 0.5 0.4 0.5
+wait 5
+click 2 0 0 up 0.5 0.4 0.5
+wait 5
+click 2 0 0 up 0.5 0.4 0.5
+
+== campfire that is out, beef
+run setblock ~2 ~ ~ campfire[lit=false]
+run item replace entity @s weapon.mainhand with beef 3
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+== campfire, stone
+run setblock ~2 ~ ~ campfire
+run item replace entity @s weapon.mainhand with stone 3
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+== campfire, bread, which cannot be cooked
+run setblock ~2 ~ ~ campfire
+run item replace entity @s weapon.mainhand with bread 3
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+# ---- tools
+
+== hoe, dirt
+run setblock ~2 ~-1 ~ dirt
+run item replace entity @s weapon.mainhand with iron_hoe
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== hoe, grass
+run setblock ~2 ~-1 ~ grass_block
+run item replace entity @s weapon.mainhand with iron_hoe
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== hoe, coarse dirt
+run setblock ~2 ~-1 ~ coarse_dirt
+run item replace entity @s weapon.mainhand with iron_hoe
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== hoe, dirt from below
+run setblock ~2 ~-1 ~ dirt
+run item replace entity @s weapon.mainhand with iron_hoe
+look 2.5 -0.2 0.5
+click 2 -1 0 down
+
+== hoe, dirt under a block
+run setblock ~2 ~-1 ~ dirt
+run setblock ~2 ~ ~ glass
+run item replace entity @s weapon.mainhand with iron_hoe
+look 2.5 0.5 0.5
+click 2 -1 0 up
+
+== hoe, stone
+run item replace entity @s weapon.mainhand with iron_hoe
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== hoe, its last use
+run setblock ~2 ~-1 ~ dirt
+run item replace entity @s weapon.mainhand with iron_hoe[damage=249]
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== axe, log
+run setblock ~2 ~ ~ oak_log[axis=x]
+run item replace entity @s weapon.mainhand with iron_axe
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== axe, log without bark
+run setblock ~2 ~ ~ stripped_oak_log
+run item replace entity @s weapon.mainhand with iron_axe
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== axe, planks
+run setblock ~2 ~ ~ oak_planks
+run item replace entity @s weapon.mainhand with iron_axe
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== axe, log with a shield in the other hand
+run setblock ~2 ~ ~ oak_log
+run item replace entity @s weapon.mainhand with iron_axe
+run item replace entity @s weapon.offhand with shield
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== axe, oxidized copper
+run setblock ~2 ~ ~ oxidized_copper
+run item replace entity @s weapon.mainhand with iron_axe
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== axe, waxed copper
+run setblock ~2 ~ ~ waxed_copper_block
+run item replace entity @s weapon.mainhand with iron_axe
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== axe, clean copper
+run setblock ~2 ~ ~ copper_block
+run item replace entity @s weapon.mainhand with iron_axe
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== honeycomb, copper
+run setblock ~2 ~ ~ copper_block
+run item replace entity @s weapon.mainhand with honeycomb 3
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== honeycomb, waxed copper
+run setblock ~2 ~ ~ waxed_copper_block
+run item replace entity @s weapon.mainhand with honeycomb 3
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== honeycomb, a sign
+run setblock ~2 ~ ~ oak_sign
+run item replace entity @s weapon.mainhand with honeycomb 3
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== shovel, grass
+run setblock ~2 ~-1 ~ grass_block
+run item replace entity @s weapon.mainhand with iron_shovel
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== shovel, grass under a block
+run setblock ~2 ~-1 ~ grass_block
+run setblock ~2 ~ ~ glass
+run item replace entity @s weapon.mainhand with iron_shovel
+look 2.5 0.5 0.5
+click 2 -1 0 up
+
+== shovel, a path
+run setblock ~2 ~-1 ~ dirt_path
+run item replace entity @s weapon.mainhand with iron_shovel
+look 2.5 -0.2 0.5
+click 2 -1 0 up
+
+== shovel, a campfire that burns
+run setblock ~2 ~ ~ campfire
+run item replace entity @s weapon.mainhand with iron_shovel
+look 2.5 0.3 0.5
+click 2 0 0 up 0.5 0.4 0.5
+
+== shears, a pumpkin
+run setblock ~2 ~ ~ pumpkin
+run item replace entity @s weapon.mainhand with shears
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+# ---- cauldron
+
+== cauldron, water into an empty one
+run setblock ~2 ~ ~ cauldron
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, water into an empty one, only use
+run setblock ~2 ~ ~ cauldron
+run item replace entity @s weapon.mainhand with water_bucket
+look 2.5 0.5 0.5
+use
+
+== cauldron, lava
+run setblock ~2 ~ ~ cauldron
+run item replace entity @s weapon.mainhand with lava_bucket
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, powder snow
+run setblock ~2 ~ ~ cauldron
+run item replace entity @s weapon.mainhand with powder_snow_bucket
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bucket from a full one
+run setblock ~2 ~ ~ water_cauldron[level=3]
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bucket from a full one, 3 in the hand
+run setblock ~2 ~ ~ water_cauldron[level=3]
+run item replace entity @s weapon.mainhand with bucket 3
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bucket from one that is not full
+run setblock ~2 ~ ~ water_cauldron[level=2]
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bucket from lava
+run setblock ~2 ~ ~ lava_cauldron
+run item replace entity @s weapon.mainhand with bucket
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bottle
+run setblock ~2 ~ ~ water_cauldron[level=2]
+run item replace entity @s weapon.mainhand with glass_bottle 2
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bottle from an empty one
+run setblock ~2 ~ ~ cauldron
+run item replace entity @s weapon.mainhand with glass_bottle 2
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bottle of water into it
+run setblock ~2 ~ ~ water_cauldron[level=2]
+run item replace entity @s weapon.mainhand with potion[potion_contents={potion:"water"}]
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, bottle of water into a full one
+run setblock ~2 ~ ~ water_cauldron[level=3]
+run item replace entity @s weapon.mainhand with potion[potion_contents={potion:"water"}]
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+== cauldron, dyed boots
+run setblock ~2 ~ ~ water_cauldron[level=2]
+run item replace entity @s weapon.mainhand with leather_boots[dyed_color=255]
+look 2.5 0.5 0.5
+click 2 0 0 west
+
+# ---- holding, hitting, waiting
+
+== cooldown, two pearls
+run item replace entity @s weapon.mainhand with ender_pearl 5
+look 6.5 1.6 0.5
+use
+wait 5
+use
+
+== hold, a bow
+run item replace entity @s weapon.mainhand with bow
+run give @s arrow 3
+look 7.5 1.6 0.5
+use
+wait 22
+release
+
+== hit, a pig
+run item replace entity @s weapon.mainhand with iron_sword
+run summon pig ~2 ~ ~ {NoAI:1b}
+look 2.5 0.5 0.5
+hit pig
+
+== dig, dirt with a shovel
+run setblock ~2 ~-1 ~ dirt
+run item replace entity @s weapon.mainhand with iron_shovel
+look 2.5 -0.2 0.5
+dig 2 -1 0 up
+wait 4
+stop 2 -1 0 up

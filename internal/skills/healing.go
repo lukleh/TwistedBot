@@ -32,14 +32,27 @@ func healAlone(b *bot.Bot) func(*bot.Job) {
 	}
 	if hasHut {
 		return func(j *bot.Job) {
+			wasClosedIn := housingOf(b).isClosedIn(b)
 			heal(j, func() {
-				if !housingOf(b).isClosedIn(b) {
+				if !wasClosedIn {
 					takeShelter(j, hutDesign)
 				}
 			})
+			if !wasClosedIn && !isHurt(b) && isUnderGround(&b.Grid.View, feetOf(b)) {
+				leaveHut(j)
+			}
 		}
 	}
 	return nil
+}
+
+// leaveHut in which it has got well, also in the evening, when a hut stays closed otherwise: it went on with its trip in
+// there, and gave up its mine as it saw no way out. Under the ground the night changes nothing.
+func leaveHut(j *bot.Job) {
+	defer housingOf(j.Bot).use()() // or the alarm would open it as well
+	if failed := routine.Try(func() { openHut(j) }); failed != nil {
+		healingLog.Msg("%s", failed.Detail)
+	}
 }
 
 // isHurt is whether it has too little health to go on. In the dark that is earlier: a death began there with 10.5,

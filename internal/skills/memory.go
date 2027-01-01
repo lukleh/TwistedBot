@@ -2,10 +2,12 @@ package skills
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -306,6 +308,7 @@ type remembered struct {
 	Chest   map[string]int           `json:"chest"` // at home, for older versions; they know no others
 	Things  []thingInFile            `json:"things,omitempty"`
 	Home    *homeInFile              `json:"home"`
+	Broken  []cellInFile             `json:"broken,omitempty"` // of the home
 	Respawn *placeInFile             `json:"respawn,omitempty"`
 	Burning *burningInFile           `json:"burning,omitempty"`
 	Losses  []lossInFile             `json:"losses,omitempty"`
@@ -365,7 +368,8 @@ type furnaceInFile struct {
 func (p *places) toJSON() ([]byte, error) {
 	out := remembered{Version: memoryVersion, Trails: map[string]*trailsInFile{}, Named: map[string]placeInFile{},
 		Mines: map[string][]cellInFile{}, Home: (*homeInFile)(p.home),
-		Respawn: (*placeInFile)(p.respawn)}
+		Respawn: (*placeInFile)(p.respawn),
+		Broken:  toFile(slices.SortedFunc(maps.Keys(p.broken), func(a, b geom.Cell) int { return cmp.Compare(a.String(), b.String()) }))}
 	for _, t := range p.all() {
 		one := thingInFile{Kind: t.kind, At: placeInFile(t.knownPlace), IsOwn: t.isOwn, Seen: t.seen, NoWay: t.noWay}
 		if s := t.store; s != nil {
@@ -537,6 +541,12 @@ func (p *places) fromJSON(text []byte) error {
 	p.underWay.all, p.underWay.last = burning.all, burning.last
 	p.laid, p.levels = laid, levels
 	p.named, p.trails, p.mines, p.things, p.home = named, all, mines, seen.things, (*home)(in.Home)
-	p.respawn, p.open = (*knownPlace)(in.Respawn), open
+	p.respawn, p.open, p.broken = (*knownPlace)(in.Respawn), open, nil
+	for _, cell := range in.Broken {
+		if p.broken == nil {
+			p.broken = map[geom.Cell]bool{}
+		}
+		p.broken[geom.Cell(cell)] = true
+	}
 	return nil
 }

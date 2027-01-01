@@ -253,6 +253,18 @@ def test_go_up_a_ladder_that_starts_higher(bot, arena, commander):
     assert "stuck" not in bot.log
 
 
+def test_gets_out_of_the_water_under_a_vine(bot, arena, commander):
+    """Each jump takes it above the shore, and there it holds on to the vine."""
+    y = FLOOR
+    arena(f"fill ~-3 {y} 2 ~3 {y} 9 stone", f"fill ~0 {y} 4 ~0 {y} 5 water", f"fill ~-1 {y + 1} 5 ~-1 {y + 7} 5 stone",
+          f"fill ~0 {y + 1} 5 ~0 {y + 7} 5 vine[west=true]", f"fill ~1 {y + 1} 4 ~3 {y + 3} 5 stone",
+          f"fill ~-3 {y + 1} 4 ~-1 {y + 3} 4 stone")
+    arena.sign(0, y + 1, 8, "waypoint", BASE)
+    show(arena, bot, 0, y + 1, 8)
+    go(arena, commander, 0, y + 1, 8)
+    assert "stuck" not in bot.log
+
+
 def test_go_over_a_lantern(bot, arena, commander):
     y = FLOOR
     arena(f"fill ~-1 {y} 1 ~1 {y + 4} 10 stone", f"fill ~0 {y} 1 ~0 {y + 4} 9 air", f"setblock ~0 {y} 5 lantern")
@@ -1857,6 +1869,61 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
     assert sum(level["ore"] for level in levels) >= 4, levels
 
 
+@pytest.mark.alone
+def test_digs_down_from_its_hut_to_work_at_night(bot, arena, commander, hill):
+    """It has no pickaxe, and in its hut only its hands. Below the earth it makes one and goes on to stone. By day it is
+    in the open again, with the planks of its hut."""
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in (
+        "cooked_beef 20", "oak_planks 16", "stick 8", "crafting_table", "wooden_sword", "wooden_axe")),
+          "time set 13000")
+    commander.say("live")
+    bot.wait_for("closed in at", 60)
+    wait_until(lambda: held(arena, "stone_pickaxe"), 240, "it has a pickaxe of stone")
+    assert int(re.search(r"at (\d+) tick", arena("time query day"))[1]) % 24000 < 23000, "before the morning"
+    assert arena.cell()[1] < hill - 1, "it is under the ground"
+    wait_until(lambda: held(arena, "cobblestone") >= 8, 120, "it digs on")
+    arena("time set 0")
+    wait_until(lambda: arena.cell()[1] >= hill, 90, lambda: f"it comes up, it is at {arena.cell()}")
+    wait_until(lambda: held(arena, "oak_planks") >= 10, 60, lambda: f"it has {held(arena, 'oak_planks')} planks")
+    assert "Test passed" in arena(f"execute if entity {BOT}") and not bot.count("I am dead") and arena.health() == 20
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("ground", ["sand", "cave", "lava"])
+def test_gets_well_through_a_night_on_bad_ground(bot, arena, commander, hill, ground):
+    """Sand on the earth would keep it from digging its way out again. A high cave or lava under two or three blocks
+    it does not see before it digs. It is well in the morning, in the open, and has the planks of its hut."""
+    arena({"sand": f"fill ~-9 {hill - 1} -9 ~9 {hill - 1} 9 sand",
+           "cave": f"fill ~-8 {hill - 13} -8 ~8 {hill - 4} 8 air",
+           "lava": f"fill ~-8 {hill - 4} -8 ~8 {hill - 3} 8 lava"}[ground],
+          f"clear {BOT}", *(f"give {BOT} {item}" for item in (
+              "cooked_beef 20", "oak_planks 16", "stick 8", "crafting_table", "wooden_sword", "wooden_axe")),
+          "time set 13000")
+    commander.say("live")
+    bot.wait_for("closed in at", 60)
+    time.sleep(45)
+    assert arena.health() == 20 and not bot.count("I am dead")
+    arena("time set 0")
+    wait_until(lambda: arena.cell()[1] >= hill, 90, lambda: f"it comes up, it is at {arena.cell()}")
+    wait_until(lambda: held(arena, "oak_planks") >= 10, 60, lambda: f"it has {held(arena, 'oak_planks')} planks")
+    assert arena.health() == 20 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_comes_up_from_under_its_hut_for_an_order(bot, arena, commander, hill):
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in (
+        "cooked_beef 20", "oak_planks 16", "stick 8", "crafting_table", "wooden_sword", "wooden_axe")),
+          f"tp {COMMANDER} ~0.5 {hill} -7.5 0 0", "time set 13000")
+    commander.say("live")
+    bot.wait_for("closed in at", 60)
+    bot.wait_for("my hut is the lid", 60)
+    time.sleep(20)
+    commander.say("follow")
+    wait_until(lambda: arena.cell()[1] >= hill and arena.distance(0.5, -7.5) < 5, 90,
+               lambda: f"it is with the commander, it is at {arena.cell()}")
+    assert held(arena, "oak_planks") >= 10 and arena.health() == 20 and not bot.count("I am dead")
+
+
 def test_remembers_a_place_when_it_is_started_again(arena, commander, tmp_path):
     options = "--idle", "--memory", str(tmp_path)
     bot = join(arena, options=options)
@@ -2024,6 +2091,31 @@ def test_goes_back_and_repairs_its_home(arena, commander, morning):
             arena(f"fill ~{x - MIDDLE - 5} {y} {z - 5} ~{x - MIDDLE + 5} {y + 3} {z + 5} air replace {block}")
         wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
         assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+def test_repairs_its_home_behind_the_furniture(arena, commander, morning):
+    """The walls and the roof around the table are gone. It can place them only from outside, and it builds no
+    second home."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe",
+            "torch 20", "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots")))
+        bot.wait_for("my home is at", 100)
+        home = r"my home is at <(-?\d+) (-?\d+) (-?\d+)>"
+        x, y, z = map(int, re.search(home, bot.log).groups())
+        a, c = next((a, c) for a in range(x - 4, x + 5) for c in range(z - 4, z + 5)
+                    if "Test passed" in arena(f"execute if block ~{a - MIDDLE} {y} {c} crafting_table"))
+        gone = arena(f"fill ~{a - MIDDLE - 1} {y} {c - 1} ~{a - MIDDLE + 1} {y + 2} {c + 1} air replace oak_planks")
+        assert int(re.search(r"(\d+) block", gone)[1]) >= 8, gone
+        wait_until(lambda: bot.count("my home is at") == 2, 120, "it has a whole home again")
+        assert {tuple(map(int, at)) for at in re.findall(home, bot.log)} == {(x, y, z)}
+        assert "no home at" not in bot.log
     finally:
         print(bot.log)
         bot.stop()
@@ -2408,6 +2500,30 @@ def test_digs_room_for_its_table_on_narrow_stairs(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_a_pickaxe_down_there_without_one(arena, commander, morning):
+    """Its only pickaxe broke at the bottom of the stairs. It digs the hole for its table by hand."""
+    steps = [(0, 0), (1, 0), (1, 1), (0, 1)] * 2
+    arena(f"fill ~-4 {FLOOR} -4 ~5 {FLOOR + len(steps) - 1} 5 andesite")
+    for up, (x, z) in enumerate(steps):
+        arena(f"fill ~{x} {FLOOR + up} {z} ~{x} {FLOOR + up + 2} {z} air")
+    bot = join(arena)  # not before, or it would remember air where the stone is
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "cooked_beef 20", "white_bed", "dirt 24", "stone_sword", "stone_axe", "cobblestone 64", "oak_planks 60",
+            "oak_log 32", "torch 16", "crafting_table", "furnace")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "stone_pickaxe") == 1, 40, "it has made a pickaxe")
+        wait_until(lambda: held(arena, "crafting_table") == 1, 10, "it has taken its table with it")
+        assert math.dist(arena.position(), (0.5, FLOOR, 0.5)) < 2, "it has made it down there"
+        assert "there is no room for my" not in bot.log
+        assert held(arena, "andesite") == 0, "what it digs by hand is lost"
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 @pytest.mark.parametrize("has_zombies", [False, True])
 def test_sleeps_in_a_closed_room(arena, commander, morning, has_zombies):
     """It builds it in the evening, places its bed inside, and takes all with it in the morning."""
@@ -2507,6 +2623,28 @@ def test_gets_well_with_rotten_flesh(bot, arena, commander, night):
     wait_until(lambda: arena.health() >= 16, 120, "it is well")
     print("FLESH", 10 - held(arena, "rotten_flesh"), "FOOD", food_of(arena), "HEALTH", arena.health())
     assert is_closed_in(arena) and held(arena, "rotten_flesh") > 0
+
+
+@pytest.mark.alone
+def test_eats_and_gets_well_in_cover(healthy, arena, commander, night):
+    """A skeleton in a pen sees it only when it steps out of its niche. It did that again and again, hurt and hungry,
+    and the flight never ended."""
+    y = FLOOR
+    healthy.teleports += 1
+    arena("time set noon", f"clear {BOT}", f"effect clear {BOT}", "gamerule natural_health_regeneration true",
+          f"tp {BOT} ~-2.5 {y} 0.5", f"fill ~-2 {y} -6 ~4 {y + 3} 9 stone", f"fill ~-2 {y} 0 ~-2 {y + 1} 0 air",
+          f"fill ~-6 {y} 7 ~-4 {y} 9 oak_fence", f"setblock ~-5 {y} 8 air", f"effect give {BOT} hunger 60 100 true")
+    wait_until(lambda: food_of(arena) <= 11, 40, "it is hungry")
+    arena(f"effect clear {BOT} hunger", f"damage {BOT} 12 minecraft:generic",
+          f"summon skeleton ~-4.5 {y} 8.5 {{PersistenceRequired:1b,Tags:[mob],"
+          'equipment:{mainhand:{id:"bow"},head:{id:"netherite_helmet"}}}',
+          f"item replace entity {BOT} inventory.5 with dirt 20", f"give {BOT} porkchop 8")
+    commander.say("live")
+    wait_until(lambda: held(arena, "porkchop") < 8, 30, "it eats")
+    wait_until(lambda: is_closed_in(arena), 30, "it is closed in")
+    assert arena.distance(-1.5, 0.5) < 1, "where it is"
+    wait_until(lambda: arena.health() >= 16, 90, "it is well")
+    assert is_closed_in(arena) and mobs_of(arena) == 1 and "I am dead" not in healthy.log
 
 
 @pytest.mark.alone
@@ -2716,6 +2854,20 @@ def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, 
         wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
     finally:
         arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
+
+
+def test_opens_a_door_from_a_vine(bot, arena, commander):
+    """It comes down to the door on a vine and holds on to it, and who sneaks with something in the hand opens none."""
+    y = FLOOR
+    arena(f"fill ~-4 {y} 3 ~4 {y + 3} 3 stone", f"fill ~-4 {y} 1 ~-4 {y + 3} 9 stone",
+          f"fill ~4 {y} 1 ~4 {y + 3} 9 stone", f"setblock ~0 {y} 3 oak_door[facing=south,half=lower]",
+          f"setblock ~0 {y + 1} 3 oak_door[facing=south,half=upper]",
+          f"fill ~-3 {y} 2 ~-1 {y} 2 stone", f"fill ~0 {y} 1 ~0 {y + 3} 1 stone", f"fill ~1 {y} 2 ~1 {y + 3} 2 stone",
+          f"fill ~0 {y} 2 ~0 {y + 2} 2 vine[east=true]", f"give {BOT} iron_pickaxe")
+    arena.sign(0, y, 7, "waypoint", BASE)
+    show(arena, bot, 0, y, 7)
+    go(arena, commander, 0, y, 7)
+    assert "does not get open" not in bot.log
 
 
 @pytest.mark.parametrize("facing", ["north", "west"])

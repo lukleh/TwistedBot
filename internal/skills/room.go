@@ -23,7 +23,8 @@ var precious = []string{"diamond", "emerald", "gold", "netherite", "enchanted", 
 // where it stands.
 func makeRoom(b *bot.Bot) func(*bot.Job) {
 	h := housingOf(b)
-	if !isAlone(b) || h.roomRetryAt > b.Ticks || freeSlots(b) > 0 || canPutAway(b) || len(leastNeeded(b)) == 0 {
+	if !isAlone(b) || h.roomRetryAt > b.Ticks || freeSlots(b) > 0 || canPutAway(b) || len(leastNeeded(b)) == 0 ||
+		comesBack(b) {
 		return nil
 	}
 	return func(j *bot.Job) {
