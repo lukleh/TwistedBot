@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/lukleh/TwistedBot/internal/bot"
@@ -22,7 +23,6 @@ const (
 	refusedTicks = 300  // until the bot tries again what did not work, twice as long after each time
 	mostRefused  = 4800 // ticks
 	otherPlace   = 32   // blocks; there it is worth a new try
-	mostSearches = 3    // legs of a way to another place, before the bot does something else
 	restTicks    = 40   // when there is nothing at all to do
 )
 
@@ -30,7 +30,16 @@ const (
 type living struct {
 	planner  *plan.Planner[facts]
 	refused  map[string]refusedStep // by the key of the step
-	searches map[string]int         // how often it has looked elsewhere for the step
+	searches map[string]*search     // for what was not here
+}
+
+// search for a place where the step can be done.
+type search struct {
+	isMissing bool // here
+	at        geom.Vec
+	since     int // ticks; when it was missing
+	failed    int // legs of a way after which it was not there, or that it has not even done
+	looked    int // when the last one has ended, or when the bot has wanted it for the first time
 }
 
 type refusedStep struct {
@@ -41,7 +50,7 @@ type refusedStep struct {
 func livingOf(b *bot.Bot) *living {
 	l := bot.State[living](b)
 	if l.planner == nil {
-		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]int{}
+		l.planner, l.refused, l.searches = newPlanner(), map[string]refusedStep{}, map[string]*search{}
 	}
 	return l
 }
@@ -68,6 +77,42 @@ func (l *living) refusedNow(b *bot.Bot) map[string]bool {
 	return keys
 }
 
+func (l *living) searchFor(b *bot.Bot, key string) *search {
+	if l.searches[key] == nil {
+		l.searches[key] = &search{looked: b.Ticks}
+	}
+	return l.searches[key]
+}
+
+// misses it: the place is what is wrong. There are no trees, or there is no room for a table. The planner knows that until
+// the bot has gone elsewhere, for this or for something else.
+func (l *living) misses(b *bot.Bot, key string) {
+	s := l.searchFor(b, key)
+	s.isMissing, s.at, s.since = true, b.Body.Position, b.Ticks
+}
+
+// hasLooked for them, one leg of a way. Whether something is there now shows when the bot plans and tries again. A leg that
+// it has not done counts too, so that it does not try for ever, but then what was missing still is.
+func (l *living) hasLooked(b *bot.Bot, keys []string, isDone bool) {
+	for _, key := range keys {
+		s := l.searchFor(b, key)
+		s.isMissing, s.looked = s.isMissing && !isDone, b.Ticks
+		s.failed++
+	}
+}
+
+// searchesNow, as the planner wants to know them.
+func (l *living) searchesNow(b *bot.Bot) map[string]plan.Search {
+	out := map[string]plan.Search{}
+	for key, s := range l.searches {
+		ticks := b.Ticks - s.since
+		isElsewhere := s.at.Distance(b.Body.Position) >= otherPlace && ticks >= min(refusedTicks<<min(s.failed, 4), mostRefused)
+		out[key] = plan.Search{Missing: s.isMissing && !isElsewhere && ticks < mostRefused, Failed: s.failed,
+			Rested: b.Ticks - s.looked}
+	}
+	return out
+}
+
 // Living is the plugin with the command "live".
 func Living(b *bot.Bot) {
 	b.Command(bot.Command{Verb: "live", Do: func([]string) { b.Jobs.Give(Live()) },
@@ -82,10 +127,8 @@ func Live() bot.Order {
 func live(j *bot.Job) {
 	for {
 		j.LookAfterItself()
-		if _, lies := placesOf(j.Bot).find(j.Bot, whereDied); lies && !isDark(j.Bot) {
-			if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
-				livingLog.Msg("I do not get my things: %s", failed.Detail)
-			}
+		if failed := routine.Try(func() { fetchThings(j) }); failed != nil {
+			livingLog.Msg("I do not get my things: %s", failed.Detail)
 		}
 		liveOn(j)
 		j.Tick()
@@ -103,11 +146,24 @@ func liveOn(j *bot.Job) {
 		return
 	}
 	livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
+	for _, wanted := range made.Steps() {
+		if wanted.Search > 0 {
+			l.searchFor(b, wanted.Key)
+		}
+	}
+	if len(step.LooksFor) > 0 { // tools/evaluate/logs.py reads it
+		livingLog.Msg("I look for %s", strings.Join(step.LooksFor, ", "))
+	}
 	ticks := j.Ticks
-	if failed := routine.Try(func() { doStep(j, step) }); failed != nil {
+	failed := routine.Try(func() { doStep(j, step) })
+	l.hasLooked(b, step.LooksFor, failed == nil)
+	if failed != nil {
 		livingLog.Msg("%v: %s", step, failed.Detail)
-		if !l.looksElsewhere(j, made, step, failed) {
-			delete(l.searches, step.Key)
+		if len(step.LooksFor) > 0 { // the next leg goes to another side; without any, long work would begin, also in hunger
+			j.Wait(restTicks)
+		} else if step.Elsewhere > 0 && (failed.Reason == routine.NotFound || failed.Reason == routine.NoPath) {
+			l.misses(b, step.Key)
+		} else {
 			l.refuse(b, step.Key)
 		}
 		return
@@ -122,7 +178,7 @@ func makePlan(j *bot.Job, goals []string) *plan.Plan {
 	defer j.Doing("plan")()
 	b := j.Bot
 	planner, now, question := plannerOf(b), factsOf(b), questionOf(b, goals)
-	now.refused, question.Stored = question.Refused, now.stored()
+	now.refused, now.searches, question.Stored = question.Refused, question.Searches, now.stored()
 	var took time.Duration
 	made := routine.Compute(j.Routine, func(ctx context.Context) *plan.Plan {
 		begin := time.Now()
@@ -139,7 +195,8 @@ func makePlan(j *bot.Job, goals []string) *plan.Plan {
 
 func questionOf(b *bot.Bot, goals []string) plan.Question {
 	q := plan.Question{Has: map[string]int{}, Special: map[string]int{}, Refused: livingOf(b).refusedNow(b), Goals: goals,
-		Together: len(basicGoals), Stays: hasToStay(b)}
+		Searches: livingOf(b).searchesNow(b), Together: len(basicGoals), Stays: hasToStay(b),
+		Late: b.Dimension.Name == overworld && isEvening(b)}
 	for _, slot := range b.Inventory.Occupied() {
 		if stack := b.Inventory.Slots[slot]; isPlain(stack) {
 			q.Has[stack.Name()] += stack.Count
@@ -161,16 +218,4 @@ func doStep(j *bot.Job, step plan.Step) {
 		panic(failed)
 	}
 	livingLog.Msg("a part of it is done: %s", failed.Detail)
-}
-
-// looksElsewhere goes on some way when the place is what is wrong: there are no trees, or there is no room for a table.
-// After each part of the way the bot plans again, because it may have found something better, or got it from a player.
-func (l *living) looksElsewhere(j *bot.Job, made *plan.Plan, step plan.Step, failed *routine.Failed) bool {
-	isPlace := failed.Reason == routine.NotFound || failed.Reason == routine.NoPath
-	// It does not leave for a few more logs in its stock. When there is nothing else to do it looks for new land anyway.
-	if !isPlace || !step.Elsewhere || made.For[0] == "stock" || l.searches[step.Key] == mostSearches || hasToStay(j.Bot) {
-		return false
-	}
-	l.searches[step.Key]++
-	return routine.Try(func() { explore(j) }) == nil
 }

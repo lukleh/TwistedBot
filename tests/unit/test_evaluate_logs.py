@@ -61,3 +61,24 @@ def test_counts_that_it_still_stands(tmp_path):
     path = tmp_path / "bot.log"
     path.write_text(LOG + "00:03:00.000000 [STANDING] for 90 s at <1 2 3>: live on my own: live > find path\n")
     assert logs.read(path).scores()["longest"] == 90
+
+
+def test_where_the_time_goes(tmp_path):
+    """The bot looks for meat in the steps for it, and explores for wool. Older logs show that only by the plan."""
+    path = tmp_path / "bot.log"
+    path.write_text("""\
+10:00:00.000000 [PLANNING] plan: get more meat 3, explore, craft at my table white_bed 1; 9 ticks; 1 ways in 0.1 ms
+10:00:00.000000 [LIVING] next: get more meat 3, the first of 3 steps
+10:00:10.000000 [LIVING] get more meat 3: I have 0 and no animals with meat around
+10:00:40.000000 [PLANNING] plan: explore, craft at my table white_bed 1; 9 ticks; 1 ways in 0.1 ms
+10:00:40.000000 [LIVING] next: explore, the first of 2 steps
+10:01:00.000000 [LIVING] next: explore, the first of 9 steps
+10:01:00.000000 [LIVING] I look for get more meat, get more white_wool
+10:01:20.000000 [LIVING] next: craft at my table wooden_pickaxe 1, the first of 9 steps
+10:01:30.000000 [SHELTER] closed in at <1 2 3>
+10:11:30.000000 [STANDING] goes on after 600 s
+10:11:40.000000 [LIVING] next: explore, the first of 1 steps
+""")
+    scores = logs.read(path).scores()
+    assert [round(scores[name]) for name in ("meat%", "wool%", "look%")] == [60, 20, 70]
+    assert round(scores["pick"], 1) == 1.3
