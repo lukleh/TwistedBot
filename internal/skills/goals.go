@@ -55,6 +55,7 @@ type facts struct {
 	isInHome  bool // in the house
 	isInMine  bool // so deep under the ground that the night changes nothing
 	isShutIn  bool // in its hut or room, where it has only its hands
+	hasLid    bool // it is under its hut, which it takes along in the morning
 	canBuild  bool // a home, before the night comes
 	chest     map[string]int
 	hasChest  bool
@@ -179,7 +180,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{{step}}
 	})
 	p.Goal("hut", func(f facts) []plan.Way {
-		if f.isShutIn { // it is made of them
+		if f.isShutIn || f.hasLid { // it is made of them
 			return isReached
 		}
 		return []plan.Way{{plan.Have{Items: plankNames, Count: planksForHut}}}
@@ -208,7 +209,7 @@ func addGoals(p *plan.Planner[facts]) {
 		return []plan.Way{way}
 	})
 	p.Goal("shelter", func(f facts) []plan.Way {
-		if f.hasHome || f.isShutIn {
+		if f.hasHome || f.isShutIn || f.hasLid {
 			return isReached
 		}
 		// It keeps them from the goals that follow, otherwise it would get two or three new ones after each tool. Earth
@@ -540,7 +541,8 @@ func factsOf(b *bot.Bot) facts {
 	f := facts{food: foodOf(b), stomach: fullFood, isWeak: needsFoodToHeal(b),
 		has: b.Inventory.Counts(), sheep: map[string]int{}, canBuild: !isTooLateToBuild(b),
 		forRoom: itemsNamed(isBuildingMaterial), forHome: itemsNamed(isHomeMaterial),
-		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b)}
+		isInHome: isInHome(b), isInMine: isUnderGround(&b.Grid.View, feetOf(b)), isShutIn: housingOf(b).isClosedIn(b),
+		hasLid: housingOf(b).lid != nil}
 	for _, stack := range b.Inventory.Slots[bot.MainSlot:bot.OffhandSlot] {
 		if stack.IsEmpty() {
 			f.freeSlots++

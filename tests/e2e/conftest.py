@@ -201,7 +201,8 @@ def hill(arena, commander):
     """Stone under two blocks of earth. The bot starts on it, with a wooden pickaxe."""
     y = FLOOR
     arena(f"fill ~-9 {y} -9 ~9 {y + 9} 9 stone", f"fill ~-9 {y + 10} -9 ~9 {y + 11} 9 dirt",
-          f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block")
+          f"fill ~-9 {y + 12} -9 ~9 {y + 12} 9 grass_block",
+          f"fill ~-9 {y + 13} -9 ~9 {y + 17} 9 air")  # a hut from the test before; clear does not get so high
     return y + 13
 
 
