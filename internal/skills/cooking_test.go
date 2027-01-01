@@ -27,7 +27,7 @@ func TestCooksWhatFillsMore(t *testing.T) {
 		next  string
 	}{
 		{"beef", 9, "smelt at my furnace cooked_beef 7"}, {"mutton", 9, "smelt at my furnace cooked_mutton 7"},
-		{"chicken", 9, "smelt at my furnace cooked_chicken 7"}, {"potato", 9, "smelt at my furnace baked_potato 5"},
+		{"chicken", 9, "smelt at my furnace cooked_chicken 8"}, {"potato", 9, "smelt at my furnace baked_potato 5"},
 		{"cod", 11, "smelt at my furnace cooked_cod 8"}, // for one coal
 		{"beef", 1, "get more meat 3"},                  // not for one piece
 		{"bread", 4, "get more meat 3"}, {"cooked_beef", 2, "get more meat 3"},
@@ -54,6 +54,31 @@ func TestKeepsEnoughToGetWellWhileItCooks(t *testing.T) {
 		l := canCook(t, itemCounts{"beef": c.beef, "cooked_beef": c.cooked})
 		l.stomach = c.stomach
 		l.wants(nextOf(l.plan("food", "stock")), c.next)
+	}
+}
+
+// Raw chicken can make ill, so the bot eats it only when it starves. With 30 of them, a furnace and coal it was hungry and
+// looked for new land.
+func TestCooksWhatItDoesNotEatRaw(t *testing.T) {
+	for _, stomach := range []int{20, 18, 12, 7} {
+		l := canCook(t, itemCounts{"chicken": 30})
+		l.stomach = stomach
+		l.wants(nextOf(l.plan(basicGoals...)), "smelt at my furnace cooked_chicken 8")
+	}
+	l := canCook(t, itemCounts{"chicken": 30, "cooked_beef": 4}) // enough to eat, and it cooks for its stock
+	l.wants(nextOf(l.plan("food")), "")
+	l.wants(nextOf(l.plan("stock")), "smelt at my furnace cooked_chicken 8")
+	for because, change := range map[string]func(*life){ // then they are better than nothing, and it hunts no more of them
+		"no furnace":      func(l *life) { l.has["furnace"] = 0 },
+		"it did not work": func(l *life) { l.refused["smelt at my furnace cooked_chicken"] = true },
+		"it cooks":        func(l *life) { l.has["furnace"] = 0; l.cooks(1500) },
+	} {
+		l := canCook(t, itemCounts{"chicken": 30})
+		l.stomach = 12
+		change(l)
+		if got := nextOf(l.plan("hunger", "food")); got != "" {
+			t.Errorf("%s: %q", because, got)
+		}
 	}
 }
 
