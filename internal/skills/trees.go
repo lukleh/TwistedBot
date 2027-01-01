@@ -98,6 +98,34 @@ func rememberTrees(b *bot.Bot, trees []grownTree) {
 	}
 }
 
+// ownWalls are the blocks that the bot's home is made of. A tree beside which it was built can be a part of it.
+func ownWalls(b *bot.Bot) map[geom.Cell]bool {
+	out := map[geom.Cell]bool{}
+	if mine := placesOf(b).home; mine != nil && mine.Dimension == b.Dimension.Name {
+		for _, p := range homePlan(*mine).parts {
+			if p.of == homeStuff {
+				out[p.cell] = true
+			}
+		}
+	}
+	return out
+}
+
+// holdsUp is whether one of these walls is a log of the tree, or leaves that may go when it is cut.
+func (t grownTree) holdsUp(view *grid.View, walls map[geom.Cell]bool) bool {
+	const leavesReach = 6 // steps from a log, farther away they go
+	for wall := range walls {
+		isLeaf := isGrownLeaf(view.At(wall))
+		for _, log := range t.logs {
+			way := log.Sub(wall)
+			if log == wall || isLeaf && max(way.X, -way.X)+max(way.Y, -way.Y)+max(way.Z, -way.Z) <= leavesReach {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ---- how the bot knows them
 
 // grownTree has all logs that are together, and the number of the state of each.

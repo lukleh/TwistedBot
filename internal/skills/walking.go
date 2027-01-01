@@ -34,7 +34,9 @@ const (
 	mostExtra       = 40 // blocks, and this many times the distance to the goal
 	extraPerBlock   = 3
 	mostFall        = 3
-	mostUpTicks     = 20 // to walk up one block, also when the bot stands still before
+	mostUpTicks     = 20   // to walk up one block, also when the bot stands still before
+	mostWorked      = 8    // times in one trip
+	cellsToWorkIn   = 3000 // to look at for a way with digging, which is slow. Those of a day needed up to 800
 
 	mostDrivenOff   = 3 // times off the same way by a danger, without getting nearer to the goal
 	mostForAnyOrder = 8 // the same for an order of the player
@@ -52,6 +54,7 @@ type Trip struct {
 	avoid  []path.Step
 	looked []geom.Cell // where it went to see more
 	detour float64     // blocks that it may still walk for that
+	worked int         // times that it has asked for a way with digging
 	caught int         // so many cells are all that it could walk to by the last search, 0 when there can be more
 	price  priceOfStep // of the last search
 	driven drivenOff
@@ -69,7 +72,7 @@ type drivenOff struct {
 func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
-	t.looked = nil
+	t.looked, t.worked = nil, 0
 	if !slices.Equal(t.Goals, t.driven.goals) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
@@ -173,7 +176,18 @@ func (t *Trip) once(j *bot.Job) {
 		t.caught = 1
 	}
 	if result.Outcome != path.Found {
-		if way := t.wayToLook(j, start); way != nil {
+		way, cost := t.wayToLook(j, start)
+		if result.Outcome == path.NoWay && t.worked < mostWorked && !staysInHut(j.Bot) && t.isGoalLoaded(j.Bot) {
+			// Nobody gets there from here on foot, as far as it has seen. A few blocks can be all that is in the way, and
+			// that is nearer than to look at every corner of a cave.
+			t.worked++
+			if getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
+				t.avoid = nil
+				t.once(j)
+				return
+			}
+		}
+		if way != nil {
 			movingLog.Msg("I do not see a way to %s, I look from %v", oneOf(t.Goals), way[len(way)-1])
 			t.walk(j, way)
 			t.avoid = nil
@@ -197,22 +211,24 @@ func (t *Trip) once(j *bot.Job) {
 }
 
 // wayToLook leads to where the bot can see something new on the way to its goals, as a player goes to a corner or to a
-// door and looks behind it. Nil when there is nothing like that, then there is no way for certain.
-func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
-	isLoaded := func(c geom.Cell) bool { return j.Bot.Grid.IsLoaded(c.X, c.Z) }
-	if len(t.looked) >= mostLookouts || !slices.ContainsFunc(t.Goals, isLoaded) { // farther away it takes waypoints
-		return nil
+// door and looks behind it. Nil when there is nothing like that, then there is no way for certain. The cost is that to go
+// there and on to the goal, if nothing is in the way, and without a place to look from the most that it would walk.
+func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost float64) {
+	distance := distanceToNearest(from, t.Goals)
+	if len(t.looked) >= mostLookouts || !t.isGoalLoaded(j.Bot) { // farther away it takes waypoints
+		return nil, mostExtra + extraPerBlock*distance
 	}
 	defer j.Doing("look for a way to %s", oneOf(t.Goals))()
 	if len(t.looked) == 0 { // for all of them together: else each step away from the goal would allow the next one
-		t.detour = mostExtra + extraPerBlock*distanceToNearest(from, t.Goals)
+		t.detour = mostExtra + extraPerBlock*distance
 	}
 	view, query, looked := j.Bot.Grid.Freeze(), path.Query{Start: from, Avoid: t.avoid, Return: t.Return, MaxCells: cellsToLookFrom}, t.looked
 	query.Price, query.Forbids = priceOfDangers(j.Bot, view)
 	t.price = query.Price
 	goals, detour := t.Goals, t.detour
+	cost = mostExtra + extraPerBlock*distance
 	query.For = "to look for a way to " + oneOf(goals)
-	way := routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
+	way = routine.Compute(j.Routine, func(ctx context.Context) (chosen []geom.Cell) {
 		var l lookedFor
 		defer func() { l.describe(from, goals, looked, chosen) }()
 		if l.beside, l.couldHide = path.CouldHide(ctx, view, goals); !l.couldHide {
@@ -237,13 +253,18 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) []geom.Cell {
 		if least > detour {
 			return nil
 		}
+		cost = least
 		return best
 	}).Result()
 	if way != nil {
 		t.looked = append(t.looked, way[len(way)-1])
 		t.detour -= float64(len(way))
 	}
-	return way
+	return way, cost
+}
+
+func (t *Trip) isGoalLoaded(b *bot.Bot) bool {
+	return slices.ContainsFunc(t.Goals, func(c geom.Cell) bool { return b.Grid.IsLoaded(c.X, c.Z) })
 }
 
 func distanceToNearest(from geom.Cell, goals []geom.Cell) float64 {
