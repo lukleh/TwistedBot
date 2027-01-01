@@ -47,7 +47,7 @@ const (
 func isMined(item string) bool { _, ok := minedItems[item]; return ok }
 
 func newGround(b *bot.Bot, item string) (wanted, source) {
-	g := &groundSource{bot: b, item: item, mined: minedOf(item), direction: stairDirections[0],
+	g := &groundSource{bot: b, item: item, mined: minedOf(item), trip: Trip{CanLeave: true}, direction: stairDirections[0],
 		badSteps: map[digStep]bool{}, useless: map[standing]bool{}, tries: map[geom.Cell]int{}}
 	return wanted{item, "blocks", func(s protocol.Stack) bool { return slices.Contains(itemsOf(item), s.Name()) }}, g
 }

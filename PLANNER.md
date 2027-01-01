@@ -39,7 +39,15 @@ A goal gets only what the goals before it do not need.
 - [ ] diamond tools and armor
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
 - [ ] Nether, brewing, End
-- [ ] something to do when all is there: more of what is used up the fastest
+- [~] more stock, without an end (`internal/skills/stocks.go`): a little of each thing, then twice as much of each, and so on.
+      So it works for what it has the least of. What is in its chests counts, also in those far away. It has wood, stone,
+      coal, iron, ingots, meat, cooked food, torches, shields, spare tools and armor of iron, and a chest to take along.
+      Another thing, such as gold or wheat, is one line there. What is made is never ahead of what it is made of. What it
+      does not get here it leaves out, until the rest is three doublings ahead. Then it goes to look for it, with the price
+      of a search, so after each one in vain it works longer with what there is. It goes home before it is so far away that
+      it would live without one. At night it goes on with what can be done inside
+- [ ] the night in its house: when nothing is left to make there it sleeps, also when somebody else is awake and the night
+      does not go by. It goes to its mine only in the evening, and when that is near. Without one near it could dig one
 
 ## Steps that get something from the world
 
@@ -181,6 +189,7 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] a step can start something and end. What will come of it, where and when, is kept, also over a restart
 - [ ] the planner counts on it: it does not start the same again, and plans what needs it for later
 - [ ] fetching it is a step of its own, worth it when the bot needs it or comes near anyway. Time to wait has a price like all other time, so it waits only when nothing else is worth doing, or for a few seconds
+- [~] it does not leave for its work when something is ready sooner than it would be back. What it can do right there goes first
 - [ ] most of it goes on only while the bot is near enough for the server to keep that part of the world running. So for the wait it chooses work nearby
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
@@ -351,6 +360,11 @@ Cases from runs:
 
 The bot knows only what a player would have seen, so what it has seen is worth remembering. A waypoint can carry it:
 
+- [~] coal, iron and diamonds that it has seen near it are in a list, `internal/skills/finds.go`: each vein with the way there, what
+      it is worth, or why it does not get it. The debug log has it as "finds"
+- [~] it goes for such a find when that is quicker now, there and back, than it usually is later. The more it has of it the less
+      that counts. For that it leaves its step at a safe place, but not for what the step gets anyway. Hunger that is due, the
+      night and every order go before it
 - [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
       chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
 - [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes
