@@ -1,8 +1,8 @@
 # What the planner knows
 
-The planner (`twistedbot/planning.py`, in Go `internal/plan` with the goals in `internal/skills/goals.go`) takes a goal
-apart into things to have and steps, does the first step, and plans again. The recipes of the game are built in, so only
-what comes from the world needs a method of its own.
+The planner (`internal/plan`, with the goals in `internal/skills/goals.go`) takes a goal apart into things to have and
+steps, does the first step, and plans again. The recipes of the game are built in, so only what comes from the world needs
+a method of its own.
 CHECKLIST.md has all mechanics of the game, this has only what the bot plans.
 
 [x] works, [~] built but not yet tried for long on a real server, [ ] to do.
@@ -50,7 +50,7 @@ A goal gets only what the goals before it do not need.
 - [x] explore, for what it does not see: animals, sheep, and trees, stone or room for a table when there are none here
 - [~] dig cobblestone, coal and raw iron, with the pickaxe that is needed
 - [x] smelt charcoal and iron
-- [~] in Go it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
+- [~] it leaves the furnace alone meanwhile and does something else near it (`internal/skills/underway.go`)
 - [~] what it has placed stays, and it uses it again when the way is shorter than what a new one costs
       (`internal/skills/workshop.go`). It takes along only what is worth more than the time for that: a table where it has
       found no trees. `worthOf` is the one place for this worth. Only what it has placed for its own work, after
@@ -150,7 +150,7 @@ The search for a way looks at single cells, so a long way takes seconds, and tha
 - [x] "there is no way" is an answer of the graph, for everything that is loaded
 - [x] when a block changes, its section is forgotten, and divided again only when a search comes there
 - [ ] the ways that the bot has walked stay in the graph when the chunks are gone
-- [ ] in Go: a mesh in pieces, one for each 16x16x16 blocks. A piece has the places where the bot can stand, joined to
+- [ ] a mesh in pieces, one for each 16x16x16 blocks. A piece has the places where the bot can stand, joined to
       areas in which it can get from each place to each other, and the ways out to the neighbours with their price.
       One-way steps, such as a fall of three blocks, are one-way links
 - [ ] a piece is made on another thread when the bot has seen its blocks, and made again only when a block in it or at its
@@ -194,7 +194,7 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 
 ## One geometry, one search
 
-The first thing after the move to Go. No more routines for single places, such as a treetop, a pit, a cave or a shaft.
+No more routines for single places, such as a treetop, a pit, a cave or a shaft.
 
 A block is its shape and its effects: slippery, sticky, climbable, fluid, harmful, falls, and how long it takes to dig. No rule
 about ways asks for the name of a block, only for these.
@@ -280,7 +280,7 @@ The search takes the world as it is. To reach ore it asks for one block after an
 - [ ] what cannot be undone or is worth something costs more: what a player has built never, its own house never, the only way back never
 - [ ] what it has placed on its way it takes with it only when it needs it. A bridge or stairs that it will use again stay, and are known as ways
 - [ ] it checks before each block that there is still a way back, by the same search
-- [ ] `tools/evaluate/search.py` gets ways that need digging or a bridge, with the best price
+- [ ] `cmd/evaluate-search` gets ways that need digging or a bridge, with the best price
 
 Cases from runs that this has to solve, and that get no patch of their own:
 
@@ -295,7 +295,7 @@ Cases from runs that this has to solve, and that get no patch of their own:
 
 ## Mining, and home before dark
 
-After the move to Go. Hours of the bot on a player's server went into one mountain with little iron.
+Hours of the bot on a player's server went into one mountain with little iron.
 
 - [x] an ore that it does not see it looks for with level tunnels, `levels.go`, where that ore is common, `oredepth.go`. The
       planner knows that as a step of its own, "look under the ground for". It is done under the ground, so also at night
@@ -384,13 +384,8 @@ The bot knows only what a player would have seen, so what it has seen is worth r
 
 A restart, a crash or a lost connection must not cost the bot what it knows.
 
-Before the move to Go, no more than this:
-
-- [x] trails, places with a name, the home, its mines, what is in its chest; the same file as that of the bot in Python
-- [x] what it has seen, for each chunk, and the signs. The bot in Python does not need it, because it sees everything
-
-After it:
-
+- [x] trails, places with a name, the home, its mines, what is in its chest
+- [x] what it has seen, for each chunk, and the signs
 - [ ] what it was doing: the order or the goal, the step, and why. After the start it looks first whether that still makes
       sense, at this time of the day and with what it carries, and goes on or plans again
 - [ ] what it has started: smelting, a field, a room for the night with the way out of it
@@ -400,7 +395,7 @@ After it:
 
 ## Light
 
-After the move to Go. The bot sees in the dark, so it digs without torches. A player sees next to nothing there.
+The bot sees in the dark, so it digs without torches. A player sees next to nothing there.
 
 - [ ] a block is seen only when light falls on the side that the bot looks at, or when it shines itself. Dark air is known
       only when something lit is seen through it

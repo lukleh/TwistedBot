@@ -7,7 +7,7 @@ import (
 )
 
 // random gives the same numbers as random.Random of Python, a Mersenne Twister, for a text as the seed. The ways to
-// measure are chosen with it, so they are those that the Python bot was measured with.
+// measure are chosen with it, and stay those of the earlier results.
 type random struct {
 	state [624]uint32
 	next  int
