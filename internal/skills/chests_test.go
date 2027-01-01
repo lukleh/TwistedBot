@@ -60,6 +60,39 @@ func TestTheWayToAChestIsThatWhichItKnows(t *testing.T) {
 	}
 }
 
+// It set off over 1396 blocks to a chest that was near in a straight line, and the one at home was 411 blocks away.
+func TestDoesNotTakeADetourForAShortWay(t *testing.T) {
+	y := onLot(t, testworld.Flat(), cellAt(0, 1, 0), nil)
+	near, far := cellAt(200, 1, 0), cellAt(-400, 1, 0)
+	hasFarChest := func(cell geom.Cell) { // where the server does not show it
+		y.knows(&landmark{kind: aChest, knownPlace: knownPlace{"overworld", cell}, isOwn: true,
+			store: &store{content: map[string]int{"egg": 1}}})
+	}
+	hasFarChest(near)
+	trails := placesOf(y.Bot).trailsOf(y.Bot)
+	if cell, _, _ := chestWithRoom(y.Bot); cell != near || y.Grid.IsLoaded(near.X, near.Z) {
+		t.Fatal("it has to be out of sight", cell)
+	}
+	trails.walked(1, [2]int{0, 0}, [2]int{0, 500}, [2]int{200, 500}, [2]int{200, 0})
+	trails.leave()
+	trails.walked(1, [2]int{0, 0}, [2]int{-400, 0})
+	hasFarChest(far)
+	if cell, ticks, _ := chestWithRoom(y.Bot); cell != far || ticks < 395*ticksForBlock || ticks > 405*ticksForBlock {
+		t.Error("the longer way is the shorter one:", cell, ticks)
+	}
+	if _, ticks, _ := chestWith(y.Bot, "egg", 1); ticks > 405*ticksForBlock {
+		t.Error(ticks)
+	}
+
+	// When it sees the place it goes there straight.
+	y = onLot(t, testworld.New(5, "stone"), cellAt(0, 1, 0), nil)
+	c := y.hasChest(cellAt(60, 1, 0), 5, nil)
+	placesOf(y.Bot).trailsOf(y.Bot).walked(1, [2]int{0, 0}, [2]int{0, 200}, [2]int{60, 200}, [2]int{60, 0})
+	if ticks := ticksToThing(y.Bot, c); ticks > 61*ticksWayHome {
+		t.Error("a detour to what it sees:", ticks)
+	}
+}
+
 func TestSeesWhatHasBecomeOfItsChest(t *testing.T) {
 	at, east := origin.Offset(5, 0, 0), origin.Offset(6, 0, 0)
 	put := func(y *lot, cell geom.Cell, kind string) {
