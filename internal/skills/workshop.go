@@ -260,7 +260,7 @@ func takeAway(j *bot.Job, cell geom.Cell, is func(name string) bool) {
 		}
 	}
 	before, falls := held(), isDroppedWith(b, b.Grid.At(cell))
-	breakBlock(j, cell)
+	breakBlock(j, cell, false)
 	j.Wait(tableFallTicks)
 	pickUpSeen()
 	places := cellsToPickUpFrom(&b.Grid.View, middle(cell))

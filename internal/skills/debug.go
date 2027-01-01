@@ -87,7 +87,7 @@ func debugOrder(b *bot.Bot, what string, args []string) (order bot.Order, proble
 	case "use":
 		return UseBlock(cell), ""
 	case "break":
-		return Break(cell), ""
+		return Break(cell, slices.Contains(args, "drop")), ""
 	case "open", "close":
 		return SetOpen(cell, what == "open"), ""
 	case "set":
