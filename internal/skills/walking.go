@@ -93,7 +93,7 @@ func (t *Trip) Go(j *bot.Job) {
 		}
 		// To where it gets farther than now. Of a treetop, a pit or a cave.
 		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
-			(t.GoesAgain && mends(j, t.Goals) || getOutOf(j, t.caught+mostPocket, priceOfDangers)) {
+			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
 			hasGotOut = true
 			continue
 		}
@@ -187,7 +187,7 @@ func (t *Trip) once(j *bot.Job) {
 			// Nobody gets there from here on foot, as far as it has seen. A few blocks can be all that is in the way, and
 			// that is nearer than to look at every corner of a cave.
 			t.worked++
-			if t.getToKnownWay(j, start, result.Reached) ||
+			if t.GoesAgain && mends(j, t.Goals) || t.getToKnownWay(j, start, result.Reached) ||
 				getOutBy(j, path.Query{Goals: t.Goals, Return: t.Return, MaxCells: cellsToWorkIn}, priceOfDangers, false, cost) {
 				t.avoid = nil
 				t.once(j)
