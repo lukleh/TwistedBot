@@ -1625,6 +1625,22 @@ def test_shuts_out_the_lava_that_comes(healthy, arena, name):
         healthy.wait_for("lava comes and I have nowhere to go")
 
 
+@pytest.mark.parametrize("place", ["in the open", "in a shaft"])
+def test_lava_from_above_does_not_reach_it(healthy, arena, place):
+    """It steps aside, and in a shaft it shuts it out over its head."""
+    x, y, z = arena.cell()
+    if place == "in a shaft":
+        healthy.teleports += 1
+        arena(f"clear {BOT}", f"give {BOT} cobblestone 3", f"fill ~{x - 1} {y} {z - 1} ~{x + 1} {y + 11} {z + 1} bedrock",
+              f"fill ~{x} {y} {z} ~{x} {y + 11} {z} air", f"tp {BOT} ~{x}.5 {y} {z}.5")
+        time.sleep(1)
+    arena(f"setblock ~{x} {y + 6} {z} lava")
+    assert lowest_health(arena, 18) == 20
+    is_open = place == "in the open"
+    assert (arena.cell() != (x, y, z)) == is_open
+    assert ("Test passed" in arena(f"execute if block ~{x} {y + 1} {z} lava")) == is_open
+
+
 @pytest.mark.parametrize("place, blocks", [("in the open", 2), ("in a shaft", 2), ("in a shaft", 5)])
 def test_gets_out_of_sand_that_falls_on_it(healthy, arena, place, blocks):
     """It takes 1 of health at once and then every 10 ticks. In the open it steps out, without digging."""

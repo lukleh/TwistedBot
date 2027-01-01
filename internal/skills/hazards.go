@@ -46,10 +46,10 @@ const (
 
 // hazards is what the bot remembers of them.
 type hazards struct {
-	here          geom.Cell // the cell of the bot in the last tick, and where lava was beside it, a bit for each place
-	lava          uint8
+	here          geom.Cell // the cell of the bot in the last tick, and where lava was around it, a bit for each of lavaPlaces
+	lava          uint32
 	isKnown       bool
-	comesFrom     []geom.Cell // the cells beside the bot into which lava came last
+	comesFrom     []geom.Cell // the cells from which lava that came last gets to the bot
 	noWaterUntil  int
 	noWayOutUntil int // of a block
 	noAirUntil    int
@@ -81,16 +81,28 @@ func isBurning(b *bot.Bot) bool {
 	return flags&onFire != 0 && isHot(b)
 }
 
-// isLavaComing: it has just come beside the bot, which stands there. The next step of it is to the bot, in 30 ticks.
-// Lava that was there before does not matter, or digging beside a lake would never end.
+// lavaPlaces are the cells around that of the bot from which lava can get to it: those beside it, above its head, and those
+// one further, for when a part of its body is over the cell between.
+var lavaPlaces = func() (out []geom.Cell) {
+	for x := -2; x <= 2; x++ {
+		for z := -2; z <= 2; z++ {
+			if far := max(x, -x) + max(z, -z); far == 1 || far == 2 {
+				out = append(out, geom.Cell{X: x, Z: z}, geom.Cell{X: x, Y: 1, Z: z})
+			}
+		}
+	}
+	return append(out, geom.Cell{Y: 2}, geom.Cell{Y: 3})
+}()
+
+// isLavaComing: it has just come to where its next step is to the bot, which stands there. Beside it that is in 30 ticks,
+// from above its head too, and it digs there or gets away sooner when it sees it fall one block higher. Lava that was there
+// before does not matter, or digging beside a lake would never end.
 func (h *hazards) isLavaComing(b *bot.Bot) bool {
-	here, lava, came := b.Body.Position.Cell(), uint8(0), []geom.Cell(nil)
-	for i, side := range sidesOfCell {
-		for up := range 2 {
-			if cell, place := here.Add(side).Offset(0, up, 0), uint8(1)<<(2*i+up); b.Grid.At(cell).IsLava {
-				if lava |= place; h.lava&place == 0 {
-					came = append(came, cell)
-				}
+	here, lava, came := b.Body.Position.Cell(), uint32(0), []geom.Cell(nil)
+	for i, place := range lavaPlaces {
+		if cell := here.Add(place); b.Grid.At(cell).IsLava {
+			if lava |= 1 << i; h.lava&(1<<i) == 0 && reachesBot(b, here, place) {
+				came = append(came, cell)
 			}
 		}
 	}
@@ -100,6 +112,18 @@ func (h *hazards) isLavaComing(b *bot.Bot) bool {
 	}
 	h.here, h.lava, h.isKnown = here, lava, true
 	return isNew
+}
+
+// reachesBot is whether nothing is between the bot and the place.
+func reachesBot(b *bot.Bot, here, place geom.Cell) bool {
+	if place.X == 0 && place.Z == 0 {
+		return place.Y == 2 || !b.Grid.At(here.Offset(0, 2, 0)).IsFull
+	}
+	if max(place.X, -place.X)+max(place.Z, -place.Z) == 1 {
+		return true
+	}
+	body := b.Body.Box().Offset(float64(-here.X), 0, float64(-here.Z)) // that is over the next cell, on this side
+	return place.X > 0 && body.MaxX > 1 || place.X < 0 && body.MinX < 0 || place.Z > 0 && body.MaxZ > 1 || place.Z < 0 && body.MinZ < 0
 }
 
 // ---- out of it
@@ -241,7 +265,7 @@ func hitTheFire(j *bot.Job) bool {
 	return false
 }
 
-// leaveTheLava for the nearest cell that has none around. Under the ground it would only follow the bot and fill what it
+// leaveTheLava for the nearest cell that has none around or above. Under the ground it would only follow the bot and fill what it
 // has dug, so there a block goes where it comes in. So it is also when there is no way.
 func leaveTheLava(j *bot.Job) {
 	view, here := &j.Bot.Grid.View, standsOn(j.Bot)
@@ -319,10 +343,11 @@ func shutsOutWhatFlows(j *bot.Job, dug geom.Cell) string {
 	return fmt.Sprintf("there was %s at %v, I have shut it out with %s", name, at, item)
 }
 
+// hasNear also looks above, from where lava comes down.
 func hasNear(view *grid.View, cell geom.Cell, is func(*blocks.State) bool) bool {
 	for x := -2; x <= 2; x++ {
 		for z := -2; z <= 2; z++ {
-			for up := range 2 {
+			for up := range 4 {
 				if is(view.At(cell.Offset(x, up, z))) {
 					return true
 				}

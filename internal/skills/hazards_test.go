@@ -133,6 +133,61 @@ func TestShutsOutTheLavaThatComes(t *testing.T) {
 	}
 }
 
+// It comes down 30 ticks for each block, and only what was beside the feet and the head counted. In the open it steps aside,
+// in a shaft it shuts it, where its own stairs go up.
+func TestLavaFromAbove(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		shaft bool
+		item  string
+		shuts bool
+	}{{"in the open", false, "cobblestone", false}, {"in a shaft", true, "cobblestone", true}, {"in a shaft, with planks", true, "oak_planks", false}} {
+		world := testworld.New(2, "stone")
+		if c.shaft {
+			testworld.Fill(world, geom.Cell{X: -9, Y: 1, Z: -9}, geom.Cell{X: 9, Y: 9, Z: 9}, "stone")
+			testworld.Fill(world, geom.Cell{Y: 1}, geom.Cell{Y: 9}, "air")
+		}
+		y := onLot(t, world, geom.Cell{Y: 1}, map[string]int{c.item: 3})
+		Safety(y.Bot)
+		y.ticks(5)
+		isShut, touched := false, false
+		for ticks := range 200 {
+			at := geom.Cell{Y: 6 - ticks/30}
+			isShut = isShut || world.At(at).Name == c.item || world.At(at.Offset(0, 1, 0)).Name == c.item
+			if ticks%30 == 0 && at.Y > 0 && !isShut {
+				testworld.Put(world, at, "lava[level=8]")
+			}
+			y.ticks(1)
+			touched = touched || harmAt(&world.View, y.Body.Box(), true) > 0
+		}
+		if touched == (c.shaft && !c.shuts) && isShut == c.shuts {
+			continue
+		}
+		t.Errorf("%s: touched %v, shut %v, the bot is at %v", c.name, touched, isShut, y.Body.Position)
+	}
+}
+
+// Its body is over the next cell too, so the lava that comes beside that one is the last warning.
+func TestLavaThatComesBesideItsBody(t *testing.T) {
+	for _, c := range []struct {
+		x, z  float64 // in its cell
+		lava  geom.Cell
+		order string
+	}{
+		{0.5, 0.5, geom.Cell{X: 2, Y: 1}, ""}, {0.9, 0.5, geom.Cell{X: 2, Y: 1}, "get out"}, {0.9, 0.5, geom.Cell{X: 1, Y: 1, Z: 1}, "get out"},
+		{0.9, 0.5, geom.Cell{X: -2, Y: 1}, ""}, {0.5, 0.1, geom.Cell{Y: 2, Z: -2}, "get out"}, {0.5, 0.5, geom.Cell{Y: 3}, "get out"},
+		{0.5, 0.5, geom.Cell{Y: 4}, "get out"}, {0.5, 0.5, geom.Cell{Y: 5}, ""},
+	} {
+		f := newField(t)
+		f.Body.Position = geom.Vec{X: c.x, Y: 1, Z: c.z}
+		f.hazard()
+		testworld.Put(f.Grid, c.lava, "lava")
+		if got := f.hazard(); got != c.order {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+}
+
 func (f *field) burns() {
 	f.Status.Data["shared_flags"] = onFire
 }
