@@ -174,6 +174,12 @@ func (s *State) Property(name string) string {
 	return values[(s.ID-s.Block.FirstState)/step%len(values)]
 }
 
+// Values that the property can have, nil when the block does not have it.
+func (s *State) Values(name string) []string {
+	_, values := s.place(name)
+	return values
+}
+
 // with is the number of the state in which only this property is different.
 func (s *State) with(name, value string) int {
 	step, values := s.place(name)

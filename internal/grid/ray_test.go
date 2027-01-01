@@ -42,6 +42,20 @@ func TestHitOfABucket(t *testing.T) {
 	}
 }
 
+// Water under water is a full block.
+func TestHitOfDeepWater(t *testing.T) {
+	eyes, deep := geom.Vec{X: 0.5, Y: 1.95, Z: 0.5}, geom.Cell{X: 2, Y: 1}
+	for top, want := range map[string]geom.Cell{"water": deep, "air": {X: 3, Y: 1}} {
+		world := testworld.Flat()
+		testworld.Put(world, geom.Cell{X: 3, Y: 1}, "stone")
+		testworld.Put(world, deep, "water")
+		testworld.Put(world, deep.Offset(0, 1, 0), top)
+		if hit, ok := world.Hit(eyes, geom.Vec{X: 1}, 4.5, true); !ok || hit.Cell != want {
+			t.Errorf("%s above: %v %v", top, hit, ok)
+		}
+	}
+}
+
 // Without liquids it hits the same block as Ray, or a nearer part of it, and the point is at its side.
 func TestHitAgreesWithRay(t *testing.T) {
 	random := rand.New(rand.NewPCG(7, 7))
