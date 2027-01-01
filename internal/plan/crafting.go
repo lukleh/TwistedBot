@@ -41,7 +41,9 @@ func (s *search[W]) crafting(name string, count, times int, m making) (way Way) 
 		Inside: !m.needsTable || s.asked.Table}
 	if m.needsTable {
 		step.Key, step.Ticks, step.Elsewhere = "craft at my table "+name, ticksAtTable, ticksToRoom // where there is room for it
-		way = append(way, needs{tableNumber(), 1, true})
+		if !s.asked.HasTable {
+			way = append(way, needs{tableNumber(), 1, true})
+		}
 	}
 	step.Do = func(count int) bot.Order { return s.craft(name, count, m.needsTable) }
 	for _, n := range m.needs {

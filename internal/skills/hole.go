@@ -25,10 +25,10 @@ const (
 	aLittleOver  = 1.25
 )
 
-// worthOf one more of the ore, in ticks: in so many it gets one elsewhere, by what the planner reckons. Who would dig for it
+// worthOfOre one more of the ore, in ticks: in so many it gets one elsewhere, by what the planner reckons. Who would dig for it
 // without having seen any counts with a tunnel at the best height. Who has asked for it wants it in any case, and so does a
 // bot that does not know where there is more.
-func worthOf(b *bot.Bot, item string, digsForIt bool) float64 {
+func worthOfOre(b *bot.Bot, item string, digsForIt bool) float64 {
 	if !isAlone(b) || b.Dimension.Name != overworld {
 		return math.Inf(1)
 	}
@@ -168,7 +168,7 @@ func (g *groundSource) moreIn(j *bot.Job, h *hole) *groundPlan {
 	}
 	standStill(j)
 	l := look{soil: g.soilToDig(j.Bot.Grid.Freeze()), mined: g.mined, start: lands(j), refused: g.refused(), useless: g.useless,
-		hole: h, worth: worthOf(j.Bot, g.item, true)}
+		hole: h, worth: worthOfOre(j.Bot, g.item, true)}
 	return routine.Compute(j.Routine, func(ctx context.Context) *groundPlan {
 		wanted, _ := l.candidates(&found{})
 		wanted = slices.DeleteFunc(wanted, func(c geom.Cell) bool { return !h.touches(c) })

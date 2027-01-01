@@ -161,6 +161,7 @@ type Question struct {
 	Late     bool     // it goes to look for something only when nothing else can be done, such as in the evening
 	Dark     int      // ticks until the morning when it is night, otherwise 0. What is under the open sky waits so long
 	Table    bool     // it can make something at a table without going under the open sky
+	HasTable bool     // one stands here that it can use, so it needs none in its bag
 }
 
 // Search is what the bot knows of looking for a step, by the key.

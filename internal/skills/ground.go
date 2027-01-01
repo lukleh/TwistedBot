@@ -317,7 +317,7 @@ func (g *groundSource) find(j *bot.Job, onlyHere bool) *groundPlan {
 		}
 		l.isVain = g.vain >= mostInVain
 	}
-	l.worth = worthOf(b, g.item, l.down != nil || g.looks)
+	l.worth = worthOfOre(b, g.item, l.down != nil || g.looks)
 	found := routine.Compute(j.Routine, func(ctx context.Context) found { return l.look(ctx) }).Result()
 	if l.looksEverywhere {
 		g.lookedAt, g.ore = &start, found.ore
