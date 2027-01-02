@@ -318,7 +318,8 @@ func TestTickThatDoesNotWakeUp(t *testing.T) {
 	}
 	p := server.accept().enterGame(false)
 	p.send("set_held_slot", []byte{3})
-	if first, ok := (<-client.Events())[0].(Disconnected); !ok || first.Reason != errNotTaken.Error() {
+	client.taken = <-client.Events() // what comes next can be in it too
+	if first, ok := client.taken[0].(Disconnected); !ok || first.Reason != errNotTaken.Error() {
 		t.Error(first)
 	}
 	wait[SetHeldSlot](client)
