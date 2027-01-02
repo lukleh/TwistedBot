@@ -241,6 +241,42 @@ func TestDigsToItsKnownWayWhenTheGoalIsFar(t *testing.T) {
 	}
 }
 
+// The bot stands in the open, and the way that it knows cannot be walked now. From the beginning of one it had gone to that of
+// another and back, eight times, because each was a beginning as soon as it stood at the other.
+func TestGoesToAKnownWayOnlyOnce(t *testing.T) {
+	world := testworld.New(3, "obsidian")
+	box(world, -48, 1, -48, 47, 12, 47, "air")
+	box(world, 30, 1, -8, 47, 6, 8, "obsidian")
+	box(world, 36, 1, -4, 44, 2, 4, "air") // where the goal is, closed on all sides
+	north, south, goal := geom.Cell{X: -10, Y: 1, Z: -12}, geom.Cell{X: -10, Y: 1, Z: 12}, geom.Cell{X: 40, Y: 1}
+	d := inDen(t, world, geom.Cell{X: -10, Y: 1}, nil)
+	trails := placesOf(d.Bot).trailsOf(d.Bot)
+	trails.leave()
+	trails.step(goal)
+	for _, begin := range []geom.Cell{north, south} { // both lead to the goal
+		n := trails.add(begin)
+		trails.link(0, n)
+	}
+	isDone := false
+	d.Jobs.Give(bot.Order{Skill: liveAlone, Title: liveAlone, GoesOn: true, Run: func(j *bot.Job) {
+		routine.Try(func() { (&Trip{Goals: []geom.Cell{goal}}).Go(j) })
+		isDone = true
+		j.Wait(1000)
+	}})
+	visits, last := 0, geom.Cell{}
+	for n := 0; n < 4000 && !isDone; n++ {
+		d.tick()
+		for _, begin := range []geom.Cell{north, south} {
+			if here := standsOn(d.Bot); here.found && here.cell.Distance(begin) < 3 && begin != last {
+				visits, last = visits+1, begin
+			}
+		}
+	}
+	if !isDone || visits != 1 {
+		t.Errorf("done %v, it has been %d times at the beginning of a way, not once", isDone, visits)
+	}
+}
+
 // The goal is so far away that the server has not sent it. Then no search for a way with digging begins: that would look
 // at thousands of cells for nothing.
 func TestDigsToNoGoalThatTheServerHasNotSent(t *testing.T) {
