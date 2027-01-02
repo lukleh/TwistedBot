@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -554,6 +555,33 @@ func TestGetsSlowBeforeACornerWithLava(t *testing.T) {
 			t.Log("rise", rise, "run", run, "ticks", took)
 		}
 	}
+}
+
+// In the user's world a current had carried it aside, until its head was at the leaves beside the way. There it pressed towards
+// the middle of the next cell, against the leaves, and what that gave to the side was as strong as the current: it hung there
+// for 4 s. A player gets away from the leaves first.
+func TestGetsFreeOfWhatACurrentPressesItAgainst(t *testing.T) {
+	t.Parallel()
+	world := testworld.New(3, "stone")
+	from, to := cellAt(0, 1, 0), cellAt(-1, 1, 0)
+	fill(world, -3, 1, 1, 3, 1, 3, "stone") // the bank
+	for z, levels := range [][]int{{8, 1}, {2, 0}, {3, 3}, {4, 4}} {
+		for x, level := range levels {
+			testworld.Put(world, cellAt(x, 1, -z), fmt.Sprintf("water[level=%d]", level))
+		}
+	}
+	testworld.Put(world, from, "water[level=1]")
+	testworld.Put(world, cellAt(1, 1, 0), "water[level=8]")
+	testworld.Put(world, cellAt(1, 2, 0), "water[level=3]")
+	fill(world, 1, 1, -1, 1, 4, -1, "oak_log[axis=y]")
+	testworld.Put(world, cellAt(-1, 2, -1), "oak_leaves[distance=3,persistent=false,waterlogged=false]")
+	g := start(t, world, from)
+	g.Body.Position, g.Body.Velocity = geom.Vec{X: 0.366, Y: 1.2, Z: 0.217}, geom.Vec{X: -0.045, Z: -0.029} // as it was there
+	g.ends(bot.Order{Skill: "step", Title: "step", Run: func(j *bot.Job) {
+		if failed := routine.Try(func() { (&Trip{}).step(j, stride{from: from, to: to, ahead: to}) }); failed != nil {
+			t.Error(failed.Detail)
+		}
+	}}, 400)
 }
 
 // In the user's world it jumped onto the tip of a dripstone in a fight, and no search found a way from there, for 24 s, until

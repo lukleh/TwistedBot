@@ -827,8 +827,20 @@ func (s stride) direction(space *path.Space, view *grid.View, body *physics.Body
 	case isOnIce: // do not slide to the side
 		return body.SteerTo(view, x+s.turn().X, z+s.turn().Z, false)
 	}
-	return geom.Vec2{X: x - body.Position.X, Z: z - body.Position.Z}.Normalized()
+	away := geom.Vec2{X: x - body.Position.X, Z: z - body.Position.Z}
+	if body.HitsWall && body.InWater(view) { // against what is beside the way, a current can hold it there: first to the side
+		switch turn := s.turn(); {
+		case turn.Z == 0 && math.Abs(away.Z) > edgeOfWay:
+			away.X = 0
+		case turn.X == 0 && math.Abs(away.X) > edgeOfWay:
+			away.Z = 0
+		}
+	}
+	return away.Normalized()
 }
+
+// edgeOfWay is how far beside the middle of a cell a body can be that touches nothing beside it.
+const edgeOfWay = 0.5 - geom.PlayerRadius
 
 // hasToStop is whether the bot could miss the next cell when it arrives with speed.
 func (s stride) hasToStop(space *path.Space, view *grid.View, body *physics.Body, from, to *path.Place) bool {
