@@ -4747,6 +4747,22 @@ def test_ends_the_walk_for_a_log_that_is_gone(bot, arena, commander):
     assert arena.position()[0] < 10
 
 
+@pytest.mark.parametrize("tunnel", [False, True], ids=["around", "through the leaves"])
+def test_goes_on_when_a_tree_grows_over_the_way(bot, arena, commander, tunnel):
+    """An order tries again on its own, the way home did not: that is in TestGoesOnWhenATreeGrowsOverTheWay."""
+    y = FLOOR
+    if tunnel:
+        arena(f"fill ~-2 {y} -2 ~16 {y + 3} 2 bedrock", f"fill ~-1 {y} 0 ~15 {y + 1} 0 air")
+    arena(f"clear {COMMANDER}", f"summon item ~14.5 {y} 0.5 {{Item:{{id:oak_log}},PickupDelay:10}}")
+    time.sleep(0.5)
+    commander.say("bring 1 logs")
+    wait_until(lambda: arena.position()[0] > 4, 20, "the bot is on its way")
+    wide = 0 if tunnel else 2
+    arena(f"fill ~9 {y + 1} -{wide} ~9 {y + 1} {wide} oak_leaves[distance=1]")
+    assert arena.position()[0] < 9
+    wait_until(lambda: logs_of(arena, BOT) == 1, 15, lambda: arena.position())
+
+
 @pytest.mark.parametrize("speed", [0.3, 0.45])
 def test_picks_up_a_log_that_still_flies(bot, arena, commander, speed):
     """The server says where it is only when it appears and when it lands, up to four blocks away."""
