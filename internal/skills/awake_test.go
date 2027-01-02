@@ -255,6 +255,51 @@ func TestStaysInItsHomeWithoutABedWhenThereIsNoWorkOutside(t *testing.T) {
 	}
 }
 
+// The evening does not hold it in a house without a bed: until it is dark it goes on with what is outside.
+func TestWorksOutsideUntilItIsDarkWhenItsHomeHasNoBed(t *testing.T) {
+	a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": 30})
+	a.goesTo(mine.at(0, 1))
+	a.planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+	livingOf(a.Bot).planner = a.planner
+	a.work("wood", 50, never, func() bool { return true })
+	a.Jobs.Give(Live())
+	a.until(comesHome, darkTicks)
+	if a.done["wood"] < 4 {
+		t.Error("it does not work:", a.done["wood"])
+	}
+}
+
+// It goes out of its house only for a place from which it can dig down, and with the blocks for a hut.
+func TestKnowsWhereItCannotWorkBelow(t *testing.T) {
+	for what, s := range map[string]struct {
+		dirt   int
+		change func(a *awake)
+		wants  bool
+	}{
+		"rock":      {30, func(*awake) {}, true},
+		"no blocks": {0, func(*awake) {}, false},
+		"somebody's cellar": {30, func(a *awake) {
+			fill(a.Grid, -20, -2, -20, 20, -2, 20, "stone_bricks")
+		}, false},
+	} {
+		t.Run(what, func(t *testing.T) {
+			a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": s.dirt})
+			a.goesTo(mine.at(0, 1))
+			s.change(a)
+			a.setTime(midnight)
+			got := false
+			a.wantsEnd(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { got = canWorkBelow(j) }}, "", "")
+			a.wants("can work below", got, s.wants)
+		})
+	}
+	a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": 30})
+	cell := mine.at(0, -12)
+	isGood := func() bool { return hutToDigDown(a.Bot).whyBad(&a.Grid.View, hutPlan(cell, geom.Cell{})).isAllowed() }
+	a.wants("a good place", isGood(), true)
+	housingOf(a.Bot).badGround = &cell
+	a.wants("one where it has found a cave", isGood(), false)
+}
+
 // Somebody has put something where its bed would be. It sleeps in a room then, which can be in there, and does not wait in its house with the bed in
 // its bag. By day it does not try to put the bed there.
 func TestSleepsInARoomWhenThePlaceOfItsBedIsTaken(t *testing.T) {

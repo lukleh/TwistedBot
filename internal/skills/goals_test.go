@@ -617,6 +617,8 @@ func TestPutsItsBedInWhenItIsAtHome(t *testing.T) {
 		if step, ok := l.ask(plan.Question{Goals: []string{"bed"}, Dark: 9000}).Next(); isAtHome != (ok && step.Inside) {
 			t.Error("in its house it does that also at night:", step)
 		}
+		l.bedFits = false // somebody has put something there
+		l.wants(nextOf(l.plan("bed")), "")
 		l.lacksBed = false
 		l.wants(nextOf(l.plan("bed")), "")
 	}
