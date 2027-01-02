@@ -60,6 +60,39 @@ type mobKind struct {
 	followsFar    bool // the bot has to go on when it is further away than it would notice it
 }
 
+// aCrossbow is loaded first, and shot later.
+const aCrossbow = "crossbow"
+
+// crossbowOf is what it holds, when that is a crossbow. A player sees too whether it is loaded.
+func crossbowOf(e *bot.Entity) (item protocol.Stack, ok bool) {
+	for _, hand := range [...]string{"mainhand", "offhand"} {
+		if item = e.Equipment[hand]; !item.IsEmpty() && item.Name() == aCrossbow {
+			return item, true
+		}
+	}
+	return item, false
+}
+
+// shootsNext is in how many ticks it can shoot, and that it does so within so many more. -1 when it has not begun to draw or load.
+func (a *acquaintance) shootsNext(e *bot.Entity, now int) (in, within int) {
+	_, hasCrossbow := crossbowOf(e)
+	switch {
+	case a.loadedSince > 0 && a.loadedSince < now:
+		switch left := a.loadedSince + holdsLoaded - now; {
+		case left > 0:
+			return left, shootsWithin
+		case left > -shootsWithin:
+			return 0, shootsWithin + left
+		}
+		return 0, max(shootsOnSight, a.spares) // the longer it has not shot at the bot, the less it is about to
+	case a.drawsSince >= now:
+		return -1, 0
+	case hasCrossbow:
+		return max(0, a.drawsSince+loadTicks-now) + holdsLoaded, shootsWithin
+	}
+	return max(0, a.drawsSince+drawTicks-now), 1
+}
+
 // pace is how many blocks it comes nearer in a tick. The speed of a mob counts twice, as its strength and as the key
 // that it presses, and the ground takes 0.454 of it. [Mob.setSpeed, LivingEntity.travelInAir]
 func (k *mobKind) pace(e *bot.Entity) float64 {
@@ -76,13 +109,18 @@ var (
 	// An archer shoots from 15, and the bot has to get further away than that to be safe from one that cannot come.
 	archerKind = mobKind{damage: 4, health: 20, height: 1.99, width: 0.6, notice: 15, safe: 20, speed: 0.25, fromAfar: 17,
 		canFight: true, shoots: true}
-	// strangerKind is for others that have hit the bot, such as a polar bear, or a blaze that shoots.
+	pillagerKind = mobKind{damage: 4, health: 24, height: 1.95, width: 0.6, notice: 15, safe: 20, speed: 0.35, fromAfar: 17,
+		canFight: true, shoots: true}
+	// strangerKind is for others that have hit the bot, such as a polar bear, or a blaze that shoots. And the other one for those
+	// who hold a crossbow, such as a piglin.
 	strangerKind = mobKind{damage: 7, health: 30, height: 1.4, width: 1.4, notice: 22, safe: 22, speed: 0.31, fromAfar: 2,
 		isNeutral: true}
+	strangerWithCrossbow = mobKind{damage: 4, health: 24, height: 1.95, width: 0.6, notice: 22, safe: 22, speed: 0.35, fromAfar: 17,
+		isNeutral: true, shoots: true}
 
 	mobKinds = kindsByType(map[string]mobKind{
 		"zombie": zombieKind, "husk": zombieKind, "zombie_villager": zombieKind, "drowned": zombieKind,
-		"skeleton": archerKind, "stray": archerKind, "bogged": archerKind, "pillager": archerKind,
+		"skeleton": archerKind, "stray": archerKind, "bogged": archerKind, "pillager": pillagerKind,
 		"spider": {damage: 2, health: 16, height: 0.9, width: 1.4, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
 			canFight: true, isNeutral: true, huntsInDark: true},
 		"cave_spider": {damage: 5, health: 12, height: 0.5, width: 0.7, notice: 6, safe: 12, speed: 0.3, fromAfar: 2,
@@ -145,7 +183,9 @@ type acquaintance struct {
 	shutOutBy          geom.Cell
 	outOfReachAt       geom.Vec
 	staysWithCommander bool     // a creeper, whatever the bot does
-	drawsSince         int      // tick; the bow
+	drawsSince         int      // tick; the bow, or the crossbow to load it
+	loadedSince        int      // tick; the crossbow
+	spares             int      // ticks in which it could have shot that at the bot, and has not
 	stillSince         int      // tick
 	goes               geom.Vec // blocks in a tick, as it has gone last
 	stays              geom.Vec // where it was at staysSince, and near which it has been since then
@@ -322,6 +362,9 @@ func judge(b *bot.Bot, e *bot.Entity, extra float64, followers map[int]bool) (f 
 	isAngry := hasHit || guardsACub(b, e, extra)
 	if kind == nil && isAlive[e.Type] && !e.IsPlayer() && (isAngry || followers[e.ID]) {
 		kind = &strangerKind
+		if _, hasCrossbow := crossbowOf(e); hasCrossbow {
+			kind = &strangerWithCrossbow
+		}
 	}
 	if kind == nil {
 		return f, false, ""

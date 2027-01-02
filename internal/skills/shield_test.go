@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -62,6 +63,47 @@ type fighter struct {
 	side           float64 // to which an archer walks
 	wasAfterPlayer bool
 	isAngry        bool // the bot has hit it, and it leaves the player alone
+	crossbow       *crossbow
+}
+
+// crossbow in the hands of a mob, as in the logs: it takes 25 ticks to load, and the bolt hits 21 to 40 ticks after that.
+// Who does not see the bot waits with it until they do. The next loading begins right after the shot.
+type crossbow struct {
+	*bot.Entity
+	loads, holds int // ticks
+}
+
+var loaded = protocol.ItemNamed("crossbow").With("charged_projectiles", append(binary.AppendUvarint([]byte{1}, uint64(gamedata.ItemIDs["arrow"])), 1, 0, 0))
+
+// armed is the crossbow of the mob, nil when it has none.
+func armed(e *bot.Entity) *crossbow {
+	if e.Name != "pillager" {
+		return nil
+	}
+	e.Equipment["mainhand"] = protocol.Stack{Item: protocol.ItemNamed("crossbow"), Count: 1}
+	return &crossbow{Entity: e}
+}
+
+// next tick, and whether it shoots in that.
+func (c *crossbow) next(seesBot bool, random *rand.Rand) bool {
+	held := loaded
+	switch {
+	case c.loads == 0 && !seesBot:
+		return false
+	case c.loads < 25:
+		if c.loads++; c.loads < 25 {
+			c.Data["living_entity_flags"] = usesItem
+			return false
+		}
+		c.holds = 20 + random.IntN(20)
+	case c.holds > 1 || !seesBot:
+		c.holds--
+	default:
+		c.loads, held = 0, protocol.ItemNamed("crossbow")
+	}
+	c.Data["living_entity_flags"] = 0
+	c.Equipment["mainhand"] = protocol.Stack{Item: held, Count: 1}
+	return c.loads == 0
 }
 
 const (
@@ -93,8 +135,10 @@ func newRing(t *testing.T, seed uint64, hasShield, isTunnel bool, names ...strin
 			angle, far := a.random.Float64()*2*math.Pi, 5+a.random.Float64()*7
 			at := geom.Vec{X: 0.5 + far*math.Cos(angle), Y: 1, Z: 0.5 + far*math.Sin(angle)}
 			if kind := mobKinds[gamedata.EntityIDs[name]]; a.Grid.IsFree(geom.BodyBox(at, kind.height, kind.width/2)) {
-				a.mobs = append(a.mobs, &fighter{Entity: a.mobAt(20+i, name, at), at: at, kind: kind, health: kind.health, hitAt: -20,
-					waits: a.random.IntN(20), side: float64(2*a.random.IntN(2) - 1)})
+				m := &fighter{Entity: a.mobAt(20+i, name, at), at: at, kind: kind, health: kind.health, hitAt: -20,
+					waits: a.random.IntN(20), side: float64(2*a.random.IntN(2) - 1)}
+				m.crossbow = armed(m.Entity)
+				a.mobs = append(a.mobs, m)
 				break
 			}
 		}
@@ -262,6 +306,13 @@ func (a *ring) act(m *fighter) {
 	}
 	m.waits--
 	switch {
+	case m.crossbow != nil: // it comes until it sees the bot, and stands then
+		if isSeen = isSeen && far < 15; isSeen {
+			goes = geom.Vec{}
+		}
+		if m.waits <= 0 && m.crossbow.next(isSeen, a.random) {
+			a.shoot(m)
+		}
 	case m.kind.shoots: // it comes until it sees the bot, and walks to a side then
 		if isSeen && far < 15 {
 			if goes = (geom.Vec{X: -way.Z, Z: way.X}).Normalized().Mul(0.06 * m.side); far < 7.5 {
@@ -406,7 +457,8 @@ var fightsToTry = []struct {
 	{[]string{"zombie", "zombie"}, false}, {[]string{"creeper"}, false}, {[]string{"zombie", "skeleton"}, false},
 	{[]string{"zombie", "creeper", "skeleton"}, false}, {[]string{"skeleton"}, true}, {[]string{"zombie"}, true},
 	{[]string{"creeper"}, true}, {[]string{"zombie", "skeleton"}, true}, {[]string{"zombie", "zombie"}, true},
-	{[]string{"zombie", "zombie", "zombie"}, true}}
+	{[]string{"zombie", "zombie", "zombie"}, true}, {[]string{"pillager"}, false}, {[]string{"pillager", "pillager"}, true},
+	{[]string{"pillager", "zombie"}, false}}
 
 // With a shield it loses much less to archers and explosions, and the others are dead as soon.
 func TestShieldInFights(t *testing.T) {
@@ -414,7 +466,7 @@ func TestShieldInFights(t *testing.T) {
 		without := shieldFights(t, worldsOfFights(), false, c.isTunnel, c.names...)
 		with := shieldFights(t, worldsOfFights(), true, c.isTunnel, c.names...)
 		t.Logf("%v, in a tunnel %v\n  without %v\n  with    %v", c.names, c.isTunnel, without, with)
-		isShot := slices.Contains(c.names, "skeleton") || c.isTunnel && slices.Contains(c.names, "creeper")
+		isShot := slices.Contains(c.names, "skeleton") || slices.Contains(c.names, "pillager") || c.isTunnel && slices.Contains(c.names, "creeper")
 		switch {
 		case isShot && with.lost > 0.6*without.lost:
 			t.Errorf("%v: it loses %.0f health with a shield, and %.0f without", c.names, with.lost, without.lost)
@@ -510,6 +562,172 @@ func TestHoldsItsShieldToWhereTheArrowComesFrom(t *testing.T) {
 	f.run(10)
 	if goes = f.Body.Position.X - at.X; goes < 0.8 {
 		t.Error("it has gone on for", goes)
+	}
+}
+
+// It held its shield up while the crossbow was loaded, and had it down when the bolt came, 1 to 2 seconds later.
+func TestBlocksTheBoltOfACrossbow(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 11))
+	const flight = 5
+	for _, holds := range []int{20, 30, 39} {
+		f := guarded(t)
+		f.boxedIn()
+		bow := armed(f.mob(20, "pillager", 9.5, 0.5))
+		f.run(2) // it sees when that begins
+		wasUp := true
+		for tick, shot := 1, 0; shot == 0 || tick <= shot+flight; tick++ {
+			if shot == 0 && bow.next(true, random) {
+				shot = tick
+				f.shotAt(flight)
+			}
+			if tick == loadTicks {
+				bow.holds = holds
+			}
+			f.run(1)
+			f.Status.Data["living_entity_flags"] = 0
+			if f.holdsShield {
+				f.Status.Data["living_entity_flags"] = 3
+			}
+			switch {
+			case f.holdsShield && tick < loadTicks+holdsLoaded-raisingTicks-raisedSooner-2:
+				t.Fatalf("its shield is up after %d ticks, and nothing can come yet", tick)
+			case !f.holdsShield && !wasUp && tick >= loadTicks+holdsLoaded+flight-raisedSooner: // for longer than a blow
+				t.Errorf("a bolt after %d ticks: its shield is down in tick %d", holds, tick)
+			}
+			wasUp = f.holdsShield
+		}
+		bow.Data["living_entity_flags"] = 0
+		if f.run(4); f.holdsShield {
+			t.Errorf("a bolt after %d ticks: nothing comes any more, and its shield is up", holds)
+		}
+	}
+}
+
+// Somebody has loaded out of its sight, and waits until they see the bot. In the logs such bolts came 4 to 13 ticks after that.
+func TestSeesThatACrossbowIsLoaded(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		isLoaded, hasHit bool
+	}{{"pillager", true, false}, {"pillager", false, false}, {"piglin", true, true}, {"piglin", false, true}} {
+		f := guarded(t)
+		f.boxedIn()
+		e := f.mob(20, c.name, 7.5, 0.5)
+		item := protocol.ItemNamed(aCrossbow)
+		if c.isLoaded {
+			item = loaded
+		}
+		f.Apply(protocol.SetEquipment{Entity: 20, Equipment: []protocol.Equipment{{Slot: "mainhand", Stack: protocol.Stack{Item: item, Count: 1}}}})
+		if c.hasHit { // otherwise a piglin is no danger
+			f.hitBy(e.ID)
+		}
+		if got := f.isUp(3); got != c.isLoaded {
+			t.Errorf("a %s, loaded %v: its shield is up: %v", c.name, c.isLoaded, got)
+		}
+	}
+}
+
+// The chance is the same in each tick of the time in which a crossbow is shot. What would have been shot behind a wall comes as soon as
+// the bot is in sight again.
+func TestForeseesTheBoltInItsTime(t *testing.T) {
+	f := newField(t)
+	stands := func(*physics.Body) physics.Keys { return physics.Keys{} }
+	archer := ghost{kind: mobKinds[gamedata.EntityIDs["pillager"]], at: geom.Vec{X: 4.5, Y: 1, Z: 0.5}}
+	harm := func(in, within int) float64 {
+		archer.shootsIn, archer.within = in, within
+		o := outlook{view: &f.Grid.View, food: 20, target: -1, hasShield: true, foes: []ghost{archer}}
+		return o.cost(f.Body, stands, stance{}).harm
+	}
+	for _, c := range []struct {
+		in, within int
+		harm       float64
+	}{{-1, 0, 0}, {20, 20, 0}, {0, 1, 4}, {0, 20, 12 * 4.0 / 20}, {6, 20, 6 * 4.0 / 20}, {0, 5, 4}} { // it flies for 2 of the 14 ticks
+		if got := harm(c.in, c.within); math.Abs(got-c.harm) > 0.01 {
+			t.Errorf("in %d ticks, within %d: %.2f instead of %.2f", c.in, c.within, got, c.harm)
+		}
+	}
+	testworld.Fill(f.Grid, geom.Cell{X: 2, Y: 1, Z: -3}, geom.Cell{X: 2, Y: 3, Z: 3}, "stone")
+	if got := harm(0, 20); got > 0 {
+		t.Error("through a wall:", got)
+	}
+	archer.isSeen = true // the bot has just gone behind that, and the server may not know it yet
+	if one, many := harm(0, 1), harm(0, 20); one == 0 || math.Abs(many-one/20) > 0.01 {
+		t.Errorf("just behind a wall: %.2f, and %.2f when it is sure to shoot", many, one)
+	}
+}
+
+// In the logs the bolt hits 21 to 40 ticks after the loading. Who has loaded out of sight shoots 4 to 13 ticks after it sees the bot.
+func TestKnowsWhenACrossbowIsShot(t *testing.T) {
+	f := guarded(t)
+	e := f.mob(20, "pillager", 7.5, 0.5)
+	armed(e)
+	for _, c := range []struct {
+		name       string
+		known      acquaintance
+		in, within int
+	}{
+		{"it does nothing", acquaintance{drawsSince: 100, loadedSince: 100}, -1, 0},
+		{"it loads", acquaintance{drawsSince: 90, loadedSince: 100}, 35, 20},
+		{"it has just loaded", acquaintance{drawsSince: 100, loadedSince: 95}, 15, 20},
+		{"it can shoot", acquaintance{drawsSince: 100, loadedSince: 75, spares: 5}, 0, 15},
+		{"it has waited", acquaintance{drawsSince: 100, loadedSince: 50}, 0, 10},
+		{"it does not shoot at the bot", acquaintance{drawsSince: 100, loadedSince: 1, spares: 80}, 0, 80},
+	} {
+		if in, within := c.known.shootsNext(e, 100); in != c.in || within != c.within {
+			t.Errorf("%s: in %d ticks, within %d", c.name, in, within)
+		}
+	}
+}
+
+// Each bolt is judged anew.
+func TestForgetsThatItDidNotShootWhenItLoadsAgain(t *testing.T) {
+	f := guarded(t)
+	f.boxedIn()
+	e := f.mob(20, "pillager", 7.5, 0.5)
+	armed(e)
+	known := dangersOf(f.Bot).of(e)
+	for i, isLoaded := range []bool{true, false} {
+		if e.Equipment["mainhand"] = (protocol.Stack{Item: protocol.ItemNamed(aCrossbow), Count: 1}); isLoaded {
+			e.Equipment["mainhand"] = protocol.Stack{Item: loaded, Count: 1}
+		}
+		if f.run(5); known.spares > 0 != isLoaded {
+			t.Errorf("step %d: it could have shot in %d ticks", i, known.spares)
+		}
+	}
+}
+
+// It may have its crossbow loaded for somebody else. Once the bot stood just out of its own reach for ever, with its shield up.
+func TestHitsWhoDoesNotShoot(t *testing.T) {
+	for seed := range 8 {
+		a := newRing(t, uint64(seed), true, true, "pillager")
+		m := a.mobs[0]
+		m.crossbow.loads, m.crossbow.holds = 25, 2*longestFight
+		m.Equipment["mainhand"] = protocol.Stack{Item: loaded, Count: 1}
+		for a.tick < 300 && len(a.mobs) > 0 {
+			a.step()
+		}
+		if len(a.mobs) > 0 || a.lost > 0 {
+			t.Errorf("world %d: it has hit %d times in %d ticks, and lost %.0f health", seed, len(a.attacks), a.tick, a.lost)
+		}
+	}
+}
+
+// Two bolts from sides that are 88 degrees apart, as on the server: facing one of them the other one came past the shield.
+func TestHoldsItsShieldBetweenTwoShots(t *testing.T) {
+	f := newField(t)
+	bolt := func(x, z float64) arrow {
+		at := f.Body.Position.Offset(x, 1.5, z)
+		way := f.Body.Position.Offset(0, 0.6, 0).Sub(at)
+		return arrow{at: at, velocity: way.Offset(0, math.Hypot(way.X, way.Z)*0.2, 0).Normalized().Mul(arrowSpeed)}
+	}
+	o := outlook{view: &f.Grid.View, food: 20, target: -1, hasShield: true, raised: 22, arrows: []arrow{bolt(2, -2.79), bolt(3.52, 2.3)}}
+	_, down := o.bestStep(f.Body, false, stance{}, 1)
+	least := math.Inf(1)
+	for _, hands := range o.stances(down) {
+		_, cost := o.bestStep(f.Body, false, hands, sidesBehind)
+		least = min(least, cost.harm)
+	}
+	if least > 0 {
+		t.Errorf("it loses %.1f health", least)
 	}
 }
 

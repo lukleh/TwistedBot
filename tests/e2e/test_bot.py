@@ -860,6 +860,33 @@ def test_blocks_arrows_with_its_shield(bot, arena, commander, night):
     assert arena.health() >= 10
 
 
+@pytest.mark.alone
+@pytest.mark.parametrize("count,least", [(2, 12), (4, 6)])
+def test_blocks_the_bolts_of_pillagers(bot, arena, commander, night, count, least):
+    """They hold a loaded crossbow for 1 to 2 seconds before they shoot. Once the shield was up while they loaded it, and
+    down when the bolt came."""
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in
+                            ("iron_sword", "shield", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots")))
+    wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
+    for i in range(count):  # without these data they would have no crossbow
+        arena(f"summon pillager ~{8.5 + i % 2} {FLOOR} {3 * i - 4.5} {{PersistenceRequired:1b,Tags:[mob],"
+              'equipment:{mainhand:{id:"crossbow",count:1}}}')
+    wait_until(lambda: mobs_of(arena) == 0, 25 * count, "they are dead")
+    print(f"{count} pillagers: health {arena.health()}, hit {bot.count('hit by pillager')} times")
+    assert "damage" in arena.data(BOT, "equipment.offhand")
+    assert arena.health() >= least and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_hits_a_pillager_that_does_not_shoot(bot, arena, commander, night):
+    """Once it stood before that with its shield up, just too far away to hit, and waited for a bolt that never came."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
+    wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
+    arena(f"summon pillager ~8.5 {FLOOR} 0.5 " '{NoAI:1b,PersistenceRequired:1b,Tags:[mob],equipment:{mainhand:{id:"crossbow",count:1,'
+          'components:{"minecraft:charged_projectiles":[{id:"arrow"}]}}}}')
+    wait_until(lambda: mobs_of(arena) == 0, 20, "it is dead")
+
+
 def give_a_bow(arena, *more):
     arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in ("iron_sword", "bow", "arrow 16", *more)))
 

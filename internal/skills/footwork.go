@@ -32,6 +32,10 @@ const (
 	arrowSpeed     = 1.6  // blocks in a tick
 	arrowMisses    = 0.8  // blocks beside where it was aimed at
 	drawTicks      = 20   // to draw the bow
+	loadTicks      = 25   // to load a crossbow
+	holdsLoaded    = 20   // ticks: it does not shoot sooner after that [RangedCrossbowAttackGoal, CrossbowAttack]
+	shootsWithin   = 20   // ticks, and then it shoots in one of these, all the same
+	shootsOnSight  = 10   // ticks: who has held it for longer waits until they see the bot, and shoots in one of these then
 	dodgesFrom     = 10   // blocks: from there on it gets out of the way of every arrow
 	hitsAnyway     = 0.7  // of the arrows from right beside it, whatever it does; 32 of 48 in the logs of a night
 	arrowWidth     = 0.3  // it also hits who is so near to it [ProjectileUtil.getEntityHitResult]
@@ -43,6 +47,7 @@ const (
 	arrivesLater = 2    // ticks: so late an arrow was still blocked or not in live fights, when the bot thought that it was past
 	behindShield = 0.2  // of the speed, as the game slows down a player who holds one up
 	besideShield = 0.05 // of the cosine: it blocks up to 90 degrees to each side, and the bot does not count on the last of them
+	oneSide      = 0.8  // of the cosine: with the middle of what comes farther aside than this, a part of it may come past the shield
 	shieldIsUp   = 0.02 // for each tick: it is down when it is of no use
 
 	// For each tick in which the bot could hit, and only holds its shield. So much more with each tick that it has held back
@@ -71,10 +76,17 @@ type ghost struct {
 	isSwell  bool
 	hits     bool // it has got to the bot already
 	shootsIn int  // ticks, or as soon as it sees the bot after that; -1 for not soon
-	aim      geom.Vec
-	arrives  int
-	isStruck bool // the bot has hit it
-	isSeen   bool // now, and not only when it has moved on
+	within   int  // so many ticks from then on, nobody knows in which; 0 is the same as 1
+	due      float64
+	coming   [foreseenTicks]shotAhead // by the tick in which they arrive
+	isStruck bool                     // the bot has hit it
+	isSeen   bool                     // now, and not only when it has moved on
+}
+
+// shotAhead is a shot that the bot foresees, with the chance that it comes in that tick, and where the bot was when it was aimed.
+type shotAhead struct {
+	chance float64
+	aim    geom.Vec
 }
 
 // stance is what the hands do in the next ticks. The empty one has the shield and the bow down.
@@ -343,17 +355,23 @@ func (o *outlook) meet(f *ghost, body *physics.Body, t int) (harm, touches, unea
 	case f.kind.shoots:
 		// It draws its bow behind a wall too, but shoots only when it sees the bot. [RangedBowAttackGoal.tick]
 		// It aims at where the bot is then, and takes no account of where the bot goes.
-		if 0 <= f.shootsIn && f.shootsIn <= t {
-			if sees(o.view, body.Eyes(), f.at, f.kind) {
-				f.aim, f.arrives, f.shootsIn = body.Position, max(1, t+int(distance/arrowSpeed)), -1
+		if within := max(1, f.within); 0 <= f.shootsIn && f.shootsIn <= t {
+			if t < f.shootsIn+within {
+				f.due += 1 / float64(within)
+			}
+			if f.due > 0 && sees(o.view, body.Eyes(), f.at, f.kind) {
+				if at := max(1, t+int(distance/arrowSpeed)); at < foreseenTicks {
+					f.coming[at] = shotAhead{f.coming[at].chance + f.due, body.Position}
+				}
+				f.due = 0
 			} else if f.isSeen && t == f.shootsIn { // the bot may not be behind that in time
-				harm += f.kind.damage * o.hitsAnyway(distance)
+				harm += f.due * f.kind.damage * o.hitsAnyway(distance)
 			}
 		}
-		if t == f.arrives && t > 0 {
-			line := geom.Vec2{X: f.aim.X - f.at.X, Z: f.aim.Z - f.at.Z}.Normalized()
-			beside := math.Abs((body.Position.X-f.aim.X)*line.Z - (body.Position.Z-f.aim.Z)*line.X)
-			harm += f.kind.damage * max(o.hitsAnyway(distance), 1-beside/arrowMisses)
+		if s := f.coming[t]; s.chance > 0 {
+			line := geom.Vec2{X: s.aim.X - f.at.X, Z: s.aim.Z - f.at.Z}.Normalized()
+			beside := math.Abs((body.Position.X-s.aim.X)*line.Z - (body.Position.Z-s.aim.Z)*line.X)
+			harm += s.chance * f.kind.damage * max(o.hitsAnyway(distance), 1-beside/arrowMisses)
 		}
 	case gap < clawReach && isLevel:
 		if !f.hits { // the first one comes at once
@@ -427,7 +445,7 @@ func (o *outlook) stances(down outcome) (all []stance) {
 		return nil
 	}
 	sides, most := []geom.Vec2{down.from}, down.most.Normalized()
-	if most.X*down.from.X+most.Z*down.from.Z < straightAt && most != (geom.Vec2{}) { // between two of them
+	if most.X*down.from.X+most.Z*down.from.Z < oneSide && most != (geom.Vec2{}) { // between two of them
 		sides = append(sides, most)
 	}
 	begins := []int{0}

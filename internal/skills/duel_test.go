@@ -46,6 +46,8 @@ type rival struct {
 	waits  int // ticks until it can hit or shoot
 	way    []geom.Cell
 	isGone bool
+
+	crossbow *crossbow
 }
 
 // newDuel: the bot works in that cell, and comes back to it after each flight.
@@ -69,6 +71,7 @@ func (d *duel) add(name string, at geom.Vec) *rival {
 	e := d.mobAt(20+len(d.mobs), name, at)
 	m := &rival{Entity: e, kind: mobKinds[e.Type], body: physics.New(at), hitAt: -100, waits: 20 + d.random.IntN(20)}
 	m.health, m.body.Attributes.MovementSpeed = m.kind.health, m.kind.speed*m.kind.speed
+	m.crossbow = armed(e)
 	d.mobs = append(d.mobs, m)
 	return m
 }
@@ -172,6 +175,12 @@ func (d *duel) turnOf(m *rival) {
 			d.explodesAt(at)
 			d.leaves(m)
 			return
+		}
+	case m.crossbow != nil:
+		canShoot := seesBot && distance < 15
+		stands = stands || canShoot
+		if m.waits--; m.waits <= 0 && m.crossbow.next(canShoot, d.random) {
+			d.shoots(m)
 		}
 	case m.kind.shoots:
 		canShoot := seesBot && distance < 15
@@ -321,6 +330,16 @@ func TestKillsACreeperWithAnother(t *testing.T) {
 	for _, mobs := range [][]string{{"creeper", "creeper"}, {"creeper", "zombie"}} {
 		if lost, killed, _ := fights(t, "walls", "stone_sword", 20, worlds, 400, mobs...); lost > worlds || killed < 2*worlds-2 {
 			t.Errorf("%v: %d killed in %d worlds, %.0f health lost", mobs, killed, worlds, lost)
+		}
+	}
+}
+
+// Without a shield that costs a bolt or so.
+func TestKillsAPillager(t *testing.T) {
+	const worlds = 8
+	for _, place := range []string{"walls", "bend", "slope"} {
+		if lost, killed, _ := fights(t, place, "iron_sword", 20, worlds, 400, "pillager"); lost > 5*worlds || killed < worlds-1 {
+			t.Errorf("%s: %d killed in %d worlds, %.0f health lost", place, killed, worlds, lost)
 		}
 	}
 }
