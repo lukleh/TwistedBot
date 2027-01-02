@@ -431,10 +431,11 @@ func TestGoesHomeOnlyToMakeRoom(t *testing.T) {
 	} {
 		y := onLot(t, testworld.Flat(), origin, test.items)
 		y.hasChest(origin.Offset(5, 0, 0), singleChest, map[string]int{})
-		tools := itemsEnding("_sword", "_axe", "_pickaxe", "_shovel", "_hoe") // of each the bot keeps one
+		kept := append(itemsEnding("_bed", "bucket"), itemsEnding("netherite_sword", "netherite_axe", "netherite_pickaxe",
+			"netherite_shovel", "netherite_hoe", "netherite_helmet", "netherite_chestplate", "netherite_leggings", "netherite_boots")...)
 		for slot := bot.MainSlot; slot < bot.OffhandSlot-test.free; slot++ {
 			if y.Inventory.Slots[slot].IsEmpty() {
-				y.Inventory.Slots[slot], tools = one(tools[0]), tools[1:]
+				y.Inventory.Slots[slot], kept = one(kept[0]), kept[1:] // of each the bot keeps one
 			}
 		}
 		free := 0

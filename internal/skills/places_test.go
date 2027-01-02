@@ -134,9 +134,8 @@ func behindWalls(t *testing.T) *quarry {
 	return q
 }
 
-func TestGoesHomeOverItsTrail(t *testing.T) {
-	q := behindWalls(t)
-	// The server shows only what is near.
+// showsOnlyNear: the server shows so many chunks around the bot.
+func (q *quarry) showsOnlyNear(chunks int) {
 	far := map[grid.Column]*grid.Chunk{}
 	for _, column := range q.Grid.Columns() {
 		far[column] = q.Grid.Chunk(column)
@@ -144,7 +143,7 @@ func TestGoesHomeOverItsTrail(t *testing.T) {
 	q.EachTick(func() {
 		here := grid.ColumnOf(q.Body.Position.Cell().X, q.Body.Position.Cell().Z)
 		for column, chunk := range far {
-			isNear := abs(column.X-here.X) <= 1 && abs(column.Z-here.Z) <= 1
+			isNear := abs(column.X-here.X) <= chunks && abs(column.Z-here.Z) <= chunks
 			if isNear != q.Grid.IsLoaded(column.X*16, column.Z*16) {
 				if isNear {
 					q.Grid.Load(chunk)
@@ -154,9 +153,50 @@ func TestGoesHomeOverItsTrail(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGoesHomeOverItsTrail(t *testing.T) {
+	q := behindWalls(t)
+	q.showsOnlyNear(1)
 	q.wants(q.ends(GoToPlace("home"), 20000), "")
 	if q.Body.Position.Distance(middle(cellAt(-35, 1, -35))) > 4 {
 		t.Error(q.Body.Position)
+	}
+}
+
+// The server shows the goal behind the wall, but not all of the long way there that the bot knows. It had looked for another
+// way in the dead end, and run to and fro between beginnings of its ways on 2027-01-02. When the dead end is open, it is the
+// shorter way, which the bot has never walked.
+func TestFollowsItsTrailToAGoalThatItSees(t *testing.T) {
+	for _, isOpen := range []bool{false, true} {
+		q, goal := behindWalls(t), cellAt(35, 1, 0)
+		end := 6
+		if isOpen {
+			end = 0
+		}
+		fill(q.Grid, 35, 1, end, 35, 3, 35, "air")
+		if !isOpen {
+			for y := 1; y <= 2; y++ {
+				q.Grid.Change(cellAt(35, y, end-1), blocks.UnseenID)
+				q.Grid.Change(cellAt(20, y, -1), blocks.UnseenID) // so that there could be a way to the goal
+			}
+		}
+		q.showsOnlyNear(3)
+		for range 5 {
+			q.Tick()
+		}
+		if !q.Grid.IsLoaded(goal.X, goal.Z) || q.Grid.IsLoaded(-35, 0) {
+			t.Fatal("it has to see the goal and not the way")
+		}
+		wasInside := false
+		q.EachTick(func() {
+			at := q.Body.Position.Cell()
+			wasInside = wasInside || at.X == 35 && at.Z > 8 && at.Z < 32
+		})
+		q.wants(q.ends(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { goFar(j, goal) }}, 6000), "")
+		if wasInside != isOpen || q.Body.Position.Cell().Distance(goal) > 2*aroundPlace || len(q.broken) > 0 {
+			t.Errorf("open %v: was in the dead end %v, is at %v, has dug %v", isOpen, wasInside, q.Body.Position, q.broken)
+		}
 	}
 }
 

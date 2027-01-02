@@ -10,8 +10,8 @@ import (
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
-// The house of the bot. It stays where it is, with a door, light, a bed, a crafting table and a furnace, and the bot
-// comes back to it to sleep and to make things. One that it could not finish it goes on with later.
+// The house of the bot. It stays where it is, with a door, light, a crafting table and a furnace, and the bot comes back to
+// it to sleep and to make things. The bed comes in when it has one. A house that it could not finish it goes on with later.
 
 var homeLog = logbook.Log("HOME")
 
@@ -63,8 +63,10 @@ func (p *places) brokenHome(b *bot.Bot) map[geom.Cell]bool {
 	plan, view := homePlan(*p.home), &b.Grid.View
 	for _, part := range plan.parts {
 		switch {
+		case part.isExtra || part.isOutside: // also when it was missing for an older version
+			delete(p.broken, part.cell)
 		case !view.At(part.cell).IsKnown():
-		case part.isExtra || part.isOutside || part.isThere(view) || plan.isCovered(view, part.cell):
+		case part.isThere(view) || plan.isCovered(view, part.cell):
 			delete(p.broken, part.cell)
 		default:
 			if p.broken == nil {
@@ -112,8 +114,8 @@ func BuildHome() bot.Order {
 }
 
 // buildHome at the best site near, with all that belongs into it. The bot has to have blocksForHome of the material, a
-// door, a crafting table, a furnace, a bed and torchesInHome torches. Where it has stood before, or has begun one, only
-// what is missing there.
+// door, a crafting table, a furnace and torchesInHome torches. A bed comes in when it has one. Where it has stood before, or
+// has begun one, only what is missing there.
 func buildHome(j *bot.Job) {
 	b, h := j.Bot, housingOf(j.Bot)
 	if begun := h.unfinished; begun != nil && (begun.dimension != b.Dimension.Name || begun.isTooFar(b, mostWayToOld)) {
@@ -175,7 +177,7 @@ func toRepair(b *bot.Bot) (missing plan.Way) {
 		return nil
 	}
 	parts, broken, count := homePlan(*old).parts, placesOf(b).brokenHome(b), 0
-	for _, of := range []*stuff{homeStuff, doorStuff, tableStuff, furnaceStuff, bedStuff} {
+	for _, of := range []*stuff{homeStuff, doorStuff, tableStuff, furnaceStuff} {
 		gone := 0
 		for _, part := range parts {
 			if part.of == of && broken[part.cell] {
@@ -245,6 +247,52 @@ func endHome(j *bot.Job, failed *routine.Failed) {
 			}
 		}
 	}
+}
+
+// hasBedIn is whether its bed stands in the home. From far away the bot knows that from the last time.
+func hasBedIn(b *bot.Bot, h home) bool {
+	if state := b.Grid.At(h.bed()); h.Dimension == b.Dimension.Name && state.IsKnown() {
+		return isBed(state.Name)
+	}
+	t := placesOf(b).things[knownPlace{h.Dimension, h.bed().Add(h.Inwards)}]
+	return t != nil && t.kind == aBed
+}
+
+// hasPlaceForBed is whether the bot can put one into its home. From far away it takes the place for free.
+func hasPlaceForBed(b *bot.Bot, h home) bool {
+	replaces, rules := replaceableBlocks(b), (*buildingRules)(nil)
+	for _, cell := range []geom.Cell{h.bed(), h.bed().Add(h.Inwards)} {
+		state := b.Grid.At(cell)
+		if !state.IsKnown() || replaces.isFor(state, "") {
+			continue
+		}
+		if rules == nil {
+			repair := rulesFor(b).forRepair()
+			rules = &repair
+		}
+		if _, ok := rules.wants(state); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// putBedIn the place that is free for it in its home.
+func putBedIn(j *bot.Job) {
+	b := j.Bot
+	mine, ok := homeOf(b)
+	if !ok {
+		routine.Fail(routine.NotFound, "I have no home for my bed")
+	}
+	goHome(j, mine)
+	inside := newBuilding(b, homePlan(mine))
+	defer inside.forget()
+	inside.build(j, rulesFor(b).forRepair())
+	if !isBed(b.Grid.At(mine.bed()).Name) {
+		routine.Fail(routine.Blocked, "I cannot place my bed at %v", mine.bed())
+	}
+	placesOf(b).hasPlaced(b, mine.bed().Add(mine.Inwards))
+	homeLog.Msg("my bed is in my home, at %v", mine.bed())
 }
 
 func (h *housing) forgetUnfinished() {

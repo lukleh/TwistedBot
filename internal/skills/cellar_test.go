@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
@@ -167,6 +168,32 @@ func TestLooksWhatIsBelowBeforeItDigsDown(t *testing.T) {
 			a.until(lightTicks, lightTicks+1500)
 			a.wants("under the ground by day", isUnderGround(&a.Grid.View, feetOf(a.Bot)), false)
 			a.wants("planks", a.held("oak_planks"), 14)
+		})
+	}
+}
+
+// The evening came when its stairs were two steps deep. Its hut was the roof over them, so it took that for a mine and opened
+// the hut for its work, and had no roof any more. It closed itself in again, all night long.
+func TestDigsDownFromItsHutInStairsThatItHasBegun(t *testing.T) {
+	for steps := 1; steps <= 4; steps++ {
+		t.Run(fmt.Sprint(steps), func(t *testing.T) {
+			a := onMeadow(t, rock(), map[string]int{"dirt": 14, "stone_pickaxe": 1})
+			for step := range steps + 1 {
+				fill(a.Grid, step, 1-step, 0, step, 4-step, 0, "air")
+			}
+			end := cellAt(steps, 1-steps, 0)
+			placesOf(a.Bot).dugStairs(a.Bot, end, end)
+			a.goesTo(end)
+			a.work("dig", 100, facts.canDig, func() bool { return true })
+			a.Jobs.Give(Live())
+			a.until(12600, 15000)
+			if part := float64(a.busy) / (15000 - 12600); part < 0.7 {
+				t.Errorf("it works %.2f of the time, at %v", part, feetOf(a.Bot))
+			}
+			a.until(15000, lightTicks+1500)
+			a.wants("under the ground by day", isUnderGround(&a.Grid.View, feetOf(a.Bot)), false)
+			laid := len(placesOf(a.Bot).laidIn(a.Dimension.Name)) // a step on its way out
+			a.wants("earth", a.held("dirt")+laid, 14)
 		})
 	}
 }

@@ -447,7 +447,7 @@ func TestAWeakBotLooksLaterForAStock(t *testing.T) {
 		}
 		if state == "naked" {
 			for _, piece := range armors {
-				delete(l.has, "iron_"+piece)
+				delete(l.has, "diamond_"+piece)
 			}
 		}
 		if l.weighsDanger(); (l.danger > 0) != (state == "naked") {
@@ -465,6 +465,9 @@ func TestAWeakBotLooksLaterForAStock(t *testing.T) {
 // After a death its spares lie in its chest. It puts them on before it goes for the ore that it has the least of.
 func TestWearsItsSparesBeforeItGoesForItsStocks(t *testing.T) {
 	l := newLife(t, withItems(hasEverything, itemCounts{"coal": 0, "raw_iron": 0, "iron_chestplate": 0, "iron_leggings": 0, "iron_helmet": 0, "iron_boots": 0}))
+	for _, piece := range armors {
+		delete(l.has, "diamond_"+piece)
+	}
 	l.livesAt(200)
 	l.hasInChest(itemCounts{"iron_chestplate": 1, "iron_leggings": 1, "iron_helmet": 1, "iron_boots": 1})
 	for range 20 {
@@ -485,6 +488,7 @@ func TestWearsItsSparesBeforeItGoesForItsStocks(t *testing.T) {
 func TestMakesItsArmorBeforeASpare(t *testing.T) {
 	l := newLife(t, withItems(hasEverything, itemCounts{"oak_log": 200, "coal": 200, "raw_iron": 100, "torch": 200, "cooked_beef": 100,
 		"iron_ingot": 64, "iron_chestplate": 0}))
+	delete(l.has, "diamond_chestplate")
 	for range 20 {
 		step := mustNext(l.at(0))
 		if step.Danger > 0 {

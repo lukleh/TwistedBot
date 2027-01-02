@@ -12,10 +12,12 @@ CHECKLIST.md has all mechanics of the game, this has only what the bot plans.
 A goal gets only what the goals before it do not need.
 
 - [~] hunger: when what it carries and what is in its stomach fill less than 18, it gets food before all else
-- [x] hut: 10 planks for a shelter
+- [x] pickaxe: of whatever there is, before the planks of the hut. With it the bot gets on with stone where there are no more
+  trees, and works under the ground at night
+- [x] hut: 10 planks for a shelter, or 10 stones
+- [x] bed, now only when it sees sheep for it. To look for sheep comes after the house. String makes wool too, when it has some
 - [x] tools: a sword and an axe, of whatever there is
 - [x] food: enough to fill 24
-- [x] bed
 - [x] shelter: 20 blocks for a closed room around the bed, which it builds at dusk; without a bed it has a hut
 - [~] stone tools: pickaxe, sword, axe
 - [~] torches: 16
@@ -43,9 +45,11 @@ A goal gets only what the goals before it do not need.
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
   further one. Its things it fetches once, its home it never gives up, and ways are only more expensive there (perils.go)
 - [ ] a chest at home for what it does not carry, a mine to come back to
-- [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there
+- [~] home: a house that stays, with a door, light, a table and a furnace. It sleeps and makes things there. It does not
+      wait for a bed: the place for that stays free, and the bed comes in when the bot has one and is at home
 - [ ] a chest in it
-- [ ] diamond tools and armor
+- [~] diamond tools and armor, when it has all of iron: pickaxe, sword, boots, chestplate, helmet, leggings. It takes iron for
+      another pickaxe with it, makes each thing where it is as soon as it has the diamonds, and wears it
 - [ ] enchanting: lapis, books, a table, experience; anvil and repair
 - [ ] Nether, brewing, End
 - [~] more stock, without an end (`internal/skills/stocks.go`): a little of each thing, then twice as much of each, and so on.
@@ -75,7 +79,7 @@ A goal gets only what the goals before it do not need.
       raw iron, and a plan waits only for the pieces that it needs
 - [ ] use a table or a furnace that it finds, such as in a village: it cannot tell them from those of a player
 - [ ] it goes home to its table and furnace from up to 64 blocks, also where a new one would cost less than the way
-- [ ] mine down to where ores are, instead of only those in sight
+- [x] mine down to where ores are, instead of only those in sight
 - [~] dig gravel for flint, hunt chickens for feathers
 - [ ] other ores, sand, clay
 - [~] cook what fills more then (`internal/skills/cooking.go`): only in a furnace that is there, and a part at a time, so that
@@ -215,8 +219,10 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
       down through the floor of its hut (`internal/skills/cellar.go`), and takes the hut along in the morning. It looks
-      beside it what is below, and stays in the hut where it would not get out again, such as under sand. From a room
-      with its bed or from its house it does not do that yet
+      beside it what is below, and stays in the hut where it would not get out again, such as under sand. It
+      takes a place for the hut from which it can dig down, not one beside its house. From a room with its bed or from its
+      house it does not dig. When its house has no bed it goes out for that, also in the dark, when there is nothing left to
+      do inside and it has the blocks for a hut. Without them it is in the house, safe but with less to do
 - [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches
@@ -360,9 +366,28 @@ Hours of the bot on a player's server went into one mountain with little iron.
 - [ ] the same under the ground and through a hill, where a tunnel is the shorter way; stairs on an open slope, and winding
       stairs made straight
 - [x] a night in its mine is time to dig on from there. One in a hut on the ground is not yet
-- [ ] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
-      pickaxe before it goes down
+- [~] wear has a price for each block. Stairs and stone are dug with stone, iron is for what needs it, and it has a spare
+      pickaxe before it goes down. So far only on the way to diamonds, where it takes up to three pickaxes of stone along: for iron
+      and coal it digs with the quickest one that it has
 - [ ] a refused step is tried again when its reason is gone, such as at another place, not after a time
+
+- [x] diamonds are an ore like the others, only that the bot does not count on seeing one by chance. The most are at the bottom,
+      but there the caves are full of lava: a level tunnel comes to it once in 220 steps up to y -54, and once in 2000 above.
+      The 4 % more diamonds are not worth that, so the price of lava keeps the tunnels at y -53
+- [ ] found while it dug for diamonds: when it gets out of a hole, or makes room over new stairs, it digs below blocks that it
+      does not see. Gravel came down on its head and killed it twice. Now it gets out of that, see `hazards.go`, but the
+      hole is full of gravel
+- [ ] with the bag full deep down it throws rubble away in its tunnel, takes it up again on its way back, and then has to stop
+      looking for ore for some seconds
+- [ ] on long stairs there is no place near to throw rubble away, because all of it would fall back to its feet. When its work
+      ends there with a full bag it goes home with that by day
+- [ ] cinnabar and sulfur are rock like the others, but it takes them for what somebody has built: in caves of sulfur its stairs
+      came down only 15 blocks in 25 minutes
+- [ ] the last tunnels at one height can be cut off by caves. Then it digs at the nearest height where there is rock, and not
+      farther to the side
+- [ ] in the dark many skeletons at once are still too much for it in full iron, and the price of a height knows nothing of monsters
+- [ ] after a death at night it waits for the morning before it gets its things, which now can be diamonds and full iron
+- [ ] any place with rock up to 128 blocks above it, and around it, counts as under the ground, also below a high overhang
 
 Known limits of the level tunnels: only in the overworld; no emeralds, which are only in mountains; the numbers leave out the
 few very big veins of iron and copper; and the price takes the ticks to dig stairs to the height also when there are some. It
@@ -385,8 +410,8 @@ The bot knows only what a player would have seen, so what it has seen is worth r
       it is worth, or why it does not get it. The debug log has it as "finds"
 - [~] it goes for such a find when that is quicker now, there and back, than it usually is later. The more it has of it the less
       that counts. For that it leaves its step at a safe place, but not for what the step gets anyway. Hunger that is due, the
-      night and every order go before it. To one in the dark the way has the same price of danger as in a plan. While the bot
-      is on a way to ore anyway, only the time that it stays longer counts
+      night, every order, and what it makes in a moment go before it. To one in the dark the way has the same price of danger
+      as in a plan. While the bot is on a way to ore anyway, only the time that it stays longer counts
 - [ ] a thing worth coming back for, seen on the way and not taken: ore, a tree in a bare country, water, lava, a village, a
       chest, a cave that goes on. It has a kind, a place, a time, and the nearest waypoint, which gives the way back
 - [ ] animals and monsters were "around here, at that time". That counts less with each minute, and is gone when the bot comes

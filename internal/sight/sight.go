@@ -6,7 +6,6 @@ package sight
 
 import (
 	"math"
-	"math/rand/v2"
 
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -14,11 +13,14 @@ import (
 )
 
 const (
-	farthest   = 128.0 // blocks
-	nearAcross = 32    // blocks, where it looks at each block by itself
+	nearAcross = 32 // blocks, where it looks at each block by itself
 	nearUp     = 20
-	rays       = 16000 // to the rest, more than half of them close to the horizon
 	inside     = 0.001 // of a block, so that the ray does not end just before it
+)
+
+var ( // only the tests change them
+	farthest = 128.0 // blocks
+	rays     = 16000 // to what is farther than nearAcross, more than half of them close to the horizon
 )
 
 // walk goes from cell to cell along the ray, until visit returns false or after so many times the direction.
@@ -105,7 +107,13 @@ var cube = []geom.Box{{MaxX: 1, MaxY: 1, MaxZ: 1}}
 
 // canSee tries rays to parts, from 0 to 1, of the block or of the sides that look towards the eyes.
 func canSee(world *grid.View, eyes geom.Vec, cell geom.Cell, parts func(func(geom.Vec) bool)) bool {
-	state := world.At(cell)
+	return sidesInSight(eyes, cell, world.At(cell), func(point geom.Vec, cell geom.Cell) bool {
+		return reaches(world, eyes, point, cell)
+	}, parts)
+}
+
+func sidesInSight(eyes geom.Vec, cell geom.Cell, state *blocks.State, reaches func(geom.Vec, geom.Cell) bool,
+	parts func(func(geom.Vec) bool)) bool {
 	boxes := state.Outline
 	if state.IsSeeThrough || state.IsLava {
 		boxes = cube
@@ -116,13 +124,13 @@ func canSee(world *grid.View, eyes geom.Vec, cell geom.Cell, parts func(func(geo
 			point := geom.Vec{X: box.MinX + float64((box.MaxX-box.MinX)*part.X), Y: box.MinY + float64((box.MaxY-box.MinY)*part.Y),
 				Z: box.MinZ + float64((box.MaxZ-box.MinZ)*part.Z)}
 			if state.IsSeeThrough {
-				if reaches(world, eyes, point, cell) {
+				if reaches(point, cell) {
 					return true
 				}
 				continue
 			}
 			for axis := range 3 {
-				if on, ok := onSide(box, eyes, point, axis); ok && reaches(world, eyes, on, cell) {
+				if on, ok := onSide(box, eyes, point, axis); ok && reaches(on, cell) {
 					return true
 				}
 			}
@@ -153,47 +161,6 @@ func IsInSight(world *grid.View, eyes, point geom.Vec) bool {
 func isBlocked(world *grid.View, eyes, point geom.Vec) (blocked bool) {
 	look(world, eyes, point.Sub(eyes), 1, func(_ geom.Cell, state *blocks.State) { blocked = blocked || !state.IsSeeThrough })
 	return blocked || world.At(point.Cell()) == blocks.Unknown
-}
-
-// Look returns the blocks that one sees from there and that are other than what is known. Many looks from one place find
-// more than one: far away a ray does not hit each block, and near it tries other parts of each. The seed is another one
-// for each look.
-func Look(world, known *grid.View, eyes geom.Vec, seed uint64) (news []geom.Cell) {
-	random := rand.New(rand.NewPCG(seed, 1))
-	found := map[geom.Cell]bool{}
-	seen := func(cell geom.Cell, state *blocks.State) {
-		if known.At(cell) != state && !found[cell] {
-			found[cell] = true
-			news = append(news, cell)
-		}
-	}
-	for range rays {
-		up := random.Float64()*2 - 1
-		if random.IntN(3) > 0 {
-			up *= 0.35
-		}
-		turn, across := random.Float64()*2*math.Pi, math.Sqrt(1-up*up)
-		look(world, eyes, geom.Vec{X: across * math.Cos(turn), Y: up, Z: across * math.Sin(turn)}, farthest, seen)
-	}
-	here := eyes.Cell()
-	for x := here.X - nearAcross; x <= here.X+nearAcross; x++ {
-		for z := here.Z - nearAcross; z <= here.Z+nearAcross; z++ {
-			for y := here.Y - nearUp; y <= here.Y+nearUp; y++ {
-				cell := geom.Cell{X: x, Y: y, Z: z}
-				state := world.At(cell)
-				if state == blocks.Unknown || known.At(cell) == state || found[cell] || !isOpen(world, eyes, cell, state) {
-					continue
-				}
-				part := geom.Vec{X: random.Float64(), Y: random.Float64(), Z: random.Float64()}
-				if canSee(world, eyes, cell, func(yield func(geom.Vec) bool) {
-					_ = yield(geom.Vec{X: .5, Y: .5, Z: .5}) && yield(part)
-				}) {
-					seen(cell, state)
-				}
-			}
-		}
-	}
-	return news
 }
 
 // isOpen is whether something that one sees through is at a side of the block that looks towards the eyes. It saves the

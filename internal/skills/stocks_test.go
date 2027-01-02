@@ -49,9 +49,12 @@ func (h *hoard) carries(has itemCounts) {
 	clear(slots[:])
 	rest := maps.Clone(has)
 	for i, piece := range armorPieces {
-		if name := "iron_" + piece; rest[name] > 0 {
-			slots[firstArmorSlot+i] = one(name)
-			rest[name]--
+		for _, name := range []string{"diamond_" + piece, "iron_" + piece} {
+			if rest[name] > 0 {
+				slots[firstArmorSlot+i] = one(name)
+				rest[name]--
+				break
+			}
 		}
 	}
 	slot := bot.MainSlot
@@ -274,7 +277,11 @@ func (h *hoard) owned() map[string]int {
 	return out
 }
 
-var hasEverything = withItems(hasTools, ofIron, itemCounts{"white_bed": 1, "crafting_table": 1, "furnace": 1, "dirt": 24, "torch": 16,
+// madeOfDiamonds is what the bot makes of them before it gets more of its stocks.
+var madeOfDiamonds = itemCounts{"diamond_pickaxe": 1, "diamond_sword": 1, "diamond_chestplate": 1, "diamond_leggings": 1,
+	"diamond_helmet": 1, "diamond_boots": 1}
+
+var hasEverything = withItems(hasTools, madeOfDiamonds, itemCounts{"iron_axe": 1, "white_bed": 1, "crafting_table": 1, "furnace": 1, "dirt": 24, "torch": 16,
 	"oak_log": 32, "cobblestone": 64, "coal": 9, "stick": 9, "cooked_beef": 10, "chest": 1, "shield": 1})
 
 // The case from the server: all of iron, and 8 times each stock. It had nothing to do, day and night.
@@ -602,6 +609,26 @@ func TestPutsAwayTheArmorThatItDoesNotWear(t *testing.T) {
 	y.Inventory.Slots[firstArmorSlot] = one("iron_helmet")
 	if more := notNeeded(y.Bot); !maps.Equal(more, itemCounts{"iron_helmet": 1}) {
 		t.Error("it wears one", more)
+	}
+}
+
+// The bag of the night of 2027-01-02, with diamond armor on. No slot was free, and it would have needed all of it.
+func TestCarriesOnlyTheBest(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, itemCounts{"diamond_sword": 1, "diamond_pickaxe": 1, "iron_axe": 1, "iron_pickaxe": 1,
+		"stone_pickaxe": 1, "iron_sword": 1, "stone_axe": 1, "stone_sword": 1, "iron_helmet": 1, "iron_chestplate": 1,
+		"iron_leggings": 1, "iron_boots": 1, aShield: 1})
+	for i, piece := range []string{"helmet", "chestplate", "leggings", "boots"} {
+		y.Inventory.Slots[firstArmorSlot+i] = one("diamond_" + piece)
+	}
+	y.Inventory.Slots[bot.OffhandSlot] = one(aShield)
+	if more := notNeeded(y.Bot); !maps.Equal(more, itemCounts{"stone_pickaxe": 1, "iron_sword": 1, "stone_axe": 1, "stone_sword": 1,
+		"iron_helmet": 1, "iron_chestplate": 1, "iron_leggings": 1, "iron_boots": 1, aShield: 1}) {
+		t.Error(more)
+	}
+	y = onLot(t, testworld.Flat(), origin, itemCounts{"iron_helmet": 1, aShield: 1, "wooden_sword": 1, "golden_sword": 1})
+	y.Inventory.Slots[firstArmorSlot] = one("leather_helmet")
+	if more := notNeeded(y.Bot); !maps.Equal(more, itemCounts{"wooden_sword": 1}) {
+		t.Error("the better ones it will wear and hold", more)
 	}
 }
 
