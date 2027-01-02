@@ -877,6 +877,16 @@ def test_blocks_the_bolts_of_pillagers(bot, arena, commander, night, count, leas
     assert arena.health() >= least and not bot.count("I am dead")
 
 
+@pytest.mark.alone
+def test_hits_a_pillager_that_does_not_shoot(bot, arena, commander, night):
+    """Once it stood before that with its shield up, just too far away to hit, and waited for a bolt that never came."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"give {BOT} shield")
+    wait_until(lambda: "shield" in arena.data(BOT, "equipment.offhand"), 5, "it holds its shield")
+    arena(f"summon pillager ~8.5 {FLOOR} 0.5 " '{NoAI:1b,PersistenceRequired:1b,Tags:[mob],equipment:{mainhand:{id:"crossbow",count:1,'
+          'components:{"minecraft:charged_projectiles":[{id:"arrow"}]}}}}')
+    wait_until(lambda: mobs_of(arena) == 0, 20, "it is dead")
+
+
 def give_a_bow(arena, *more):
     arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in ("iron_sword", "bow", "arrow 16", *more)))
 
