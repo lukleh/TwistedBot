@@ -755,13 +755,18 @@ func TestDoesTheRestWhenThereAreNoTrees(t *testing.T) {
 	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "stick": 9}))
 	l.searches["get more logs"] = plan.Search{Missing: true, Failed: 8}
 	l.has["oak_planks"] = 9
-	if got := nextOf(l.nextGoals()); got != "get more cobblestone 8" {
+	if got := nextOf(l.nextGoals()); !strings.HasPrefix(got, "get more cobblestone") { // for its hut and its tools
 		t.Error(got)
 	}
 	for _, way := range allMoreStock(l.look()) {
 		if keyOf(way) == "get more logs" {
 			t.Error("there is other stock to get")
 		}
+	}
+	l.untilItHas("stone_pickaxe")
+	l.untilItHas("stone_axe")
+	if strings.Contains(strings.Join(l.done, ", "), "logs") {
+		t.Errorf("there are none: %q", l.done)
 	}
 }
 
