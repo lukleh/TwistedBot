@@ -2744,6 +2744,30 @@ def test_works_at_night_beside_its_home_without_a_bed(bot, arena, commander, mor
 
 
 @pytest.mark.alone
+def test_puts_its_old_tools_and_armor_away(arena, commander, morning):
+    """It has better ones. With no slot free it needed all that it had, and stood still for a whole night."""
+    bot = join(arena)
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 48", "dirt 24", "diamond_pickaxe", "diamond_sword", "iron_axe",
+            "torch 20", "oak_log 32", "cobblestone 64", "furnace", "crafting_table", "oak_door", "chest",
+            "diamond_helmet", "diamond_chestplate", "diamond_leggings", "diamond_boots", "shield")))
+        commander.say("live")
+        bot.wait_for("done: place my chest", 120)
+        old = ("iron_sword", "iron_pickaxe", "stone_pickaxe", "stone_sword", "stone_axe", "iron_helmet",
+               "iron_chestplate", "iron_leggings", "iron_boots")
+        fill = "string 3", "wheat 12", "wheat_seeds 60", "rotten_flesh 8", "flint 2", "feather 2", "bucket", "red_bed"
+        arena(*(f"give {BOT} {item}" for item in (*old, *fill)))
+        bot.wait_for("done: put away", 60)
+        left = {name for name in old if held(arena, name)}
+        assert left == {"iron_pickaxe"}, "one pickaxe more can break"
+        assert held(arena, "diamond_pickaxe") == held(arena, "diamond_sword") == 1 and "thrown away {iron" not in bot.log
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_goes_back_to_its_home_from_far_away(arena, commander, morning, tmp_path):
     """It has a house, and is farther away than it ever goes by itself. It had begun to build another one there."""
     options = "--memory", str(tmp_path)
