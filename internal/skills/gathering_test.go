@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -443,6 +444,56 @@ func TestPicksUpWhatHasMoved(t *testing.T) {
 			}
 		}
 		y.wants(y.orders("bring 1 logs", 5000), "")
+	}
+}
+
+// A diamond fell behind the ore that it had dug, where it saw nothing, or over the rock only the air, and it went away without
+// it. From the top of the rock it sees that place. When it cannot get up there it gives it up, until it has seen more.
+func TestPicksUpWhatFellWhereItDoesNotSee(t *testing.T) {
+	for _, c := range []struct {
+		height, unseen int // the blocks of rock, and up to where the bot sees nothing behind it
+		want           routine.Reason
+	}{{1, 4, ""}, {1, 0, ""}, {3, 4, routine.NoPath}} {
+		world := testworld.Flat()
+		fill(world, 3, 1, -20, 3, c.height, 20, "stone")
+		q := openQuarry(t, world, cellAt(0, 1, 0))
+		real := map[geom.Cell]int{}
+		for x := 4; x <= 7; x++ {
+			for y := 0; y <= c.unseen; y++ {
+				for z := -20; z <= 20; z++ {
+					real[cellAt(x, y, z)] = q.Grid.At(cellAt(x, y, z)).ID
+					q.Grid.Change(cellAt(x, y, z), blocks.UnseenID)
+				}
+			}
+		}
+		sees := func() {
+			for cell, state := range real {
+				q.Grid.Change(cell, state)
+			}
+			clear(real)
+		}
+		q.EachTick(func() {
+			if q.Body.Position.Y > 1.9 && q.Body.Position.X > 2.5 {
+				sees()
+			}
+		})
+		drop := q.drop("diamond", at(4.9, 1, 0.5))
+		q.wants(q.ends(bot.Order{Skill: "pick up", Title: "pick up", Run: func(j *bot.Job) {
+			if failed := routine.Try(func() { pickUp(j, drop, nil) }); failed != nil {
+				giveUpDrop(j.Bot, drop, failed)
+				panic(failed)
+			}
+		}}, 600), c.want)
+		if got := q.held("diamond") == 1; got != (c.want == "") {
+			t.Errorf("%+v: has it %v", c, got)
+		}
+		if c.want != "" {
+			before, _ := isGivenUp(q.Bot, drop)
+			sees()
+			if after, _ := isGivenUp(q.Bot, drop); !before || after {
+				t.Errorf("given up %v, and after it has seen the place %v", before, after)
+			}
+		}
 	}
 }
 

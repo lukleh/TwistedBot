@@ -132,6 +132,7 @@ type givenUpDrop struct {
 	until  int
 	at     geom.Cell // it can be another matter when it lies somewhere else
 	noPath bool
+	from   []geom.Cell // where it could be picked up from, as far as the bot knew
 }
 
 func givenUpBy(b *bot.Bot) *givenUp {
@@ -154,16 +155,19 @@ func giveUpDrop(b *bot.Bot, drop *bot.Entity, why *routine.Failed) {
 	if why.Reason != routine.NoPath && why.Reason != routine.Refused {
 		ticks = tryAgainTicks
 	}
-	g.drops[drop] = givenUpDrop{b.Ticks + ticks, drop.Position().Cell(), why.Reason == routine.NoPath}
+	g.drops[drop] = givenUpDrop{b.Ticks + ticks, drop.Position().Cell(), why.Reason == routine.NoPath,
+		cellsToPickUpFrom(&b.Grid.View, drop.Position())}
 	stack, _ := drop.Item()
 	logbook.Debug("drop").Text("what", "given up").Int("id", drop.ID).Text("item", stack.Name()).Int("count", stack.Count).
 		Point("at", drop.Position()).Text("why", why.Detail).End()
 }
 
-// isGivenUp is whether the bot has tried to pick it up not long ago, and whether it could not get there.
+// isGivenUp is whether the bot has tried to pick it up not long ago, and whether it could not get there. Not any more when it has
+// seen more of the place since then, or has changed it.
 func isGivenUp(b *bot.Bot, drop *bot.Entity) (is, noPath bool) {
 	g, ok := givenUpBy(b).drops[drop]
-	return ok && b.Ticks < g.until && g.at == drop.Position().Cell(), g.noPath
+	return ok && b.Ticks < g.until && g.at == drop.Position().Cell() &&
+		(!g.noPath || slices.Equal(g.from, cellsToPickUpFrom(&b.Grid.View, drop.Position()))), g.noPath
 }
 
 // triesAgainIn so many ticks to pick up one of those that the bot did not get because something was in the way, 0 when
