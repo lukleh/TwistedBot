@@ -31,6 +31,7 @@ const (
 	slow             = 0.02
 	mostPush         = 3 // blocks in what is one tick for the job
 	mostMoved        = 3 // searches for the same way
+	mostChanged      = 5 // times in one trip that the blocks have changed before the bot
 	eyeLevel         = 1.62
 
 	mostLookouts    = 40 // on one way
@@ -69,6 +70,8 @@ type Trip struct {
 	price  priceOfStep        // of the last search
 	driven drivenOff
 	moved  int // times one after the other that it was somewhere else when a search was done
+
+	hasChanged bool // the last step has failed because the blocks are not those of the search any more
 }
 
 // drivenOff is how the trip gets on between dangers.
@@ -89,7 +92,9 @@ func (t *Trip) Go(j *bot.Job) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
 	}
+	changes := 0
 	for hasGotOut := false; ; {
+		t.hasChanged = false
 		d := dangersOf(j.Bot)
 		interruptions, fought, killed, start := j.Interruptions, d.fought, d.killed, standsOn(j.Bot)
 		failed := routine.Try(func() { t.once(j) })
@@ -102,6 +107,12 @@ func (t *Trip) Go(j *bot.Job) {
 		if failed.Reason == routine.NoPath && !hasGotOut && t.caught > 0 && !staysInHut(j.Bot) &&
 			getOutOf(j, t.caught+mostPocket, priceOfDangers) {
 			hasGotOut = true
+			continue
+		}
+		// A tree has grown there, or somebody has built. Another search sees that.
+		if t.hasChanged && j.Interruptions == interruptions && changes < mostChanged {
+			changes++
+			movingLog.Msg("another way: %s", failed.Detail)
 			continue
 		}
 		if j.Interruptions == interruptions || t.StopsAtDanger ||
@@ -656,6 +667,7 @@ func (t *Trip) step(j *bot.Job, s stride) bool {
 		j.Tick()
 	}
 	if why := s.whyNot(&b.Grid.View); why != path.Allowed { // it has not seen it, or somebody has changed it
+		t.hasChanged = true
 		t.stuck(j, s.from, s.to, "cannot go from %v to %v: %v", s.from, s.to, why)
 	}
 	t.failed(j, s.from, s.to, "stuck on the way from %v to %v at %v", s.from, s.to, b.Body.Position)
