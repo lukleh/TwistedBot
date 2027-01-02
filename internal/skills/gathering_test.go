@@ -447,26 +447,34 @@ func TestPicksUpWhatHasMoved(t *testing.T) {
 	}
 }
 
-// A diamond fell behind the ore that it had dug, where it saw nothing, and it went away without it. From the top of the rock it sees
-// that place. When it cannot get up there it gives it up, until it has seen more.
+// A diamond fell behind the ore that it had dug, where it saw nothing, or over the rock only the air, and it went away without
+// it. From the top of the rock it sees that place. When it cannot get up there it gives it up, until it has seen more.
 func TestPicksUpWhatFellWhereItDoesNotSee(t *testing.T) {
-	for height, want := range map[int]routine.Reason{1: "", 3: routine.NoPath} {
+	for _, c := range []struct {
+		height, unseen int // the blocks of rock, and up to where the bot sees nothing behind it
+		want           routine.Reason
+	}{{1, 4, ""}, {1, 0, ""}, {3, 4, routine.NoPath}} {
 		world := testworld.Flat()
-		fill(world, 3, 1, -20, 3, height, 20, "stone")
+		fill(world, 3, 1, -20, 3, c.height, 20, "stone")
 		q := openQuarry(t, world, cellAt(0, 1, 0))
-		behind := func(state int) {
-			for x := 4; x <= 7; x++ {
-				for y := 1; y <= 4; y++ {
-					for z := -20; z <= 20; z++ {
-						q.Grid.Change(cellAt(x, y, z), state)
-					}
+		real := map[geom.Cell]int{}
+		for x := 4; x <= 7; x++ {
+			for y := 0; y <= c.unseen; y++ {
+				for z := -20; z <= 20; z++ {
+					real[cellAt(x, y, z)] = q.Grid.At(cellAt(x, y, z)).ID
+					q.Grid.Change(cellAt(x, y, z), blocks.UnseenID)
 				}
 			}
 		}
-		behind(blocks.UnseenID)
+		sees := func() {
+			for cell, state := range real {
+				q.Grid.Change(cell, state)
+			}
+			clear(real)
+		}
 		q.EachTick(func() {
-			if q.Body.Position.Y > 1.9 && q.Body.Position.X > 2.5 && q.Grid.At(cellAt(4, 1, 0)) == blocks.Unseen {
-				behind(0)
+			if q.Body.Position.Y > 1.9 && q.Body.Position.X > 2.5 {
+				sees()
 			}
 		})
 		drop := q.drop("diamond", at(4.9, 1, 0.5))
@@ -475,13 +483,13 @@ func TestPicksUpWhatFellWhereItDoesNotSee(t *testing.T) {
 				giveUpDrop(j.Bot, drop, failed)
 				panic(failed)
 			}
-		}}, 600), want)
-		if got := q.held("diamond") == 1; got != (want == "") {
-			t.Errorf("%d high: has it %v", height, got)
+		}}, 600), c.want)
+		if got := q.held("diamond") == 1; got != (c.want == "") {
+			t.Errorf("%+v: has it %v", c, got)
 		}
-		if want != "" {
+		if c.want != "" {
 			before, _ := isGivenUp(q.Bot, drop)
-			behind(0)
+			sees()
 			if after, _ := isGivenUp(q.Bot, drop); !before || after {
 				t.Errorf("given up %v, and after it has seen the place %v", before, after)
 			}

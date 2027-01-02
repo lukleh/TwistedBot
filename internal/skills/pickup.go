@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -55,7 +54,7 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 				panic(failed)
 			}
 			hasPath = failed == nil
-		case !canWait && waited >= mostSilence && !hasLooked && b.Grid.At(place.Cell()) == blocks.Unseen:
+		case !canWait && waited >= mostSilence && !hasLooked && !knowsPlace(&b.Grid.View, place.Cell()):
 			hasLooked, waited = true, 0
 			goesToSee(j, place, choose)
 		case !canWait && waited >= mostSilence:
@@ -73,6 +72,11 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 			waited++
 		}
 	}
+}
+
+// knowsPlace is whether the bot has seen all that it takes to stand there: over a rock it can see the air and not the floor.
+func knowsPlace(view *grid.View, cell geom.Cell) bool {
+	return view.At(cell.Offset(0, -1, 0)).IsKnown() && view.At(cell).IsKnown() && view.At(cell.Offset(0, 1, 0)).IsKnown()
 }
 
 // goesToSee where something has fallen, behind a rock for example: to the nearest place to it that the bot knows. There it sees whether
