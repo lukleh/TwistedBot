@@ -84,7 +84,7 @@ func (a *acquaintance) shootsNext(e *bot.Entity, now int) (in, within int) {
 		case left > -shootsWithin:
 			return 0, shootsWithin + left
 		}
-		return 0, shootsOnSight
+		return 0, max(shootsOnSight, a.spares) // the longer it has not shot at the bot, the less it is about to
 	case a.drawsSince >= now:
 		return -1, 0
 	case hasCrossbow:
@@ -185,6 +185,7 @@ type acquaintance struct {
 	staysWithCommander bool     // a creeper, whatever the bot does
 	drawsSince         int      // tick; the bow, or the crossbow to load it
 	loadedSince        int      // tick; the crossbow
+	spares             int      // ticks in which it could have shot that at the bot, and has not
 	stillSince         int      // tick
 	goes               geom.Vec // blocks in a tick, as it has gone last
 	stays              geom.Vec // where it was at staysSince, and near which it has been since then

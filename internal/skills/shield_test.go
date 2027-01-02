@@ -649,6 +649,66 @@ func TestForeseesTheBoltInItsTime(t *testing.T) {
 	if got := harm(0, 20); got > 0 {
 		t.Error("through a wall:", got)
 	}
+	archer.isSeen = true // the bot has just gone behind that, and the server may not know it yet
+	if one, many := harm(0, 1), harm(0, 20); one == 0 || math.Abs(many-one/20) > 0.01 {
+		t.Errorf("just behind a wall: %.2f, and %.2f when it is sure to shoot", many, one)
+	}
+}
+
+// In the logs the bolt hits 21 to 40 ticks after the loading. Who has loaded out of sight shoots 4 to 13 ticks after it sees the bot.
+func TestKnowsWhenACrossbowIsShot(t *testing.T) {
+	f := guarded(t)
+	e := f.mob(20, "pillager", 7.5, 0.5)
+	armed(e)
+	for _, c := range []struct {
+		name       string
+		known      acquaintance
+		in, within int
+	}{
+		{"it does nothing", acquaintance{drawsSince: 100, loadedSince: 100}, -1, 0},
+		{"it loads", acquaintance{drawsSince: 90, loadedSince: 100}, 35, 20},
+		{"it has just loaded", acquaintance{drawsSince: 100, loadedSince: 95}, 15, 20},
+		{"it can shoot", acquaintance{drawsSince: 100, loadedSince: 75, spares: 5}, 0, 15},
+		{"it has waited", acquaintance{drawsSince: 100, loadedSince: 50}, 0, 10},
+		{"it does not shoot at the bot", acquaintance{drawsSince: 100, loadedSince: 1, spares: 80}, 0, 80},
+	} {
+		if in, within := c.known.shootsNext(e, 100); in != c.in || within != c.within {
+			t.Errorf("%s: in %d ticks, within %d", c.name, in, within)
+		}
+	}
+}
+
+// Each bolt is judged anew.
+func TestForgetsThatItDidNotShootWhenItLoadsAgain(t *testing.T) {
+	f := guarded(t)
+	f.boxedIn()
+	e := f.mob(20, "pillager", 7.5, 0.5)
+	armed(e)
+	known := dangersOf(f.Bot).of(e)
+	for i, isLoaded := range []bool{true, false} {
+		if e.Equipment["mainhand"] = (protocol.Stack{Item: protocol.ItemNamed(aCrossbow), Count: 1}); isLoaded {
+			e.Equipment["mainhand"] = protocol.Stack{Item: loaded, Count: 1}
+		}
+		if f.run(5); known.spares > 0 != isLoaded {
+			t.Errorf("step %d: it could have shot in %d ticks", i, known.spares)
+		}
+	}
+}
+
+// It may have its crossbow loaded for somebody else. Once the bot stood just out of its own reach for ever, with its shield up.
+func TestHitsWhoDoesNotShoot(t *testing.T) {
+	for seed := range 8 {
+		a := newRing(t, uint64(seed), true, true, "pillager")
+		m := a.mobs[0]
+		m.crossbow.loads, m.crossbow.holds = 25, 2*longestFight
+		m.Equipment["mainhand"] = protocol.Stack{Item: loaded, Count: 1}
+		for a.tick < 300 && len(a.mobs) > 0 {
+			a.step()
+		}
+		if len(a.mobs) > 0 || a.lost > 0 {
+			t.Errorf("world %d: it has hit %d times in %d ticks, and lost %.0f health", seed, len(a.attacks), a.tick, a.lost)
+		}
+	}
 }
 
 // Two bolts from sides that are 88 degrees apart, as on the server: facing one of them the other one came past the shield.

@@ -238,7 +238,7 @@ func (c *combat) watch(f foe) *acquaintance {
 		known.drawsSince = tick - drawTicks/2
 	}
 	if item, _ := crossbowOf(f.Entity); len(item.Loaded()) == 0 {
-		known.loadedSince = tick
+		known.loadedSince, known.spares = tick, 0
 	} else if known.loadedSince == 0 { // it has waited with that until it sees the bot
 		known.loadedSince = max(1, tick-holdsLoaded-shootsWithin)
 	}
@@ -664,9 +664,10 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 		}
 		known := c.watch(f)
 		_, hasCrossbow := crossbowOf(f.Entity)
+		seesBot := f.kind.shoots && sees(o.view, b.Body.Eyes(), f.Position(), f.kind)
 		g := ghost{kind: f.kind, at: f.Position(), pace: f.kind.pace(f.Entity), swelling: known.swelling,
 			isSwell: f.kind.explodes && isSwelling(f.Entity)}
-		if f.kind.shoots && f.distance < keepsOff && sees(o.view, b.Body.Eyes(), g.at, g.kind) {
+		if seesBot && f.distance < keepsOff {
 			if g.pace = -goesBack; hasCrossbow { // it stands
 				g.pace = 0
 			}
@@ -674,8 +675,10 @@ func (c *combat) footwork(foes []foe, target, readyIn int, flees bool) physics.K
 			g.pace = 0
 		}
 		sprints = sprints || g.isSwell || f.kind.shoots && f.distance > beginsToStep
-		if g.shootsIn, g.within = known.shootsNext(f.Entity, b.Ticks); f.kind.shoots && g.shootsIn >= 0 {
-			g.isSeen = o.hasShield && sees(o.view, b.Body.Eyes(), g.at, g.kind)
+		if g.shootsIn, g.within = known.shootsNext(f.Entity, b.Ticks); seesBot && g.shootsIn >= 0 {
+			if g.isSeen = o.hasShield; g.shootsIn == 0 {
+				known.spares++
+			}
 		}
 		o.foes = append(o.foes, g)
 	}
