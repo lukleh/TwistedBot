@@ -250,7 +250,11 @@ func stayInHut(j *bot.Job) {
 		if h.isClosedIn(b) {
 			passTime(j, dayTicks, "the morning, as long as the hut is closed", func() bool { return isOver() || !h.isClosedIn(b) })
 		} else {
-			takeShelter(j, hutDesign)
+			what := hutDesign
+			if !isUnderGround(&b.Grid.View, feetOf(b)) {
+				what = hutToDigDown(b)
+			}
+			takeShelter(j, what)
 		}
 	}
 	openHut(j)

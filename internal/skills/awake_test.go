@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -186,6 +187,154 @@ func (a *awake) worksAllNight(until int) {
 	a.t.Helper()
 	if part := float64(a.busy) / float64(until-darkTicks); part < 0.9 || a.beds > 0 || a.outside > 0 {
 		a.t.Errorf("it works %.2f of the time, went to bed %d times and was %d ticks outside", part, a.beds, a.outside)
+	}
+}
+
+// hasHomeWithoutBed beside which it digs for stone.
+func hasHomeWithoutBed(t *testing.T, more map[string]int) (*awake, home) {
+	a := startAwake(t, func() *awake {
+		items := maps.Clone(withoutBed)
+		maps.Copy(items, more)
+		y := onLot(t, rock(), origin, items)
+		addGroundTags(y)
+		y.setTime(1000)
+		y.wantsEnd(BuildHome(), "", "")
+		return &awake{lot: y}
+	})
+	mine, _ := homeOf(a.Bot)
+	a.digs()
+	return a, mine
+}
+
+// A house without a bed does not make the night longer: the bot works under the ground as without a home, wherever it is in
+// the evening. It once built its hut before its own door, where it must not dig, and sat there until the morning.
+func TestWorksAtNightWhenItsHomeHasNoBed(t *testing.T) {
+	for what, far := range map[string]int{"far away": -14, "near": -8, "before the door": -3, "behind the house": 6, "in the house": 1} {
+		for _, from := range []int{11900, 12300, 13500} {
+			t.Run(fmt.Sprint(what, " at ", from), func(t *testing.T) {
+				a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": 30})
+				a.goesTo(mine.at(0, far))
+				a.Jobs.Give(Live())
+				a.until(from, 18000)
+				if part := float64(a.busy) / float64(18000-max(from, darkTicks)); part < 0.7 {
+					t.Errorf("it works %.2f of the night, at %v, with the home at %v", part, feetOf(a.Bot), mine.Entrance)
+				}
+				a.until(18000, lightTicks+1500)
+				a.wants("its home is whole", homePlan(mine).isWhole(&a.Grid.View), true)
+				a.wants("its hut is gone", housingOf(a.Bot).hut == nil && housingOf(a.Bot).lid == nil, true)
+			})
+		}
+	}
+}
+
+// First it does what can be done in the house. It goes out only for work, and not without blocks for a hut.
+func TestStaysInItsHomeWithoutABedWhenThereIsNoWorkOutside(t *testing.T) {
+	for what, s := range map[string]struct {
+		dirt   int
+		isWork bool
+		leaves bool
+	}{"work": {30, true, true}, "no work": {30, false, false}, "no blocks": {0, true, false}} {
+		t.Run(what, func(t *testing.T) {
+			a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": s.dirt})
+			a.goesTo(mine.at(0, 1))
+			wasIn := true
+			a.planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+			livingOf(a.Bot).planner = a.planner
+			a.work("smelt", 300, func(f facts) bool { return f.isInHome }, func() bool {
+				wasIn = wasIn && (a.done["smelt"] >= 3 || isInHome(a.Bot))
+				return a.done["smelt"] < 3
+			})
+			a.work("dig", 100, facts.canDig, func() bool { return s.isWork })
+			a.Jobs.Give(Live())
+			a.until(12600, 18000)
+			a.wants("smelted", a.done["smelt"], 3)
+			a.wants("in the house until then", wasIn, true)
+			a.wants("in the house", isInHome(a.Bot), !s.leaves)
+			a.wants("works", a.done["dig"] > 20, s.leaves)
+		})
+	}
+}
+
+// The evening does not hold it in a house without a bed: until it is dark it goes on with what is outside.
+func TestWorksOutsideUntilItIsDarkWhenItsHomeHasNoBed(t *testing.T) {
+	a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": 30})
+	a.goesTo(mine.at(0, 1))
+	a.planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+	livingOf(a.Bot).planner = a.planner
+	a.work("wood", 50, never, func() bool { return true })
+	a.Jobs.Give(Live())
+	a.until(comesHome, darkTicks)
+	if a.done["wood"] < 4 {
+		t.Error("it does not work:", a.done["wood"])
+	}
+}
+
+// It goes out of its house only for a place from which it can dig down, and with the blocks for a hut.
+func TestKnowsWhereItCannotWorkBelow(t *testing.T) {
+	for what, s := range map[string]struct {
+		dirt   int
+		change func(a *awake)
+		wants  bool
+	}{
+		"rock":      {30, func(*awake) {}, true},
+		"no blocks": {0, func(*awake) {}, false},
+		"somebody's cellar": {30, func(a *awake) {
+			fill(a.Grid, -20, -2, -20, 20, -2, 20, "stone_bricks")
+		}, false},
+	} {
+		t.Run(what, func(t *testing.T) {
+			a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": s.dirt})
+			a.goesTo(mine.at(0, 1))
+			s.change(a)
+			a.setTime(midnight)
+			got := false
+			a.wantsEnd(bot.Order{Skill: liveAlone, Title: liveAlone, Run: func(j *bot.Job) { got = canWorkBelow(j) }}, "", "")
+			a.wants("can work below", got, s.wants)
+		})
+	}
+	a, mine := hasHomeWithoutBed(t, map[string]int{"stone_pickaxe": 1, "dirt": 30})
+	cell := mine.at(0, -12)
+	isGood := func() bool { return hutToDigDown(a.Bot).whyBad(&a.Grid.View, hutPlan(cell, geom.Cell{})).isAllowed() }
+	a.wants("a good place", isGood(), true)
+	housingOf(a.Bot).badGround = &cell
+	a.wants("one where it has found a cave", isGood(), false)
+}
+
+// Somebody has put something where its bed would be. It sleeps in a room then, which can be in there, and does not wait in its house with the bed in
+// its bag. By day it does not try to put the bed there.
+func TestSleepsInARoomWhenThePlaceOfItsBedIsTaken(t *testing.T) {
+	for _, what := range []string{"", "torch", "crafting_table"} {
+		t.Run(what, func(t *testing.T) {
+			a, mine := hasHomeWithoutBed(t, map[string]int{"dirt": 30})
+			a.Inventory.Slots[bot.OffhandSlot-1] = protocol.Stack{Item: protocol.ItemNamed("white_bed"), Count: 1}
+			if what != "" {
+				testworld.Put(a.Grid, mine.bed(), what)
+			}
+			a.goesTo(mine.at(0, -8))
+			f := factsOf(a.Bot)
+			a.wants("lacks a bed", f.lacksBed, true)
+			a.wants("the bed fits", f.bedFits, what == "")
+			a.planner = plan.New[facts](func(string, int, bool) bot.Order { return bot.Order{} })
+			livingOf(a.Bot).planner = a.planner
+			a.planner.Goal("bed", func(f facts) []plan.Way {
+				if !f.bedFits || !f.isInHome {
+					return []plan.Way{{}}
+				}
+				step := simpleStep("put my bed into my home", 20, putBedIn)
+				step.Inside = true
+				return []plan.Way{{step}}
+			})
+			a.Jobs.Give(Live())
+			a.until(11900, 15000)
+			if a.inBed < 2000 {
+				t.Errorf("%d ticks in bed, at %v", a.inBed, feetOf(a.Bot))
+			}
+			a.until(15000, lightTicks)
+			a.getUp() // as the server does in the morning
+			a.until(lightTicks, lightTicks+1500)
+			a.wants("its bed is in the house", hasBedIn(a.Bot, mine), what == "")
+			a.wants("or in its bag", a.held("white_bed"), map[bool]int{true: 0, false: 1}[what == ""])
+		})
 	}
 }
 

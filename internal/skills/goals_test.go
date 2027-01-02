@@ -95,6 +95,18 @@ func (l *life) do(step plan.Step) {
 		l.craft(what, step.Count, true)
 	case strings.HasPrefix(step.Key, "craft"):
 		l.craft(what, step.Count, false)
+	case step.Key == "build my home":
+		l.hasHome, l.isAtHome, l.lacksBed = true, true, l.count(itemsEnding("_bed")) == 0
+		l.bedFits = l.lacksBed
+		for _, item := range []string{"white_bed", plan.Table, "furnace", "oak_door"} {
+			delete(l.has, item)
+		}
+	case step.Key == "place my chest":
+		l.hasChest = true
+		delete(l.has, "chest")
+	case step.Key == "put my bed into my home":
+		l.lacksBed = false
+		delete(l.has, "white_bed")
 	case step.Key == "get more logs":
 		l.has["birch_log"] += step.Count
 	case step.Key == "get more meat":
@@ -372,11 +384,11 @@ func (l *life) nextGoals() *plan.Plan { return l.ask(plan.Question{Together: len
 func TestASwordBeforeAStock(t *testing.T) {
 	l := newLife(t, nil)
 	l.wants(nextOf(l.nextGoals()), nextOf(l.plan(basicGoals...)))
-	l = newLife(t, withItems(settled, itemCounts{"dirt": 0}))
+	l = newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "dirt": 0}))
 	if got := textsOf(l.nextGoals()); !slices.Equal(got, []string{"get more logs 5", "craft oak_planks 20"}) { // quicker than earth
 		t.Errorf("%q", got)
 	}
-	l = newLife(t, settled)
+	l = newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1}))
 	got := strings.Join(textsOf(l.nextGoals()), ", ")
 	if !strings.Contains(got, "craft at my table stone_pickaxe 1") || strings.Contains(got, "torch") || strings.Contains(got, "iron") {
 		t.Error(got)
@@ -385,8 +397,8 @@ func TestASwordBeforeAStock(t *testing.T) {
 
 // The blocks for the night are not used up for the tools, so that it does not go for two or three new ones each time.
 func TestKeepsTheBlocksForItsShelter(t *testing.T) {
-	l := newLife(t, withItems(settled, itemCounts{"dirt": 0, "oak_planks": 30}))
-	l.wants(nextOf(l.nextGoals()), "get more logs 2")
+	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "dirt": 0, "oak_planks": 30}))
+	l.wants(nextOf(l.nextGoals()), "get more logs 1")
 	l.live("hut", "tools", "bed", "shelter", "stone tools")
 	if l.count(plankNames) < planksForHut+blocksForRoom {
 		t.Error(l.has)
@@ -544,6 +556,94 @@ func TestMakesItsToolsBeforeItLooksForAnimals(t *testing.T) {
 	}
 }
 
+// Two bots lived for more than 75 minutes where there are no sheep, and had no house: it waited for the bed.
+func TestBuildsItsHomeBeforeItLooksForWool(t *testing.T) {
+	l := newLife(t, nil)
+	l.canBuild, l.meets = true, meetsNothing
+	for range 200 {
+		if l.hasHome {
+			break
+		}
+		l.do(mustNext(l.nextGoals()))
+	}
+	if !l.hasHome || l.legs > 0 {
+		t.Fatalf("a home: %v, and it went to look %d times: %q", l.hasHome, l.legs, l.done)
+	}
+	for range 200 {
+		if l.legs > 0 {
+			break
+		}
+		l.do(mustNext(l.nextGoals()))
+	}
+	if l.legs == 0 {
+		t.Fatalf("it never looks for sheep: %q", l.done)
+	}
+	l.sheep["white_wool"] = 3
+	for range 9 {
+		if !l.lacksBed {
+			return
+		}
+		l.do(mustNext(l.nextGoals()))
+	}
+	t.Errorf("its home has no bed: %q", l.done)
+}
+
+// Sheep that it sees would be gone later, so the bed comes before the stone tools, and into the house with the rest.
+func TestTakesTheWoolInSightFirst(t *testing.T) {
+	l := newLife(t, nil)
+	l.canBuild, l.sheep["white_wool"] = true, 3
+	l.untilItHas("white_bed")
+	if l.has["stone_pickaxe"] > 0 || l.legs > 0 {
+		t.Errorf("%q", l.done)
+	}
+	for range 200 {
+		if l.hasHome {
+			break
+		}
+		l.do(mustNext(l.nextGoals()))
+	}
+	if !l.hasHome || l.lacksBed {
+		t.Errorf("no home with a bed: %q", l.done)
+	}
+}
+
+// Where it goes along with its bed far from home it does not go back for that.
+func TestPutsItsBedInWhenItIsAtHome(t *testing.T) {
+	for isAtHome, want := range map[bool]string{true: "put my bed into my home", false: ""} {
+		l := newLife(t, settled)
+		l.hasHome, l.lacksBed, l.bedFits, l.isAtHome = true, true, true, isAtHome
+		l.wants(nextOf(l.plan("bed")), want)
+		l.isInHome = true
+		if step, ok := l.ask(plan.Question{Goals: []string{"bed"}, Dark: 9000}).Next(); isAtHome != (ok && step.Inside) {
+			t.Error("in its house it does that also at night:", step)
+		}
+		l.bedFits = false // somebody has put something there
+		l.wants(nextOf(l.plan("bed")), "")
+		l.lacksBed = false
+		l.wants(nextOf(l.plan("bed")), "")
+	}
+}
+
+// Spiders drop it. Four make one wool, and the recipe is all that the planner needs.
+func TestMakesABedOfString(t *testing.T) {
+	l := newLife(t, withItems(hasTools, itemCounts{"oak_planks": 13, "crafting_table": 1, "string": 12}))
+	if got := textsOf(l.plan("bed")); !slices.Equal(got, []string{"craft white_wool 3", "craft at my table white_bed 1"}) {
+		t.Errorf("%q", got)
+	}
+}
+
+// From the log of a bot with five logs and no more trees: ten planks for the hut, a table and a sword, and then no pickaxe for
+// 76 minutes. With one it gets the rest from the stone.
+func TestMakesAPickaxeOfItsOnlyWood(t *testing.T) {
+	l := newLife(t, itemCounts{"oak_log": 5})
+	l.seesMeat, l.meets, l.searches["get more logs"] = false, meetsNothing, plan.Search{Missing: true}
+	l.untilItHas("stone_sword")
+	l.untilItHas("furnace")
+	if l.legs > 0 {
+		t.Errorf("it went to look for trees first: %q", l.done)
+	}
+}
+
 // Each time that it finds nothing the rest gets a longer turn. It does not leave a goal in the middle and come back.
 func TestDoesNotGoBackAndForthBetweenLookingAndWork(t *testing.T) {
 	l := newLife(t, nil)
@@ -655,13 +755,18 @@ func TestDoesTheRestWhenThereAreNoTrees(t *testing.T) {
 	l := newLife(t, withItems(settled, itemCounts{"wooden_pickaxe": 1, "stick": 9}))
 	l.searches["get more logs"] = plan.Search{Missing: true, Failed: 8}
 	l.has["oak_planks"] = 9
-	if got := nextOf(l.nextGoals()); got != "get more cobblestone 8" {
+	if got := nextOf(l.nextGoals()); !strings.HasPrefix(got, "get more cobblestone") { // for its hut and its tools
 		t.Error(got)
 	}
 	for _, way := range allMoreStock(l.look()) {
 		if keyOf(way) == "get more logs" {
 			t.Error("there is other stock to get")
 		}
+	}
+	l.untilItHas("stone_pickaxe")
+	l.untilItHas("stone_axe")
+	if strings.Contains(strings.Join(l.done, ", "), "logs") {
+		t.Errorf("there are none: %q", l.done)
 	}
 }
 
@@ -841,8 +946,8 @@ func TestMakesADoorThatItCanUse(t *testing.T) {
 
 func TestPluginAddsToThePlanner(t *testing.T) {
 	p := newPlanner()
-	p.GoalBefore("hut", "a star", func(facts) []plan.Way { return []plan.Way{{plan.Tool("nether_star")}} })
-	p.GoalBefore("hut", "broken", func(facts) []plan.Way { panic("a bug") })
+	p.GoalBefore("pickaxe", "a star", func(facts) []plan.Way { return []plan.Way{{plan.Tool("nether_star")}} })
+	p.GoalBefore("pickaxe", "broken", func(facts) []plan.Way { panic("a bug") })
 	l := newLife(t, nil)
 	ask := func() *plan.Plan { return p.Make(context.Background(), l.look(), plan.Question{Together: 3}) }
 	made := ask()

@@ -814,6 +814,116 @@ func TestBuildsAHome(t *testing.T) {
 	}
 }
 
+var withoutBed = func() map[string]int {
+	items := maps.Clone(forHome)
+	delete(items, "white_bed")
+	return items
+}()
+
+var bedOrder = bot.Order{Skill: "bed", Title: "bed", Run: putBedIn}
+
+// It lives in its house without a bed, and the place for that stays free. The bed comes in later, in a house that faces any
+// way and has a chest.
+func TestPutsTheBedIntoItsHomeLater(t *testing.T) {
+	for _, way := range sidesOfCell {
+		y := onLot(t, testworld.Flat(), origin, withoutBed)
+		y.setTime(1000)
+		housingOf(y.Bot).unfinished = newBuilding(y.Bot, homePlan(home{"overworld", origin, way}))
+		y.wantsEnd(BuildHome(), "", "")
+		mine, ok := homeOf(y.Bot)
+		if !ok || mine.Inwards != way {
+			t.Fatal("it has no home without a bed", mine)
+		}
+		if state := y.Grid.At(mine.bed()); len(state.Collision) > 0 {
+			t.Error("in the place of the bed:", state.Name)
+		}
+		y.wants("its home lacks a bed", factsOf(y.Bot).lacksBed, true)
+		y.wants("nothing to repair", len(placesOf(y.Bot).brokenHome(y.Bot)), 0)
+		y.Jobs.Give(alone())
+		y.ticks(200)
+		y.wants("clicks where no bed is", respawnAtHome(y.Bot) == nil, true)
+		y.wantsEnd(bedOrder, routine.Blocked, "I cannot place my bed")
+
+		y.Grid.Change(mine.chest(), testworld.State("chest"))
+		y.gets("white_bed")
+		y.wantsEnd(trip(mine.at(0, -6)), "", "")
+		y.wantsEnd(bedOrder, "", "")
+		y.wants("foot", y.Grid.At(mine.bed()).Name, "white_bed")
+		y.wants("head", y.Grid.At(mine.bed().Add(mine.Inwards)).Name, "white_bed")
+		y.wants("its home lacks a bed now", factsOf(y.Bot).lacksBed, false)
+		y.wants("its own bed", placesOf(y.Bot).at(y.Bot, mine.bed().Add(mine.Inwards)).isOwn, true)
+		y.Jobs.Give(alone())
+		y.wants("would come back there", respawnAtHome(y.Bot) != nil || comesBackHome(y.Bot, mine), true)
+	}
+}
+
+// After a restart it sees its house only when it is there again. It knows whether a bed stands in it.
+func TestRemembersWhetherItsHomeHasABed(t *testing.T) {
+	for hasBed, items := range map[bool]map[string]int{true: forHome, false: withoutBed} {
+		y := onLot(t, testworld.Flat(), origin, items)
+		y.setTime(1000)
+		y.wantsEnd(BuildHome(), "", "")
+		mine, _ := homeOf(y.Bot)
+		if !hasBed { // an older version took it for a hole in the house
+			placesOf(y.Bot).broken = map[geom.Cell]bool{mine.bed(): true}
+		}
+		text, err := placesOf(y.Bot).toJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		later := onLot(t, testworld.Flat(), cellAt(25, 1, 25), nil)
+		later.setTime(1000)
+		for dx := -8; dx <= 8; dx++ {
+			for dz := -8; dz <= 8; dz++ {
+				for dy := -2; dy <= 5; dy++ {
+					later.Grid.Change(mine.Entrance.Offset(dx, dy, dz), blocks.UnseenID)
+				}
+			}
+		}
+		if err := placesOf(later.Bot).fromJSON(text); err != nil {
+			t.Fatal(err)
+		}
+		if now, ok := homeOf(later.Bot); !ok || now != mine {
+			t.Errorf("with a bed: %v, it has no home after a restart", hasBed)
+		}
+		later.wants("lacks a bed", factsOf(later.Bot).lacksBed, !hasBed)
+	}
+}
+
+// In its house it is safe at night also without a bed, and goes on with what it can do there. A bed that it gets goes in.
+func TestNightInItsHomeWithoutABed(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, withoutBed)
+	y.setTime(1000)
+	y.wantsEnd(BuildHome(), "", "")
+	mine, _ := homeOf(y.Bot)
+	y.wantsEnd(trip(mine.at(3, -6)), "", "")
+	did := 0
+	housingOf(y.Bot).meanwhile = func(j *bot.Job) {
+		did++
+		j.Tick()
+	}
+	y.setTime(midnight)
+	y.Jobs.Give(alone())
+	y.ticks(600)
+	y.wants("in its home", isInHome(y.Bot), true)
+	y.wants("safe", y.isSafe(), true)
+	y.wants("a hut", housingOf(y.Bot).hut == nil, true)
+	before := did
+	y.ticks(600)
+	y.wants("works", did >= before+500, true)
+	for range 14 {
+		y.gets("dirt")
+	}
+	housingOf(y.Bot).meanwhile = func(*bot.Job) { routine.Fail(routine.Missing, "nothing left to do") }
+	y.ticks(600)
+	y.wants("in its home with nothing to do", isInHome(y.Bot), true)
+	y.wants("a hut in its home", housingOf(y.Bot).hut == nil, true)
+	testworld.Put(y.Grid, mine.at(2, 0), "air")
+	testworld.Put(y.Grid, mine.at(2, 0).Offset(0, 1, 0), "air")
+	y.ticks(1000)
+	y.wants("safe with a hole in its home", y.isSafe(), true)
+}
+
 // A creeper has broken its home, and the bot plans from where it has run to. Only what is missing is needed.
 func TestRepairsItsHomeFromAfar(t *testing.T) {
 	for _, c := range []struct {

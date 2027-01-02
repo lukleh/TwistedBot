@@ -12,10 +12,12 @@ CHECKLIST.md has all mechanics of the game, this has only what the bot plans.
 A goal gets only what the goals before it do not need.
 
 - [~] hunger: when what it carries and what is in its stomach fill less than 18, it gets food before all else
-- [x] hut: 10 planks for a shelter
+- [x] pickaxe: of whatever there is, before the planks of the hut. With it the bot gets on with stone where there are no more
+  trees, and works under the ground at night
+- [x] hut: 10 planks for a shelter, or 10 stones
+- [x] bed, now only when it sees sheep for it. To look for sheep comes after the house. String makes wool too, when it has some
 - [x] tools: a sword and an axe, of whatever there is
 - [x] food: enough to fill 24
-- [x] bed
 - [x] shelter: 20 blocks for a closed room around the bed, which it builds at dusk; without a bed it has a hut
 - [~] stone tools: pickaxe, sword, axe
 - [~] torches: 16
@@ -43,7 +45,8 @@ A goal gets only what the goals before it do not need.
 - [x] it leaves out what is under the ground where it has died there: for a day after the first death, twice as long after each
   further one. Its things it fetches once, its home it never gives up, and ways are only more expensive there (perils.go)
 - [ ] a chest at home for what it does not carry, a mine to come back to
-- [~] home: a house that stays, with a door, light, a bed, a table and a furnace. It sleeps and makes things there
+- [~] home: a house that stays, with a door, light, a table and a furnace. It sleeps and makes things there. It does not
+      wait for a bed: the place for that stays free, and the bed comes in when the bot has one and is at home
 - [ ] a chest in it
 - [~] diamond tools and armor, when it has all of iron: pickaxe, sword, boots, chestplate, helmet, leggings. It takes iron for
       another pickaxe with it, makes each thing where it is as soon as it has the diamonds, and wears it
@@ -216,8 +219,10 @@ A step ends when its result is there, so the bot stands at the furnace until eve
 - [ ] what it left can be gone, taken by somebody or not ready: then it plans again
 - [~] a night without a bed is such a wait too: closed in, it crafts by hand. When it could do more under the ground it digs
       down through the floor of its hut (`internal/skills/cellar.go`), and takes the hut along in the morning. It looks
-      beside it what is below, and stays in the hut where it would not get out again, such as under sand. From a room
-      with its bed or from its house it does not do that yet
+      beside it what is below, and stays in the hut where it would not get out again, such as under sand. It
+      takes a place for the hut from which it can dig down, not one beside its house. From a room with its bed or from its
+      house it does not dig. When its house has no bed it goes out for that, also in the dark, when there is nothing left to
+      do inside and it has the blocks for a hut. Without them it is in the house, safe but with less to do
 - [ ] when all goals that are left were just refused, it does not wait to try them again: there is always something that can
   be done, such as more stock, a better home or a look at new land. It stood at a mountain with "no way to helmet now"
 - [ ] standing and waiting is counted in `tools/evaluate/logs.py` apart from standing while it searches

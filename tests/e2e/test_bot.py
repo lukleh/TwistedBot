@@ -2678,6 +2678,72 @@ def test_builds_a_home_and_stays_there(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_builds_its_home_before_it_has_a_bed(arena, commander, morning, tmp_path):
+    """There are no sheep. It builds its house all the same, lives in it at night and still knows it after a restart.
+    Then sheep come, and the bed gets into the place that is free for it."""
+    options = "--memory", str(tmp_path)
+    bot = join(arena, options=options)
+    bots = [bot]
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe", "torch 20",
+            "oak_log 64", "cobblestone 64", "furnace", "crafting_table", "oak_door", "iron_chestplate",
+            "iron_leggings", "iron_helmet", "iron_boots", "shield")))
+        bot.wait_for("my home is at", 100)
+        x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+
+        def beds():
+            """How many halves of a white bed are in the house."""
+            return sum("Test passed" in arena(f"execute if block ~{x + dx - MIDDLE} {y} {z + dz} white_bed")
+                       for dx in range(-4, 5) for dz in range(-4, 5))
+        assert beds() == held(arena, "white_bed") == 0 and "I look for" not in bot.log
+        bot.stop()
+        bot = Bot(options=options)
+        bots.append(bot)
+        bot.wait_for("LIVING] next:", 30)
+        arena(f"clear {BOT} iron_pickaxe", "time set 12600")  # without one it has no work under the ground
+        wait_until(lambda: math.dist(arena.position(), (x, y, z)) < 4, 60, "it is in its house for the night")
+        time.sleep(20)
+        assert math.dist(arena.position(), (x, y, z)) < 4 and "closed in at" not in bot.log
+        arena(f"give {BOT} iron_pickaxe", "time set 0")
+        arena(*(f"summon sheep ~{x - MIDDLE + dx} {y} {z + dz} {{Color:0b}}"
+                for dx, dz in ((7, 0), (-7, 0), (0, 8), (8, 8))))
+        bot.wait_for("my bed is in my home", 120)
+        assert beds() == 2
+        for one in bots:
+            assert "next: build my home" not in bot.log and one.count("goroutine ") == 0 and not one.count("I am dead")
+    finally:
+        for one in bots:
+            print(one.log)
+        bot.stop()
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("far", [-3, 1], ids=["before its door", "in its house"])
+def test_works_at_night_beside_its_home_without_a_bed(bot, arena, commander, morning, hill, far):
+    """It may not dig beside its house. So it goes a few steps away for that, and comes up again in the morning."""
+    arena(*(f"give {BOT} {item}" for item in (
+        "cooked_beef 20", "oak_planks 64", "dirt 24", "iron_pickaxe", "iron_sword", "iron_axe", "torch 20",
+        "oak_log 32", "furnace", "crafting_table", "oak_door", "iron_chestplate", "iron_leggings", "iron_helmet",
+        "iron_boots", "shield")))
+    commander.say("live")
+    bot.wait_for("my home is at", 100)
+    x, y, z = map(int, re.search(r"my home is at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
+    door = next((dx, dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if "Test passed" in arena(f"execute if block ~{x + dx - MIDDLE} {y} {z + dz} oak_door"))
+    arena(f"tp {BOT} ~{x - MIDDLE - door[0] * far + 0.5} {y} {z - door[1] * far + 0.5}", "time set 12600")
+    bot.teleports += 1
+    bot.wait_for("my hut is the lid", 90)
+    before = held(arena, "cobblestone")
+    wait_until(lambda: held(arena, "cobblestone") >= before + 8, 90, "it digs for stone")
+    assert arena.cell()[1] < hill - 1
+    arena("time set 0")
+    wait_until(lambda: arena.cell()[1] >= hill, 90, lambda: f"it comes up, it is at {arena.cell()}")
+    assert arena.health() == 20 and not bot.count("I am dead") and not bot.count("my home needs")
+    assert "Test passed" in arena(f"execute if block ~{x + door[0] - MIDDLE} {y} {z + door[1]} oak_door")
+
+
+@pytest.mark.alone
 def test_goes_back_to_its_home_from_far_away(arena, commander, morning, tmp_path):
     """It has a house, and is farther away than it ever goes by itself. It had begun to build another one there."""
     options = "--memory", str(tmp_path)
@@ -3711,6 +3777,7 @@ def test_gets_food_and_a_bed_of_one_colour(bot, arena, commander, morning):
     """It has the tools and the wood for its hut, so none of that may go into the bed. Of the white sheep there are too
     few."""
     arena(f"clear {BOT}", f"item replace entity {BOT} inventory.5 with stone_sword",
+          f"item replace entity {BOT} inventory.4 with stone_pickaxe",
           f"item replace entity {BOT} inventory.6 with stone_axe",
           f"item replace entity {BOT} inventory.7 with oak_planks 13",
           f"item replace entity {BOT} inventory.8 with crafting_table")

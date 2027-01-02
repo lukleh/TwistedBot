@@ -401,7 +401,7 @@ func TestFindsRoomForItsTable(t *testing.T) {
 
 func TestSaysWhatItLivesFor(t *testing.T) {
 	names := strings.Join(newPlanner().Goals(), " ")
-	if !strings.HasPrefix(names, "hunger hut tools food bed fetch saplings shelter stone tools") || !strings.HasSuffix(names,
+	if !strings.HasPrefix(names, "hunger pickaxe hut bed in sight tools food fetch saplings shelter stone tools") || !strings.HasSuffix(names,
 		"chestplate leggings helmet boots bucket arrows iron to take along pickaxes for the way diamond pickaxe diamond sword diamond boots diamond chestplate diamond helmet "+
 			"diamond leggings more stock more stock, 1 ahead more stock, 2 ahead what comes stock that is not here "+
 			"more stock, 3 ahead more stock, 4 ahead more stock, 5 ahead more stock, 6 ahead more stock, 7 ahead "+
