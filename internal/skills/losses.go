@@ -57,7 +57,7 @@ func isWorthFetching(b *bot.Bot) bool {
 	items := itemsCarried(b)
 	return hasMeal(items) || slices.ContainsFunc(items, func(item protocol.Stack) bool {
 		name := item.Name()
-		isKept := slices.ContainsFunc(kept, func(group keptItems) bool { return slices.Contains(group.names, name) })
+		isKept := slices.ContainsFunc(slices.Concat(kept, keptBest), func(group keptItems) bool { return slices.Contains(group.names, name) })
 		return (isKept || slices.Contains(valuables, name)) && !isEarthOrStone(name) && !isBuildingMaterial(name) && !slices.Contains(smallThings, name)
 	})
 }
