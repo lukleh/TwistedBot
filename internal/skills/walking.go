@@ -66,6 +66,7 @@ type Trip struct {
 	effort int                // ticks of work to make the way better
 	opened map[geom.Cell]bool // doors that it has not shut again yet. A way can end in one, and go on as another
 	worked int                // times that it has asked for a way with digging
+	begun  bool               // it has gone to where a known way begins. From there it was no help, when it asks again
 	caught int                // so many cells are all that it could walk to by the last search, 0 when there can be more
 	price  priceOfStep        // of the last search
 	driven drivenOff
@@ -87,7 +88,7 @@ func (t *Trip) Go(j *bot.Job) {
 	defer j.Doing("go to %s", oneOf(t.Goals))()
 	j.LookAfterItself()
 	t.mayLeave(j)
-	t.looked, t.worked, t.effort, t.opened = nil, 0, 0, nil
+	t.looked, t.worked, t.begun, t.effort, t.opened = nil, 0, false, 0, nil
 	if !slices.Equal(t.Goals, t.driven.goals) {
 		t.driven = drivenOff{goals: slices.Clone(t.Goals), nearest: math.Inf(1), before: math.Inf(1)}
 		t.walksAt(j.Bot.Body.Position) // a danger can come before the first step
@@ -318,9 +319,10 @@ func (t *Trip) wayToLook(j *bot.Job, from geom.Cell) (way []geom.Cell, cost floa
 }
 
 // getToKnownWay digs to where a way begins that the bot has walked before and that leads to the goal, such as its stairs
-// above a cave into which it has fallen. Only for a goal that is too far away to dig there.
+// above a cave into which it has fallen. Only for a goal that is too far away to dig there, and once in a trip: from there the
+// search is the same again, and the next beginning would be another one, or the one before.
 func (t *Trip) getToKnownWay(j *bot.Job, from geom.Cell, reached *path.Reach) bool {
-	if distanceToNearest(from, t.Goals) <= nearTrail {
+	if t.begun || distanceToNearest(from, t.Goals) <= nearTrail {
 		return false
 	}
 	trails, view := placesOf(j.Bot).trailsOf(j.Bot), &j.Bot.Grid.View
@@ -337,6 +339,7 @@ func (t *Trip) getToKnownWay(j *bot.Job, from geom.Cell, reached *path.Reach) bo
 	if len(query.Goals) == 0 || !getOutBy(j, query, priceOfDangers, false, mostExtra+extraPerBlock*from.Distance(begin)) {
 		return false
 	}
+	t.begun = true
 	movingLog.Msg("I am at %v again, from where I know the way to %s", begin, oneOf(t.Goals))
 	return true
 }
