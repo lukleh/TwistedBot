@@ -446,6 +446,52 @@ func TestPicksUpWhatHasMoved(t *testing.T) {
 	}
 }
 
+// In the user's world it had the iron in the bag already, and still walked on to where it had lain: into lava. The first is over
+// open ground, the second through a narrow way with a corner, the third down steps.
+func TestEndsTheWalkWhenTheThingIsGone(t *testing.T) {
+	for name, build := range map[string]func(*grid.Grid){
+		"open": func(*grid.Grid) {},
+		"narrow": func(world *grid.Grid) {
+			fill(world, -1, 1, -2, 16, 3, 2, "stone")
+			fill(world, 0, 1, 0, 15, 3, 0, "air")
+			fill(world, 6, 1, 1, 9, 3, 1, "air")
+			fill(world, 7, 1, 0, 8, 3, 0, "stone")
+		},
+		"steps": func(world *grid.Grid) {
+			for x := range 13 {
+				fill(world, x-1, 1, -2, x-1, 13-x, 2, "stone")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := testworld.New(3, "stone")
+			build(world)
+			home := at(0.5, 1, 0.5)
+			for len(world.At(home.Cell()).Collision) > 0 {
+				home.Y++
+			}
+			y := newYard(t, world, home, at(-8.5, 1, 0.5))
+			y.takes = func(geom.Vec) bool { return false }
+			drop := y.dropLog("oak_log", at(14.5, 1, 0.5))
+			goneAt, ended := 0.0, false
+			y.eachTick = func() {
+				if x := y.Body.Position.X; goneAt == 0 && x > 4 {
+					goneAt, y.lying = x, nil
+					y.Apply(protocol.RemoveEntities{Entities: []int{drop.id}})
+				}
+			}
+			y.Jobs.Give(bot.Order{Skill: "run", Title: "run", Run: func(j *bot.Job) {
+				pickUp(j, y.Entities.Get(drop.id), nil)
+				ended = true
+			}})
+			y.until(func() bool { return ended }, 400)
+			if went := y.Body.Position.X - goneAt; goneAt == 0 || went > 2 {
+				t.Errorf("it has gone on from %.1f for %.1f blocks", goneAt, went)
+			}
+		})
+	}
+}
+
 func TestDoesNotFollowForEverWhatMoves(t *testing.T) {
 	y := newYard(t, testworld.Flat(), home0, boss0)
 	y.takes = func(geom.Vec) bool { return false }

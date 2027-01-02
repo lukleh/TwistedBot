@@ -48,6 +48,7 @@ func tagsOfGround() protocol.Tags {
 		"incorrect_for_wooden_tool": func(n string) bool {
 			return strings.HasSuffix(n, "diamond_ore") || strings.HasSuffix(n, "iron_ore")
 		},
+		"incorrect_for_stone_tool": func(n string) bool { return strings.HasSuffix(n, "diamond_ore") },
 		"replaceable": func(n string) bool {
 			return slices.Contains([]string{"air", "cave_air", "water", "lava", "short_grass", "fern", "seagrass", "snow"}, n)
 		},

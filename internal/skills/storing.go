@@ -9,6 +9,7 @@ import (
 
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/grid"
 	"github.com/lukleh/TwistedBot/internal/know"
 	"github.com/lukleh/TwistedBot/internal/logbook"
 	"github.com/lukleh/TwistedBot/internal/path"
@@ -43,14 +44,20 @@ var kept = func() []keptItems {
 	out := []keptItems{{itemsNamed(isLog), 32}, {planks, 48}, {stones, 64}, {[]string{"dirt"}, 32},
 		{[]string{"torch"}, 32}, {[]string{"coal", "charcoal"}, 32}, {[]string{"stick"}, 8}, {[]string{"raw_iron"}, 32},
 		{[]string{"iron_ingot"}, 32}, {[]string{"crafting_table"}, 1}, {[]string{"furnace"}, 1},
+		{shotFromBow, 64}, {[]string{"string"}, stringInBow}, {[]string{"flint"}, wantedArrows / 4}, {[]string{"feather"}, wantedArrows / 4},
 		{itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}, {[]string{aChest}, 1}, {[]string{stairBlock}, stairsAtOnce},
 		{itemsNamed(isSapling), mostSaplings}}
 	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
 		"_chestplate", "_leggings", "_boots", aShield)) {
 		out = append(out, keptItems{[]string{name}, 1})
 	}
+	out = append(out, keptItems{[]string{aBow}, 1})
 	return out
 }()
+
+// keptForDiamonds is what the bot keeps besides when it digs for them: pickaxes for the way, and the diamonds for the next thing.
+// It put five away, and took them out again for the sixth.
+var keptForDiamonds = []keptItems{{[]string{wayPickaxe}, mostForWay}, {[]string{"diamond"}, mostDiamonds}}
 
 type keptItems struct {
 	names []string
@@ -73,7 +80,11 @@ func notNeeded(b *bot.Bot) map[string]int {
 		}
 	}
 	keepFood(more)
-	for _, group := range kept {
+	groups := kept
+	if (facts{has: b.Inventory.Counts()}).digsForDiamonds() {
+		groups = append(slices.Clone(keptForDiamonds), kept...)
+	}
+	for _, group := range groups {
 		if isSeed(group.names[0]) && placesOf(b).home == nil { // then it has no field either
 			continue
 		}
@@ -326,12 +337,12 @@ func throwAway(j *bot.Job) map[string]int {
 }
 
 // farthestThrow is the side to which it flies the farthest, and where it lies then.
-func farthestThrow(b *bot.Bot, sides []geom.Cell) (side geom.Cell, lies geom.Vec) {
-	eyes, farthest := b.Body.Eyes(), -1.0
+func farthestThrow(view *grid.View, feet, eyes geom.Vec, sides []geom.Cell) (side geom.Cell, lies geom.Vec) {
+	farthest := -1.0
 	for _, at := range sides {
 		speed, rise := thrownAt(0)
-		lands := landing(&b.Grid.View, handOf(eyes), geom.Vec{X: float64(at.X) * speed, Y: rise, Z: float64(at.Z) * speed})
-		if way := lands.Distance(b.Body.Position); way > farthest {
+		lands := landing(view, handOf(eyes), geom.Vec{X: float64(at.X) * speed, Y: rise, Z: float64(at.Z) * speed})
+		if way := lands.Distance(feet); way > farthest {
 			farthest, side, lies = way, at, lands
 		}
 	}
@@ -341,15 +352,19 @@ func farthestThrow(b *bot.Bot, sides []geom.Cell) (side geom.Cell, lies geom.Vec
 // comesBack is whether the bot would take up again at once what it throws away here, as it lies at its feet: between
 // walls it threw away 309 stones, and had them all back after two seconds.
 func comesBack(b *bot.Bot) bool {
-	_, lies := farthestThrow(b, sidesOfCell[:])
-	return slices.Contains(cellsToPickUpFrom(&b.Grid.View, lies), feetOf(b))
+	return fallsBack(&b.Grid.View, feetOf(b), b.Body.Position, b.Body.Eyes())
+}
+
+func fallsBack(view *grid.View, cell geom.Cell, feet, eyes geom.Vec) bool {
+	_, lies := farthestThrow(view, feet, eyes, sidesOfCell[:])
+	return slices.Contains(cellsToPickUpFrom(view, lies), cell)
 }
 
 // throwTo the side where it flies the farthest, whole slots, and count them.
 func throwTo(j *bot.Job, sides []geom.Cell, slots []int, thrown map[string]int) {
 	b := j.Bot
 	eyes := b.Body.Eyes()
-	side, lies := farthestThrow(b, sides)
+	side, lies := farthestThrow(&b.Grid.View, b.Body.Position, eyes, sides)
 	b.LookAt(eyes.Offset(float64(side.X), 0, float64(side.Z)))
 	j.Tick() // the server has to know where the bot looks
 	litterOf(b).add(b, lies)

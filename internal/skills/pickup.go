@@ -29,7 +29,8 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 	began, place, waited := b.Ticks, drop.Position(), 0
 	var cells, goals []geom.Cell
 	isChosen, hasPath, isThere := false, true, false
-	for b.Entities.Get(drop.ID) == drop {
+	isGone := func() bool { return b.Entities.Get(drop.ID) != drop }
+	for !isGone() {
 		if drop.Position().Distance(place) > movedAway {
 			place, waited = drop.Position(), 0
 		}
@@ -45,7 +46,7 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 			routine.Fail(routine.Refused, "%v does not stop moving", stack)
 		case canWait && !(isThere && here.found && slices.Contains(goals, here.cell)):
 			isThere = true // in the middle of the cell, beside it can be too far
-			failed := routine.Try(func() { (&Trip{Goals: goals, Return: path.ByAnyWay}).Go(j) })
+			failed := routine.Try(func() { (&Trip{Goals: goals, Return: path.ByAnyWay, IsOver: isGone}).Go(j) })
 			if failed != nil && failed.Reason != routine.NoPath {
 				panic(failed)
 			}

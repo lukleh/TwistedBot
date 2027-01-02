@@ -93,14 +93,14 @@ func mayDigRoom(b *bot.Bot, s *soil, low geom.Cell) bool {
 }
 
 // digRoomToRun over the lower cell of a step, from the higher one. Without it the way is as it was, so it is no failure when
-// the bot does not see the block from there.
-func digRoomToRun(j *bot.Job, low geom.Cell) {
+// the bot does not see the block from there. With is a tool other than the quickest one, or nil.
+func digRoomToRun(j *bot.Job, with *inHand, low geom.Cell) {
 	b, cell := j.Bot, low.Offset(0, roomToRun, 0)
 	_, point, ok := aimAt(&b.Grid.View, b.Body.Eyes(), cell, nil)
 	if !ok {
 		return
 	}
-	dig(j, cell, point, func() bool { return mayDigRoom(b, soilOf(b, &b.Grid.View, "cobblestone"), low) })
+	digWith(j, with, cell, point, func() bool { return mayDigRoom(b, soilOf(b, &b.Grid.View, "cobblestone"), low) })
 	if why := shutsOutWhatFlows(j, cell); why != "" {
 		routine.Fail(routine.Blocked, "%s", why)
 	}
@@ -196,7 +196,7 @@ func (t *Trip) does(j *bot.Job, way []geom.Cell, c chore) bool {
 			layStair(j, c.stepUp)
 		} else {
 			standStill(j)
-			digRoomToRun(j, c.low)
+			digRoomToRun(j, nil, c.low)
 		}
 	})
 	t.effort += j.Ticks - from

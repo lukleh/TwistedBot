@@ -76,6 +76,7 @@ type groundSource struct {
 
 	looks bool // with level tunnels for what it does not see, see levels.go
 	vain  int  // steps since the last ore
+	gains int  // steps of level tunnels, and ore
 	level *level
 
 	useless map[standing]bool
@@ -144,9 +145,13 @@ func (g *groundSource) refuse(isNoWay bool, cells ...geom.Cell) {
 	if !g.isOre() { // of the others there is enough
 		return
 	}
-	known, from := refusalsOf(g.bot), g.bot.Body.Position.Cell()
+	b := g.bot
+	known, from, ticks := refusalsOf(b), b.Body.Position.Cell(), refusedFor
+	if now, ok := timeOfDay(b); ok && isNoWay && isAlone(b) && isTimeToGoIn(b) && isUnderGround(&b.Grid.View, feetOf(b)) {
+		ticks = min(ticks, lightTicks-now) // by day there can be a way over the open ground, see staysUnder
+	}
 	for _, cell := range cells {
-		known[cell] = refusal{until: g.bot.Ticks + refusedFor, from: from, isNoWay: isNoWay}
+		known[cell] = refusal{until: b.Ticks + ticks, from: from, isNoWay: isNoWay}
 	}
 }
 
@@ -386,8 +391,9 @@ func (l *look) look(ctx context.Context) (out found) {
 	}
 	l.notes.sees(wanted)
 	out.seesMore = isMore || len(wanted) > 0
-	near := path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear,
-		For: "where to dig"})
+	query := path.Query{Start: l.start, Return: path.ByEachStep, MaxCells: cellsNear, For: "where to dig"}
+	query.Price, query.Forbids = l.soil.staysUnder(l.start)
+	near := path.Flood(ctx, l.soil.View, query)
 	reached := standsIn(near)
 	l.notes.gets(near)
 	if out.plan = l.block(ctx, wanted, reached); out.plan != nil && (!l.isOre() || out.plan.cost() <= cheapHere) {
@@ -401,8 +407,8 @@ func (l *look) look(ctx context.Context) (out found) {
 	}
 	if l.isOre() && len(wanted) > 0 {
 		if out.plan == nil && !near.IsWhole && !l.onlyHere {
-			reached = standsIn(path.Flood(ctx, l.soil.View, path.Query{Start: l.start, Return: path.ByEachStep,
-				For: "where to dig, farther away"}))
+			query.MaxCells, query.For = 0, "where to dig, farther away"
+			reached = standsIn(path.Flood(ctx, l.soil.View, query))
 			out.plan = l.block(ctx, wanted, reached)
 		}
 		tunnel, isDear := l.tunnel(ctx, wanted, reached)
@@ -790,6 +796,7 @@ func (g *groundSource) mine(j *bot.Job, now *groundPlan) (falls int, ok bool) {
 // foundOre counts for the tunnel from which it was seen.
 func (g *groundSource) foundOre(falls int) {
 	g.vain = 0
+	g.gains += falls
 	if g.level != nil {
 		g.level.ore += falls
 	}
@@ -904,6 +911,7 @@ func (g *groundSource) dig(j *bot.Job, now *groundPlan) (falls int) {
 	}
 	if now.isLevel {
 		g.vain++
+		g.gains++
 		if g.level = placesOf(b).dugLevel(b, g.item, step); falls > 0 {
 			g.foundOre(falls)
 		}
@@ -969,7 +977,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 		if !ok {
 			routine.Fail(routine.Blocked, "I do not see %s at %v", state.Name, cell)
 		}
-		dig(j, cell, point, isGood)
+		digWith(j, g.spares(state), cell, point, isGood)
 		isNew = isNew || cell == step.to
 		if soil.has(state, isWanted) {
 			falls += g.atOnce
@@ -988,7 +996,7 @@ func (g *groundSource) digStep(j *bot.Job, step digStep) (falls int) {
 	}
 	if isNew {
 		if step.to.Y < step.from.Y && paysRoom(b, soil, step.to) {
-			digRoomToRun(j, step.to)
+			digRoomToRun(j, g.spares(b.Grid.At(step.to.Offset(0, roomToRun, 0))), step.to)
 		}
 	}
 	(&Trip{Goals: []geom.Cell{step.to}}).Go(j)

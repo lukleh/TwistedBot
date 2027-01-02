@@ -860,6 +860,101 @@ def test_blocks_arrows_with_its_shield(bot, arena, commander, night):
     assert arena.health() >= 10
 
 
+def give_a_bow(arena, *more):
+    arena(f"clear {BOT}", *(f"give {BOT} {item}" for item in ("iron_sword", "bow", "arrow 16", *more)))
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("name", ["creeper", "zombie", "skeleton"])
+def test_shoots_who_comes(bot, arena, commander, night, name):
+    """From 11 blocks away it has time for an arrow or two. What has hit nobody it picks up again."""
+    give_a_bow(arena)
+    summon(arena, name, 11.5, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 30, "the mob is dead")
+    arrows = held(arena, "arrow")
+    print(f"{name}: health {arena.health()}, {arrows} arrows left")
+    assert arrows < 16 and arena.health() >= 10 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_shoots_an_archer_that_it_cannot_reach(bot, arena, commander, night):
+    """It stands on a pillar. Without a bow the bot can only run from it."""
+    give_a_bow(arena, "shield")
+    arena(f"fill ~9 {FLOOR} 0 ~9 {FLOOR + 4} 0 stone", f"summon skeleton ~9.5 {FLOOR + 5} 0.5 {{PersistenceRequired:1b,"
+          'NoAI:1b,Tags:[mob],equipment:{mainhand:{id:"bow",count:1}}}')
+    wait_until(lambda: mobs_of(arena) == 0, 40, "the archer is dead")
+    assert held(arena, "arrow") < 16 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+@pytest.mark.parametrize("has_shield", [False, True], ids=["sword", "shield"])
+def test_hits_a_witch_right_before_it(bot, arena, commander, night, has_shield):
+    """At the end of a tunnel. Once it took the sword and its bow in turns, and did nothing with either of them."""
+    give_a_bow(arena, *["shield"] * has_shield)
+    arena(f"fill ~-1 {FLOOR} -1 ~16 {FLOOR + 2} 1 stone", f"fill ~ {FLOOR} 0 ~7 {FLOOR + 1} 0 air",
+          f"summon witch ~3 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Tags:[mob]}}")
+    wait_until(lambda: mobs_of(arena) == 0, 10, "the witch is dead")
+    assert not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_takes_cover_from_an_archer_that_it_cannot_reach(bot, arena, commander, night):
+    """It has only a sword. Once it took one step to the archer and one back in turns, and the fight had no end."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~9 {FLOOR} 0 ~9 {FLOOR + 3} 0 stone",
+          f"fill ~-5 {FLOOR} -4 ~-5 {FLOOR + 3} 4 stone",
+          f"summon skeleton ~9.5 {FLOOR + 4} 0.5 {{PersistenceRequired:1b,Tags:[mob],"
+          'equipment:{mainhand:{id:"bow",count:1}},attributes:[{id:"movement_speed",base:0.0}]}')
+    least = lowest_health(arena, 20)
+    print(f"lowest health {least}, now at {arena.position()}")
+    assert least >= 12 and bot.count("done: defend myself") and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_goes_on_when_a_mob_does_not_come(bot, arena, commander, night):
+    """It stands 5.5 blocks away, behind fences. Once the bot waited for it with its sword in the hand, for ever."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~2 {FLOOR} -3 ~2 {FLOOR} 3 oak_fence",
+          f"summon zombie ~6 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Tags:[mob]}}")
+    wait_until(lambda: bot.count("else: defend myself"), 5, "it has seen the mob")
+    wait_until(lambda: bot.count("done: defend myself"), 8, "it does something else")
+    time.sleep(10)
+    assert bot.count("else: defend myself") == 1 and mobs_of(arena) == 1
+
+
+@pytest.mark.alone
+def test_hits_a_spider_under_a_roof_first(bot, arena, commander):
+    """It is noon, but dark there. Once a spider was harmless for the bot until it had bitten."""
+    arena(f"clear {BOT}", f"give {BOT} iron_sword", f"fill ~-12 {FLOOR + 3} -12 ~18 {FLOOR + 3} 12 stone")
+    summon(arena, "spider", 9.5, 0.5)
+    wait_until(lambda: mobs_of(arena) == 0, 25, "the spider is dead")
+    print(f"health {arena.health()}")
+    assert arena.health() >= 18 and not bot.count("I am dead")
+
+
+@pytest.mark.alone
+def test_does_not_shoot_through_the_commander(bot, arena, commander, night):
+    """They stand in the line to a mob, in a tunnel with a step in the way. When they are gone it shoots."""
+    give_a_bow(arena)
+    arena(f"fill ~-3 {FLOOR} -1 ~12 {FLOOR + 2} 1 stone", f"fill ~-2 {FLOOR} 0 ~11 {FLOOR + 1} 0 air",
+          f"setblock ~2 {FLOOR} 0 stone",
+          f"tp {COMMANDER} ~4.5 {FLOOR} 0.5", f"gamemode survival {COMMANDER}")
+    arena(f"summon skeleton ~9.5 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Tags:[mob]}}")
+    time.sleep(6)
+    assert held(arena, "arrow") == 16
+    arena(f"tp {COMMANDER} ~-20 {FLOOR} 0.5")
+    wait_until(lambda: held(arena, "arrow") < 16, 10, "it shoots")
+
+
+@pytest.mark.alone
+def test_picks_up_its_arrows(bot, arena, commander, night):
+    """The mob is gone before the arrows are there, so they lie on the ground. One of a skeleton cannot be taken."""
+    give_a_bow(arena)
+    arena(f"summon zombie ~10.5 {FLOOR} 0.5 {{PersistenceRequired:1b,NoAI:1b,Invulnerable:1b,Tags:[mob]}}")
+    wait_until(lambda: held(arena, "arrow") <= 14, 20, "it shoots")
+    arena("kill @e[tag=mob]")
+    left = held(arena, "arrow")
+    wait_until(lambda: held(arena, "arrow") > left, 30, "it has picked one up")
+
+
 @pytest.mark.alone
 def test_does_not_wait_behind_its_shield(bot, arena, commander, night):
     """One of the zombies can always hit it. Once it only blocked them, and needed more than 45 seconds."""
@@ -1733,7 +1828,8 @@ def test_gets_out_of_sand_that_falls_on_it(healthy, arena, place, blocks):
     assert arena.health() == health > 10, "it still suffocates"
     is_open = place == "in the open"
     assert (arena.cell() != (x, y, z)) == is_open
-    assert ("Test passed" in arena(f"execute if block ~{x} {y + 1} {z} sand")) == is_open
+    for height in (y, y + 1):  # also at its feet, or no way begins there
+        assert ("Test passed" in arena(f"execute if block ~{x} {height} {z} sand")) == is_open
 
 
 def test_finds_the_way_out_of_a_flooded_cave(healthy, arena):
@@ -2032,6 +2128,36 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
 
 
 @pytest.mark.alone
+def test_digs_for_diamonds_at_night(arena, commander, morning, tmp_path):
+    """It has all of iron and is in its mine, where it once waited for the whole night. It goes down to the height right
+    above the lava lakes, finds the diamonds that are hidden there, and makes its pickaxe and its sword of them."""
+    y, deep = -45, -53
+    arena(f"fill ~-20 {FLOOR} -20 ~20 {FLOOR + 18} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
+          *(f"fill ~{x} {deep} {z} ~{to_x} {deep + 1} {to_z} deepslate_diamond_ore" for x, z, to_x, to_z in (
+              (15, -15, 15, 15), (-15, -15, -15, 15), (-15, 15, 15, 15), (-15, -15, 15, -15))), "time set midnight")
+    bot = join(arena, y=y, options=("--idle", "--memory", str(tmp_path)))
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+            "iron_axe", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "iron_ingot 3",
+            "stick 8", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "diamond_pickaxe"), 240, lambda: f"it is at {arena.cell()}")
+        assert "next: look under the ground for diamond 3" in bot.log
+        assert abs(arena.cell()[1] - deep) <= 1, "it has found them where it was to dig"
+        wait_until(lambda: held(arena, "diamond_sword"), 120, "the sword comes next")
+        assert not is_closed_in(arena) and arena.health() == 20 and not bot.count("I am dead")
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {FLOOR} -20 ~20 {FLOOR + 18} 20 air strict")  # the next test clears only the ground
+    file, = tmp_path.glob("*.json")
+    heights = {level["from"][1] for level in json.loads(file.read_text())["levels"]["overworld"]}
+    assert heights == {deep}, "one aim, no going up and down"
+
+
+@pytest.mark.alone
 def test_takes_the_ore_out_of_the_floor(arena, commander, morning, tmp_path):
     """A vein of two by three blocks goes down from the floor of a narrow tunnel, and lava is under it. A player digs it
     from the edge, jumps in, and comes up with stones under his feet. Before, the bot left it there."""
@@ -2246,7 +2372,9 @@ def test_lays_stairs_where_it_goes_again(arena, commander, morning, tmp_path):
             arena("time set midnight", *(f"give {BOT} {item}" for item in (
                 "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_sword",
                 "iron_axe", "torch 16", "cobblestone_stairs 16", "cobblestone 64",
-                "furnace", "crafting_table", "coal 32")))
+                "furnace", "crafting_table", "coal 32",  # and what it would go down for, away from these steps
+                "diamond_pickaxe", "diamond_sword", "diamond_helmet", "diamond_chestplate", "diamond_leggings",
+                "diamond_boots")))
             commander.say("live")
             wait_until(lambda: bot.count("a stair at ") >= 5, 150, "it lays stairs")
             laid = 0
@@ -3360,6 +3488,24 @@ def test_makes_a_shield_by_itself(arena, commander, morning):
 
 
 @pytest.mark.alone
+def test_makes_a_bow_and_arrows_by_itself(arena, commander, morning):
+    """It has the string, and a chicken and gravel are near."""
+    bot = join(arena, options=())
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 60", "dirt 24", "stone_pickaxe", "stone_sword", "stone_axe",
+            "torch 16", "oak_log 40", "cobblestone 64", "furnace", "crafting_table", "iron_pickaxe", "iron_sword",
+            "iron_axe", "shield", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "string 3",
+            "stick 9", "flint 3", "feather 2")))
+        arena(f"fill ~6 {FLOOR} 4 ~9 {FLOOR} 7 gravel", *(f"summon chicken ~{x}.5 {FLOOR} -5.5" for x in range(4, 10)))
+        wait_until(lambda: held(arena, "bow") == 1, 60, "it has a bow")
+        wait_until(lambda: held(arena, "arrow") >= 8, 150, "it has arrows")
+    finally:
+        print(bot.log)
+        bot.stop()
+
+
+@pytest.mark.alone
 def test_makes_an_iron_pickaxe_by_itself(arena, commander, morning):
     """It has all that comes before that, and what the pickaxe needs, but nothing is smelted yet."""
     bot = join(arena, options=())
@@ -3969,10 +4115,10 @@ def test_does_not_run_back_with_empty_hands_to_where_it_died_twice(arena, comman
             arena(f"kill {BOT}")
             wait_until(lambda n=lives: bot.count("start: live on my own") > n, 20, "it is alive again")
         time.sleep(15)  # it needs about 6 to get there
-        assert "I have been at" not in bot.log and held(arena, "diamond") == 0
+        # It may explore past a diamond and pick it up, that is no way back.
+        assert "I have been at" not in bot.log and "my things are not there any more" not in bot.log
         arena(f"give {BOT} stone_sword", f"give {BOT} cooked_beef 3")
-        bot.wait_for("I have been at", 60)
-        wait_until(lambda: held(arena, "diamond") == 2, 10, "it has its things")
+        wait_until(lambda: held(arena, "diamond") == 2, 60, "it has its things")
     finally:
         print(bot.log)
         bot.stop()
@@ -4039,8 +4185,7 @@ def test_gets_food_before_its_things_when_it_cannot_heal(bot, arena, commander, 
         bot.wait_for("I look for get more meat", 20)
         assert "I have been at" not in bot.log and held(arena, "diamond") == 0
         arena(f"give {BOT} cooked_beef 5")
-        bot.wait_for("I have been at", 120)
-        wait_until(lambda: held(arena, "diamond") == 1, 10, "it has its things")
+        wait_until(lambda: held(arena, "diamond") == 1, 120, "it has its things")  # or picks them up in passing
     finally:
         arena("difficulty peaceful", f"effect give {BOT} instant_health 1 4")
 
@@ -4590,6 +4735,16 @@ def test_never_gives_more_than_was_asked_for(bot, arena, commander):
     answer(commander, before, "bring 20 logs finished", 60)
     wait_until(lambda: logs_of(arena, COMMANDER) == 20, 10, lambda: logs_of(arena, COMMANDER))
     assert logs_of(arena, BOT) == 13
+
+
+def test_ends_the_walk_for_a_log_that_is_gone(bot, arena, commander):
+    """Somebody else has it, or the bot has it already. It walked on to where the log had been."""
+    arena(f"summon item ~14.5 {FLOOR} 0.5 {{Item:{{id:oak_log}},PickupDelay:10}}")
+    commander.say("bring 1 logs")
+    wait_until(lambda: arena.position()[0] > 3, 20, "the bot goes for the log")
+    arena("kill @e[type=item]")
+    time.sleep(2)
+    assert arena.position()[0] < 10
 
 
 @pytest.mark.parametrize("speed", [0.3, 0.45])

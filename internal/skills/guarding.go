@@ -64,9 +64,9 @@ func judgeForCommander(b *bot.Bot, commander, e *bot.Entity) (f foe, isDanger bo
 		return f, false, "the bot does not fight with it"
 	case isDying(e):
 		return f, false, "it dies"
-	case dangersOf(b).about(e).outOfReachUntil > b.Ticks:
+	case dangersOf(b).about(e).isOutOfReach(b, e):
 		return f, false, "the bot has found no way to it"
-	case kind.isNeutral && !isDark(b): // a spider in the light
+	case isCalm(b, e, kind): // a spider in the light
 		return f, false, "it does nothing in the light"
 	case f.distance > mostWayToFoe:
 		return f, false, "too far from the bot"
@@ -86,7 +86,7 @@ func guardCommander(b *bot.Bot) *bot.Order {
 func protect(j *bot.Job) {
 	getUp(j.Bot)
 	c := newCombat(j, "protect the commander")
-	defer c.lowerShield()
+	defer c.lowerHands()
 	blows := c.d.blows
 	defer func() {
 		if c.d.blows > blows {
@@ -109,7 +109,7 @@ func protect(j *bot.Job) {
 				continue
 			}
 			dangerLog.Msg("cannot get to %s at %v", target.Name, target.Position())
-			c.d.of(target.Entity).outOfReachUntil = j.Bot.Ticks + outOfReachTicks
+			c.d.of(target.Entity).putOutOfReach(j.Bot, target.Entity)
 		}
 	}
 }

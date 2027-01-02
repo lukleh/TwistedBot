@@ -8,6 +8,8 @@ import "github.com/lukleh/TwistedBot/internal/bot"
 func Upkeep(b *bot.Bot) {
 	b.Need("hunger", true, hunger)
 	b.Need("armor", true, armor)
+	b.Need("bow", true, bowAtHand)
+	b.Need("spoils", false, spoilsOf)
 	b.Need("light", false, lightForCommander)
 	b.Need("shut in", false, shutIn)
 	b.Need("night", false, night)

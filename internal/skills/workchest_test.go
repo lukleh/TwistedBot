@@ -189,7 +189,7 @@ func TestThrowsStoneAwayOnlyWhenThereIsAWholeStack(t *testing.T) {
 	bag := []bagItem{{"raw_iron", 1}, {"birch_log", 17}, {"stone_sword", 1}, {"stone_pickaxe", 1}, {"oak_log", 14},
 		{"chicken", 4}, {"porkchop", 10}, {"oak_sapling", 2}, {"mutton", 2}, {"white_wool", 1}, {"crafting_table", 1},
 		{"dirt", 9}, {"cornflower", 1}, {"wooden_axe", 1}, {"cobblestone", 9}, {"jungle_log", 1},
-		{"cobbled_deepslate", 2}, {"feather", 3}, {"cobbled_deepslate", 54}, {"leather", 3}, {"furnace", 1},
+		{"cobbled_deepslate", 2}, {"ink_sac", 3}, {"cobbled_deepslate", 54}, {"leather", 3}, {"furnace", 1},
 		{"birch_planks", 5}, {"jungle_planks", 3}, {"coal", 14}, {"iron_ingot", 5}, {"iron_pickaxe", 1}, {"torch", 16},
 		{"beef", 8}, {"oak_planks", 2}, {"stick", 6}, {"stone_axe", 1}, {"acacia_planks", 2}}
 	for _, c := range []struct {
@@ -242,6 +242,20 @@ func TestThrowsNothingAwayThatComesBack(t *testing.T) {
 		}
 		y.wants(c.name, y.ends(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, 600).Reason, want)
 		y.wants(c.name+": still has all", maps.Equal(before, y.Inventory.Counts()), !c.throws)
+	}
+}
+
+// The bot stood in the hole of a vein beside its tunnel. It went home with the stones, 117 blocks up, and came back.
+func TestGoesIntoItsTunnelToThrowStoneAway(t *testing.T) {
+	y := withBag(t, fullBag)
+	testworld.Fill(y.Grid, origin.Offset(-6, 0, -6), origin.Offset(6, 3, 6), "stone")
+	testworld.Fill(y.Grid, origin, origin.Offset(1, 1, 0), "air")                  // the hole
+	testworld.Fill(y.Grid, origin.Offset(1, 0, -5), origin.Offset(1, 1, 5), "air") // the tunnel
+	y.wants("comes back", comesBack(y.Bot), true)
+	before := y.Inventory.Counts()["cobblestone"]
+	y.wantsEnd(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, "", "")
+	if now := y.Inventory.Counts()["cobblestone"]; now >= before {
+		t.Error(before, now)
 	}
 }
 

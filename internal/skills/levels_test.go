@@ -232,6 +232,48 @@ func TestDigsUpToWhereTheOreIs(t *testing.T) {
 	}
 }
 
+// It cannot dig in the rock around it. By day it goes to the nearest other rock, over the open ground of a valley. At night it digs at
+// the far end of its tunnel: once it chose one place after another across the open, went to none, and stood for the whole night.
+func TestDigsAtNightWhereItGetsUnderTheGround(t *testing.T) {
+	const near, far = 24, -30 // blocks
+	for _, isNight := range []bool{false, true} {
+		q := inRock(t, func(world *grid.Grid) {
+			fill(world, far, minesAt-10, -8, 11, minesAt+10, 8, "obsidian")
+			fill(world, far, minesAt, 0, near, minesAt+1, 0, "air")
+			fill(world, 12, minesAt, -6, near, 47, 6, "air") // up to the sky
+		}, "stone_pickaxe", "stone_pickaxe", "stone_pickaxe")
+		if isNight {
+			q.Apply(protocol.SetTime{Clocks: map[string]protocol.Clock{overworld: {Ticks: 14000}}})
+		}
+		if outcome := q.looksFor("raw_iron", 3, 9000); isNight {
+			q.wants(outcome, "")
+		}
+		for _, cell := range q.cells() {
+			if isFar := cell.X < 0; isFar != isNight {
+				t.Fatalf("night %v: digs at %v", isNight, cell)
+			}
+		}
+		if len(q.cells()) < 2*leastOfLevel {
+			t.Errorf("night %v: dug %d blocks", isNight, len(q.cells()))
+		}
+	}
+}
+
+// Ore across the open ground is out of reach at night, and in the morning it is not.
+func TestForgetsInTheMorningWhatItCouldNotGetToAtNight(t *testing.T) {
+	for now, wants := range map[int]int{6000: refusedFor, 14000: lightTicks - 14000} {
+		q := inRock(t, asItIs, "stone_pickaxe")
+		q.Apply(protocol.SetTime{Clocks: map[string]protocol.Clock{overworld: {Ticks: int64(now)}}})
+		q.Jobs.Give(bot.Order{Skill: liveAlone, Run: func(j *bot.Job) { j.Wait(100) }})
+		q.tick()
+		_, from := newGround(q.Bot, "raw_iron")
+		from.(*groundSource).refuse(true, cellAt(30, minesAt, 0))
+		if got := refusalsOf(q.Bot)[cellAt(30, minesAt, 0)].until - q.Ticks; got < wants-5 || got > wants {
+			t.Errorf("at %d: for %d ticks and not %d", now, got, wants)
+		}
+	}
+}
+
 // The rock between two tunnels has to be worth a look: the walls of the old one have shown what is beside it.
 func TestNewTunnelsAreNotBesideOldOnes(t *testing.T) {
 	old := level{item: "coal", from: cellAt(0, minesAt, 0), to: cellAt(30, minesAt, 0), steps: 30, isEnded: true}
@@ -444,7 +486,7 @@ func TestMakesAPickaxeThatLasts(t *testing.T) {
 	if got := nextOf(l.ask(q)); !strings.HasPrefix(got, "look under") {
 		t.Error(got)
 	}
-	l.below["raw_iron"] = lookingBelow{400, 700, true}
+	l.below["raw_iron"] = lookingBelow{start: 400, each: 700, needsNew: true}
 	if got := nextOf(l.ask(q)); got != "craft at my table stone_pickaxe 1" {
 		t.Error(got)
 	}
