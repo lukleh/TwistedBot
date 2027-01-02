@@ -80,6 +80,9 @@ func (v *View) Over(instead map[geom.Cell]*blocks.State) *View {
 	return &View{v.chunks, v.instead, v.table, instead}
 }
 
+// IsChanged is whether the view has other blocks than its chunks, see With and Over.
+func (v *View) IsChanged() bool { return len(v.over)+len(v.instead) > 0 }
+
 func (v *View) IsLoaded(x, z int) bool { return v.Chunk(ColumnOf(x, z)) != nil }
 
 // Chunk is nil when the server has not sent it.

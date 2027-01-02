@@ -116,6 +116,16 @@ func (c *Chunk) Get(x, y, z int) int {
 	return c.Sections[number].Get((y-c.MinY)&15<<8 | z&15<<4 | x&15)
 }
 
+// Section with the block at this height: its states by y*256 + z*16 + x, or nil when all are the single one. Nobody may
+// change them. Out of the world there is air.
+func (c *Chunk) Section(y int) (single int, states *[sectionSize]uint16) {
+	number := (y - c.MinY) >> 4
+	if number < 0 || number >= len(c.Sections) {
+		return 0, nil
+	}
+	return int(c.Sections[number].single), c.Sections[number].states
+}
+
 // Find says where the blocks with these states are.
 func (c *Chunk) Find(states map[int]bool) (out []geom.Cell) {
 	for number, section := range c.Sections {
