@@ -194,19 +194,19 @@ func hasWork(j *bot.Job, place func(*facts)) bool {
 func liveOn(j *bot.Job) bool {
 	b, l, interruptions, begun := j.Bot, livingOf(j.Bot), j.Interruptions, newUnderway(j)
 	step, gain := l.finds.take(j)
-	if gain > 0 {
+	now := factsOf(b)
+	made := makePlan(j, nil, now)
+	if j.Interruptions > interruptions { // it was made for how things were before
+		return true
+	}
+	// What it makes in a moment goes before a find: with three diamonds it makes its pickaxe, and digs the others with that.
+	planned, ok := made.Next()
+	if makesNow := ok && planned.Ticks <= ticksToFindNow && strings.HasPrefix(planned.Key, "craft"); gain > 0 && !makesNow {
 		livingLog.Msg("next: %v, the first of 1 steps, %d ticks there and back", step, step.Ticks)
+	} else if !ok {
+		return false
 	} else {
-		now := factsOf(b)
-		made := makePlan(j, nil, now)
-		if j.Interruptions > interruptions { // it was made for how things were before
-			return true
-		}
-		ok := false
-		if step, ok = made.Next(); !ok {
-			return false
-		}
-		step = waitsInstead(b, now, step, made.Steps())
+		step, gain = waitsInstead(b, now, planned, made.Steps()), 0
 		livingLog.Msg("next: %v, the first of %d steps", step, len(made.Steps()))
 		for _, wanted := range made.Steps() {
 			if wanted.Search > 0 {

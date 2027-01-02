@@ -245,6 +245,20 @@ func TestThrowsNothingAwayThatComesBack(t *testing.T) {
 	}
 }
 
+// The bot stood in the hole of a vein beside its tunnel. It went home with the stones, 117 blocks up, and came back.
+func TestGoesIntoItsTunnelToThrowStoneAway(t *testing.T) {
+	y := withBag(t, fullBag)
+	testworld.Fill(y.Grid, origin.Offset(-6, 0, -6), origin.Offset(6, 3, 6), "stone")
+	testworld.Fill(y.Grid, origin, origin.Offset(1, 1, 0), "air")                  // the hole
+	testworld.Fill(y.Grid, origin.Offset(1, 0, -5), origin.Offset(1, 1, 5), "air") // the tunnel
+	y.wants("comes back", comesBack(y.Bot), true)
+	before := y.Inventory.Counts()["cobblestone"]
+	y.wantsEnd(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, "", "")
+	if now := y.Inventory.Counts()["cobblestone"]; now >= before {
+		t.Error(before, now)
+	}
+}
+
 func TestThrowsStoneAwayWhereItIs(t *testing.T) {
 	y := withBag(t, []bagItem{{"cobblestone", 64}, {"cobblestone", 64}, {"diorite", 30}, {"raw_iron", 10}, {"string", 2}})
 	y.wantsEnd(bot.Order{Skill: "test", Title: "test", Run: throwAwayHere}, "", "")

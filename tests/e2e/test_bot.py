@@ -2128,6 +2128,36 @@ def test_looks_for_iron_under_the_ground_at_night(arena, commander, morning, tmp
 
 
 @pytest.mark.alone
+def test_digs_for_diamonds_at_night(arena, commander, morning, tmp_path):
+    """It has all of iron and is in its mine, where it once waited for the whole night. It goes down to the height right
+    above the lava lakes, finds the diamonds that are hidden there, and makes its pickaxe and its sword of them."""
+    y, deep = -45, -53
+    arena(f"fill ~-20 {FLOOR} -20 ~20 {FLOOR + 18} 20 stone", f"fill ~-1 {y} -1 ~1 {y + 1} 1 air",
+          *(f"fill ~{x} {deep} {z} ~{to_x} {deep + 1} {to_z} deepslate_diamond_ore" for x, z, to_x, to_z in (
+              (15, -15, 15, 15), (-15, -15, -15, 15), (-15, 15, 15, 15), (-15, -15, 15, -15))), "time set midnight")
+    bot = join(arena, y=y, options=("--idle", "--memory", str(tmp_path)))
+    try:
+        arena(*(f"give {BOT} {item}" for item in (
+            "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_pickaxe", "iron_sword",
+            "iron_axe", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots", "shield", "iron_ingot 3",
+            "stick 8", "torch 16", "cobblestone 64", "furnace", "crafting_table", "coal 32")))
+        commander.say("live")
+        wait_until(lambda: held(arena, "diamond_pickaxe"), 240, lambda: f"it is at {arena.cell()}")
+        assert "next: look under the ground for diamond 3" in bot.log
+        assert abs(arena.cell()[1] - deep) <= 1, "it has found them where it was to dig"
+        wait_until(lambda: held(arena, "diamond_sword"), 120, "the sword comes next")
+        assert not is_closed_in(arena) and arena.health() == 20 and not bot.count("I am dead")
+        assert bot.count("received location") == bot.teleports, "the server corrected the position"
+    finally:
+        print(bot.log)
+        bot.stop()
+        arena(f"fill ~-20 {FLOOR} -20 ~20 {FLOOR + 18} 20 air strict")  # the next test clears only the ground
+    file, = tmp_path.glob("*.json")
+    heights = {level["from"][1] for level in json.loads(file.read_text())["levels"]["overworld"]}
+    assert heights == {deep}, "one aim, no going up and down"
+
+
+@pytest.mark.alone
 def test_takes_the_ore_out_of_the_floor(arena, commander, morning, tmp_path):
     """A vein of two by three blocks goes down from the floor of a narrow tunnel, and lava is under it. A player digs it
     from the edge, jumps in, and comes up with stones under his feet. Before, the bot left it there."""
@@ -2342,7 +2372,9 @@ def test_lays_stairs_where_it_goes_again(arena, commander, morning, tmp_path):
             arena("time set midnight", *(f"give {BOT} {item}" for item in (
                 "white_bed", "cooked_beef 20", "oak_planks 32", "oak_log 32", "dirt 24", "iron_sword",
                 "iron_axe", "torch 16", "cobblestone_stairs 16", "cobblestone 64",
-                "furnace", "crafting_table", "coal 32")))
+                "furnace", "crafting_table", "coal 32",  # and what it would go down for, away from these steps
+                "diamond_pickaxe", "diamond_sword", "diamond_helmet", "diamond_chestplate", "diamond_leggings",
+                "diamond_boots")))
             commander.say("live")
             wait_until(lambda: bot.count("a stair at ") >= 5, 150, "it lays stairs")
             laid = 0

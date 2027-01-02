@@ -9,6 +9,7 @@ import (
 	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
+	"github.com/lukleh/TwistedBot/internal/protocol"
 	"github.com/lukleh/TwistedBot/internal/routine"
 )
 
@@ -31,12 +32,16 @@ const (
 	worthTheWay    = 8   // for so many of the ore it goes to another height
 	sameRock       = 48  // blocks to the side, in which an old tunnel says how much ore there is
 	triedStarts    = 40
-	mostToLevel    = 120 // steps of stairs, one after another
-	sureOf         = 20. // blocks of ore, as if it had found so many already as often as the numbers say
-	ticksWithBlock = 8   // for each block: to turn, to look what is there, and until the server has answered
-	ticksForWear   = 3   // for each block: a pickaxe of stone or iron costs 300 to 800 ticks and digs 131 or 250 blocks
-	stoneSpeed     = 4   // of a stone pickaxe
+	mostToLevel    = 120  // steps of stairs, one after another
+	sureOf         = 20.  // blocks of ore, as if it had found so many already as often as the numbers say
+	ticksWithBlock = 8    // for each block: to turn, to look what is there, and until the server has answered
+	ticksForWear   = 3    // for each block: a pickaxe of stone or iron costs 300 to 800 ticks and digs 131 or 250 blocks
+	ticksForLava   = 2000 // guess: the tunnel ends there and another one begins, and some of it kills
+	stoneSpeed     = 4    // of a stone pickaxe
 	leastUses      = 48
+	manyUses       = 500 // two new pickaxes of iron
+	atTheHeight    = 2   // blocks from it
+	mostTriesThere = 3
 	leastTorches   = 8
 	deepRock       = 4  // below it is mostly deepslate
 	mostToCover    = 8  // blocks, from the open ground down to rock on all sides
@@ -106,7 +111,9 @@ func (w rockWork) level(y int) float64 { return 2*w.block(y) + ticksForBlock }
 func (w rockWork) stair(y int) float64 { return 3*w.block(y) + ticksForBlock }
 
 // ticksForOre is how long it digs for one block of ore at this height. Infinite where there is none.
-func (w rockWork) ticksForOre(item string, y int) float64 { return w.level(y) / oreInStep(item, y) }
+func (w rockWork) ticksForOre(item string, y int) float64 {
+	return (w.level(y) + lavaAt(y)*ticksForLava) / oreInStep(item, y)
+}
 
 // poorer is how many times less ore there is around than the numbers say, by what the tunnels there have given. It takes
 // many of them in vain to say so: between two veins of iron there are 70 steps at the best height.
@@ -126,6 +133,10 @@ func poorer(item string, at geom.Cell, old []level) float64 {
 type lookingBelow struct {
 	start, each int
 	needsNew    bool // pickaxe: those that the bot has do not last
+	blocks      int  // to dig on the way there, and for as much of the ore as is worth it
+	uses        int  // of all its pickaxes that get the ore
+	way         int  // blocks to dig on the way there
+	others      int  // uses of its pickaxes that get only the rock on the way
 }
 
 // lookBelow chooses the height, between the lowest and the highest one. Not ok where there is none of the ore.
@@ -161,14 +172,18 @@ func looksBelow(b *bot.Bot) map[string]lookingBelow {
 		if !minedOf(m.item).isOre() {
 			continue
 		}
-		if found, _, ok := lookBelow(m.item, from, b.Dimension.MinY+aboveTheBottom+1, highestLevel(b), work, old); ok {
+		if found, _, ok := lookBelow(m.item, from, lowestLevel(b), highestLevel(b), work, old); ok {
 			uses, has := usesLeftFor(b, m.item)
-			found.needsNew = has && uses < leastUses
+			found.needsNew, found.uses, found.others = has && uses < leastUses, uses, usesLeftBeside(b, m.item)
+			found.way = int(float64(found.start) / work.hard)
+			found.blocks = int(float64(found.start+worthTheWay*found.each) / work.hard)
 			out[m.item] = found
 		}
 	}
 	return out
 }
+
+func lowestLevel(b *bot.Bot) int { return b.Dimension.MinY + aboveTheBottom + 1 }
 
 // highestLevel to which the bot digs up for a tunnel: there is rock on all sides, as far as it knows. In the worlds of our
 // test servers the ground under the sea and its lakes is at 22 or lower in 3 of 1000 places, at 30 in 10, and at 40 in 150.
@@ -195,6 +210,42 @@ func usesLeftFor(b *bot.Bot, item string) (uses int, has bool) {
 		uses += usesLeft(tool)
 	}
 	return uses, has
+}
+
+// isLesser is whether the tool gets the rock, but not the ore.
+func isLesser(b *bot.Bot, item string, tool protocol.Stack) bool {
+	ores := minedOf(item).from
+	_, getsOre := toolFor(b, firstState(ores[len(ores)-1]), tool)
+	_, getsRock := toolFor(b, deepslate, tool)
+	return getsRock && !getsOre
+}
+
+// usesLeftBeside those for the ore: of the lesser pickaxes.
+func usesLeftBeside(b *bot.Bot, item string) (uses int) {
+	for _, slot := range b.Inventory.Occupied() {
+		if tool := b.Inventory.Slots[slot]; isLesser(b, item, tool) {
+			uses += usesLeft(tool)
+		}
+	}
+	return uses
+}
+
+// spares is the lesser pickaxe for the rock, so that the one for the ore lasts: nil when the bot has none, when the block needs no
+// pickaxe, or when those for the ore last for long, as one of diamond does. In ticks a block costs about the same with stone as with
+// iron, of which the bot has to find three more for each 250 blocks, but the iron is there when it is needed deep down.
+func (g *groundSource) spares(state *blocks.State) *inHand {
+	if uses, _ := usesLeftFor(g.bot, g.item); !g.looks || !needsIron(g.item) || !state.NeedsTool || uses > manyUses {
+		return nil
+	}
+	speed := func(tool protocol.Stack) float64 { s, _ := digSpeed(g.bot, state, tool); return s }
+	lesser := inHand{name: "my other pickaxe", isRight: func(tool protocol.Stack) bool {
+		_, drops := toolFor(g.bot, state, tool)
+		return drops && isLesser(g.bot, g.item, tool)
+	}, isBetter: func(a, b protocol.Stack) bool { return speed(a) > speed(b) }}
+	if !lesser.has(g.bot.Inventory) {
+		return nil
+	}
+	return &lesser
 }
 
 // ---- where to dig
@@ -351,8 +402,14 @@ func (p *places) endLevel(b *bot.Bot, to geom.Cell, why string) {
 	}
 }
 
+// triesInVain are the orders in a row that have dug no tunnel and have not come closer to one.
+type triesInVain struct{ count int }
+
 // lookUnderGround digs until it has so many more, or has dug for long and found nothing. That is no failure: the bot knows
-// more of the rock now, and the planner says what comes next.
+// more of the rock now, and the planner says what comes next. For ore that lies deep also anything else that stops it is none, such as
+// gravel or a broken pickaxe: for the time that the step is refused it would go up again, for other things. But only when it has
+// come closer to the height, or has dug there. Otherwise it would begin the same again and again. Down at the height it tries a few
+// times more, because it has seen something new each time: once it went up 130 blocks from a bed of gravel, with seven diamonds.
 func lookUnderGround(item string, more int) bot.Order {
 	return bot.Order{Skill: "look under the ground", Title: fmt.Sprintf("look for %d %s under the ground", more, inWords(item)),
 		Run: func(j *bot.Job) {
@@ -360,10 +417,18 @@ func lookUnderGround(item string, more int) bot.Order {
 			w, from := newGround(b, item)
 			ground := from.(*groundSource)
 			ground.looks = true
+			_, height, _ := lookBelow(item, feetOf(b), lowestLevel(b), highestLevel(b), rockWorkOf(b), placesOf(b).levelsHere(b))
+			away := func() int { return abs(feetOf(b).Y - height) }
+			before := away()
 			failed := routine.Try(func() { collect(j, w, w.held(b)+more, from) })
 			// It is one way to look for it, so the other one, over the land, begins to wait anew.
 			livingOf(b).searchFor(b, "get more "+item).looked = b.Ticks
-			if failed != nil && !(failed.Reason == routine.NotFound && ground.vain > 0) {
+			inVain, isOn := bot.State[triesInVain](b), ground.gains > 0 || away() < before
+			if inVain.count++; failed == nil || isOn {
+				inVain.count = 0
+			}
+			triesAgain := failed != nil && failed.Reason == routine.Blocked && away() <= atTheHeight && inVain.count < mostTriesThere
+			if failed != nil && !(failed.Reason == routine.NotFound && ground.vain > 0) && !(needsIron(item) && (isOn || triesAgain)) {
 				panic(failed)
 			}
 			if failed != nil {

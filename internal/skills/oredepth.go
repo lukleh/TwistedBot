@@ -35,6 +35,11 @@ const (
 	blocksOfLayer = 256 // of a chunk
 	worthMore     = 1.25
 	lowestRock    = -64
+
+	// Caves below this height are full of lava. In 1180 chunks of the official server a level tunnel came to lava once in 220
+	// steps with its floor at -54 to -58, and once in 2000 at -53 and above.
+	lavaLakes  = -54
+	lavaInStep = 0.0045
 )
 
 // at is how many of them begin at the height.
@@ -58,6 +63,14 @@ func oreInStep(item string, y int) (ore float64) {
 		ore += v.at(y) * v.blocks / blocksOfLayer * (2 + side) * (3 + side)
 	}
 	return ore
+}
+
+// lavaAt is how often a level tunnel comes to lava with each step. What there is above the lakes is not worth a number.
+func lavaAt(y int) float64 {
+	if y <= lavaLakes {
+		return lavaInStep
+	}
+	return 0
 }
 
 // leadsToMore is whether there is clearly more of it below the height. It is true for what has no height here.

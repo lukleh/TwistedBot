@@ -27,8 +27,8 @@ const (
 	mostAwake     = 48000 // ticks; after 72000 phantoms come to who is under the open sky. To lie down is enough, see
 	// PhantomSpawner and ServerPlayer.startSleeping
 
-	roofAround = 4  // blocks to each side of the bot that are covered too when it is under the ground
-	mostToRoof = 32 // blocks above it
+	roofAround = 4   // blocks to each side of the bot that are covered too when it is under the ground
+	mostToRoof = 128 // blocks above it, also in the highest caves
 )
 
 func feetOf(b *bot.Bot) geom.Cell { return b.Body.Position.Offset(0, geom.Tolerance, 0).Cell() }

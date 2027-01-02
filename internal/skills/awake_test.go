@@ -258,6 +258,9 @@ func TestIsUnderGround(t *testing.T) {
 	}
 	fill(y.Grid, 8, -10, 8, 8, 0, 8, "air") // a shaft
 	y.wants("open to the sky", isUnderGround(&y.Grid.View, cellAt(8, -12, 8)), false)
+	// A high cave is no open sky. Four blocks beside one the bot stood closed in for the whole night, at y -53.
+	fill(y.Grid, -2, 40, -2, 18, 40, 18, "stone")
+	y.wants("under a high cave", isUnderGround(&y.Grid.View, cellAt(8, -12, 8)), true)
 }
 
 // Hurt in its mine at night it hides there. The way home leads through the monsters.
