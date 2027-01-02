@@ -207,6 +207,42 @@ func TestWayIsClosedMeanwhile(t *testing.T) {
 	}
 }
 
+// A tree that grows over the next step is no end of the way: the bot goes around it, and through its leaves where there is no
+// way around. On 2027-01-02 it gave up the way home, two blocks beside an open one.
+func TestGoesOnWhenATreeGrowsOverTheWay(t *testing.T) {
+	for name, isTunnel := range map[string]bool{"around": false, "through the leaves": true} {
+		t.Run(name, func(t *testing.T) {
+			world := testworld.Flat()
+			from := ground(world, 2, 2)
+			to, leaves := from.Offset(0, 0, 12), from.Offset(0, 1, 7)
+			if isTunnel {
+				testworld.Fill(world, from.Offset(-2, 0, -2), from.Offset(2, 3, 14), "bedrock")
+				testworld.Fill(world, from.Offset(0, 0, -1), from.Offset(0, 1, 13), "air")
+			}
+			d, hasGrown := inDen(t, world, from, nil), false
+			order := trip(to)
+			d.Jobs.Give(order)
+			isDone := func() bool {
+				return slices.ContainsFunc(d.Jobs.History(), func(o bot.Outcome) bool { return o.Skill == order.Skill })
+			}
+			for n := 0; n < 600 && !isDone(); n++ {
+				if d.tick(); !hasGrown && d.Body.Position.Z > float64(leaves.Z)-2 {
+					hasGrown = true
+					for x := -1; x <= 1; x++ {
+						if x == 0 || !isTunnel {
+							d.sets(leaves.Offset(x, 0, 0), "oak_leaves[distance=1,persistent=false,waterlogged=false]")
+						}
+					}
+				}
+			}
+			if !hasGrown || len(d.dug) > 0 != isTunnel {
+				t.Errorf("grown %v, dug %v", hasGrown, d.dug)
+			}
+			d.wantsAt(to)
+		})
+	}
+}
+
 // The ways of a bigger world, which the search finds, can also be walked.
 func TestStrideIsTheOneOfTheSearch(t *testing.T) {
 	world := testworld.Flat()
