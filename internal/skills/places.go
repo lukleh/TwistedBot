@@ -25,8 +25,9 @@ const (
 	legPoints    = 8 // points of a trail that it goes at once, when the server shows it so far
 	aroundPlace  = 2 // blocks
 	loadingTicks = 100
-	mostBroken   = 10 // parts of the trails that it finds broken on one way
-	mendsAhead   = 3  // points of a trail, to one of which it mends the way
+	cellsToSee   = 20000 // for a way to a goal to which it knows one over its trails
+	mostBroken   = 10    // parts of the trails that it finds broken on one way
+	mendsAhead   = 3     // points of a trail, to one of which it mends the way
 )
 
 // knownPlace is in a dimension.
@@ -178,7 +179,7 @@ func GoToPlace(name string) bot.Order {
 		}}
 }
 
-// goFar goes to the place, or beside it. Straight there when the server shows the place, otherwise over the trails. It is for
+// goFar goes to the place, or beside it. Straight there when it sees a way, otherwise over the trails. It is for
 // places to which the bot comes again, so it makes the way better where that pays.
 func goFar(j *bot.Job, cell geom.Cell) { goFarFor(j, cell, true) }
 
@@ -186,7 +187,8 @@ func goFar(j *bot.Job, cell geom.Cell) { goFarFor(j, cell, true) }
 func goFarFor(j *bot.Job, cell geom.Cell, goesAgain bool) {
 	defer j.Doing("go far to %v", cell)()
 	b, trails := j.Bot, placesOf(j.Bot).trailsOf(j.Bot)
-	if b.Grid.IsLoaded(cell.X, cell.Z) && goBeside(j, cell, goesAgain) {
+	isKnown := len(trails.route(b.Body.Position.Cell(), cell, closedEnds{})) > 0
+	if b.Grid.IsLoaded(cell.X, cell.Z) && (!isKnown || seesWayBeside(j, cell)) && goBeside(j, cell, goesAgain) {
 		return
 	}
 	closed := closedEnds{map[int]bool{}, map[int]bool{}}
@@ -211,6 +213,13 @@ func goFarFor(j *bot.Job, cell geom.Cell, goesAgain bool) {
 		}
 	}
 	routine.Fail(routine.NoPath, "too much has changed on the way that I know")
+}
+
+// seesWayBeside the cell, for somebody who only walks. That is one search. A trip that finds no way also digs and looks around
+// for one, which is for where the bot knows none: the way that it knows can lead through what the server does not show.
+func seesWayBeside(j *bot.Job, cell geom.Cell) bool {
+	query := path.Query{Start: lands(j), Goals: cellsNearIt(j, cell), MaxCells: cellsToSee}
+	return len(query.Goals) > 0 && Search(j, query).Outcome == path.Found
 }
 
 // followTrail from its first point. It returns the index of the last one that it got to.
