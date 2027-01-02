@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/gamedata"
 	"github.com/lukleh/TwistedBot/internal/geom"
@@ -443,6 +444,48 @@ func TestPicksUpWhatHasMoved(t *testing.T) {
 			}
 		}
 		y.wants(y.orders("bring 1 logs", 5000), "")
+	}
+}
+
+// A diamond fell behind the ore that it had dug, where it saw nothing, and it went away without it. From the top of the rock it sees
+// that place. When it cannot get up there it gives it up, until it has seen more.
+func TestPicksUpWhatFellWhereItDoesNotSee(t *testing.T) {
+	for height, want := range map[int]routine.Reason{1: "", 3: routine.NoPath} {
+		world := testworld.Flat()
+		fill(world, 3, 1, -20, 3, height, 20, "stone")
+		q := openQuarry(t, world, cellAt(0, 1, 0))
+		behind := func(state int) {
+			for x := 4; x <= 7; x++ {
+				for y := 1; y <= 4; y++ {
+					for z := -20; z <= 20; z++ {
+						q.Grid.Change(cellAt(x, y, z), state)
+					}
+				}
+			}
+		}
+		behind(blocks.UnseenID)
+		q.EachTick(func() {
+			if q.Body.Position.Y > 1.9 && q.Body.Position.X > 2.5 && q.Grid.At(cellAt(4, 1, 0)) == blocks.Unseen {
+				behind(0)
+			}
+		})
+		drop := q.drop("diamond", at(4.9, 1, 0.5))
+		q.wants(q.ends(bot.Order{Skill: "pick up", Title: "pick up", Run: func(j *bot.Job) {
+			if failed := routine.Try(func() { pickUp(j, drop, nil) }); failed != nil {
+				giveUpDrop(j.Bot, drop, failed)
+				panic(failed)
+			}
+		}}, 600), want)
+		if got := q.held("diamond") == 1; got != (want == "") {
+			t.Errorf("%d high: has it %v", height, got)
+		}
+		if want != "" {
+			before, _ := isGivenUp(q.Bot, drop)
+			behind(0)
+			if after, _ := isGivenUp(q.Bot, drop); !before || after {
+				t.Errorf("given up %v, and after it has seen the place %v", before, after)
+			}
+		}
 	}
 }
 

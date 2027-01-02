@@ -1,9 +1,11 @@
 package skills
 
 import (
+	"cmp"
 	"math"
 	"slices"
 
+	"github.com/lukleh/TwistedBot/internal/blocks"
 	"github.com/lukleh/TwistedBot/internal/bot"
 	"github.com/lukleh/TwistedBot/internal/geom"
 	"github.com/lukleh/TwistedBot/internal/grid"
@@ -16,6 +18,8 @@ const (
 	mostSilence     = 25  // ticks in which the server says where something that falls is, at the latest
 	mostChaseTicks  = 600 // for something that does not stop moving, such as in a stream
 	movedAway       = 0.2 // blocks; what lies in water moves a little all the time
+	looksFrom       = 3   // blocks: from so near it sees where the thing lies
+	placesToSee     = 4
 )
 
 // pickUp goes near enough, and again when it turns out that the thing is elsewhere. Done when it is not there any more,
@@ -28,7 +32,7 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 	defer j.Doing("pick up %v", stack)()
 	began, place, waited := b.Ticks, drop.Position(), 0
 	var cells, goals []geom.Cell
-	isChosen, hasPath, isThere := false, true, false
+	isChosen, hasPath, isThere, hasLooked := false, true, false, false
 	isGone := func() bool { return b.Entities.Get(drop.ID) != drop }
 	for !isGone() {
 		if drop.Position().Distance(place) > movedAway {
@@ -51,6 +55,9 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 				panic(failed)
 			}
 			hasPath = failed == nil
+		case !canWait && waited >= mostSilence && !hasLooked && b.Grid.At(place.Cell()) == blocks.Unseen:
+			hasLooked, waited = true, 0
+			goesToSee(j, place, choose)
 		case !canWait && waited >= mostSilence:
 			if stack, _ := drop.Item(); breakLeafUnder(j, drop, mostTicksFor(b, stack)-float64(b.Ticks-began)) {
 				waited = 0
@@ -64,6 +71,40 @@ func pickUp(j *bot.Job, drop *bot.Entity, choose func([]geom.Cell) []geom.Cell) 
 			j.Tick()
 			done()
 			waited++
+		}
+	}
+}
+
+// goesToSee where something has fallen, behind a rock for example: to the nearest place to it that the bot knows. There it sees whether
+// there is a way on. Once a diamond lay two blocks from it, behind the ore that it had just dug, and it went away without it.
+func goesToSee(j *bot.Job, position geom.Vec, choose func([]geom.Cell) []geom.Cell) {
+	b := j.Bot
+	space, cells := path.NewSpace(&b.Grid.View), []geom.Cell{}
+	away := func(cell geom.Cell) float64 { return middle(cell).Distance(position) }
+	for x := -looksFrom; x <= looksFrom; x++ {
+		for y := -looksFrom; y <= looksFrom; y++ {
+			for z := -looksFrom; z <= looksFrom; z++ {
+				cell := position.Cell().Offset(x, y, z)
+				if space.At(cell).CanStand && away(cell) < away(feetOf(b)) {
+					cells = append(cells, cell)
+				}
+			}
+		}
+	}
+	slices.SortFunc(cells, func(a, b geom.Cell) int { return cmp.Compare(away(a), away(b)) })
+	for _, cell := range cells[:min(len(cells), placesToSee)] {
+		goals := []geom.Cell{cell}
+		if choose != nil {
+			goals = choose(goals)
+		}
+		if len(goals) == 0 {
+			continue
+		}
+		failed := routine.Try(func() { (&Trip{Goals: goals, Return: path.ByAnyWay}).Go(j) })
+		if failed == nil {
+			return
+		} else if failed.Reason != routine.NoPath {
+			panic(failed)
 		}
 	}
 }
