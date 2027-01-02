@@ -3230,7 +3230,7 @@ def test_leaves_out_a_chest_to_which_there_is_no_way(arena, commander, morning, 
 @pytest.mark.parametrize("place", ["meadow", "mine"])
 def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place):
     """Far from home. In a mine there is only a hole in the wall for the chest, and stone above it."""
-    trifles = ["arrow", "feather", "leather", "bone", "egg", "string", "gunpowder", "flint"]
+    trifles = ["leather", "bone", "egg", "gunpowder", "clay_ball", "ink_sac", "paper", "slime_ball"]  # nothing for its bow
     far = 110
     if place == "mine":  # before the bot comes: it sees as far as this, and would remember that nothing is there
         arena(f"forceload add ~{far - 10} ~-6 ~{far + 10} ~6")
@@ -3252,9 +3252,9 @@ def test_makes_a_chest_where_it_works(arena, commander, morning, tmp_path, place
         bot.wait_for("I have a new chest at", 60)
         x, y, z = map(int, re.search(r"I have a new chest at <(-?\d+) (-?\d+) (-?\d+)>", bot.log).groups())
         assert abs(x - MIDDLE - far) < 12, (x, y, z)
-        wait_until(lambda: held(arena, "string") == 0, 30, "it puts them away")
+        wait_until(lambda: not any(held(arena, name) for name in trifles), 30, "it puts them away")
         there = {name for name, _ in content(arena, x - MIDDLE, y, z).values()}
-        assert {"gunpowder", "arrow", "string"} <= there, there
+        assert set(trifles) <= there, there
         arena(f"give {BOT} diorite 512")
         wait_until(lambda: bot.count("thrown away {") > count, 60, "it leaves the stone there")
         assert abs(arena.position()[0] - MIDDLE - far) < 40, arena.position()
@@ -3291,7 +3291,7 @@ def test_makes_a_double_chest_when_its_chest_is_full(arena, commander, morning, 
         arena(*(f"item replace block {chest} container.{slot} with {name}" for slot, name in enumerate(trifles)))
         arena(f"give {BOT} diorite 384", f"give {BOT} raw_copper 7")
         bot.wait_for("made a double chest at", 90)
-        arena(*(f"give {BOT} {name}" for name in trifles[:6]))  # that is worth the way
+        arena(*(f"give {BOT} {name}" for name in trifles[-6:]))  # that is worth the way
         wait_until(lambda: held(arena, "raw_copper") == 0, 60, "it puts away what had no room")
         assert any("passed" in arena(f"execute if block {chest} chest[type={side}]") for side in ("left", "right"))
         assert bot.count("made a double chest at") == 1
