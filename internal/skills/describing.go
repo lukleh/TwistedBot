@@ -115,6 +115,9 @@ func (c *combat) listMobs(r *logbook.Record) {
 		if draws := b.Ticks - known.drawsSince; m.kind.shoots && known.drawsSince > 0 && draws > 0 {
 			r.Int("draws", draws)
 		}
+		if loaded := b.Ticks - known.loadedSince; known.loadedSince > 0 && loaded > 0 {
+			r.Int("loaded", loaded)
+		}
 	})
 }
 
