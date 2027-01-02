@@ -47,12 +47,31 @@ var kept = func() []keptItems {
 		{shotFromBow, 64}, {[]string{"string"}, stringInBow}, {[]string{"flint"}, wantedArrows / 4}, {[]string{"feather"}, wantedArrows / 4},
 		{itemsNamed(isSeed), 64}, {itemsNamed(isRawCrop), 64}, {[]string{aChest}, 1}, {[]string{stairBlock}, stairsAtOnce},
 		{itemsNamed(isSapling), mostSaplings}}
-	for _, name := range itemsNamed(ends("_sword", "_axe", "_pickaxe", "_shovel", "_hoe", "_bed", "bucket", "_helmet",
-		"_chestplate", "_leggings", "_boots", aShield)) {
+	for _, name := range append(itemsNamed(ends("_bed", "bucket")), aBow) {
 		out = append(out, keptItems{[]string{name}, 1})
 	}
-	out = append(out, keptItems{[]string{aBow}, 1})
 	return out
+}()
+
+// keptBest are the tools and the armor of which the bot carries only the best, whatever they are made of, with what it wears.
+// The names have the best one first. With diamond armor on it once kept all of its iron armor in the bag, besides three sets
+// of tools. No slot was free, all of it was needed, and so it had nothing to do for a whole night.
+var keptBest = func() (out []keptItems) {
+	of := func(most int, kind string, materials []string) {
+		names := []string{}
+		for _, material := range slices.Backward(materials) {
+			names = append(names, material+"_"+kind)
+		}
+		out = append(out, keptItems{names, most})
+	}
+	for _, kind := range []string{"sword", "axe", "shovel", "hoe"} {
+		of(1, kind, toolMaterials)
+	}
+	of(2, "pickaxe", toolMaterials) // it can break far down
+	for _, piece := range armors {
+		of(1, piece, armorMaterials)
+	}
+	return append(out, keptItems{[]string{aShield}, 1})
 }()
 
 // keptForDiamonds is what the bot keeps besides when it digs for them: pickaxes for the way, and the diamonds for the next thing.
@@ -74,7 +93,7 @@ func notNeeded(b *bot.Bot) map[string]int {
 		counts[item.Name()] += item.Count
 	}
 	more, worn := maps.Clone(counts), map[string]int{}
-	for _, item := range b.Inventory.Slots[firstArmorSlot : firstArmorSlot+len(armorPieces)] {
+	for _, item := range append(slices.Clone(b.Inventory.Slots[firstArmorSlot:firstArmorSlot+len(armorPieces)]), b.Inventory.Slots[bot.OffhandSlot]) {
 		if !item.IsEmpty() {
 			worn[item.Name()] = item.Count
 		}
@@ -95,6 +114,14 @@ func notNeeded(b *bot.Bot) map[string]int {
 			keeps := min(most-worn[name], counts[name])
 			more[name] -= keeps
 			most -= keeps
+		}
+	}
+	for _, group := range keptBest {
+		most := group.most
+		for _, name := range group.names {
+			keeps := min(max(0, most-worn[name]), more[name])
+			more[name] -= keeps
+			most -= keeps + worn[name]
 		}
 	}
 	maps.DeleteFunc(more, func(_ string, count int) bool { return count <= 0 })

@@ -612,6 +612,26 @@ func TestPutsAwayTheArmorThatItDoesNotWear(t *testing.T) {
 	}
 }
 
+// The bag of the night of 2027-01-02, with diamond armor on. No slot was free, and it would have needed all of it.
+func TestCarriesOnlyTheBest(t *testing.T) {
+	y := onLot(t, testworld.Flat(), origin, itemCounts{"diamond_sword": 1, "diamond_pickaxe": 1, "iron_axe": 1, "iron_pickaxe": 1,
+		"stone_pickaxe": 1, "iron_sword": 1, "stone_axe": 1, "stone_sword": 1, "iron_helmet": 1, "iron_chestplate": 1,
+		"iron_leggings": 1, "iron_boots": 1, aShield: 1})
+	for i, piece := range []string{"helmet", "chestplate", "leggings", "boots"} {
+		y.Inventory.Slots[firstArmorSlot+i] = one("diamond_" + piece)
+	}
+	y.Inventory.Slots[bot.OffhandSlot] = one(aShield)
+	if more := notNeeded(y.Bot); !maps.Equal(more, itemCounts{"stone_pickaxe": 1, "iron_sword": 1, "stone_axe": 1, "stone_sword": 1,
+		"iron_helmet": 1, "iron_chestplate": 1, "iron_leggings": 1, "iron_boots": 1, aShield: 1}) {
+		t.Error(more)
+	}
+	y = onLot(t, testworld.Flat(), origin, itemCounts{"iron_helmet": 1, aShield: 1, "wooden_sword": 1, "golden_sword": 1})
+	y.Inventory.Slots[firstArmorSlot] = one("leather_helmet")
+	if more := notNeeded(y.Bot); !maps.Equal(more, itemCounts{"wooden_sword": 1}) {
+		t.Error("the better ones it will wear and hold", more)
+	}
+}
+
 // With 3 free slots it gets no more of its stocks, and 2 that it could put away were not worth the way: so it did nothing.
 func TestMakesRoomForItsStocks(t *testing.T) {
 	y := onLot(t, testworld.Flat(), origin, itemCounts{"gravel": 128})

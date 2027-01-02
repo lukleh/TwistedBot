@@ -135,6 +135,7 @@ var (
 	ironOrBetter    = []string{"iron", "diamond", "netherite"}
 	diamondOrBetter = []string{"diamond", "netherite"}
 	anyMaterial     = append([]string{"wooden", "golden"}, stoneOrBetter...)
+	toolMaterials   = anyMaterial // the best one last
 
 	miningTimes = []miningTime{{"cobblestone", 60}, {"coal", 200}, {"raw_iron", 200}, {"diamond", onlyBelow}}
 
